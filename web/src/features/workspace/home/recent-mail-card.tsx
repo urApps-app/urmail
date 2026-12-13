@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import { Mail } from "lucide-react";
 import { hasFlag, type MessageSummary } from "@/features/mailbox/mailbox-api";
 import { popoutReadPath } from "@/features/mail/popout-url";
