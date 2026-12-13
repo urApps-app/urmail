@@ -3774,6 +3774,7 @@
   "webmail_next.permanent_delete_scoped": "确定从「{{folder}}」永久删除 {{count}} 封邮件？此操作无法撤销。",
   "webmail_next.plugin_sidebar_toggle": "切换扩展侧栏",
   "webmail_next.popout_dock": "弹出到浮动草稿箱",
+  "webmail_next.popout_blocked": "请允许弹出窗口，以便在新窗口中写信",
   "webmail_next.popout_window": "在新窗口中打开",
   "webmail_next.preview_attachment": "预览",
   "webmail_next.preview_failed": "预览加载失败",

@@ -58,12 +58,20 @@ it("pop-out window flushes the draft and omits the body from the URL", async () 
     name_enc: "Drafts",
     folder: "Drafts",
   });
-  const opened: string[] = [];
+  const navigated: string[] = [];
   const onDiscard = vi.fn();
   const originalOpen = window.open;
-  window.open = vi.fn((url) => {
-    opened.push(String(url));
-    return {} as Window;
+  window.open = vi.fn(() => {
+    return {
+      closed: false,
+      opener: {},
+      location: {
+        replace: (url: string) => {
+          navigated.push(String(url));
+        },
+      },
+      close: vi.fn(),
+    } as unknown as Window;
   });
   render(
     <WebmailInlineReply
@@ -78,12 +86,17 @@ it("pop-out window flushes the draft and omits the body from the URL", async () 
   );
 
   fireEvent.click(screen.getByTitle("webmail_next.popout_window"));
-  await waitFor(() => expect(opened).toHaveLength(1));
-  expect(opened[0]).toBe(
+  await waitFor(() => expect(navigated).toHaveLength(1));
+  expect(window.open).toHaveBeenCalledWith(
+    "about:blank",
+    "urmail-mail-popout-compose",
+    expect.stringContaining("width=1024"),
+  );
+  expect(navigated[0]).toContain(
     "/workspace/popout/compose?folder=Drafts&uid=8&uid_validity=3",
   );
-  expect(opened[0]).not.toContain("Draft body");
-  expect(opened[0]).not.toContain("token");
+  expect(navigated[0]).not.toContain("Draft body");
+  expect(navigated[0]).not.toContain("token");
   expect(mocks.saveDraft).toHaveBeenCalledWith(
     expect.objectContaining({ text: "Draft body", subject: "Re: Hello" }),
   );
@@ -94,7 +107,13 @@ it("pop-out window flushes the draft and omits the body from the URL", async () 
 it("pop-out stays in the reply when the draft save fails", async () => {
   mocks.saveDraft.mockRejectedValueOnce(new Error("unavailable"));
   const originalOpen = window.open;
-  window.open = vi.fn();
+  const popup = {
+    closed: false,
+    opener: {} as Window | null,
+    location: { replace: vi.fn() },
+    close: vi.fn(),
+  };
+  window.open = vi.fn(() => popup as unknown as Window);
   render(
     <WebmailInlineReply
       initialTo={["alice@example.test"]}
@@ -111,7 +130,13 @@ it("pop-out stays in the reply when the draft save fails", async () => {
   expect(
     await screen.findByText("webmail_next.draft_save_failed"),
   ).toBeTruthy();
-  expect(window.open).not.toHaveBeenCalled();
+  expect(window.open).toHaveBeenCalledWith(
+    "about:blank",
+    "urmail-mail-popout-compose",
+    expect.stringContaining("width=1024"),
+  );
+  expect(popup.close).toHaveBeenCalled();
+  expect(popup.location.replace).not.toHaveBeenCalled();
   expect(screen.getByText("Re: Hello")).toBeTruthy();
   window.open = originalOpen;
 });

@@ -52,6 +52,10 @@ import {
   type OutgoingAttachment,
 } from "@/features/mailbox/mailbox-api";
 import { popoutComposePath } from "../popout-url";
+import {
+  navigateMailPopout,
+  openMailPopoutPlaceholder,
+} from "../popout-window";
 
 function formatLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -761,6 +765,18 @@ export function WebmailComposeDock({
   const popout = presentation === "popout";
   const openPopoutWindow = () => {
     if (readingAttachments || discarding || preparing) return;
+    // Open synchronously so the browser keeps the click gesture; async
+    // window.open after draft flush would navigate the current tab or get blocked.
+    const popup = openMailPopoutPlaceholder();
+    if (!popup) {
+      toast({
+        title: t("webmail_next.popout_blocked", {
+          defaultValue: "Allow pop-up windows to open compose in a new window",
+        }),
+        variant: "warning",
+      });
+      return;
+    }
     const hasContent = Boolean(
       draft.subject.trim() ||
       draft.text.trim() ||
@@ -771,26 +787,33 @@ export function WebmailComposeDock({
       (draft.attachments ?? []).length,
     );
     void (async () => {
-      let path = popoutComposePath({});
-      if (hasContent) {
-        try {
+      try {
+        let path = popoutComposePath({});
+        if (hasContent) {
           const saved = await savedForSend();
-          if (!saved.folder_enc || !saved.uid) return;
+          if (!saved.folder_enc || !saved.uid) {
+            popup.close();
+            toast({
+              title: t("webmail_next.draft_save_failed"),
+              variant: "destructive",
+            });
+            return;
+          }
           path = popoutComposePath({
             folder: saved.folder_enc,
             uid: saved.uid,
             uidValidity: saved.uid_validity,
           });
-        } catch {
-          toast({
-            title: t("webmail_next.draft_save_failed"),
-            variant: "destructive",
-          });
-          return;
         }
+        navigateMailPopout(popup, path);
+        onClose();
+      } catch {
+        popup.close();
+        toast({
+          title: t("webmail_next.draft_save_failed"),
+          variant: "destructive",
+        });
       }
-      const opened = window.open(path, "_blank", "noopener");
-      if (opened) onClose();
     })();
   };
 

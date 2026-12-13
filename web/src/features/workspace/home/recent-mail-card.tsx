@@ -1,6 +1,12 @@
 import { Link } from "react-router-dom";
 import { Mail } from "lucide-react";
 import { hasFlag, type MessageSummary } from "@/features/mailbox/mailbox-api";
+import { popoutReadPath } from "@/features/mail/popout-url";
+import {
+  MAIL_POPOUT_READ_TARGET,
+  tryOpenMailPopoutFromClick,
+} from "@/features/mail/popout-window";
+import { toast } from "@/components/ui/toast";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import { cn } from "@/lib/utils";
 import {
@@ -83,16 +89,33 @@ export function makeRecentMailWidget(input: {
                 const subject =
                   msg.subject?.trim() || t("workspace.home.no_subject");
                 const folderEnc = msg.folder_enc || inboxFolderEnc;
-                const readUrl = `/workspace/popout/read?folder=${encodeURIComponent(folderEnc)}&uid=${msg.uid}`;
+                const readUrl = popoutReadPath(folderEnc, msg.uid);
                 return (
                   <li
                     key={`${folderEnc}-${msg.uid}`}
                     className="border-b border-[var(--um-border)] last:border-b-0"
                   >
-                    <Link
-                      to={readUrl}
+                    <a
+                      href={readUrl}
                       data-testid={`recent-mail-item-${msg.uid}`}
                       className={cn(rowLinkClass, "items-baseline gap-3.5")}
+                      onClick={(event) => {
+                        if (
+                          tryOpenMailPopoutFromClick(
+                            event,
+                            readUrl,
+                            MAIL_POPOUT_READ_TARGET,
+                          ) === "blocked"
+                        ) {
+                          toast({
+                            title: t("webmail_next.popout_blocked", {
+                              defaultValue:
+                                "Allow pop-up windows to open mail in a new window",
+                            }),
+                            variant: "warning",
+                          });
+                        }
+                      }}
                     >
                       <div className="min-w-0 flex-1">
                         <div
@@ -120,7 +143,7 @@ export function makeRecentMailWidget(input: {
                           msg.date || msg.received_date || msg.internal_date,
                         )}
                       </span>
-                    </Link>
+                    </a>
                   </li>
                 );
               })}

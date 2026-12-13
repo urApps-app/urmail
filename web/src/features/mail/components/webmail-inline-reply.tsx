@@ -23,6 +23,10 @@ import { useDismissable } from "../hooks/use-dismissable";
 import { Button } from "@/components/ui/button";
 import { popoutComposePath } from "../popout-url";
 import {
+  navigateMailPopout,
+  openMailPopoutPlaceholder,
+} from "../popout-window";
+import {
   hasMailboxSession,
   listMailboxIdentities,
   listMailboxSnippets,
@@ -398,24 +402,32 @@ export function WebmailInlineReply({
   };
 
   const handlePopOutWindow = () => {
+    // Reserve the window on the click gesture before any await.
+    const popup = openMailPopoutPlaceholder();
+    if (!popup) {
+      setError(
+        t("webmail_next.popout_blocked", {
+          defaultValue: "Allow pop-up windows to open compose in a new window",
+        }),
+      );
+      return;
+    }
     void (async () => {
       try {
         // Double persist covers edits typed while the first save was in flight.
         await persistDraft();
         const saved = await persistDraft();
-        const opened = window.open(
+        navigateMailPopout(
+          popup,
           popoutComposePath({
             folder: saved.folder_enc,
             uid: saved.uid,
             uidValidity: saved.uid_validity,
           }),
-          "_blank",
-          "noopener",
         );
-        // Align with compose-dock: only leave the editor after the popout opens.
-        if (!opened) return;
         onDiscard();
       } catch {
+        popup.close();
         setError(t("webmail_next.draft_save_failed"));
       }
     })();
