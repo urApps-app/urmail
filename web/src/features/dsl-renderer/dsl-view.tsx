@@ -70,7 +70,7 @@ function InvalidCard({
     <div
       role="alert"
       data-testid="dsl-invalid"
-      className="rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] px-3 py-3 text-sm text-[var(--um-danger-text)]"
+      className="rounded-md border border-[var(--console-status-danger-border,var(--um-danger-border))] bg-[var(--console-status-danger-fill,var(--um-danger-fill))] px-3 py-3 text-sm text-[var(--console-status-danger-text,var(--um-danger-text))]"
     >
       <p className="flex items-center gap-2 font-medium">
         <FileWarning className="h-4 w-4" aria-hidden="true" />

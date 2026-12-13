@@ -1,4 +1,4 @@
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 

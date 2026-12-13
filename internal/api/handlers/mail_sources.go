@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // RegisterMailSourceRoutes exposes declared source providers to authenticated members.
@@ -32,7 +32,7 @@ func sourceOperationScope(operation string) string {
 	return ""
 }
 
-func (h *WorkspacePlatformHandler) mailSourceAllowed(ctx context.Context, sess webmail.Session, rec plugin.PluginRecord, scope string) (bool, error) {
+func (h *WorkspacePlatformHandler) mailSourceAllowed(ctx context.Context, sess mailbox.Session, rec plugin.PluginRecord, scope string) (bool, error) {
 	access := h.access()
 	if access == nil || rec.Manifest.Providers == nil || !slices.Contains(rec.ApprovedScopes, scope) || !slices.Contains(rec.Manifest.DelegatedScopes, scope) {
 		return false, nil

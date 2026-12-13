@@ -66,7 +66,7 @@
 }
 
 .console-shell {
-  /* Ink on Vellum (light): aligned with webmail-next/theme-default.css.
+  /* Ink on Vellum (light): aligned with mail/theme-default.css.
      Brand --primary / --primary-foreground / --ring remain inherited from :root
      so ThemeInjector overrides continue to work untouched. */
   --console-canvas: #f9f7f3;
@@ -79,6 +79,20 @@
   --console-shadow-card:
     0 1px 2px rgba(28, 25, 23, 0.03), 0 4px 12px -6px rgba(28, 25, 23, 0.05);
   --console-shadow-drawer: -8px 0 28px rgba(28, 25, 23, 0.1);
+
+  /* Status suite (do not reuse Workspace --um-* inside Console). */
+  --console-status-ok: #166534;
+  --console-status-ok-fill: #f0fdf4;
+  --console-status-ok-border: #bbf7d0;
+  --console-status-ok-text: #166534;
+  --console-status-warn: #92400e;
+  --console-status-warn-fill: #fef3c7;
+  --console-status-warn-border: #fde68a;
+  --console-status-warn-text: #92400e;
+  --console-status-danger: #991b1b;
+  --console-status-danger-fill: #fee2e2;
+  --console-status-danger-border: #fecaca;
+  --console-status-danger-text: #991b1b;
 
   --background: #f9f7f3;
   --foreground: #1c1917;
@@ -106,6 +120,19 @@
   --console-sidebar-border: rgba(237, 234, 228, 0.08);
   --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
   --console-shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.5);
+
+  --console-status-ok: #86efac;
+  --console-status-ok-fill: rgba(22, 101, 52, 0.24);
+  --console-status-ok-border: rgba(74, 222, 128, 0.32);
+  --console-status-ok-text: #86efac;
+  --console-status-warn: #fbbf24;
+  --console-status-warn-fill: rgba(146, 64, 14, 0.25);
+  --console-status-warn-border: rgba(245, 158, 11, 0.35);
+  --console-status-warn-text: #fbbf24;
+  --console-status-danger: #fca5a5;
+  --console-status-danger-fill: rgba(153, 27, 27, 0.32);
+  --console-status-danger-border: rgba(248, 113, 113, 0.32);
+  --console-status-danger-text: #fca5a5;
 
   --background: #161513;
   --foreground: #edeae4;

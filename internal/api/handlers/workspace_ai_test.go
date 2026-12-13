@@ -15,8 +15,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type aiAPIFixture struct {
@@ -69,15 +69,15 @@ func TestWorkspaceAISummaryAPIPG(t *testing.T) {
 		t.Fatal(e)
 	}
 	f := &aiAPIFixture{enabled: true}
-	vault := webmail.NewMemoryVault()
-	if e = vault.PutSession(webmail.Session{TenantID: 1, MailboxID: id, TokenHash: "fixture-session", ExpiresAt: time.Now().Add(time.Hour)}, "fixture-password"); e != nil {
+	vault := mailbox.NewMemoryVault()
+	if e = vault.PutSession(mailbox.Session{TenantID: 1, MailboxID: id, TokenHash: "fixture-session", ExpiresAt: time.Now().Add(time.Hour)}, "fixture-password"); e != nil {
 		t.Fatal(e)
 	}
-	source := &fakeIMAPClient{message: &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 7, Subject: "Test subject"}, UIDValidity: 9, Text: "member content"}}
+	source := &fakeIMAPClient{message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "Test subject"}, UIDValidity: 9, Text: "member content"}}
 	dial := &fakeDialer{wantAddress: "member@fixture.test", client: source}
 	h := WorkspaceAIHandler{Platform: &WorkspacePlatformHandler{PlatformPool: pool, Access: f, Provider: f, Native: &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: dial}}}
 	r := gin.New()
-	session := webmail.Session{TenantID: 1, MailboxID: id, Address: dial.wantAddress, TokenHash: "fixture-session"}
+	session := mailbox.Session{TenantID: 1, MailboxID: id, Address: dial.wantAddress, TokenHash: "fixture-session"}
 	access := &middleware.AdminAccess{DomainScope: rbac.DomainScopeAll}
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextMailboxSession, session)
@@ -153,7 +153,7 @@ func TestWorkspaceAISafeMode(t *testing.T) {
 	h := WorkspaceAIHandler{Platform: &WorkspacePlatformHandler{Access: f, Provider: f}}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "member@fixture.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 42, Address: "member@fixture.test"})
 		c.Next()
 	})
 	h.RegisterMemberRoutes(r)

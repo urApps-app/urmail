@@ -6,13 +6,13 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestContactsBidirectionalDurableCommandsPG(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	collection := "ab:" + strconv.FormatInt(f.book, 10)
 	key := "0"
@@ -81,7 +81,7 @@ func TestContactsBidirectionalDurableCommandsPG(t *testing.T) {
 	response(sync(change("Fresh after receiving server change")), syncStatusSuccess)
 	response(sync(Element(pageAirSync, tokChange, Text(pageAirSync, tokServerID, id), Element(pageAirSync, tokApplicationData, Text(pageContacts, 0x19, "unsupported company")))), "6")
 	// A different principal cannot use this collection or modify its server ID.
-	other, _ := newEASRouter(t, f, webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxB})
+	other, _ := newEASRouter(t, f, mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxB})
 	foreign := firstCollection(t, syncCollection(t, other, Element(pageAirSync, tokCollection, Text(pageAirSync, tokCollectionID, collection), Text(pageAirSync, tokSyncKey, "0"), Element(pageAirSync, tokCommands, change("intruder")))))
 	if foreign.ChildText(tokStatus) != syncStatusObjectDeleted {
 		t.Fatalf("foreign collection accepted %+v", foreign)
@@ -100,7 +100,7 @@ func TestContactsBidirectionalDurableCommandsPG(t *testing.T) {
 
 func TestContactsWindowBudgetAndStaleKeyPG(t *testing.T) {
 	f := newPGFixture(t)
-	r, _ := newEASRouter(t, f, webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
+	r, _ := newEASRouter(t, f, mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
 	svc := appcollab.Service{Q: store.New(f.platform.Pool)}
 	for _, name := range []string{"One", "Two", "Three"} {
 		if _, err := svc.CreateContact(t.Context(), appcollab.Principal{TenantID: f.tenant, MailboxID: f.mailboxA}, f.book, collab.Contact{DisplayName: name}); err != nil {

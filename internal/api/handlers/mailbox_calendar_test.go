@@ -22,8 +22,8 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeReminderItem struct {
@@ -309,7 +309,7 @@ func TestMailboxCalendarRequireSessionAndStayInMailbox(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	store := &fakeCalendarStore{}
-	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: webmail.NewMemoryVault()}
+	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: mailbox.NewMemoryVault()}
 	calendar := MailboxCalendarHandler{Service: appcollab.Service{Q: store}}
 	r := newNativeTestRouter(t, native, sessions)
 	auth := r.Group("/api/v1/mailbox")
@@ -359,7 +359,7 @@ func TestExportCalendarICSMergesAllEvents(t *testing.T) {
 		{ID: 1, TenantID: 7, MailboxID: 9, Uid: "uid-1", Version: 1, Summary: "One", StartsAt: starts, EndsAt: ends, Timezone: "UTC", Status: "confirmed"},
 		{ID: 2, TenantID: 7, MailboxID: 9, Uid: "uid-2", Version: 1, Summary: "Two", StartsAt: starts, EndsAt: ends, Timezone: "UTC", Status: "confirmed"},
 	}}
-	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: webmail.NewMemoryVault()}
+	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: mailbox.NewMemoryVault()}
 	calendar := MailboxCalendarHandler{Service: appcollab.Service{Q: seed}}
 	r := newNativeTestRouter(t, native, sessions)
 	auth := r.Group("/api/v1/mailbox")
@@ -394,7 +394,7 @@ func setupCalendarTestEnv(t *testing.T) (*gin.Engine, *fakeCalendarStore, string
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 	}
 	h := MailboxCalendarHandler{Service: appcollab.Service{Q: calStore}}
 	r := newNativeTestRouter(t, native, sessions)
@@ -931,7 +931,7 @@ func TestCalendarReadOnlySourceReturns403(t *testing.T) {
 	r := gin.New()
 	h := MailboxCalendarHandler{Service: appcollab.Service{Q: ro}}
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
 		c.Next()
 	})
 	r.PUT("/calendars/:id", h.UpdateCalendar)

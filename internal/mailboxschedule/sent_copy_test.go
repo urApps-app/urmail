@@ -8,8 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func (f *fakeStore) PlatformAcceptMailboxScheduledSend(_ context.Context, p store.PlatformAcceptMailboxScheduledSendParams) (store.MailboxScheduledSends, error) {
@@ -54,18 +54,18 @@ func (f *fakeStore) PlatformCompleteScheduledSentCopy(_ context.Context, p store
 func (*fakeStore) PlatformDeferScheduledSentCopy(context.Context, store.PlatformDeferScheduledSentCopyParams) error {
 	return nil
 }
-func (f *fakeIMAP) FindSentCopy(context.Context, []byte) (webmail.DraftSaveResult, bool, error) {
+func (f *fakeIMAP) FindSentCopy(context.Context, []byte) (mailbox.DraftSaveResult, bool, error) {
 	if f.onFind != nil {
 		f.onFind()
 	}
-	return webmail.DraftSaveResult{}, f.copyStored, f.findErr
+	return mailbox.DraftSaveResult{}, f.copyStored, f.findErr
 }
 
 func TestAcceptedScheduledSentCopyRecoveryNeverResubmits(t *testing.T) {
 	w, st, imap, submit := workerFixture()
-	imap.appendErr = webmail.ErrSentCopyPending
+	imap.appendErr = mailbox.ErrSentCopyPending
 	imap.appendStored = true // Server accepted APPEND; acknowledgement was lost.
-	if _, err := w.Step(t.Context()); !errors.Is(err, webmail.ErrSentCopyPending) {
+	if _, err := w.Step(t.Context()); !errors.Is(err, mailbox.ErrSentCopyPending) {
 		t.Fatalf("expected pending: %v", err)
 	}
 	if st.row.Status != "sent" || st.row.SentCopyState != "unknown" || st.row.SentRawSecret == "" || imap.deleted || submit.calls != 1 || imap.appendCalls != 1 {
@@ -82,7 +82,7 @@ func TestAcceptedScheduledSentCopyRecoveryNeverResubmits(t *testing.T) {
 func TestScheduledSentCopySearchFailureDoesNotBlindlyAppend(t *testing.T) {
 	w, st, imap, submit := workerFixture()
 	imap.findErr = errors.New("search disconnected")
-	if _, err := w.Step(t.Context()); !errors.Is(err, webmail.ErrSentCopyPending) {
+	if _, err := w.Step(t.Context()); !errors.Is(err, mailbox.ErrSentCopyPending) {
 		t.Fatal(err)
 	}
 	if st.row.Status != "sent" || len(st.row.SentRawSecret) == 0 || imap.appendCalls != 0 || imap.deleted || submit.calls != 1 {

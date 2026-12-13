@@ -1,4 +1,4 @@
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Languages, Layers, Settings2 } from "lucide-react";

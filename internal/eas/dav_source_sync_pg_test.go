@@ -13,17 +13,17 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestActiveSyncDAVMirrorLifecyclePG(t *testing.T) {
 	f := newPGFixture(t)
 	ctx := t.Context()
 	owner := appcollab.Principal{TenantID: f.tenant, MailboxID: f.mailboxA}
-	r, _ := newEASRouter(t, f, webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
+	r, _ := newEASRouter(t, f, mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
 	start := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	end := start.Add(time.Hour)
 	var updated, writes atomic.Bool

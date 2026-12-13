@@ -34,7 +34,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
   getMailboxAddress: mocks.getMailboxAddress,
 }));

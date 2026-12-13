@@ -20,7 +20,7 @@ import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,

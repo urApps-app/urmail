@@ -8,13 +8,13 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestMailTransferDurableReplayAndUnknownPG(t *testing.T) {
 	fixture := newNativeAIHTTPFixture(t)
-	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}, {Name: "Custom"}, {Name: "Trash", Flags: []string{`\Trash`}}}}}
-	vault := webmail.NewMemoryVault()
+	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}, {Name: "Custom"}, {Name: "Trash", Flags: []string{`\Trash`}}}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put("token", "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	h := &MailboxNativeHandler{Enabled: true, Pool: fixture.pool, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: fixture.principal.Address, client: f}}
 	request := func(action, key, body string, status int) *httptest.ResponseRecorder {
@@ -22,7 +22,7 @@ func TestMailTransferDurableReplayAndUnknownPG(t *testing.T) {
 		// Recreate the router and handler wrapper for every retry.
 		router := gin.New()
 		router.Use(func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
 			c.Set(middleware.ContextMailboxTokenHash, "token")
 		})
 		router.POST("/folders/:name/messages/copy", h.CopyMessages)

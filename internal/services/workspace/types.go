@@ -184,6 +184,8 @@ type UpdateNoteInput struct {
 	SetLinkedTaskIDs  bool
 	LinkedMessageRefs []MessageRef
 	SetMessageRefs    bool
+	// ExpectedVersion, when set, must match the stored note version or the update is rejected.
+	ExpectedVersion *int
 }
 
 // NoteRevision records a historical snapshot of a note's title and content.

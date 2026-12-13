@@ -10,7 +10,6 @@ import {
   Navigate,
   useLocation,
   useMatch,
-  useParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Mail } from "lucide-react";
@@ -35,13 +34,14 @@ import {
   clearMailboxSession,
   getMailboxToken,
   hasMailboxSession,
-} from "@/features/webmail/mailbox-session";
+} from "@/features/mailbox/mailbox-session";
 import { loadConsoleLayout, loadWorkspaceShell } from "@/app/surface-prefetch";
 import { workspaceRouteLoaders } from "@/app/workspace-route-prefetch";
 import {
   RouteProgressBar,
   RouteProgressFallback,
 } from "@/components/route-progress-bar";
+import { LegacyMailPopoutRedirect } from "@/features/mail/mail-popout-redirect";
 
 const ConsoleLayout = lazyWithRetry(() =>
   loadConsoleLayout().then((m) => ({
@@ -112,9 +112,9 @@ const SiteDetailPage = lazyWithRetry(() =>
     default: m.SiteDetailPage,
   })),
 );
-const CertificatesPage = lazyWithRetry(() =>
-  import("@/features/system/certificates-page").then((m) => ({
-    default: m.CertificatesPage,
+const LegacyCertificatesRedirect = lazyWithRetry(() =>
+  import("@/features/system/sites-page").then((m) => ({
+    default: m.LegacyCertificatesRedirect,
   })),
 );
 const BackupPage = lazyWithRetry(() =>
@@ -194,14 +194,14 @@ const WebmailOAuthAuthorizePage = lazyWithRetry(() =>
   })),
 );
 
-const MailboxStandaloneRead = lazyWithRetry(() =>
-  import("@/features/webmail/mailbox-standalone-read").then((m) => ({
-    default: m.MailboxStandaloneRead,
+const MailPopoutRead = lazyWithRetry(() =>
+  import("@/features/mail/mail-popout-read").then((m) => ({
+    default: m.MailPopoutRead,
   })),
 );
-const MailboxStandaloneCompose = lazyWithRetry(() =>
-  import("@/features/webmail/mailbox-standalone-compose").then((m) => ({
-    default: m.MailboxStandaloneCompose,
+const MailPopoutCompose = lazyWithRetry(() =>
+  import("@/features/mail/mail-popout-compose").then((m) => ({
+    default: m.MailPopoutCompose,
   })),
 );
 const ClientGuidesPage = lazyWithRetry(() =>
@@ -308,15 +308,6 @@ function OpenPlatformRoute() {
     return <Navigate to="/console/plugins" replace />;
   }
   return <OpenPlatformPage />;
-}
-
-function WebmailHelpRoute() {
-  return (
-    <Navigate
-      to={hasMailboxSession() ? "/workspace/mail?guides=1" : "/guides/clients"}
-      replace
-    />
-  );
 }
 
 function SessionUnavailable() {
@@ -535,28 +526,8 @@ export function WorkspaceGuard() {
   return <Navigate to="/login" replace />;
 }
 
-function WebmailFolderRedirect() {
-  const { folderEnc } = useParams<{ folderEnc?: string }>();
-  const target = folderEnc
-    ? `/workspace/mail/folder/${encodeURIComponent(folderEnc)}`
-    : "/workspace/mail";
-  return <Navigate to={target} replace />;
-}
-
-function WebmailSearchRedirect({ to }: { to: string }) {
-  const { search } = useLocation();
-  return <Navigate to={`${to}${search}`} replace />;
-}
-
-function PeopleRedirect() {
-  const tab = new URLSearchParams(window.location.search).get("tab");
-  const target =
-    tab === "calendar" ? "/workspace/calendar" : "/workspace/contacts";
-  return <Navigate to={target} replace />;
-}
-
 /**
- * M5 全局确认宿主：成员面（工作区 / 网页邮箱）里任何入口的写入遇到服务端 428 都能弹出二次确认，
+ * M5 全局确认宿主：成员面（工作区、成员 OAuth 授权、/mail 别名）里任何入口的写入遇到服务端 428 都能弹出二次确认，
  * 并在删除后显示撤销条；不依赖具体页面是否自带 Provider。
  */
 function SyncConfirmHostGate() {
@@ -617,44 +588,8 @@ export function App() {
                     </LazyPage>
                   }
                 />
-                <Route
-                  path="/webmail/login"
-                  element={<WebmailSearchRedirect to="/login" />}
-                />
-                <Route
-                  path="/webmail/inbox"
-                  element={<Navigate to="/workspace/mail" replace />}
-                />
-                <Route
-                  path="/webmail/folder/:folderEnc"
-                  element={<WebmailFolderRedirect />}
-                />
-                <Route
-                  path="/webmail/calendar"
-                  element={<Navigate to="/workspace/calendar" replace />}
-                />
-                <Route
-                  path="/webmail/contacts"
-                  element={<Navigate to="/workspace/contacts" replace />}
-                />
-                <Route
-                  path="/webmail/settings"
-                  element={
-                    <Navigate to="/workspace/settings?tab=account" replace />
-                  }
-                />
-                <Route path="/webmail/people" element={<PeopleRedirect />} />
-                <Route path="/webmail/help" element={<WebmailHelpRoute />} />
-                <Route
-                  path="/webmail/read"
-                  element={<WebmailSearchRedirect to="/workspace/mail/read" />}
-                />
-                <Route
-                  path="/webmail/compose"
-                  element={
-                    <WebmailSearchRedirect to="/workspace/mail/compose" />
-                  }
-                />
+                {/* Member OAuth stays on this path. It is the current authorization
+                    page; callers that still use the webmail name keep working. */}
                 <Route
                   path="/webmail/oauth/authorize"
                   element={
@@ -662,10 +597,6 @@ export function App() {
                       <WebmailOAuthAuthorizePage />
                     </LazyPage>
                   }
-                />
-                <Route
-                  path="/webmail/*"
-                  element={<WebmailSearchRedirect to="/workspace/mail" />}
                 />
                 <Route
                   path="/guides/clients"
@@ -697,11 +628,6 @@ export function App() {
                     </LazyPage>
                   }
                 />
-                <Route
-                  path="/webmail"
-                  element={<WebmailSearchRedirect to="/workspace/mail" />}
-                />
-
                 {/* Unified Workspace (/workspace/*) */}
                 <Route
                   path="/workspace"
@@ -752,20 +678,28 @@ export function App() {
                     }
                   />
                   <Route
-                    path="mail/read"
+                    path="popout/read"
                     element={
                       <LazyPage>
-                        <MailboxStandaloneRead />
+                        <MailPopoutRead />
                       </LazyPage>
                     }
                   />
                   <Route
-                    path="mail/compose"
+                    path="popout/compose"
                     element={
                       <LazyPage>
-                        <MailboxStandaloneCompose />
+                        <MailPopoutCompose />
                       </LazyPage>
                     }
+                  />
+                  <Route
+                    path="mail/read"
+                    element={<LegacyMailPopoutRedirect kind="read" />}
+                  />
+                  <Route
+                    path="mail/compose"
+                    element={<LegacyMailPopoutRedirect kind="compose" />}
                   />
                   <Route
                     path="calendar"
@@ -990,7 +924,7 @@ export function App() {
                     element={
                       <PermissionGate anyOf={["system:read", "system:manage"]}>
                         <LazyPage>
-                          <CertificatesPage />
+                          <LegacyCertificatesRedirect />
                         </LazyPage>
                       </PermissionGate>
                     }

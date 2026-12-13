@@ -48,7 +48,7 @@ def main():
         raise RuntimeError("unsupported fixture image architecture")
     binary = evidence / "webmail-runtime.test"
     env = dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0")
-    run(["go", "test", "-c", "-o", str(binary), "./internal/webmail"], cwd=root, env=env)
+    run(["go", "test", "-c", "-o", str(binary), "./internal/mailbox"], cwd=root, env=env)
     api_binary = evidence / "webmail-api-runtime.test"
     run(["go", "test", "-c", "-o", str(api_binary), "./internal/api/handlers"], cwd=root, env=env)
     ctl = evidence / "urmailctl"
@@ -65,7 +65,7 @@ def main():
               "scope": "isolated real PostgreSQL/HTTP/Dovecot/Postfix acceptance; not new-install or production proof",
               "tls_scope": "self-signed fixture CA explicitly trusted by IMAP test; not public PKI",
               "source_files_sha256": {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-                  for path in sorted([*root.glob("internal/webmail/*.go"), *root.glob("internal/api/handlers/mailbox_native*.go"),
+                  for path in sorted([*root.glob("internal/mailbox/*.go"), *root.glob("internal/api/handlers/mailbox_native*.go"),
                                       *root.glob("internal/mailboxschedule/*.go"), *root.glob("internal/mailboxsend/*.go"),
                                       *root.glob("internal/mailauth/*.go"), *root.glob("internal/store/queries/platform_mailbox*.sql"),
                                       *root.glob("internal/store/platform_mailbox*.sql.go"), *root.glob("migrations/*.sql"),

@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // fakeStore is an in-memory collab.Store for protocol tests. It mirrors the
@@ -183,11 +183,11 @@ type fakeSessions struct {
 	valid bool
 }
 
-func (s fakeSessions) GetMailboxSession(_ context.Context, _ string) (webmail.Session, error) {
+func (s fakeSessions) GetMailboxSession(_ context.Context, _ string) (mailbox.Session, error) {
 	if !s.valid {
-		return webmail.Session{}, errors.New("unknown session")
+		return mailbox.Session{}, errors.New("unknown session")
 	}
-	return webmail.Session{
+	return mailbox.Session{
 		TenantID: 7, MailboxID: 42, Address: "a@search.test",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}, nil

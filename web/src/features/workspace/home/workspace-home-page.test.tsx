@@ -8,7 +8,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as notesApi from "@/features/workspace/notes/api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import type { WorkspaceTask } from "@/features/workspace/tasks/types";
@@ -52,7 +52,7 @@ vi.mock("@/components/ui/toast", () => ({
   toast: Object.assign(vi.fn(), toastMock),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
+vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {
     ...actual,
@@ -269,7 +269,7 @@ describe("WorkspaceHomePage", () => {
     );
     expect(
       screen.getByTestId("quick-action-compose").getAttribute("href"),
-    ).toBe("/workspace/mail/compose");
+    ).toBe("/workspace/popout/compose");
     expect(screen.getByTestId("quick-action-task").getAttribute("href")).toBe(
       "/workspace/tasks?new=1",
     );
@@ -293,7 +293,10 @@ describe("WorkspaceHomePage", () => {
     expect(screen.getByTestId("kpi-overdue-badge").textContent).toContain(
       "workspace.home.kpi_overdue_badge:1",
     );
-    expect(screen.getByTestId("kpi-storage").textContent).toContain("50%");
+    expect(screen.getByTestId("kpi-storage").textContent).not.toContain("%");
+    expect(screen.getByTestId("kpi-storage").textContent).toContain(
+      "workspace.home.kpi_storage_of",
+    );
     expect(screen.getByTestId("kpi-storage").textContent).toContain("512 MB");
     expect(screen.getByTestId("kpi-storage").textContent).toContain("1.0 GB");
     expect(screen.getByTestId("kpi-storage").getAttribute("href")).toBe(
@@ -313,7 +316,7 @@ describe("WorkspaceHomePage", () => {
     expect(firstMail.textContent).toContain("Bob");
     expect(firstMail.textContent).not.toContain("<bob@acme.test>");
     expect(firstMail.getAttribute("href")).toBe(
-      "/workspace/mail/read?folder=INBOX&uid=101",
+      "/workspace/popout/read?folder=INBOX&uid=101",
     );
 
     const secondMail = screen.getByTestId("recent-mail-item-102");
@@ -439,7 +442,13 @@ describe("WorkspaceHomePage", () => {
     });
 
     expect(screen.getByTestId("home-task-item-1").textContent).toContain(
+      "workspace.home.task_due_overdue",
+    );
+    expect(screen.getByTestId("home-task-item-1").textContent).not.toContain(
       "workspace.tasks.priority.medium",
+    );
+    expect(screen.getByTestId("home-task-item-2").textContent).toContain(
+      "workspace.tasks.priority.urgent",
     );
 
     const checkbox = screen.getByTestId(

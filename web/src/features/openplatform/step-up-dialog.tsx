@@ -189,9 +189,9 @@ export function StepUpDialog({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             {!mfaEnabled && (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+              <div className="rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] p-3 text-xs text-[var(--console-status-warn-text)] space-y-1.5">
                 <div className="flex items-center gap-1.5 font-semibold">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--console-status-warn-text)]" />
                   <span>
                     {t("page.open_platform.step_up.mfa_not_enabled_title")}
                   </span>

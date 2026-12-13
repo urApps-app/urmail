@@ -12,10 +12,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // WorkspaceAIHandler serves member AI actions and administrator policies.
@@ -118,7 +118,7 @@ func (h *WorkspaceAIHandler) readSource(c *gin.Context, r aiMessageRef) (*aitask
 	defer cli.Close() //nolint:errcheck
 	ref := aitask.NativeMessage(r.Folder, r.UID, r.UIDValidity)
 	msg, err := cli.GetMessage(c.Request.Context(), r.Folder, r.UID)
-	if errors.Is(err, webmail.ErrMessageNotFound) || (err == nil && msg.UIDValidity != r.UIDValidity) {
+	if errors.Is(err, mailbox.ErrMessageNotFound) || (err == nil && msg.UIDValidity != r.UIDValidity) {
 		e := h.service().PurgeMessage(c.Request.Context(), aitask.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID}, ref)
 		if e != nil {
 			return nil, aitask.Input{}, e

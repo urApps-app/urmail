@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { CustomizerPage } from "./customizer-page";
 import * as appearanceApi from "./api";
 import { request } from "@/lib/api/client";
@@ -14,6 +14,11 @@ import type {
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
 } from "./types";
+
+const appearanceConsole = vi.hoisted(() => ({
+  selectedDomainId: null as number | null,
+  domains: [] as { id: number; fqdn: string }[],
+}));
 
 const authMock = vi.hoisted(() => ({
   value: {
@@ -35,6 +40,20 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/app/auth-context", () => ({
   useAuth: () => authMock.value,
+}));
+
+vi.mock("@/app/console-context", () => ({
+  useOptionalConsoleDomain: () => ({
+    selectedDomainId: appearanceConsole.selectedDomainId,
+    domains: appearanceConsole.domains,
+    domainsLoading: false,
+    selectedDomain: null,
+    setSelectedDomainId: (id: number | null) => {
+      appearanceConsole.selectedDomainId = id;
+    },
+  }),
+  useConsoleBreadcrumb: () => {},
+  useConsoleFullBleed: () => {},
 }));
 
 vi.mock("@/lib/api/client", () => ({
@@ -150,6 +169,15 @@ function makeSettingsResponse(): AppearanceSettingsResponse {
 describe("CustomizerPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authMock.value = {
+      isSuperAdmin: true,
+      domainScope: "all",
+      allowedDomainIds: [],
+      hasPermission: () => true,
+      hasAnyPermission: () => true,
+    };
+    appearanceConsole.selectedDomainId = null;
+    appearanceConsole.domains = [];
     vi.mocked(request).mockResolvedValue({
       domains: [{ id: 10, name: "example.com" }],
     });
@@ -442,5 +470,71 @@ describe("CustomizerPage", () => {
         window.location.origin,
       );
     });
+  });
+
+  it("does not load or publish a domain until one is explicitly selected", async () => {
+    authMock.value = {
+      isSuperAdmin: false,
+      domainScope: "selected",
+      allowedDomainIds: [10],
+      hasPermission: () => true,
+      hasAnyPermission: () => true,
+    };
+    appearanceConsole.domains = [
+      { id: 10, fqdn: "first.example" },
+      { id: 11, fqdn: "second.example" },
+    ];
+    appearanceConsole.selectedDomainId = null;
+
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("button", { name: "Save Draft" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+    });
+    expect(appearanceApi.getAppearanceSettings).not.toHaveBeenCalled();
+    expect(screen.queryByText("@first.example")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Publish" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(
+      screen.getByText(
+        "Domain-scoped administrators cannot edit the platform default appearance",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Platform Default" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    expect(appearanceApi.saveAppearanceDraft).not.toHaveBeenCalled();
+    expect(appearanceApi.publishAppearance).not.toHaveBeenCalled();
+  });
+
+  it("returns to the console home from the customizer", async () => {
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="location">{location.pathname}</div>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/console/appearance"]}>
+        <LocationProbe />
+        <Routes>
+          <Route path="*" element={<CustomizerPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(screen.getByTestId("location").textContent).toBe("/console");
   });
 });

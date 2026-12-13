@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	storepg "github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Owner identifies the tenant and mailbox together.
@@ -396,7 +396,7 @@ func normalizeHeader(h Header) (storedHeader, error) {
 	if h.UID < 1 || h.UID > math.MaxUint32 || h.Size < 0 {
 		return storedHeader{}, errors.New("invalid header UID or size")
 	}
-	sent, subject, sender := webmail.ConversationOrderFields(h.Date, h.Subject, h.Sender)
+	sent, subject, sender := mailbox.ConversationOrderFields(h.Date, h.Subject, h.Sender)
 	mid := ""
 	if ids := headerIDs(h.MessageID); len(ids) == 1 {
 		mid = ids[0]

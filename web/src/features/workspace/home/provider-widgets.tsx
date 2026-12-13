@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { PluginIcon } from "../components/plugin-icon";
 import { useWorkspaceTheme } from "../workspace-theme-context";
 import type {

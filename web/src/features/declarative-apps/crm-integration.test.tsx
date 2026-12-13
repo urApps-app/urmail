@@ -22,7 +22,7 @@ import { clearApiEtagCache } from "@/lib/api/client";
 import {
   clearMailboxSession,
   setMailboxSession,
-} from "@/features/webmail/mailbox-session";
+} from "@/features/mailbox/mailbox-session";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { DeclarativeAppContent } from "./declarative-app-content";
 import { DeclarativeViewPanel } from "./declarative-view";

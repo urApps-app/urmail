@@ -18,21 +18,21 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	ci "github.com/bushixiucai/urmail/internal/store/conversationpg"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type conversationView struct {
 	filters *ConversationFilters
 	pool    *db.Pool
 	owner   ci.Owner
-	source  webmail.ConversationSource
+	source  mailbox.ConversationSource
 	scopes  map[string]ci.Scope
 	ctx     context.Context
 }
 
-func (h *MailboxNativeHandler) conversationView(c *gin.Context, client webmail.Client, session webmail.Session, folder string) (*conversationView, bool) {
-	source, ok := client.(webmail.ConversationSource)
+func (h *MailboxNativeHandler) conversationView(c *gin.Context, client mailbox.Client, session mailbox.Session, folder string) (*conversationView, bool) {
+	source, ok := client.(mailbox.ConversationSource)
 	if !ok || h.ConversationPool == nil || h.ConversationPool.IsPlatform() {
 		return nil, false
 	}
@@ -77,8 +77,8 @@ func conversationValidity(s ci.Scope) uint32 {
 	return uint32(s.UidValidity)
 }
 
-func projectionStamp(scope ci.Scope) webmail.ConversationStamp {
-	return webmail.ConversationStamp{Validity: scope.UidValidity, Next: scope.UidNext, Count: scope.MessageCount, Modseq: scope.HighestModseq}
+func projectionStamp(scope ci.Scope) mailbox.ConversationStamp {
+	return mailbox.ConversationStamp{Validity: scope.UidValidity, Next: scope.UidNext, Count: scope.MessageCount, Modseq: scope.HighestModseq}
 }
 func (v *conversationView) live(scope ci.Scope) bool {
 	stamp, err := v.source.ConversationStamp(v.ctx, scope.Folder)
@@ -112,7 +112,7 @@ func (v *conversationView) matches(s ci.Scope, q string) ([]int64, error) {
 		return nil, err
 	}
 	if int64(validity) != s.UidValidity {
-		return nil, webmail.ErrConversationChanged
+		return nil, mailbox.ErrConversationChanged
 	}
 	matches := make([]int64, len(uids))
 	for i, uid := range uids {
@@ -199,13 +199,13 @@ func containsOriginalMatches(current, original []int64) bool {
 }
 
 type indexedMessage struct {
-	webmail.MessageSummary
+	mailbox.MessageSummary
 	ConversationID string `json:"conversation_id"`
 	Count          int    `json:"conversation_count"`
 	Unread         int    `json:"conversation_unread"`
 }
 
-func (h *MailboxNativeHandler) indexedList(c *gin.Context, client webmail.Client, session webmail.Session, folder string, opts webmail.ListOpts) bool {
+func (h *MailboxNativeHandler) indexedList(c *gin.Context, client mailbox.Client, session mailbox.Session, folder string, opts mailbox.ListOpts) bool {
 	token := c.Query("page_token")
 	retry := func(hasCursor bool) bool {
 		if !hasCursor {
@@ -232,7 +232,7 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client webmail.Client
 	now := time.Now()
 	valid = valid && cursor.Revision >= s.MinPageRevision && cursor.Revision <= s.Revision && now.Unix() < cursor.Expires
 	observed, err := v.source.ConversationStamp(v.ctx, folder)
-	if errors.Is(err, webmail.ErrConversationFolderUnavailable) {
+	if errors.Is(err, mailbox.ErrConversationFolderUnavailable) {
 		authError(c, 404, "MESSAGE_NOT_FOUND")
 		return true
 	}
@@ -252,7 +252,7 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client webmail.Client
 	}
 	matches, err := v.matches(s, opts.Query)
 	if err != nil {
-		if errors.Is(err, webmail.ErrInvalidSearchQuery) {
+		if errors.Is(err, mailbox.ErrInvalidSearchQuery) {
 			authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
 			return true
 		}
@@ -323,7 +323,7 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client webmail.Client
 	return true
 }
 
-func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Client, owner webmail.Session, folder string, uid uint32, limit int) {
+func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client mailbox.Client, owner mailbox.Session, folder string, uid uint32, limit int) {
 	conflict := func() { authError(c, http.StatusConflict, "FOLDER_CONFLICT") }
 	validity, err := strconv.ParseUint(c.Query("uid_validity"), 10, 32)
 	id := c.Query("conversation_id")
@@ -354,7 +354,7 @@ func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Cli
 	scopes := []ci.Scope{s}
 	memberScope := "indexed"
 	listed := map[string]bool{folder: true}
-	for _, aux := range []string{"INBOX", webmail.ResolveSentFolder(folders)} {
+	for _, aux := range []string{"INBOX", mailbox.ResolveSentFolder(folders)} {
 		if aux == "" || listed[aux] || !selectableFolder(folders, aux) {
 			continue
 		}
@@ -403,7 +403,7 @@ func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Cli
 		conflict()
 		return
 	}
-	byPos := make(map[ci.Position]webmail.MessageSummary)
+	byPos := make(map[ci.Position]mailbox.MessageSummary)
 	for _, state := range scopes {
 		var uids []uint32
 		for _, p := range members.Positions {
@@ -425,7 +425,7 @@ func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Cli
 				return
 			}
 			row.Folder = state.Folder
-			row.FolderEnc = webmail.EncodeFolderName(state.Folder)
+			row.FolderEnc = mailbox.EncodeFolderName(state.Folder)
 			byPos[ci.Position{Folder: state.Folder, UID: row.UID}] = row
 		}
 	}
@@ -433,7 +433,7 @@ func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Cli
 		conflict()
 		return
 	}
-	rows := make([]webmail.MessageSummary, 0, len(members.Positions))
+	rows := make([]mailbox.MessageSummary, 0, len(members.Positions))
 	for _, p := range members.Positions {
 		r, ok := byPos[p]
 		if !ok {
@@ -451,7 +451,7 @@ func (h *MailboxNativeHandler) indexedMembers(c *gin.Context, client webmail.Cli
 		"newer_count": members.Newer, "oldest": memberToken(members.Positions[0]), "newest": memberToken(members.Positions[len(rows)-1])})
 }
 
-func (h *mailboxSelections) conversationSelection(c *gin.Context, client webmail.Client, session webmail.Session, folders []webmail.Folder, req selectionScope) (selectionGroup, bool) {
+func (h *mailboxSelections) conversationSelection(c *gin.Context, client mailbox.Client, session mailbox.Session, folders []mailbox.Folder, req selectionScope) (selectionGroup, bool) {
 	folder, err := decodeSelectionFolder(req.Folder)
 	if err != nil || !selectableFolder(folders, folder) {
 		authError(c, 400, "INVALID_PARAMS")

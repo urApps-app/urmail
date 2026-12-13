@@ -5,12 +5,12 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestEmailDeepPaginationAndBoundedDeletes(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	var initial []MailMessage
 	for i := 1; i <= 150; i++ {
 		initial = append(initial, msg(uint32(i), "message "+strconv.Itoa(i), false))
@@ -130,13 +130,13 @@ func TestEmailDeepPaginationAndBoundedDeletes(t *testing.T) {
 
 type contentMailSource struct{ *fakeMailSource }
 
-func (s contentMailSource) FullMessage(_ context.Context, _ string, uid uint32) (*webmail.Message, error) {
-	return &webmail.Message{MessageSummary: webmail.MessageSummary{UID: uid}, UIDValidity: s.uidv, Text: "body", Attachments: []webmail.AttachmentMeta{{Filename: "file.bin", PartID: "2", Size: 3}}}, nil
+func (s contentMailSource) FullMessage(_ context.Context, _ string, uid uint32) (*mailbox.Message, error) {
+	return &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: uid}, UIDValidity: s.uidv, Text: "body", Attachments: []mailbox.AttachmentMeta{{Filename: "file.bin", PartID: "2", Size: 3}}}, nil
 }
 
 func TestEmailSyncAddsAdvertiseAttachmentReferences(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := contentMailSource{newFakeMail(42, msg(1, "one", false), msg(2, "two", false))}
 	r, _ := newEASRouterWithMail(t, f, sess, mail)
 	col := firstCollection(t, syncCollection(t, r, Element(0, tokCollection, Text(0, tokSyncKey, "0"), Text(0, tokCollectionID, "e:INBOX"))))

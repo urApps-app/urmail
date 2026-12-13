@@ -17,9 +17,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/sieve"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeRulesTakeoverStore struct {
@@ -84,7 +84,7 @@ func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 2,
 			Address:   "alice@example.com",
@@ -142,7 +142,7 @@ func TestLegacyRulesMissingFileFallbackAllowsDirectEdit(t *testing.T) {
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 2,
 			Address:   "bob@example.com",
@@ -192,14 +192,14 @@ func TestSanitizeFlagsAllowsCustomLabelKeywords(t *testing.T) {
 func TestVerifiedForwardingTargetCannotBeRemovedWhileInUse(t *testing.T) {
 	f := newIDNDBHarness(t)
 	domain := f.scalar("INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'forward.example.test','active',now(),'token') RETURNING id", f.tenant)
-	mailbox := f.scalar("INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES($1,$2,'qa','qa@forward.example.test','fixture-hash','active') RETURNING id", f.tenant, domain)
+	mailboxID := f.scalar("INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,status) VALUES($1,$2,'qa','qa@forward.example.test','fixture-hash','active') RETURNING id", f.tenant, domain)
 	const destination = "target@example.test"
-	target := f.scalar("INSERT INTO mailbox_forwarding_targets(tenant_id,mailbox_id,target_email,verified_at) VALUES($1,$2,$3,now()) RETURNING id", f.tenant, mailbox, destination)
+	target := f.scalar("INSERT INTO mailbox_forwarding_targets(tenant_id,mailbox_id,target_email,verified_at) VALUES($1,$2,$3,now()) RETURNING id", f.tenant, mailboxID, destination)
 
 	token := "verified-forwarding-fixture"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {
-		TokenHash: hash, TenantID: f.tenant, MailboxID: mailbox, Address: "qa@forward.example.test", ExpiresAt: time.Now().Add(time.Hour),
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {
+		TokenHash: hash, TenantID: f.tenant, MailboxID: mailboxID, Address: "qa@forward.example.test", ExpiresAt: time.Now().Add(time.Hour),
 	}}}
 	h := &MailboxNativeHandler{
 		Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, Pool: f.platform,

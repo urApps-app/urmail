@@ -7,9 +7,9 @@ import { cn } from "@/lib/utils";
 type StatCardStatus = "healthy" | "warning" | "error" | "neutral";
 
 const statusDotClasses: Record<StatCardStatus, string> = {
-  healthy: "bg-[var(--um-success-text)]",
-  warning: "bg-[var(--um-warning-text)]",
-  error: "bg-[var(--um-danger-text)]",
+  healthy: "bg-[var(--console-status-ok)]",
+  warning: "bg-[var(--console-status-warn)]",
+  error: "bg-[var(--console-status-danger)]",
   neutral: "bg-muted-foreground/50",
 };
 

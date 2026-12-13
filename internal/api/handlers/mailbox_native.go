@@ -25,11 +25,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/eas"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 var (
@@ -56,10 +56,10 @@ type MailboxNativeHandler struct {
 	Auth          MailboxNativeAuth
 	Sessions      MailboxNativeSessions
 	ReadOnlyStore MailboxReadOnlyStore
-	Vault         webmail.CredentialVault
-	Dialer        webmail.Dialer
+	Vault         mailbox.CredentialVault
+	Dialer        mailbox.Dialer
 	MasterDialer  MasterIMAPDialer
-	Submitter     webmail.Submitter
+	Submitter     mailbox.Submitter
 	// MaySend reports whether this mailbox may submit mail. Nil preserves older routes.
 	MaySend func(context.Context, int64, int64) (bool, error)
 	// Secrets seals SMTP passwords into mailbox_scheduled_sends.smtp_secret.
@@ -111,7 +111,7 @@ type MailboxNativeHandler struct {
 // MasterIMAPDialer opens an IMAP session on behalf of an authenticated mailbox
 // principal using Dovecot master-user authentication.
 type MasterIMAPDialer interface {
-	DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (webmail.Client, error)
+	DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (mailbox.Client, error)
 }
 
 // ImageProxyFetcher downloads one remote image for the proxy endpoint.
@@ -129,23 +129,23 @@ type MailboxNativeAuth interface {
 // SQLite single-engine mode. Every implementation must enforce tenantID and
 // mailboxID ownership derived from the verified session principal.
 type MailboxReadOnlyStore interface {
-	ListFolders(ctx context.Context, tenantID, mailboxID int64) ([]webmail.Folder, error)
-	ListMessages(ctx context.Context, tenantID, mailboxID int64, folder string, opts webmail.ListOpts) (webmail.ListResult, error)
+	ListFolders(ctx context.Context, tenantID, mailboxID int64) ([]mailbox.Folder, error)
+	ListMessages(ctx context.Context, tenantID, mailboxID int64, folder string, opts mailbox.ListOpts) (mailbox.ListResult, error)
 }
 
 // MailboxNativeSessions persists short-lived mailbox bearer tokens.
 type MailboxNativeSessions interface {
 	// Create inserts a session; remember extends its TTL from 30 minutes to
 	// 30 days. Password-version binding and every other check are unchanged.
-	Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (webmail.Session, error)
-	Get(ctx context.Context, tokenHash string) (webmail.Session, error)
+	Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (mailbox.Session, error)
+	Get(ctx context.Context, tokenHash string) (mailbox.Session, error)
 	Revoke(ctx context.Context, tokenHash string) error
 }
 
 // MailboxNativeSealedSessions persists a bound, encrypted IMAP credential
 // alongside remembered mailbox sessions so restarts preserve unlock state.
 type MailboxNativeSealedSessions interface {
-	CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (webmail.Session, error)
+	CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (mailbox.Session, error)
 }
 
 type sealedSessionCredential struct {
@@ -186,28 +186,28 @@ func mailboxSessionTTL(remember bool) pgtype.Interval {
 }
 
 // Create inserts a mailbox_sessions row (same principal table as Roundcube bridge).
-func (s StoreMailboxNative) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (webmail.Session, error) {
+func (s StoreMailboxNative) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (mailbox.Session, error) {
 	return s.CreateWithSecret(ctx, tokenHash, address, expectedHash, remember, "")
 }
 
 // CreateWithSecret inserts a mailbox_sessions row with an optional sealed IMAP secret.
-func (s StoreMailboxNative) CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (webmail.Session, error) {
+func (s StoreMailboxNative) CreateWithSecret(ctx context.Context, tokenHash, address, expectedHash string, remember bool, imapSecret string) (mailbox.Session, error) {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if s.Q == nil {
-		return webmail.Session{}, pgx.ErrNoRows
+		return mailbox.Session{}, pgx.ErrNoRows
 	}
 	row, err := s.Q.PlatformCreateVerifiedMailboxSession(ctx, store.PlatformCreateVerifiedMailboxSessionParams{
 		TokenHash:    tokenHash,
 		Ttl:          mailboxSessionTTL(remember),
 		ExpectedHash: expectedHash,
-		OriginHost:   webmail.OriginHost(ctx),
+		OriginHost:   mailbox.OriginHost(ctx),
 		Address:      address,
 		ImapSecret:   imapSecret,
 	})
 	if err != nil {
-		return webmail.Session{}, err
+		return mailbox.Session{}, err
 	}
-	return webmail.Session{
+	return mailbox.Session{
 		OriginHost:      row.OriginHost,
 		TokenHash:       row.TokenHash,
 		TenantID:        row.TenantID,
@@ -220,16 +220,16 @@ func (s StoreMailboxNative) CreateWithSecret(ctx context.Context, tokenHash, add
 }
 
 // Get loads a still-valid mailbox session.
-func (s StoreMailboxNative) Get(ctx context.Context, tokenHash string) (webmail.Session, error) {
+func (s StoreMailboxNative) Get(ctx context.Context, tokenHash string) (mailbox.Session, error) {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if s.Q == nil {
-		return webmail.Session{}, pgx.ErrNoRows
+		return mailbox.Session{}, pgx.ErrNoRows
 	}
 	row, err := s.Q.PlatformGetMailboxSession(ctx, tokenHash)
 	if err != nil {
-		return webmail.Session{}, err
+		return mailbox.Session{}, err
 	}
-	return webmail.Session{
+	return mailbox.Session{
 		OriginHost:      row.OriginHost,
 		TokenHash:       row.TokenHash,
 		TenantID:        row.TenantID,
@@ -251,7 +251,7 @@ func (s StoreMailboxNative) Revoke(ctx context.Context, tokenHash string) error 
 }
 
 // GetMailboxSession satisfies middleware.MailboxSessionLookup.
-func (s StoreMailboxNative) GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error) {
+func (s StoreMailboxNative) GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error) {
 	return s.Get(ctx, tokenHash)
 }
 
@@ -406,7 +406,7 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 			}
 		}
 	}
-	var session webmail.Session
+	var session mailbox.Session
 	if canSeal {
 		session, err = sealedStore.CreateWithSecret(c.Request.Context(), tokenHash, canonical, hash, req.Remember, imapSecret)
 	} else {
@@ -430,7 +430,7 @@ func (h *MailboxNativeHandler) CreateSession(c *gin.Context) {
 		session.Address = canonical
 	}
 	if h.Vault != nil {
-		if bounded, ok := h.Vault.(webmail.SessionVault); ok {
+		if bounded, ok := h.Vault.(mailbox.SessionVault); ok {
 			if bounded.PutSession(session, password) != nil {
 				_ = h.Sessions.Revoke(c.Request.Context(), tokenHash)
 				authError(c, 429, "RATE_LIMITED")
@@ -485,7 +485,7 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 			return
 		}
 		if folders == nil {
-			folders = []webmail.Folder{}
+			folders = []mailbox.Folder{}
 		}
 		c.JSON(http.StatusOK, gin.H{"folders": folders})
 		return
@@ -501,7 +501,7 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}
-	filtered := make([]webmail.Folder, 0, len(folders))
+	filtered := make([]mailbox.Folder, 0, len(folders))
 	for _, f := range folders {
 		lowerName := strings.ToLower(strings.TrimSpace(f.Name))
 		if lowerName == "dovecot" || strings.HasPrefix(lowerName, "dovecot.") {
@@ -511,7 +511,7 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 	}
 	folders = filtered
 	if c.Query("with_counts") == "1" {
-		if statusReader, ok := client.(webmail.FolderStatusReader); ok {
+		if statusReader, ok := client.(mailbox.FolderStatusReader); ok {
 			for i := range folders {
 				skip := false
 				for _, fl := range folders[i].Flags {
@@ -538,30 +538,30 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 // falling back to Dovecot master-user authentication when no plaintext password
 // is present in the session vault (e.g. MFA, Push 2FA, SSO, or /auth/me sessions).
 // On failure it has already written the HTTP error response.
-func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (webmail.Client, webmail.Session, bool) {
+func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox.Session, bool) {
 	if !h.requireEnabled(c) {
-		return nil, webmail.Session{}, false
+		return nil, mailbox.Session{}, false
 	}
 	if h.Dialer == nil && h.MasterDialer == nil {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
-		return nil, webmail.Session{}, false
+		return nil, mailbox.Session{}, false
 	}
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return nil, webmail.Session{}, false
+		return nil, mailbox.Session{}, false
 	}
 	masterDialer := h.resolveMasterDialer(session.Address)
 	if h.Vault == nil && masterDialer == nil {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
-		return nil, webmail.Session{}, false
+		return nil, mailbox.Session{}, false
 	}
 	if h.Dialer != nil {
 		if password, ok := recoverSessionPassword(c, h.Vault, h.Secrets); ok {
 			client, err := h.Dialer.Dial(c.Request.Context(), session.Address, password)
 			if err != nil {
 				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
-				return nil, webmail.Session{}, false
+				return nil, mailbox.Session{}, false
 			}
 			return client, session, true
 		}
@@ -575,24 +575,24 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (webmail.Client, webmail
 		}
 		client, err := masterDialer.DialForPrincipal(c.Request.Context(), p, session.Address)
 		if err != nil {
-			if errors.Is(err, webmail.ErrMasterDialDenied) {
+			if errors.Is(err, mailbox.ErrMasterDialDenied) {
 				authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 			} else {
 				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 			}
-			return nil, webmail.Session{}, false
+			return nil, mailbox.Session{}, false
 		}
 		return client, session, true
 	}
 	authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
-	return nil, webmail.Session{}, false
+	return nil, mailbox.Session{}, false
 }
 
 func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterIMAPDialer {
 	if h.MasterDialer != nil {
 		return h.MasterDialer
 	}
-	nd, ok := h.Dialer.(webmail.NetDialer)
+	nd, ok := h.Dialer.(mailbox.NetDialer)
 	if !ok || strings.TrimSpace(nd.Addr) == "" {
 		return nil
 	}
@@ -611,7 +611,7 @@ func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterI
 	if masterUser == "" {
 		masterUser = "urmail-master"
 	}
-	return webmail.MasterUserDialer{
+	return mailbox.MasterUserDialer{
 		Addr:                  nd.Addr,
 		MasterUser:            masterUser,
 		MasterSecret:          masterSecret,
@@ -636,7 +636,7 @@ func (h *MailboxNativeHandler) vaultPassword(c *gin.Context) (string, bool) {
 	return pw, true
 }
 
-func recoverSessionPassword(c *gin.Context, vault webmail.CredentialVault, secrets SecretsBox) (string, bool) {
+func recoverSessionPassword(c *gin.Context, vault mailbox.CredentialVault, secrets SecretsBox) (string, bool) {
 	if vault == nil {
 		return "", false
 	}
@@ -658,7 +658,7 @@ func recoverSessionPassword(c *gin.Context, vault webmail.CredentialVault, secre
 				env.TenantID == session.TenantID &&
 				env.MailboxID == session.MailboxID &&
 				subtle.ConstantTimeCompare([]byte(env.PasswordVersion), []byte(session.PasswordVersion)) == 1 {
-				if bounded, isBounded := vault.(webmail.SessionVault); isBounded {
+				if bounded, isBounded := vault.(mailbox.SessionVault); isBounded {
 					_ = bounded.PutSession(session, env.Password)
 				} else {
 					vault.Put(hash, env.Password)
@@ -671,7 +671,7 @@ func recoverSessionPassword(c *gin.Context, vault webmail.CredentialVault, secre
 }
 
 func (h *MailboxNativeHandler) folderParam(c *gin.Context) (string, bool) {
-	name, err := webmail.DecodeFolderName(c.Param("name"))
+	name, err := mailbox.DecodeFolderName(c.Param("name"))
 	if err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return "", false

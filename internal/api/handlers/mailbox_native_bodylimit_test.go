@@ -13,14 +13,14 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestMailboxNativeUploadBodyAndDecodedAttachmentLimits(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(middleware.BodyLimitWithMailboxUploads(1<<20, 16<<20))
-	var received webmail.Outgoing
+	var received mailbox.Outgoing
 	// Both durable send and draft handlers use these same transport/decoded guards.
 	validate := func(c *gin.Context) {
 		var req mailboxSendRequest
@@ -31,7 +31,7 @@ func TestMailboxNativeUploadBodyAndDecodedAttachmentLimits(t *testing.T) {
 		if !ok {
 			return
 		}
-		received = webmail.Outgoing{Subject: req.Subject, Attachments: atts}
+		received = mailbox.Outgoing{Subject: req.Subject, Attachments: atts}
 		c.Status(200)
 	}
 	router.POST("/api/v1/mailbox/send", validate)
@@ -50,7 +50,7 @@ func TestMailboxNativeUploadBodyAndDecodedAttachmentLimits(t *testing.T) {
 			{name: "transport_over_16MiB", text: strings.Repeat("x", (16<<20)+1), status: http.StatusRequestEntityTooLarge},
 		} {
 			t.Run(endpoint.method+endpoint.path+"/"+tc.name, func(t *testing.T) {
-				received = webmail.Outgoing{}
+				received = mailbox.Outgoing{}
 				atts := make([]mailboxSendAttachment, 0, len(tc.sizes))
 				for _, size := range tc.sizes {
 					atts = append(atts, mailboxSendAttachment{Filename: "file.bin", ContentType: "application/octet-stream", ContentB64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, size))})

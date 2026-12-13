@@ -16,8 +16,8 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type proxyRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -72,7 +72,7 @@ func setupBridgeRouter(h *MailboxPluginBridgeHandler) *gin.Engine {
 
 	mb := v1.Group("/mailbox")
 	mb.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 42,
 			Address:   "alice@example.com",

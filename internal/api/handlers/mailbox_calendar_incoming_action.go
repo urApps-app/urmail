@@ -15,8 +15,8 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
@@ -298,7 +298,7 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 	}
 	sendCtx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	submission, err := h.Submitter.Send(sendCtx, session.Address, password, webmail.Outgoing{From: sendFrom, To: []string{message.Message.Organizer}, Subject: "Re: " + event.Summary, Text: fmt.Sprintf("%s: %s", response, event.Summary), InReplyTo: message.MessageID, References: message.MessageID, Attachments: []webmail.OutgoingAttachment{{Filename: "response.ics", ContentType: "text/calendar; charset=utf-8; method=REPLY", Content: []byte(ics)}}})
+	submission, err := h.Submitter.Send(sendCtx, session.Address, password, mailbox.Outgoing{From: sendFrom, To: []string{message.Message.Organizer}, Subject: "Re: " + event.Summary, Text: fmt.Sprintf("%s: %s", response, event.Summary), InReplyTo: message.MessageID, References: message.MessageID, Attachments: []mailbox.OutgoingAttachment{{Filename: "response.ics", ContentType: "text/calendar; charset=utf-8; method=REPLY", Content: []byte(ics)}}})
 	if err != nil {
 		authError(c, 409, "MAILBOX_SEND_UNCERTAIN")
 		return

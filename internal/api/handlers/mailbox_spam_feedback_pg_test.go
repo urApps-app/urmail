@@ -13,10 +13,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // seedSpamFixture creates tenant A with mailboxes one/two and tenant B with
@@ -63,7 +63,7 @@ func seedSpamFixture(t *testing.T, platform *db.Pool) (tenantA, boxOneA, boxTwoA
 // spamFeedbackServer builds a gin engine whose /feedback route authenticates
 // as the given mailbox principal (the same session the bearer middleware
 // installs in production).
-func spamFeedbackServer(pool *db.Pool, session webmail.Session) http.Handler {
+func spamFeedbackServer(pool *db.Pool, session mailbox.Session) http.Handler {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -89,7 +89,7 @@ func TestMailboxSpamFeedbackWritesRulesAndCounts(t *testing.T) {
 	platform, app := testdb.OpenMigrated(t)
 	tenantA, boxOneA, _, _, _ := seedSpamFixture(t, platform)
 	ctx := context.Background()
-	handler := spamFeedbackServer(app, webmail.Session{TenantID: tenantA, MailboxID: boxOneA})
+	handler := spamFeedbackServer(app, mailbox.Session{TenantID: tenantA, MailboxID: boxOneA})
 
 	if w := postFeedback(t, handler, spamFeedbackBody); w.Code != http.StatusOK {
 		t.Fatalf("feedback rejected: %d %s", w.Code, w.Body.String())
@@ -128,7 +128,7 @@ func TestMailboxSpamFeedbackWritesRulesAndCounts(t *testing.T) {
 
 	// Idempotency: re-reporting the same message with the same verdict must
 	// not create a second row.
-	handler2 := spamFeedbackServer(app, webmail.Session{TenantID: tenantA, MailboxID: boxOneA})
+	handler2 := spamFeedbackServer(app, mailbox.Session{TenantID: tenantA, MailboxID: boxOneA})
 	if w := postFeedback(t, handler2, spamFeedbackBody); w.Code != http.StatusOK {
 		t.Fatalf("replay rejected: %d", w.Code)
 	}
@@ -159,7 +159,7 @@ func TestMailboxSpamFeedbackRLSIsolation(t *testing.T) {
 	platform, app := testdb.OpenMigrated(t)
 	tenantA, boxOneA, boxTwoA, tenantB, boxOneB := seedSpamFixture(t, platform)
 	ctx := context.Background()
-	reporter := spamFeedbackServer(app, webmail.Session{TenantID: tenantA, MailboxID: boxOneA})
+	reporter := spamFeedbackServer(app, mailbox.Session{TenantID: tenantA, MailboxID: boxOneA})
 	if w := postFeedback(t, reporter, spamFeedbackBody); w.Code != http.StatusOK {
 		t.Fatalf("feedback rejected: %d", w.Code)
 	}
@@ -241,7 +241,7 @@ func TestMailboxSpamFeedbackRLSIsolation(t *testing.T) {
 func TestMailboxSpamFeedbackValidation(t *testing.T) {
 	platform, app := testdb.OpenMigrated(t)
 	tenantA, boxOneA, _, _, _ := seedSpamFixture(t, platform)
-	handler := spamFeedbackServer(app, webmail.Session{TenantID: tenantA, MailboxID: boxOneA})
+	handler := spamFeedbackServer(app, mailbox.Session{TenantID: tenantA, MailboxID: boxOneA})
 	cases := []struct {
 		name string
 		body string
@@ -302,7 +302,7 @@ func TestSpamFeedbackTriggersScopedConfigurationSnapshot(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: tenantA, MailboxID: boxA})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: tenantA, MailboxID: boxA})
 		c.Next()
 	})
 	router.POST("/feedback", (&handlers.MailboxSpamFeedback{Pool: app, Reconcile: observer}).Feedback)

@@ -714,7 +714,7 @@ export function DomainDNSPanel({
                 {t("page.dns.progress")}
               </CardTitle>
               <CardDescription>{t("page.dns.endpoint_notice")}</CardDescription>
-              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+              <p className="mt-1 text-xs text-[var(--console-status-warn-text)]">
                 {t("page.dns.mail_proxy_forbidden_notice", {
                   defaultValue:
                     "邮箱类记录（MX / SPF / DKIM / DMARC / 邮件主机 / autoconfig / mta-sts）严禁开启 Cloudflare 代理（橙云），必须保持 DNS Only。",
@@ -1171,7 +1171,7 @@ export function DomainDNSPanel({
               <div className="rounded-lg border p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--console-status-warn-text)]" />
                     <span>{t("page.dns.managed_notice")}</span>
                   </div>
                   {canWrite && (

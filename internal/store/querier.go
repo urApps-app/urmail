@@ -764,6 +764,11 @@ type Querier interface {
 	// Tenant outcomes use the last observation per queue lifecycle/recipient,
 	// not the number of log lines or deferred retries.
 	TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDeliveryOutcomeCountsParams) ([]TenantDeliveryOutcomeCountsRow, error)
+	// TenantDeliveryOutcomeCountsForDomains matches either stored envelope
+	// address domain: sender_domain or recipient_domain. Postfix orig_to is not
+	// persisted (the parser ignores it). A forward shows up as the rewritten
+	// envelope recipient, so the forward target domain is recipient_domain.
+	TenantDeliveryOutcomeCountsForDomains(ctx context.Context, arg TenantDeliveryOutcomeCountsForDomainsParams) ([]TenantDeliveryOutcomeCountsForDomainsRow, error)
 	ToggleCaddySiteEnabled(ctx context.Context, arg ToggleCaddySiteEnabledParams) (CaddySites, error)
 	UpdateAlias(ctx context.Context, arg UpdateAliasParams) (UpdateAliasRow, error)
 	UpdateAliasSenderLogins(ctx context.Context, arg UpdateAliasSenderLoginsParams) (UpdateAliasSenderLoginsRow, error)

@@ -359,7 +359,7 @@ export function ExtensionInstallDialog({
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  <CheckCircle2 className="h-5 w-5 text-[var(--console-status-ok-text)]" />
                   {completed.isUpgrade
                     ? t("page.plugins.wizard_upgrade_complete_title", {
                         defaultValue: "Upgrade Complete",

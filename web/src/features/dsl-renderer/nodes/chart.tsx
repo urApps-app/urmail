@@ -10,9 +10,9 @@ import { DefaultEmpty, SourceGate } from "./shared";
 /** Series colours come from design tokens; extra series reuse them with lower opacity. */
 const PALETTE = [
   "var(--primary)",
-  "var(--um-success-text)",
-  "var(--um-warning-text)",
-  "var(--um-danger-text)",
+  "var(--console-status-ok-text, var(--um-success-text))",
+  "var(--console-status-warn-text, var(--um-warning-text))",
+  "var(--console-status-danger-text, var(--um-danger-text))",
   "var(--muted-foreground)",
 ];
 

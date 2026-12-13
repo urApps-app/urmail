@@ -20,8 +20,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type schedulingFixtureMail struct {
@@ -31,21 +31,21 @@ type schedulingFixtureMail struct {
 
 func (f *schedulingFixtureMail) GetRawMessage(_ context.Context, folder string, uid uint32) ([]byte, uint32, error) {
 	if folder != "INBOX" || f.raw[uid] == nil {
-		return nil, 9, webmail.ErrMessageNotFound
+		return nil, 9, mailbox.ErrMessageNotFound
 	}
 	return append([]byte(nil), f.raw[uid]...), 9, nil
 }
 
-func (f *schedulingFixtureMail) SaveSentCopy(_ context.Context, raw []byte) (webmail.DraftSaveResult, error) {
+func (f *schedulingFixtureMail) SaveSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, error) {
 	if len(raw) == 0 {
-		return webmail.DraftSaveResult{}, webmail.ErrSentCopyPending
+		return mailbox.DraftSaveResult{}, mailbox.ErrSentCopyPending
 	}
-	return webmail.DraftSaveResult{Folder: "Sent", UID: 1, UIDValidity: 9}, nil
+	return mailbox.DraftSaveResult{Folder: "Sent", UID: 1, UIDValidity: 9}, nil
 }
 
-type schedulingFixtureDialer struct{ client webmail.Client }
+type schedulingFixtureDialer struct{ client mailbox.Client }
 
-func (f schedulingFixtureDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (f schedulingFixtureDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	return f.client, nil
 }
 
@@ -92,7 +92,7 @@ func (f *schedulingHTTPFixture) request(t *testing.T, method string, uid uint32,
 	RegisterCalendarIncomingRoutes(group, f.handler)
 	path := "/api/v1/mailbox/calendars/invitations"
 	if method == "GET" {
-		path += "?" + url.Values{"folder_enc": {webmail.EncodeFolderName("INBOX")}, "uid": {fmt.Sprint(uid)}, "uid_validity": {"9"}}.Encode()
+		path += "?" + url.Values{"folder_enc": {mailbox.EncodeFolderName("INBOX")}, "uid": {fmt.Sprint(uid)}, "uid_validity": {"9"}}.Encode()
 	}
 	var text []byte
 	if body != nil {
@@ -127,7 +127,7 @@ func (f *schedulingHTTPFixture) action(t *testing.T, uid uint32, preview map[str
 	if linked, ok := preview["linked_event"].(map[string]any); ok {
 		version = linked["version"].(float64)
 	}
-	return f.request(t, "POST", uid, map[string]any{"source": map[string]any{"folder_enc": webmail.EncodeFolderName("INBOX"), "uid": uid, "uid_validity": 9}, "source_digest": preview["source_digest"], "action": action, "expected_version": version, "confirmed": true})
+	return f.request(t, "POST", uid, map[string]any{"source": map[string]any{"folder_enc": mailbox.EncodeFolderName("INBOX"), "uid": uid, "uid_validity": 9}, "source_digest": preview["source_digest"], "action": action, "expected_version": version, "confirmed": true})
 }
 
 func TestIncomingInvitationDKIMSourceResponseUpdateCancelPG(t *testing.T) {
@@ -218,7 +218,7 @@ func TestIncomingInvitationUnverifiedCopyAndUnknownHoldPG(t *testing.T) {
 		t.Fatal("personal copy inherited organizer authority")
 	}
 	f.mail.raw[11] = signed
-	f.submit.err = webmail.ErrSubmitUncertain
+	f.submit.err = mailbox.ErrSubmitUncertain
 	preview = f.preview(t, 11)
 	if rec := f.action(t, 11, preview, "tentative"); rec.Code != 409 {
 		t.Fatalf("lost SMTP result %d %s", rec.Code, rec.Body.String())

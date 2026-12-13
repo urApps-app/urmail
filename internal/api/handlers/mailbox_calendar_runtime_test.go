@@ -22,9 +22,9 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // TestCalendarInvitationRuntime uses actual Postfix/OpenDKIM/Dovecot, PG and
@@ -49,13 +49,13 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 	if err = p.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at) VALUES($1,'example.test','active','fixture',now()) RETURNING id", tenant).Scan(&domain); err != nil {
 		t.Fatal(err)
 	}
-	mailbox := map[string]int64{}
+	mailboxID := map[string]int64{}
 	for _, name := range []string{"alice", "bob"} {
 		var id int64
 		if err = p.QueryRow(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes) VALUES($1,$2,$3,$4,$5,104857600) RETURNING id", tenant, domain, name, name+"@example.test", hash).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		mailbox[name] = id
+		mailboxID[name] = id
 	}
 	publicPEM, err := os.ReadFile("/tmp/native-mail-runtime/dkim-public.pem")
 	if err != nil {
@@ -67,9 +67,9 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 	}
 	q := store.New(p)
 	auth := StoreMailboxNative{Q: q}
-	dialer := webmail.NetDialer{Addr: "127.0.0.1:993", Timeout: 5 * time.Second}
-	submitter := webmail.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 5 * time.Second}
-	native := &MailboxNativeHandler{Enabled: true, Auth: auth, Sessions: auth, Vault: webmail.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Pool: p, SelfSettings: StoreMailboxSelfSettings{Pool: p}}
+	dialer := mailbox.NetDialer{Addr: "127.0.0.1:993", Timeout: 5 * time.Second}
+	submitter := mailbox.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 5 * time.Second}
+	native := &MailboxNativeHandler{Enabled: true, Auth: auth, Sessions: auth, Vault: mailbox.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Pool: p, SelfSettings: StoreMailboxSelfSettings{Pool: p}}
 	handler := MailboxCalendarHandler{Pool: p, Service: appcollab.Service{Q: q}, Native: native, Submitter: submitter, Vault: native.Vault, SchedulingTXT: func(_ context.Context, name string) ([]string, error) {
 		if name != "runtime._domainkey.example.test" {
 			return nil, fmt.Errorf("unpublished isolated selector")
@@ -125,7 +125,7 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 		tokens[name] = session.Token
 	}
 	start := time.Now().UTC().AddDate(0, 0, 2).Truncate(time.Second)
-	owner := appcollab.Principal{TenantID: tenant, MailboxID: mailbox["bob"]}
+	owner := appcollab.Principal{TenantID: tenant, MailboxID: mailboxID["bob"]}
 	calendar, err := handler.Service.EnsureCalendar(ctx, owner, "Calendar", "UTC")
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +142,7 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			listed, e := client.ListMessages(ctx, "INBOX", webmail.ListOpts{Query: `subject:"` + subject + `"`, Limit: 100})
+			listed, e := client.ListMessages(ctx, "INBOX", mailbox.ListOpts{Query: `subject:"` + subject + `"`, Limit: 100})
 			if e == nil {
 				for _, message := range listed.Messages {
 					if message.Subject == subject && (len(after) == 0 || message.UID > after[0]) {
@@ -151,7 +151,7 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 						if e != nil {
 							t.Fatal(e)
 						}
-						return calendarMailSource{FolderEnc: webmail.EncodeFolderName("INBOX"), UID: message.UID, UIDValidity: validity}
+						return calendarMailSource{FolderEnc: mailbox.EncodeFolderName("INBOX"), UID: message.UID, UIDValidity: validity}
 					}
 				}
 			}
@@ -199,7 +199,7 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 	action(tokens["alice"], incoming, data, "accept")
 	reply := waitMessage("bob@example.test", "Re: "+event.Summary)
 	action(tokens["bob"], reply, preview(tokens["bob"], reply), "apply_reply")
-	ownerRow, err := q.PlatformGetEvent(ctx, store.PlatformGetEventParams{TenantID: tenant, MailboxID: mailbox["bob"], ID: saved.ID})
+	ownerRow, err := q.PlatformGetEvent(ctx, store.PlatformGetEventParams{TenantID: tenant, MailboxID: mailboxID["bob"], ID: saved.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestCalendarInvitationRuntime(t *testing.T) {
 	}
 	action(tokens["alice"], canceled, cancelData, "apply_cancel")
 	var state string
-	if err = p.QueryRow(ctx, "SELECT status FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3", tenant, mailbox["alice"], saved.Uid).Scan(&state); err != nil || !strings.EqualFold(state, "cancelled") { //nolint:misspell // RFC 5545 value.
+	if err = p.QueryRow(ctx, "SELECT status FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3", tenant, mailboxID["alice"], saved.Uid).Scan(&state); err != nil || !strings.EqualFold(state, "cancelled") { //nolint:misspell // RFC 5545 value.
 		t.Fatalf("real cancellation not stored %s %v", state, err)
 	} //nolint:misspell // RFC 5545 value.
 	t.Log("real OpenDKIM/Postfix/Dovecot REQUEST/REPLY/update/CANCEL, original-source validation, PG ownership and response dedupe passed")

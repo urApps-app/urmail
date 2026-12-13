@@ -15,10 +15,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/engine"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // M5 前后端对齐：event.sync 块与删除响应的撤销入口（A1 / A7）。
@@ -166,7 +166,7 @@ func newSyncHandlerHTTP(t *testing.T) *syncHandlerHTTP {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		if sess := c.GetHeader("X-Test-Session"); sess != "" {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: s.tenant, MailboxID: s.box, Address: s.addr, TokenHash: sess})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: s.tenant, MailboxID: s.box, Address: s.addr, TokenHash: sess})
 		}
 		c.Set(middleware.ContextTenantID, s.tenant)
 		c.Set(middleware.ContextUserID, int64(9))

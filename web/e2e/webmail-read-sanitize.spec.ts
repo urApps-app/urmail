@@ -311,7 +311,7 @@ test("dark-themed HTML mail keeps background and text colors after sanitization"
   // white-on-white.
   await page.goto("/webmail/inbox");
   const result = await page.evaluate(async () => {
-    const modulePath = "/src/features/webmail/sanitize-html-mail.ts";
+    const modulePath = "/src/features/mailbox/sanitize-html-mail.ts";
     const { sanitizeHtmlMail } = await import(/* @vite-ignore */ modulePath);
     const html =
       '<body style="background-color:#0b0b0f;color:#ffffff"><div style="background-color:#1a1a22;color:#f5f5f5">Weekly usage</div><table><td bgcolor="#101018" style="color:#e5e5e5">Cell copy</td></table></body>';

@@ -24,7 +24,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
   getMailboxAddress: () => "member@acme.test",
   getMailboxToken: () => "tok",
@@ -42,40 +42,34 @@ vi.mock("@/app/theme-provider", () => ({
   }),
 }));
 
-vi.mock(
-  "@/features/webmail-next/components/settings/account-security-section",
-  () => ({
-    AccountSecuritySection: ({ hideHeader }: { hideHeader?: boolean }) => (
-      <div
-        data-testid="mock-account-section"
-        data-hide-header={String(Boolean(hideHeader))}
-      >
-        Account
-      </div>
-    ),
-  }),
-);
+vi.mock("@/features/mail/settings/account-security-section", () => ({
+  AccountSecuritySection: ({ hideHeader }: { hideHeader?: boolean }) => (
+    <div
+      data-testid="mock-account-section"
+      data-hide-header={String(Boolean(hideHeader))}
+    >
+      Account
+    </div>
+  ),
+}));
 
-vi.mock(
-  "@/features/webmail-next/components/settings/sieve-rules-section",
-  () => ({
-    SieveRulesSection: ({
-      initialRuleDraft,
-      hideHeader,
-    }: {
-      initialRuleDraft?: { from?: string; folder?: string };
-      hideHeader?: boolean;
-    }) => (
-      <div
-        data-testid="mock-rules-section"
-        data-from={initialRuleDraft?.from ?? ""}
-        data-hide-header={String(Boolean(hideHeader))}
-      >
-        Rules
-      </div>
-    ),
-  }),
-);
+vi.mock("@/features/mail/settings/sieve-rules-section", () => ({
+  SieveRulesSection: ({
+    initialRuleDraft,
+    hideHeader,
+  }: {
+    initialRuleDraft?: { from?: string; folder?: string };
+    hideHeader?: boolean;
+  }) => (
+    <div
+      data-testid="mock-rules-section"
+      data-from={initialRuleDraft?.from ?? ""}
+      data-hide-header={String(Boolean(hideHeader))}
+    >
+      Rules
+    </div>
+  ),
+}));
 
 function renderSettings(initialEntry = "/workspace/settings") {
   const qc = new QueryClient({

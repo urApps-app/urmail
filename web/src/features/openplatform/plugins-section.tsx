@@ -1199,10 +1199,10 @@ export function PluginsSection() {
       {devMode && (
         <div
           role="alert"
-          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-4 text-amber-800 dark:text-amber-300"
+          className="rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] p-4 text-[var(--console-status-warn-text)]"
         >
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-[var(--console-status-warn-text)]" />
             <div className="space-y-1 flex-1">
               <div className="text-sm font-semibold">
                 {t("page.open_platform.plugins.dev_mode_banner_title")}
@@ -1422,7 +1422,7 @@ export function PluginsSection() {
             <div
               className={`rounded-md border p-2.5 text-xs flex items-center justify-between gap-2 ${
                 lastActionResult.ok
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  ? "border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]"
                   : "border-destructive/30 bg-destructive/10 text-destructive"
               }`}
             >
@@ -1757,7 +1757,7 @@ export function PluginsSection() {
                             ) : plugin.status === "pending_reapproval" ? (
                               <Badge
                                 variant="outline"
-                                className="border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
+                                className="border-[var(--console-status-warn-border)] text-[var(--console-status-warn-text)]"
                               >
                                 {t(
                                   "page.open_platform.plugins.status_pending_reapproval",
@@ -1881,7 +1881,7 @@ export function PluginsSection() {
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  className="h-7 text-xs gap-1 border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
+                                  className="h-7 text-xs gap-1 border-[var(--console-status-warn-border)] text-[var(--console-status-warn-text)]"
                                   disabled={
                                     restoringPluginId === pid || !isSuperAdmin
                                   }
@@ -2080,7 +2080,7 @@ export function PluginsSection() {
                 {configDecryptionResetRequired && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+                    className="flex items-start gap-2 rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] px-3 py-2 text-xs text-[var(--console-status-warn-text)]"
                   >
                     <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                     <span>
@@ -2249,7 +2249,7 @@ export function PluginsSection() {
                       ))}
                     </div>
                     {approvalMeta.allowedHosts.includes("*") && (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                      <p className="text-[11px] text-[var(--console-status-warn-text)]">
                         {t("page.open_platform.plugins.wildcard_host_hint", {
                           defaultValue:
                             "Allows outbound HTTPS requests to public endpoints only; private networks and core services require explicit plugin configuration.",
@@ -2477,7 +2477,7 @@ export function PluginsSection() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-amber-600" />
+              <ShieldAlert className="h-4 w-4 text-[var(--console-status-warn-text)]" />
               {t("page.open_platform.plugins.reapproval_title", {
                 name: reapprovalPlugin ? getPluginName(reapprovalPlugin) : "",
               })}
@@ -2629,8 +2629,8 @@ export function PluginsSection() {
 
             {preflightReport && (
               <div className="space-y-3 text-xs">
-                <div className="rounded-md border border-[var(--um-success-border)] bg-[var(--um-success-fill)] p-3 space-y-1.5">
-                  <div className="font-semibold text-[var(--um-success-text)]">
+                <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] p-3 space-y-1.5">
+                  <div className="font-semibold text-[var(--console-status-ok-text)]">
                     {t(
                       "page.open_platform.plugins.upgrade_preflight_compatible",
                     )}{" "}

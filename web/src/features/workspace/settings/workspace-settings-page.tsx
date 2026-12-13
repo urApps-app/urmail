@@ -3,7 +3,7 @@ import {
   WorkspaceActionPanel,
   WorkspaceUIActions,
 } from "../ui-actions";
-import { lazy, Suspense, useCallback, useMemo } from "react";
+import { lazy, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -19,7 +19,6 @@ import {
   Palmtree,
   PenTool,
   Plug,
-  Settings as SettingsIcon,
   Shield,
   Upload,
 } from "lucide-react";
@@ -35,27 +34,22 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { PluginIcon } from "@/features/workspace/components/plugin-icon";
-import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   HIGH_CONTRAST_SUPPLEMENT_ID,
   useWebmailPreferences,
   type ReadMarkDelay,
-} from "@/features/webmail-next/use-webmail-preferences";
-import type { DensityMode } from "@/features/webmail-next/types";
+} from "@/features/mail/use-webmail-preferences";
+import type { DensityMode } from "@/features/mail/types";
 import { executeWorkspaceFrameAction } from "../apps/workspace-app-frame";
 import {
   getLocalizedAppDescription,
@@ -65,74 +59,63 @@ import {
   type WorkspaceAppsResponse,
 } from "../apps/workspace-apps-model";
 import { PluginSchemaSettings } from "./plugin-schema-settings";
+import { SettingsContent } from "./settings-content";
+import { SettingsNav, type SettingsNavItem } from "./settings-nav";
 import { DAVSourcesSection } from "./dav-sources-section";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
-import {
-  vellumCard,
-  vellumInput,
-  vellumNavItem,
-  vellumNavItemActive,
-} from "../components/vellum";
+import { vellumCard, vellumInput } from "../components/vellum";
 
 const AccountSecuritySection = lazy(() =>
-  import("@/features/webmail-next/components/settings/account-security-section").then(
-    (m) => ({ default: m.AccountSecuritySection }),
-  ),
+  import("@/features/mail/settings/account-security-section").then((m) => ({
+    default: m.AccountSecuritySection,
+  })),
 );
 const StorageQuotaSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/storage-quota-section").then(
-    (m) => ({ default: m.StorageQuotaSection }),
-  ),
+  import("@/features/mail/settings/storage-quota-section").then((m) => ({
+    default: m.StorageQuotaSection,
+  })),
 );
 const MailboxConnectedAppsSection = lazy(() =>
-  import("@/features/webmail/mailbox-connected-apps-section").then((m) => ({
+  import("@/features/mailbox/mailbox-connected-apps-section").then((m) => ({
     default: m.MailboxConnectedAppsSection,
   })),
 );
 const IdentitiesSignaturesSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/identities-signatures-section").then(
+  import("@/features/mail/settings/identities-signatures-section").then(
     (m) => ({ default: m.IdentitiesSignaturesSection }),
   ),
 );
 const SnippetsSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/snippets-section").then(
-    (m) => ({ default: m.SnippetsSection }),
-  ),
+  import("@/features/mail/settings/snippets-section").then((m) => ({
+    default: m.SnippetsSection,
+  })),
 );
 const SieveRulesSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/sieve-rules-section").then(
-    (m) => ({ default: m.SieveRulesSection }),
-  ),
+  import("@/features/mail/settings/sieve-rules-section").then((m) => ({
+    default: m.SieveRulesSection,
+  })),
 );
 const VacationSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/vacation-section").then(
-    (m) => ({ default: m.VacationSection }),
-  ),
+  import("@/features/mail/settings/vacation-section").then((m) => ({
+    default: m.VacationSection,
+  })),
 );
 const ForwardingSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/forwarding-section").then(
-    (m) => ({ default: m.ForwardingSection }),
-  ),
+  import("@/features/mail/settings/forwarding-section").then((m) => ({
+    default: m.ForwardingSection,
+  })),
 );
 const RemoteImagesSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/remote-images-section").then(
-    (m) => ({ default: m.RemoteImagesSection }),
-  ),
+  import("@/features/mail/settings/remote-images-section").then((m) => ({
+    default: m.RemoteImagesSection,
+  })),
 );
 const ImportMigrationSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/import-migration-section").then(
-    (m) => ({ default: m.ImportMigrationSection }),
-  ),
+  import("@/features/mail/settings/import-migration-section").then((m) => ({
+    default: m.ImportMigrationSection,
+  })),
 );
-
-interface NavItemDef {
-  id: string;
-  label: string;
-  icon: typeof KeyRound;
-  pluginIcon?: string;
-  pluginIconUrl?: string;
-}
 
 export function WorkspaceSettingsPage() {
   const { t } = useTranslation();
@@ -216,7 +199,7 @@ export function WorkspaceSettingsPage() {
     [appsQuery.data, workspaceTheme?.safeMode?.active],
   );
 
-  const accountGroup: NavItemDef[] = [
+  const accountGroup: SettingsNavItem[] = [
     {
       id: "account",
       label: t("settings.nav.account", "Security"),
@@ -240,7 +223,7 @@ export function WorkspaceSettingsPage() {
     { id: "dav_sources", label: t("workspace.dav.title"), icon: CalendarDays },
   ];
 
-  const mailGroup: NavItemDef[] = [
+  const mailGroup: SettingsNavItem[] = [
     {
       id: "signatures",
       label: t("settings.nav.signatures", "Identities & Signatures"),
@@ -290,7 +273,7 @@ export function WorkspaceSettingsPage() {
   const activeAction = settingsActions.find(
     (action) => actionTab(action) === activeTab,
   );
-  const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
+  const pluginGroup: SettingsNavItem[] = pluginSettingsApps.map((app) => ({
     id: `plugin:${app.plugin_id}`,
     label: getLocalizedAppName(app, t),
     icon: Blocks,
@@ -498,311 +481,192 @@ export function WorkspaceSettingsPage() {
       data-testid="workspace-settings-page"
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] md:flex-row"
     >
-      {/* Left grouped navigation */}
-      <aside
-        data-testid="workspace-settings-nav"
-        className="w-full shrink-0 border-b border-[var(--um-border)] bg-[var(--um-ground)] p-3 md:w-60 md:overflow-y-auto md:border-b-0 md:border-r md:p-4"
+      <SettingsNav
+        activeTab={activeTab}
+        onSelect={setActiveTab}
+        accountGroup={accountGroup}
+        mailGroup={mailGroup}
+        pluginGroup={pluginGroup}
+        navGroups={navGroups}
+      />
+
+      <SettingsContent
+        title={activeTabHeader.title}
+        description={activeTabHeader.description}
+        suspenseKey={activeTab}
       >
-        <div className="mb-2 flex items-center gap-2 px-1 md:mb-4 md:px-2.5">
-          <SettingsIcon className="h-4 w-4 text-[var(--um-ink-muted)]" />
-          <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
-            {t("workspace.settings.title")}
-          </span>
-        </div>
+        {activeTab === "account" && <AccountSecuritySection hideHeader />}
 
-        {/* Mobile compact tab selector (< md) */}
-        <div className="md:hidden">
-          <Select value={activeTab} onValueChange={setActiveTab}>
-            <SelectTrigger
-              data-testid="workspace-settings-mobile-select"
-              aria-label={t("workspace.settings.title")}
-              className="h-9 w-full rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] focus:ring-[var(--brand-primary)]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectLabel>
-                  {t("workspace.settings.group_account")}
-                </SelectLabel>
-                {accountGroup.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-              <SelectGroup>
-                <SelectLabel>{t("workspace.settings.group_mail")}</SelectLabel>
-                {mailGroup.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-              {pluginGroup.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel>
-                    {t("workspace.settings.group_plugins")}
-                  </SelectLabel>
-                  {pluginGroup.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <nav className="hidden md:block space-y-5">
-          {navGroups.map((group) => (
-            <div key={group.key}>
-              <div className="mb-1.5 px-2.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
-                {group.label}
-              </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`workspace-settings-nav-${item.id}`}
-                      aria-current={isActive ? "page" : undefined}
-                      onClick={() => setActiveTab(item.id)}
-                      className={cn(
-                        vellumNavItem,
-                        "justify-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                        isActive && vellumNavItemActive,
-                      )}
-                    >
-                      {group.key === "plugins" &&
-                      (item.pluginIconUrl || item.pluginIcon) ? (
-                        <PluginIcon
-                          name={item.pluginIcon}
-                          iconUrl={item.pluginIconUrl}
-                          className="h-3.5 w-3.5 shrink-0"
-                        />
-                      ) : (
-                        <Icon className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-      </aside>
-
-      {/* Right content panel */}
-      <div
-        data-testid="workspace-settings-content"
-        className="flex-1 overflow-y-auto bg-[var(--um-ground)] px-4 py-5 md:px-8 md:py-7"
-      >
-        <div className="mx-auto max-w-3xl space-y-6">
-          <WorkspacePageHeader
-            eyebrow={t("workspace.settings.title")}
-            title={activeTabHeader.title}
-            subtitle={activeTabHeader.description}
-            className="px-0 pb-4 pt-0 md:px-0"
-          />
-          <Suspense
-            key={activeTab}
-            fallback={
-              <div className="space-y-3 py-4">
-                <Skeleton className="h-5 w-40" />
-                <Skeleton className="h-28 w-full" />
-              </div>
-            }
+        {activeTab === "appearance" && (
+          <section
+            data-testid="settings-appearance-section"
+            className={cn(vellumCard, "divide-y divide-[var(--um-border)]")}
           >
-            {activeTab === "account" && <AccountSecuritySection hideHeader />}
-
-            {activeTab === "appearance" && (
-              <section
-                data-testid="settings-appearance-section"
-                className={cn(vellumCard, "divide-y divide-[var(--um-border)]")}
-              >
-                <div className="space-y-3 p-5">
-                  <AppearanceControls
-                    className="w-full max-w-sm"
-                    colorModeLocked={colorModeLocked}
-                    colorModeDefault={colorModeDefault}
-                  />
-                  {colorModeLocked && (
-                    <p
-                      data-testid="color-mode-locked-hint"
-                      className="text-xs text-[var(--um-ink-muted)]"
-                    >
-                      {t("webmail_next.appearance.color_mode_locked_hint", {
-                        defaultValue:
-                          "Color mode is locked by your administrator.",
-                      })}
-                    </p>
-                  )}
-                </div>
-
-                <div
-                  data-testid="settings-high-contrast-toggle"
-                  className="flex items-center justify-between gap-3 px-5 py-3.5"
-                >
-                  <Label
-                    htmlFor="workspace-settings-high-contrast"
-                    className="cursor-pointer text-[13px] font-medium text-[var(--um-ink)]"
-                  >
-                    {t("appearance.high_contrast", {
-                      defaultValue: "High Contrast",
-                    })}
-                  </Label>
-                  <Switch
-                    id="workspace-settings-high-contrast"
-                    checked={effectiveHighContrast}
-                    onCheckedChange={handleToggleHighContrast}
-                    aria-label={t("appearance.high_contrast", {
-                      defaultValue: "High Contrast",
-                    })}
-                  />
-                </div>
-
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                  <Label className="text-[13px] font-medium text-[var(--um-ink)]">
-                    {t("webmail_next.density_menu", {
-                      defaultValue: "Display Density",
-                    })}
-                  </Label>
-                  <Select
-                    value={density}
-                    onValueChange={(value) => setDensity(value as DensityMode)}
-                  >
-                    <SelectTrigger
-                      className={cn(vellumInput, "w-full sm:w-52")}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="compact">
-                        {t("webmail_next.density_compact")}
-                      </SelectItem>
-                      <SelectItem value="comfortable">
-                        {t("webmail_next.density_comfortable")}
-                      </SelectItem>
-                      <SelectItem value="list_only">
-                        {t("webmail_next.density_list_only")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                  <Label className="text-[13px] font-medium text-[var(--um-ink)]">
-                    {t("webmail_next.mark_read")}
-                  </Label>
-                  <Select
-                    value={readMarkDelay}
-                    onValueChange={(value) =>
-                      setReadMarkDelay(value as ReadMarkDelay)
-                    }
-                  >
-                    <SelectTrigger
-                      className={cn(vellumInput, "w-full sm:w-52")}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="5s">
-                        {t("page.webmail.read_timer_5s")}
-                      </SelectItem>
-                      <SelectItem value="instant">
-                        {t("page.webmail.read_timer_immediate")}
-                      </SelectItem>
-                      <SelectItem value="manual">
-                        {t("page.webmail.read_timer_manual")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </section>
-            )}
-
-            {activeTab === "quota" && <StorageQuotaSection hideHeader />}
-
-            {activeTab === "connected_apps" && (
-              <section
-                data-testid="settings-connected-apps-section"
-                className="space-y-4"
-              >
-                <MailboxConnectedAppsSection hideHeader />
-              </section>
-            )}
-            {activeTab === "dav_sources" && <DAVSourcesSection />}
-
-            {activeTab === "signatures" && (
-              <IdentitiesSignaturesSection hideHeader />
-            )}
-            {activeTab === "snippets" && <SnippetsSection hideHeader />}
-            {activeTab === "rules" && (
-              <SieveRulesSection
-                initialRuleDraft={initialRuleDraft}
-                hideHeader
+            <div className="space-y-3 p-5">
+              <AppearanceControls
+                className="w-full max-w-sm"
+                colorModeLocked={colorModeLocked}
+                colorModeDefault={colorModeDefault}
               />
-            )}
-            {activeTab === "vacation" && <VacationSection hideHeader />}
-            {activeTab === "forwarding" && <ForwardingSection hideHeader />}
-            {activeTab === "privacy" && <RemoteImagesSection hideHeader />}
-            {activeTab === "import" && <ImportMigrationSection hideHeader />}
+              {colorModeLocked && (
+                <p
+                  data-testid="color-mode-locked-hint"
+                  className="text-xs text-[var(--um-ink-muted)]"
+                >
+                  {t("webmail_next.appearance.color_mode_locked_hint", {
+                    defaultValue: "Color mode is locked by your administrator.",
+                  })}
+                </p>
+              )}
+            </div>
 
-            {activeAction &&
-              (activeAction.page ? (
-                <WorkspaceActionPanel action={activeAction} context={{}} />
-              ) : (
-                <WorkspaceUIActions
-                  point="settings.tabs"
-                  only={activeAction.id}
-                  plugin={activeAction.plugin_id}
-                  context={{}}
-                />
-              ))}
-            {activePluginId && !activeAction
-              ? (() => {
-                  const hasSchema = hasUserSettingsSchema(
-                    activePluginApp ?? {},
-                  );
+            <div
+              data-testid="settings-high-contrast-toggle"
+              className="flex items-center justify-between gap-3 px-5 py-3.5"
+            >
+              <Label
+                htmlFor="workspace-settings-high-contrast"
+                className="cursor-pointer text-[13px] font-medium text-[var(--um-ink)]"
+              >
+                {t("appearance.high_contrast", {
+                  defaultValue: "High Contrast",
+                })}
+              </Label>
+              <Switch
+                id="workspace-settings-high-contrast"
+                checked={effectiveHighContrast}
+                onCheckedChange={handleToggleHighContrast}
+                aria-label={t("appearance.high_contrast", {
+                  defaultValue: "High Contrast",
+                })}
+              />
+            </div>
 
-                  if (hasSchema && activePluginApp) {
-                    return (
-                      <PluginSchemaSettings
-                        pluginId={activePluginApp.plugin_id}
-                        pluginName={getLocalizedAppName(activePluginApp, t)}
-                        schema={activePluginApp.user_settings_schema!}
-                        onAction={handleFrameAction}
-                      />
-                    );
-                  }
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+              <Label className="text-[13px] font-medium text-[var(--um-ink)]">
+                {t("webmail_next.density_menu", {
+                  defaultValue: "Display Density",
+                })}
+              </Label>
+              <Select
+                value={density}
+                onValueChange={(value) => setDensity(value as DensityMode)}
+              >
+                <SelectTrigger className={cn(vellumInput, "w-full sm:w-52")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="compact">
+                    {t("webmail_next.density_compact")}
+                  </SelectItem>
+                  <SelectItem value="comfortable">
+                    {t("webmail_next.density_comfortable")}
+                  </SelectItem>
+                  <SelectItem value="list_only">
+                    {t("webmail_next.density_list_only")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-                  return (
-                    <Card className={vellumCard}>
-                      <CardHeader>
-                        <CardDescription>
-                          {t("workspace.settings.plugin_not_connected_desc")}
-                        </CardDescription>
-                      </CardHeader>
-                      <CardFooter>
-                        <Button asChild size="sm">
-                          <Link to="/workspace/apps">
-                            {t("workspace.settings.go_to_apps")}
-                          </Link>
-                        </Button>
-                      </CardFooter>
-                    </Card>
-                  );
-                })()
-              : null}
-          </Suspense>
-        </div>
-      </div>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+              <Label className="text-[13px] font-medium text-[var(--um-ink)]">
+                {t("webmail_next.mark_read")}
+              </Label>
+              <Select
+                value={readMarkDelay}
+                onValueChange={(value) =>
+                  setReadMarkDelay(value as ReadMarkDelay)
+                }
+              >
+                <SelectTrigger className={cn(vellumInput, "w-full sm:w-52")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="5s">
+                    {t("page.webmail.read_timer_5s")}
+                  </SelectItem>
+                  <SelectItem value="instant">
+                    {t("page.webmail.read_timer_immediate")}
+                  </SelectItem>
+                  <SelectItem value="manual">
+                    {t("page.webmail.read_timer_manual")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </section>
+        )}
+
+        {activeTab === "quota" && <StorageQuotaSection hideHeader />}
+
+        {activeTab === "connected_apps" && (
+          <section
+            data-testid="settings-connected-apps-section"
+            className="space-y-4"
+          >
+            <MailboxConnectedAppsSection hideHeader />
+          </section>
+        )}
+        {activeTab === "dav_sources" && <DAVSourcesSection />}
+
+        {activeTab === "signatures" && (
+          <IdentitiesSignaturesSection hideHeader />
+        )}
+        {activeTab === "snippets" && <SnippetsSection hideHeader />}
+        {activeTab === "rules" && (
+          <SieveRulesSection initialRuleDraft={initialRuleDraft} hideHeader />
+        )}
+        {activeTab === "vacation" && <VacationSection hideHeader />}
+        {activeTab === "forwarding" && <ForwardingSection hideHeader />}
+        {activeTab === "privacy" && <RemoteImagesSection hideHeader />}
+        {activeTab === "import" && <ImportMigrationSection hideHeader />}
+
+        {activeAction &&
+          (activeAction.page ? (
+            <WorkspaceActionPanel action={activeAction} context={{}} />
+          ) : (
+            <WorkspaceUIActions
+              point="settings.tabs"
+              only={activeAction.id}
+              plugin={activeAction.plugin_id}
+              context={{}}
+            />
+          ))}
+        {activePluginId && !activeAction
+          ? (() => {
+              const hasSchema = hasUserSettingsSchema(activePluginApp ?? {});
+
+              if (hasSchema && activePluginApp) {
+                return (
+                  <PluginSchemaSettings
+                    pluginId={activePluginApp.plugin_id}
+                    pluginName={getLocalizedAppName(activePluginApp, t)}
+                    schema={activePluginApp.user_settings_schema!}
+                    onAction={handleFrameAction}
+                  />
+                );
+              }
+
+              return (
+                <Card className={vellumCard}>
+                  <CardHeader>
+                    <CardDescription>
+                      {t("workspace.settings.plugin_not_connected_desc")}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardFooter>
+                    <Button asChild size="sm">
+                      <Link to="/workspace/apps">
+                        {t("workspace.settings.go_to_apps")}
+                      </Link>
+                    </Button>
+                  </CardFooter>
+                </Card>
+              );
+            })()
+          : null}
+      </SettingsContent>
     </div>
   );
 }

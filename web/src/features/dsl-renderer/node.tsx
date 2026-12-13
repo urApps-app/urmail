@@ -60,7 +60,7 @@ function NodeCrash() {
     <div
       role="alert"
       data-testid="dsl-node-error"
-      className="rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] px-3 py-2 text-sm text-[var(--um-danger-text)]"
+      className="rounded-md border border-[var(--console-status-danger-border,var(--um-danger-border))] bg-[var(--console-status-danger-fill,var(--um-danger-fill))] px-3 py-2 text-sm text-[var(--console-status-danger-text,var(--um-danger-text))]"
     >
       {t("dsl.node_error")}
     </div>

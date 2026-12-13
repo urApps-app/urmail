@@ -14,7 +14,7 @@ import (
 //
 // 收件人哈希的盐由实例级秘密派生（pluginHostControlSecret，与 ical 补丁器同源）；没有该秘密时返回 nil，
 // 此时被可写链路覆盖的日历上，所有触达他人的写入只会被数据库守卫拒绝（428 / 403 / 423），不会静默放行。
-// client 模式的 iMIP 发送复用既有 webmail.Submitter；口令取自随计划保存的加密凭据（发送完成或撤销后擦除）。
+// client 模式的 iMIP 发送复用既有 mailbox.Submitter；口令取自随计划保存的加密凭据（发送完成或撤销后擦除）。
 func newSyncSchedService(opts Options, native *handlers.MailboxNativeHandler) *sched.Service {
 	if opts.PlatformPool == nil || native == nil {
 		return nil

@@ -12,6 +12,7 @@ import { SystemPage } from "./system-page";
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   permissions: ["system:read", "system:manage"] as string[],
+  domainScope: "all" as string,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -25,6 +26,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/app/auth-context", () => ({
   useAuth: () => ({
     hasPermission: (p: string) => mocks.permissions.includes(p),
+    domainScope: mocks.domainScope,
   }),
 }));
 
@@ -52,11 +54,6 @@ vi.mock("@/features/support/support-diagnostics", () => ({
   SupportDiagnostics: () => <div data-testid="support-diagnostics" />,
 }));
 
-vi.mock("@/features/domains/platform-dns-credentials-dialog", () => ({
-  PlatformDNSCredentialsDialog: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="dns-vault-dialog" /> : null,
-}));
-
 function renderSystemPage(initialEntry = "/console/system") {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -68,6 +65,7 @@ function renderSystemPage(initialEntry = "/console/system") {
 describe("SystemPage", () => {
   beforeEach(() => {
     mocks.permissions = ["system:read", "system:manage"];
+    mocks.domainScope = "all";
     mocks.request.mockReset();
   });
 
@@ -75,7 +73,8 @@ describe("SystemPage", () => {
     cleanup();
   });
 
-  it("integrates DNS Vault card into Settings tab without a stub tab", async () => {
+  it("links the DNS vault to the domains page without a second dialog", async () => {
+    mocks.permissions = ["system:read", "system:manage", "domains:write"];
     mocks.request.mockResolvedValue({ announcements: [] });
     renderSystemPage();
 
@@ -86,10 +85,18 @@ describe("SystemPage", () => {
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(2);
     expect(screen.queryByRole("tab", { name: "DNS 凭据库" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: "dns.vault.title" })
+        .getAttribute("href"),
+    ).toBe("/console/domains?vault=1");
 
-    // DNS Vault access card is visible inline in Settings
-    fireEvent.click(screen.getByRole("button", { name: "dns.vault.title" }));
-    expect(screen.getByTestId("dns-vault-dialog")).toBeTruthy();
+    cleanup();
+    mocks.domainScope = "selected";
+    renderSystemPage();
+    await screen.findByTestId("settings-editor");
+    expect(screen.queryByRole("link", { name: "dns.vault.title" })).toBeNull();
   });
 
   it("renders InlineAlert with retry when loading announcements fails", async () => {

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 
 export const MCP_CONFIRMATIONS_PATH =

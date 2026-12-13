@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import type { SyncBlock } from "./sync/sync-types";
 
 export type DAVSourceKind = "calendar" | "contacts";

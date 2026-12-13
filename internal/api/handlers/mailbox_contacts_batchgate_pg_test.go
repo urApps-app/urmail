@@ -17,8 +17,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // batchGateFixture seeds real mailboxes, address books and writable CardDAV
@@ -165,7 +165,7 @@ func (f *batchGateFixture) router(mailboxID int64) *gin.Engine {
 	h := MailboxContactsHandler{Service: appcollab.Service{Q: q}, GroupStore: q, Groups: q, Pool: f.platform}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID: 1, MailboxID: mailboxID, Address: fmt.Sprintf("m%d@bg-test.example", mailboxID),
 		})
 		c.Next()

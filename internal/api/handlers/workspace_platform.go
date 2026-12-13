@@ -21,13 +21,13 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // WorkspaceProviderCaller sends mailbox-scoped requests to the plugin host.
@@ -394,7 +394,7 @@ func (h *WorkspacePlatformHandler) Search(c *gin.Context) {
 	}
 }
 
-func (h *WorkspacePlatformHandler) pluginSearchSources(ctx context.Context, sess webmail.Session, access workspace.MemberAppAccess) []workspace.SearchSource {
+func (h *WorkspacePlatformHandler) pluginSearchSources(ctx context.Context, sess mailbox.Session, access workspace.MemberAppAccess) []workspace.SearchSource {
 	var sources []workspace.SearchSource
 	if src, ok := h.collectionsSearchSource(sess, access); ok {
 		sources = append(sources, src)
@@ -438,7 +438,7 @@ func (h *WorkspacePlatformHandler) pluginSearchSources(ctx context.Context, sess
 	return sources
 }
 
-func (h *WorkspacePlatformHandler) coreSearchSources(c *gin.Context, sess webmail.Session, access workspace.MemberAppAccess) []workspace.SearchSource {
+func (h *WorkspacePlatformHandler) coreSearchSources(c *gin.Context, sess mailbox.Session, access workspace.MemberAppAccess) []workspace.SearchSource {
 	var password string
 	if h.Native != nil {
 		password, _ = recoverSessionPassword(c, h.Native.Vault, h.Native.Secrets)
@@ -484,11 +484,11 @@ func (h *WorkspacePlatformHandler) coreSearchSources(c *gin.Context, sess webmai
 	return out
 }
 
-func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess webmail.Session, password string, q workspace.SearchQuery) ([]workspace.SearchItem, error) {
+func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess mailbox.Session, password string, q workspace.SearchQuery) ([]workspace.SearchItem, error) {
 	if h.Native == nil || !h.Native.Enabled {
 		return nil, errors.New("mail unavailable")
 	}
-	var client webmail.Client
+	var client mailbox.Client
 	var err error
 	if password != "" && h.Native.Dialer != nil {
 		client, err = h.Native.Dialer.Dial(ctx, sess.Address, password)
@@ -501,18 +501,18 @@ func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess webmail.
 		return nil, err
 	}
 	defer func() { _ = client.Close() }()
-	list, ok := client.(webmail.FolderLister)
+	list, ok := client.(mailbox.FolderLister)
 	if !ok {
 		return nil, errors.New("mail search unavailable")
 	}
-	messages, _, err := webmail.SearchAllSorted(ctx, list, q.Query, nil, int(q.Limit), true, "date", true)
+	messages, _, err := mailbox.SearchAllSorted(ctx, list, q.Query, nil, int(q.Limit), true, "date", true)
 	if err != nil {
 		return nil, err
 	}
 	results := []workspace.SearchItem{}
 	for _, m := range messages {
 		id := fmt.Sprintf("%s/%d/%d", m.FolderEnc, m.UIDValidity, m.UID)
-		link := "/workspace/mail/read?" + url.Values{"folder": {m.FolderEnc}, "uid": {strconv.FormatUint(uint64(m.UID), 10)}, "uid_validity": {strconv.FormatUint(uint64(m.UIDValidity), 10)}}.Encode()
+		link := "/workspace/popout/read?" + url.Values{"folder": {m.FolderEnc}, "uid": {strconv.FormatUint(uint64(m.UID), 10)}, "uid_validity": {strconv.FormatUint(uint64(m.UIDValidity), 10)}}.Encode()
 		results = append(results, workspace.SearchItem{ID: id, Type: "message", Title: m.Subject, Link: link})
 	}
 	return results, nil
@@ -522,7 +522,7 @@ func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess webmail.
 //
 // 可见性由数据库 RLS 决定（owner / app / scoped 与应用启用范围），allowApp 额外要求成员对该应用
 // 授予了 collections:read 委托 scope；搜索词只进入绑定参数，不会发给任何插件进程，也不写日志。
-func (h *WorkspacePlatformHandler) collectionsSearchSource(sess webmail.Session, access workspace.MemberAppAccess) (workspace.SearchSource, bool) {
+func (h *WorkspacePlatformHandler) collectionsSearchSource(sess mailbox.Session, access workspace.MemberAppAccess) (workspace.SearchSource, bool) {
 	svc := h.Collections
 	if svc == nil {
 		if h.PlatformPool == nil || h.PlatformPool.Pool == nil {

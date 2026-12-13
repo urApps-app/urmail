@@ -19,9 +19,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // SecretBox decrypts the credential sealed at schedule creation.
@@ -51,9 +51,9 @@ type Options struct {
 	Pool        *db.Pool
 	Store       Store
 	Secrets     SecretBox
-	Vault       webmail.ScheduleSealer
-	Dialer      webmail.Dialer
-	Submitter   webmail.Submitter
+	Vault       mailbox.ScheduleSealer
+	Dialer      mailbox.Dialer
+	Submitter   mailbox.Submitter
 	MaySend     func(context.Context, int64, int64) (bool, error)
 	Interval    time.Duration
 	TaskTimeout time.Duration
@@ -201,7 +201,7 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	if validity == 0 || int64(validity) != row.DraftUidvalidity {
 		return w.finish(ctx, row, "preparing", "failed", "DRAFT_CHANGED")
 	}
-	outgoing, err := webmail.OutgoingFromDraft(ctx, client, row.DraftFolder, uid)
+	outgoing, err := mailbox.OutgoingFromDraft(ctx, client, row.DraftFolder, uid)
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_DRAFT_UNAVAILABLE")
 	}
@@ -252,8 +252,8 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		}
 		outgoing.Raw = []byte(frozen)
 	} else {
-		outgoing = webmail.FreezeOutgoing(outgoing)
-		outgoing.Raw = []byte(webmail.BuildMIME(outgoing.From, outgoing))
+		outgoing = mailbox.FreezeOutgoing(outgoing)
+		outgoing.Raw = []byte(mailbox.BuildMIME(outgoing.From, outgoing))
 		box, ok := w.opts.Secrets.(interface{ EncryptString(string) (string, error) })
 		if !ok {
 			return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
@@ -280,7 +280,7 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	}
 	_, err = w.opts.Submitter.Send(ctx, address, password, outgoing)
 	if err != nil {
-		if errors.Is(err, webmail.ErrSubmitUncertain) || !errors.Is(err, webmail.ErrSubmitFailed) {
+		if errors.Is(err, mailbox.ErrSubmitUncertain) || !errors.Is(err, mailbox.ErrSubmitFailed) {
 			return w.finish(ctx, row, "submitting", "uncertain", "SCHEDULE_DELIVERY_UNCERTAIN")
 		}
 		return w.retry(ctx, row, "submitting", "SCHEDULE_SMTP_REJECTED")

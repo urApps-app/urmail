@@ -15,19 +15,19 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	ci "github.com/bushixiucai/urmail/internal/conversationindex"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type indexedHTTPFixture struct {
 	*selectionFixture
-	stamps       map[string]webmail.ConversationStamp
+	stamps       map[string]mailbox.ConversationStamp
 	flags        map[string]map[uint32][]string
 	fetched      [][]uint32
 	summaryError error
 }
 
-func (f *indexedHTTPFixture) ConversationStamp(_ context.Context, folder string) (webmail.ConversationStamp, error) {
+func (f *indexedHTTPFixture) ConversationStamp(_ context.Context, folder string) (mailbox.ConversationStamp, error) {
 	return f.stamps[folder], nil
 }
 func (f *indexedHTTPFixture) ConversationUIDFlags(_ context.Context, folder string, uids []uint32) (map[uint32][]string, error) {
@@ -81,14 +81,14 @@ func (f *indexedHTTPFixture) SetFlags(_ context.Context, folder string, uids []u
 	f.stamps[folder] = st
 	return nil
 }
-func (f *indexedHTTPFixture) ConversationSummaries(_ context.Context, folder string, validity uint32, uids []uint32, _ bool) ([]webmail.MessageSummary, error) {
+func (f *indexedHTTPFixture) ConversationSummaries(_ context.Context, folder string, validity uint32, uids []uint32, _ bool) ([]mailbox.MessageSummary, error) {
 	if f.summaryError != nil {
 		return nil, f.summaryError
 	}
 	f.fetched = append(f.fetched, uids)
-	rows := make([]webmail.MessageSummary, len(uids))
+	rows := make([]mailbox.MessageSummary, len(uids))
 	for i, uid := range uids {
-		rows[i] = webmail.MessageSummary{UID: uid, UIDValidity: validity}
+		rows[i] = mailbox.MessageSummary{UID: uid, UIDValidity: validity}
 	}
 	return rows, nil
 }
@@ -99,7 +99,7 @@ func TestIndexedConversationHTTPPostgres(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	owner := webmail.Session{TokenHash: "conversation-http-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	owner := mailbox.Session{TokenHash: "conversation-http-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
 	stamp := ci.Stamp{GUID: strings.Repeat("a", 32), Validity: 9, Next: 4, Count: 3, Modseq: 5}
 	sent := ci.Stamp{GUID: strings.Repeat("b", 32), Validity: 19, Next: 2, Count: 1, Modseq: 3}
 	inbox := ci.Folder{Name: "INBOX", Before: &stamp, After: &stamp, Flags: []ci.FlagRow{{UID: 1, Flags: []string{}}, {UID: 2, Flags: []string{}}, {UID: 3, Flags: []string{}}}, Headers: []ci.Header{
@@ -116,8 +116,8 @@ func TestIndexedConversationHTTPPostgres(t *testing.T) {
 	if e = ci.Enable(ctx, platform, o, "INBOX", true); e != nil {
 		t.Fatal(e)
 	}
-	client := &indexedHTTPFixture{selectionFixture: &selectionFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}, {Name: "Sent", Flags: []string{`\Sent`}}}}}, matches: map[string][]uint32{"INBOX": {1}}}, stamps: map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 3, Next: 4, Modseq: 5}, "Sent": {Validity: 19, Count: 1, Next: 2, Modseq: 3}}}
-	vault := webmail.NewMemoryVault()
+	client := &indexedHTTPFixture{selectionFixture: &selectionFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}, {Name: "Sent", Flags: []string{`\Sent`}}}}}, matches: map[string][]uint32{"INBOX": {1}}}, stamps: map[string]mailbox.ConversationStamp{"INBOX": {Validity: 9, Count: 3, Next: 4, Modseq: 5}, "Sent": {Validity: 19, Count: 1, Next: 2, Modseq: 3}}}
+	vault := mailbox.NewMemoryVault()
 	if e = vault.PutSession(owner, "fixture"); e != nil {
 		t.Fatal(e)
 	}
@@ -167,7 +167,7 @@ func TestIndexedConversationHTTPPostgres(t *testing.T) {
 		t.Fatalf("first=%+v searches=%v hydration=%v", first, client.queries, client.fetched)
 	}
 	group := first.Rows[0].ConversationID
-	client.summaryError = webmail.ErrConversationChanged
+	client.summaryError = mailbox.ErrConversationChanged
 	request(base+"&page_token="+first.Next, nil, 409, nil)
 	client.summaryError = nil
 	var second page
@@ -198,7 +198,7 @@ func TestIndexedConversationHTTPPostgres(t *testing.T) {
 	var members struct {
 		Total  int
 		Unread int                      `json:"unread_count"`
-		Rows   []webmail.MessageSummary `json:"messages"`
+		Rows   []mailbox.MessageSummary `json:"messages"`
 		Newest string
 	}
 	thread := fmt.Sprintf("/folders/INBOX/messages/1/thread?limit=1&conversation_id=%s&uid_validity=9", group)
@@ -231,7 +231,7 @@ func TestFlagMessagesInlineConversationSync(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	owner := webmail.Session{TokenHash: "conversation-flag-sync-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	owner := mailbox.Session{TokenHash: "conversation-flag-sync-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
 	stamp := ci.Stamp{GUID: strings.Repeat("c", 32), Validity: 9, Next: 4, Count: 2, Modseq: 5}
 	inbox := ci.Folder{
 		Name:   "INBOX",
@@ -252,13 +252,13 @@ func TestFlagMessagesInlineConversationSync(t *testing.T) {
 	}
 	client := &indexedHTTPFixture{
 		selectionFixture: &selectionFixture{
-			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}}},
+			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}}},
 			matches:              map[string][]uint32{"INBOX": {1, 2}},
 		},
-		stamps: map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
+		stamps: map[string]mailbox.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
 		flags:  map[string]map[uint32][]string{"INBOX": {1: {}, 2: {}}},
 	}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	if e = vault.PutSession(owner, "fixture"); e != nil {
 		t.Fatal(e)
 	}
@@ -338,7 +338,7 @@ func TestSelectionApplyInlineConversationSync(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	owner := webmail.Session{TokenHash: "conversation-sel-sync-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	owner := mailbox.Session{TokenHash: "conversation-sel-sync-fixture", TenantID: 1, MailboxID: 1, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}
 	stamp := ci.Stamp{GUID: strings.Repeat("d", 32), Validity: 9, Next: 4, Count: 2, Modseq: 5}
 	inbox := ci.Folder{
 		Name:   "INBOX",
@@ -359,13 +359,13 @@ func TestSelectionApplyInlineConversationSync(t *testing.T) {
 	}
 	client := &indexedHTTPFixture{
 		selectionFixture: &selectionFixture{
-			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}}},
+			managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}}},
 			matches:              map[string][]uint32{"INBOX": {1, 2}},
 		},
-		stamps: map[string]webmail.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
+		stamps: map[string]mailbox.ConversationStamp{"INBOX": {Validity: 9, Count: 2, Next: 4, Modseq: 5}},
 		flags:  map[string]map[uint32][]string{"INBOX": {1: {}, 2: {}}},
 	}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	if e = vault.PutSession(owner, "fixture"); e != nil {
 		t.Fatal(e)
 	}

@@ -9,8 +9,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
@@ -23,7 +23,7 @@ func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
 		}
 		r := gin.New()
 		r.GET("/b", func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "a@example.com"})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 42, Address: "a@example.com"})
 			h.GetMailboxBootstrap(c)
 		})
 		w := httptest.NewRecorder()

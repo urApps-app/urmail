@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type missingGroupStore struct{}
@@ -31,7 +31,7 @@ func TestDeleteMissingContactGroupReturnsNotFound(t *testing.T) {
 	r := gin.New()
 	h := MailboxContactsHandler{Groups: missingGroupStore{}}
 	r.DELETE("/groups/:id", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 2})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 2})
 		h.DeleteGroup(c)
 	})
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/groups/9", nil)

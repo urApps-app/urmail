@@ -12,8 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type pausedNativeSessionStore struct {
@@ -23,12 +23,12 @@ type pausedNativeSessionStore struct {
 	resume  chan struct{}
 }
 
-func (s *pausedNativeSessionStore) Create(ctx context.Context, token, address, expected string, remember bool) (webmail.Session, error) {
+func (s *pausedNativeSessionStore) Create(ctx context.Context, token, address, expected string, remember bool) (mailbox.Session, error) {
 	s.waitAtBarrier(ctx)
 	return s.StoreMailboxNative.Create(ctx, token, address, expected, remember)
 }
 
-func (s *pausedNativeSessionStore) CreateWithSecret(ctx context.Context, token, address, expected string, remember bool, imapSecret string) (webmail.Session, error) {
+func (s *pausedNativeSessionStore) CreateWithSecret(ctx context.Context, token, address, expected string, remember bool, imapSecret string) (mailbox.Session, error) {
 	s.waitAtBarrier(ctx)
 	return s.StoreMailboxNative.CreateWithSecret(ctx, token, address, expected, remember, imapSecret)
 }
@@ -68,7 +68,7 @@ func TestNativeLoginCannotIssueTokenAfterPasswordProofBecomesStale(t *testing.T)
 	}
 	principal := StoreMailboxNative{Q: q}
 	paused := &pausedNativeSessionStore{StoreMailboxNative: principal, entered: make(chan struct{}), resume: make(chan struct{})}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	handler := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: paused, Vault: vault}
 	router := gin.New()
 	router.POST("/login", handler.CreateSession)

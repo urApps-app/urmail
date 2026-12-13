@@ -12,8 +12,8 @@ import { SyncIssuesPanel } from "./sync-issues-panel";
 
 const h = vi.hoisted(() => ({ mailboxRequest: vi.fn() }));
 
-vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/webmail/mailbox-api")>()),
+vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/mailbox/mailbox-api")>()),
   mailboxRequest: h.mailboxRequest,
   getMailboxAddress: () => "me@example.com",
 }));

@@ -41,7 +41,7 @@ export function SettingsShell<T extends string = string>({
         <nav
           aria-label={ariaLabel}
           role="tablist"
-          className="flex flex-row gap-1 overflow-x-auto pb-1 md:pb-0 md:flex-col md:w-52 md:shrink-0 md:space-y-0.5 md:gap-0 md:overflow-visible md:sticky md:top-16"
+          className="flex flex-row gap-1 overflow-x-auto pb-1 md:pb-0 md:flex-col md:w-44 md:shrink-0 md:space-y-0.5 md:gap-0 md:overflow-visible md:sticky md:top-16"
         >
           {visible.map((item) => {
             const Icon = item.icon;

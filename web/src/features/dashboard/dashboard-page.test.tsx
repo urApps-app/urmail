@@ -145,7 +145,7 @@ describe("DashboardPage", () => {
     mockRequest.mockResolvedValue(baseOverview);
     renderDashboard();
 
-    expect(screen.getByRole("heading", { name: "运维态势中心" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "总览" })).toBeTruthy();
 
     expect(await screen.findByText("v1.2.0")).toBeTruthy();
     expect(screen.getByText("gen-abcd")).toBeTruthy();
@@ -157,6 +157,19 @@ describe("DashboardPage", () => {
     expect(screen.getByText("安全与解析")).toBeTruthy();
     expect(screen.getByText("容灾备份")).toBeTruthy();
     expect(screen.getByText("系统设置与诊断")).toBeTruthy();
+
+    const strip = screen.getByRole("region", { name: "系统健康状态栏" });
+    expect(strip.querySelector(".grid")?.className).toContain("gap-4");
+    expect(
+      screen.getByRole("heading", { name: "总览" }).closest(".space-y-5")
+        ?.className,
+    ).toContain("space-y-5");
+    expect(document.querySelector(".lg\\:grid-cols-12")?.className).toContain(
+      "gap-5",
+    );
+    expect(document.querySelector(".grid-cols-2")?.className).toContain(
+      "gap-4",
+    );
   });
 
   it("hides unauthorized sections based on RBAC permissions", async () => {

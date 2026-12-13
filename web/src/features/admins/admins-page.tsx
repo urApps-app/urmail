@@ -464,7 +464,7 @@ export function AdminsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t("admins.identity_title", { defaultValue: "身份与权限" })}
+        title={t("admins.identity_title", { defaultValue: "管理员与权限" })}
         description={t("admins.subtitle", {
           defaultValue: "管理控制台管理员账号、RBAC 细粒度权限与域名访问范围",
         })}
@@ -489,7 +489,9 @@ export function AdminsPage() {
           tabs={tabs}
           value={activeTab}
           onChange={handleTabChange}
-          ariaLabel={t("admins.identity_title", { defaultValue: "身份与权限" })}
+          ariaLabel={t("admins.identity_title", {
+            defaultValue: "管理员与权限",
+          })}
         />
       )}
 

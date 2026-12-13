@@ -12,7 +12,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type stubNativeAuth struct {
@@ -99,7 +99,7 @@ func TestMailboxImportsFreshEnforcesBruteForceLockout(t *testing.T) {
 			},
 		},
 	}
-	sess := webmail.Session{TenantID: 1, MailboxID: 2, Address: "lockout-test@example.test"}
+	sess := mailbox.Session{TenantID: 1, MailboxID: 2, Address: "lockout-test@example.test"}
 
 	var lastCode int
 	for i := 0; i < 10; i++ {

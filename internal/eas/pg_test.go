@@ -14,8 +14,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // pgFixture seeds one tenant with two mailboxes, the first owning a default
@@ -77,7 +77,7 @@ func newPGFixture(t *testing.T) pgFixture {
 }
 
 // newEASRouter builds the server over the fixture with a fake email lister.
-func newEASRouter(t *testing.T, f pgFixture, sess webmail.Session) (*gin.Engine, *Server) {
+func newEASRouter(t *testing.T, f pgFixture, sess mailbox.Session) (*gin.Engine, *Server) {
 	t.Helper()
 	s := NewServer(f.platform)
 	s.EmailFolders = func(context.Context, Session, string) ([]Folder, error) {
@@ -150,7 +150,7 @@ func decodeResponse(t *testing.T, w *httptest.ResponseRecorder) *Node {
 // FolderSync round, and snapshot-driven diffs on real PostgreSQL.
 func TestDevicePersistenceAndFolderSync(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 
 	// First FolderSync: full hierarchy.
@@ -204,8 +204,8 @@ func TestDevicePersistenceAndFolderSync(t *testing.T) {
 func TestDeviceAuthorizationBoundary(t *testing.T) {
 	f := newPGFixture(t)
 	ctx := t.Context()
-	sessA := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
-	sessB := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxB}
+	sessA := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sessB := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxB}
 	if err := UpsertDevice(ctx, f.platform, sessA, Device{DeviceID: "dev-a", ProtocolVersion: "16.1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestDeviceAuthorizationBoundary(t *testing.T) {
 // TestProvisionHandshake walks the full two-phase handshake on PG.
 func TestProvisionHandshake(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 
 	// Phase 1: client asks with key 0.
@@ -325,7 +325,7 @@ func seedPingCalendarBaseline(t *testing.T, f pgFixture, sess Session) {
 
 func TestPingBoundedWait(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, s := newEASRouter(t, f, sess)
 	seedPingCalendarBaseline(t, f, sess)
 	s.PingBudget = 300 * time.Millisecond
@@ -360,7 +360,7 @@ func TestPingBoundedWait(t *testing.T) {
 // TestPingReportsChanges proves activity in the change log surfaces.
 func TestPingReportsChanges(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, s := newEASRouter(t, f, sess)
 	seedPingCalendarBaseline(t, f, sess)
 	s.PingBudget = 2 * time.Second
@@ -395,7 +395,7 @@ func TestPingReportsChanges(t *testing.T) {
 // server-error status (3) with no fabricated data.
 func TestSyncEmailCollectionWithoutMailSource(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	req := Element(pageAirSync, tokSync,
 		Element(pageAirSync, tokCollections,

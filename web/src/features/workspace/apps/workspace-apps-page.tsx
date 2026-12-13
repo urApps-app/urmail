@@ -44,7 +44,7 @@ import { WorkspacePageHeader } from "@/features/workspace/components/workspace-p
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";

@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type selectionFixture struct {
@@ -47,14 +47,14 @@ func (f *selectionFixture) SetFlags(ctx context.Context, folder string, uids []u
 
 func TestMailboxSelectionsScopeAndContinuation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	client := &selectionFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{
+	client := &selectionFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{
 		{Name: "INBOX", Delimiter: "/"}, {Name: "Receipts", Delimiter: "/"}, {Name: "Waste", Flags: []string{`\Trash`}, Delimiter: "/"}, {Name: "INBOX/child", Delimiter: "/"}, {Name: "Drafts", Flags: []string{`\Drafts`}, Delimiter: "/"},
 	}}}, matches: map[string][]uint32{"Receipts": {1}, "Waste": {1, 2}, "Drafts": {7}}}
 	for uid := uint32(1); uid <= 103; uid++ {
 		client.matches["INBOX"] = append(client.matches["INBOX"], uid)
 	}
-	vault := webmail.NewMemoryVault()
-	owner := webmail.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test", TokenHash: "test-token", ExpiresAt: time.Now().Add(time.Hour)}
+	vault := mailbox.NewMemoryVault()
+	owner := mailbox.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test", TokenHash: "test-token", ExpiresAt: time.Now().Add(time.Hour)}
 	if err := vault.PutSession(owner, "fixture"); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestMailboxSelectionsScopeAndContinuation(t *testing.T) {
 	if err := json.Unmarshal(request(path, `{"action":"read"}`, 200), &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.Applied != 1 || page.Failed != 1 || page.Remaining != 2 || page.Results[1].UID != 2 || page.Results[0].Folder != webmail.EncodeFolderName("Receipts") {
+	if page.Applied != 1 || page.Failed != 1 || page.Remaining != 2 || page.Results[1].UID != 2 || page.Results[0].Folder != mailbox.EncodeFolderName("Receipts") {
 		t.Fatalf("partial batch: %+v", page)
 	}
 	path = prepare(`{"refs":[{"folder_enc":"INBOX","uid_validity":8,"uid":1}]}`)

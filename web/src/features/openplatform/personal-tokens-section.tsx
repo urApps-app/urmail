@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { getCSRFToken, request } from "@/lib/api/client";
-import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import { getMailboxToken } from "@/features/mailbox/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";

@@ -10,11 +10,12 @@ import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { vellumCard } from "@/features/workspace/components/vellum";
 import {
   BridgeError,
   callBridgeData,
+  composerPopoutTarget,
   composerQueryFromParams,
   createBridgeRateLimiter,
   hasFrameUserActivation,
@@ -70,8 +71,16 @@ export function executeWorkspaceFrameAction(
   }
   if (type === "openCompose" || type === "openComposer") {
     // Prefills a draft only; the user always reviews and sends it themselves.
-    const qs = composerQueryFromParams(data).toString();
-    navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
+    // A body is flushed to a server draft first and never enters the URL.
+    const body = typeof data.body === "string" ? data.body.trim() : "";
+    if (!body) {
+      const qs = composerQueryFromParams(data).toString();
+      navigate(`/workspace/popout/compose${qs ? `?${qs}` : ""}`);
+      return;
+    }
+    void composerPopoutTarget(data).then((path) => {
+      if (path) navigate(path);
+    });
     return;
   }
   if (type === "openMessage") {

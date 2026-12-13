@@ -20,7 +20,7 @@ import {
   getMailboxAddress,
   hasMailboxSession,
   setMailboxSession,
-} from "@/features/webmail/mailbox-session";
+} from "@/features/mailbox/mailbox-session";
 import { publishAuthSync, subscribeAuthSync } from "@/lib/auth-sync";
 import { purgeClientSessionCaches } from "@/lib/query-client";
 

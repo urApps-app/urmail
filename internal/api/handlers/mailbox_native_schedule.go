@@ -21,10 +21,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Scheduling only references an already saved draft. Creating an IMAP message
@@ -143,7 +143,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusConflict, "DRAFT_CHANGED")
 		return
 	}
-	outgoing, draftErr := webmail.OutgoingFromDraft(c.Request.Context(), client, folder, req.DraftUID)
+	outgoing, draftErr := mailbox.OutgoingFromDraft(c.Request.Context(), client, folder, req.DraftUID)
 	if draftErr != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -416,7 +416,7 @@ func (h *MailboxNativeHandler) CancelScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if sealer, ok := h.Vault.(webmail.ScheduleSealer); ok {
+	if sealer, ok := h.Vault.(mailbox.ScheduleSealer); ok {
 		sealer.DeleteSchedule(row.ID)
 	}
 	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID})

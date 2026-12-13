@@ -391,7 +391,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         </div>
       )}
       {feedback && (
-        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-4 py-2 text-sm text-[var(--console-status-ok-text)]">
           {feedback}
         </div>
       )}

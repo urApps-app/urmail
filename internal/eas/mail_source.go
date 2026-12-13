@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // MailMessage is the per-UID snapshot the email sync diff runs on. Flags map
@@ -72,7 +72,7 @@ type MailSourceFactory func(ctx context.Context, sess Session) (MailSource, erro
 // IMAP dialer and credential vault, mirroring EmailFoldersFrom. A vault miss
 // or dial failure yields a nil source, not an error: the transport stays
 // usable with collab-only collections.
-func MailSourceFromDialer(dialer webmail.Dialer, vault webmail.CredentialVault) MailSourceFactory {
+func MailSourceFromDialer(dialer mailbox.Dialer, vault mailbox.CredentialVault) MailSourceFactory {
 	return func(ctx context.Context, sess Session) (MailSource, error) {
 		if dialer == nil || vault == nil || sess.TokenHash == "" || sess.Address == "" {
 			return nil, nil
@@ -90,14 +90,14 @@ func MailSourceFromDialer(dialer webmail.Dialer, vault webmail.CredentialVault) 
 }
 
 // webmailMailSource adapts the webmail IMAP client to MailSource.
-type webmailMailSource struct{ client webmail.Client }
+type webmailMailSource struct{ client mailbox.Client }
 
 func (s *webmailMailSource) UIDValidity(ctx context.Context, folder string) (uint32, error) {
 	return s.client.FolderUIDValidity(ctx, folder)
 }
 
 func (s *webmailMailSource) ListWindow(ctx context.Context, folder string, limit int) ([]MailMessage, int, error) {
-	result, err := s.client.ListMessages(ctx, folder, webmail.ListOpts{Limit: limit})
+	result, err := s.client.ListMessages(ctx, folder, mailbox.ListOpts{Limit: limit})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -140,14 +140,14 @@ func (s *webmailMailSource) DeleteUIDs(ctx context.Context, folder string, uids 
 func (s *webmailMailSource) Close() error { return s.client.Close() }
 
 // summaryDateUTC resolves a possibly nil summary date to the zero time.
-func summaryDateUTC(m webmail.MessageSummary) time.Time {
+func summaryDateUTC(m mailbox.MessageSummary) time.Time {
 	if m.Date == nil {
 		return time.Time{}
 	}
 	return m.Date.UTC()
 }
 
-func mailMessageFromSummary(m webmail.MessageSummary) MailMessage {
+func mailMessageFromSummary(m mailbox.MessageSummary) MailMessage {
 	msg := MailMessage{UID: m.UID, Subject: m.Subject, Date: summaryDateUTC(m), Size: m.Size}
 	for _, a := range m.From {
 		msg.From = append(msg.From, renderAddress(a))
@@ -167,7 +167,7 @@ func mailMessageFromSummary(m webmail.MessageSummary) MailMessage {
 	return msg
 }
 
-func renderAddress(a webmail.Address) string {
+func renderAddress(a mailbox.Address) string {
 	if a.Name == "" {
 		return a.Email
 	}
@@ -193,11 +193,11 @@ type MailPageSource interface {
 
 // MailContentSource supplies complete metadata for attachment discovery.
 type MailContentSource interface {
-	FullMessage(context.Context, string, uint32) (*webmail.Message, error)
+	FullMessage(context.Context, string, uint32) (*mailbox.Message, error)
 }
 
 func (s *webmailMailSource) ListPage(ctx context.Context, folder string, cursor uint32, limit int) ([]MailMessage, uint32, error) {
-	result, err := s.client.ListMessages(ctx, folder, webmail.ListOpts{Limit: limit, CursorUID: cursor})
+	result, err := s.client.ListMessages(ctx, folder, mailbox.ListOpts{Limit: limit, CursorUID: cursor})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -207,6 +207,6 @@ func (s *webmailMailSource) ListPage(ctx context.Context, folder string, cursor 
 	}
 	return out, result.NextCursor, nil
 }
-func (s *webmailMailSource) FullMessage(ctx context.Context, folder string, uid uint32) (*webmail.Message, error) {
+func (s *webmailMailSource) FullMessage(ctx context.Context, folder string, uid uint32) (*mailbox.Message, error) {
 	return s.client.GetMessage(ctx, folder, uid)
 }

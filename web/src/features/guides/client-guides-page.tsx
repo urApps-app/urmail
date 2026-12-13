@@ -1,8 +1,8 @@
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { usePublicBrand } from "@/components/brand/public-brand";
-import { hasMailboxSession } from "@/features/webmail/mailbox-api";
+import { hasMailboxSession } from "@/features/mailbox/mailbox-api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 /**

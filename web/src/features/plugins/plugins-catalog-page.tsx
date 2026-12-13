@@ -11,12 +11,7 @@ import {
   Store,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import {
-  DetailDrawer,
-  FilterBar,
-  InlineAlert,
-  PageHeader,
-} from "@/components/console";
+import { DetailDrawer, FilterBar, InlineAlert } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,8 +28,8 @@ import {
   listPlugins,
   syncAllCatalogSources,
 } from "./api";
+import { AppCenterFrame } from "./app-center-frame";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
-import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 import {
   getCatalogPluginVersion,
   getPluginId,
@@ -227,53 +222,50 @@ export function PluginsCatalogPage() {
   const pendingStatus = pendingInstall ? getEntryStatus(pendingInstall) : null;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("page.plugins.catalog_title", {
-          defaultValue: "Plugin Catalog",
-        })}
-        description={t("page.plugins.catalog_desc", {
-          defaultValue:
-            "Discover and install signed plugins from trusted catalog sources.",
-        })}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {lastSyncedAt && (
-              <span className="text-xs text-muted-foreground">
-                {t("page.plugins.last_synced_at", {
-                  defaultValue: "上次同步：{{time}}",
-                  time: formatH23DateTime(lastSyncedAt),
-                })}
-              </span>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={syncing || loading}
-              onClick={() => void handleSyncCatalog()}
-            >
-              <RefreshCw
-                className={cn("h-4 w-4 mr-1.5", syncing && "animate-spin")}
-              />
-              {t("page.plugins.sync_catalog", {
-                defaultValue: "同步目录",
+    <AppCenterFrame
+      active="catalog"
+      title={t("page.plugins.catalog_title", {
+        defaultValue: "Plugin Catalog",
+      })}
+      description={t("page.plugins.catalog_desc", {
+        defaultValue:
+          "Discover and install signed plugins from trusted catalog sources.",
+      })}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {lastSyncedAt && (
+            <span className="text-xs text-muted-foreground">
+              {t("page.plugins.last_synced_at", {
+                defaultValue: "上次同步：{{time}}",
+                time: formatH23DateTime(lastSyncedAt),
               })}
-            </Button>
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/console/plugins/sources">
-                <Settings2 className="h-4 w-4 mr-1.5" />
-                {t("page.plugins.manage_sources", {
-                  defaultValue: "Manage Sources",
-                })}
-              </Link>
-            </Button>
-          </div>
-        }
-      />
-
-      <PluginsGovernanceTabs active="catalog" />
-
+            </span>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={syncing || loading}
+            onClick={() => void handleSyncCatalog()}
+          >
+            <RefreshCw
+              className={cn("h-4 w-4 mr-1.5", syncing && "animate-spin")}
+            />
+            {t("page.plugins.sync_catalog", {
+              defaultValue: "同步目录",
+            })}
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/console/plugins/sources">
+              <Settings2 className="h-4 w-4 mr-1.5" />
+              {t("page.plugins.manage_sources", {
+                defaultValue: "Manage Sources",
+              })}
+            </Link>
+          </Button>
+        </div>
+      }
+    >
       {loadError && (
         <InlineAlert
           variant="destructive"
@@ -720,6 +712,6 @@ export function PluginsCatalogPage() {
           ]);
         }}
       />
-    </div>
+    </AppCenterFrame>
   );
 }

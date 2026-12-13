@@ -83,4 +83,5 @@ export interface UpdateNoteInput {
   content_md?: string;
   linked_task_ids?: number[];
   linked_message_refs?: LinkedMessageRef[];
+  expected_version?: number;
 }

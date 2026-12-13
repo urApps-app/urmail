@@ -20,8 +20,8 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeContactStore struct {
@@ -356,7 +356,7 @@ func newAuthedContactsTestRouter(st *fakeContactStore) *gin.Engine {
 	h := MailboxContactsHandler{Service: appcollab.Service{Q: st}, GroupStore: st, Groups: st}
 	g := r.Group("/api/v1/mailbox")
 	g.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
 		c.Next()
 	})
 	g.GET("/contacts", h.ListContacts)
@@ -390,7 +390,7 @@ func TestMailboxContactsRequireSessionAndStayInMailbox(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	st := &fakeContactStore{}
-	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: webmail.NewMemoryVault()}
+	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: mailbox.NewMemoryVault()}
 	contacts := MailboxContactsHandler{Service: appcollab.Service{Q: st}}
 	r := newNativeTestRouter(t, native, sessions)
 	auth := r.Group("/api/v1/mailbox")
@@ -441,7 +441,7 @@ func TestExportContactsVCFStreamsAllContacts(t *testing.T) {
 		{ID: 1, TenantID: 7, MailboxID: 9, AddressbookID: 1, Version: 1, DisplayName: "Ada", Emails: emails},
 		{ID: 2, TenantID: 7, MailboxID: 9, AddressbookID: 1, Version: 1, DisplayName: "Bob"},
 	}
-	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: webmail.NewMemoryVault()}
+	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}, Sessions: sessions, Vault: mailbox.NewMemoryVault()}
 	contacts := MailboxContactsHandler{Service: appcollab.Service{Q: seed}}
 	r := newNativeTestRouter(t, native, sessions)
 	auth := r.Group("/api/v1/mailbox")
@@ -730,7 +730,7 @@ func TestContactsReadOnlySourceReturns403(t *testing.T) {
 	r := gin.New()
 	h := MailboxContactsHandler{Service: appcollab.Service{Q: ro}, GroupStore: ro, Groups: ro}
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
 		c.Next()
 	})
 	r.POST("/contacts", h.CreateContact)

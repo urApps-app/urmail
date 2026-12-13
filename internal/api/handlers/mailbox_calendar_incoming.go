@@ -18,8 +18,8 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type calendarMailSource struct {
@@ -41,16 +41,16 @@ func RegisterCalendarIncomingRoutes(group *gin.RouterGroup, h MailboxCalendarHan
 	group.GET("/calendars/invitations", h.previewMailInvitation)
 	group.POST("/calendars/invitations", h.applyMailInvitation)
 }
-func (h MailboxCalendarHandler) readSchedulingMail(c *gin.Context, source calendarMailSource) (appcollab.SchedulingMail, webmail.Session, string, bool) {
+func (h MailboxCalendarHandler) readSchedulingMail(c *gin.Context, source calendarMailSource) (appcollab.SchedulingMail, mailbox.Session, string, bool) {
 	var empty appcollab.SchedulingMail
 	if h.Native == nil || h.Pool == nil {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
-		return empty, webmail.Session{}, "", false
+		return empty, mailbox.Session{}, "", false
 	}
-	folder, err := webmail.DecodeFolderName(source.FolderEnc)
+	folder, err := mailbox.DecodeFolderName(source.FolderEnc)
 	if err != nil || source.UID == 0 || source.UIDValidity == 0 {
 		authError(c, 400, "INVALID_PARAMS")
-		return empty, webmail.Session{}, "", false
+		return empty, mailbox.Session{}, "", false
 	}
 	client, session, ok := h.Native.dialIMAP(c)
 	if !ok {
@@ -60,13 +60,13 @@ func (h MailboxCalendarHandler) readSchedulingMail(c *gin.Context, source calend
 	if !mailboxExpectedValidity(c, client, folder, source.UIDValidity, true) {
 		return empty, session, "", false
 	}
-	rawClient, ok := client.(webmail.RawMessageAccessor)
+	rawClient, ok := client.(mailbox.RawMessageAccessor)
 	if !ok {
 		authError(c, 503, "CALENDAR_SOURCE_UNAVAILABLE")
 		return empty, session, "", false
 	}
 	raw, validity, err := rawClient.GetRawMessage(c.Request.Context(), folder, source.UID)
-	if errors.Is(err, webmail.ErrMessageNotFound) {
+	if errors.Is(err, mailbox.ErrMessageNotFound) {
 		authError(c, 404, "MESSAGE_NOT_FOUND")
 		return empty, session, "", false
 	}

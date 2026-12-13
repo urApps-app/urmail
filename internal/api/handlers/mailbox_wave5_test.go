@@ -15,8 +15,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	storepg "github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestAppPasswordTokenFormatAndHash(t *testing.T) {
@@ -83,7 +83,7 @@ func TestCreateAppPasswordValidation(t *testing.T) {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 2, Address: "u@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 2, Address: "u@example.test"})
 		c.Next()
 	})
 	r.POST("/app-passwords", h.CreateMailboxAppPassword)

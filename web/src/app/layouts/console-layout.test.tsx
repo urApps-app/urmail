@@ -153,9 +153,9 @@ describe("ConsoleLayout", () => {
     expect(screen.getByText("限 2 个域名")).toBeTruthy();
 
     // Unauthorized items are hidden
-    expect(screen.queryByText("身份与权限")).toBeNull();
+    expect(screen.queryByText("管理员与权限")).toBeNull();
     expect(screen.queryByText("系统设置")).toBeNull();
-    expect(screen.queryByText("通知与审计")).toBeNull();
+    expect(screen.queryByText("通知")).toBeNull();
 
     // Topbar warning role badge removed; role label lives in AccountMenu trigger
     const header = document.querySelector("header");
@@ -214,7 +214,7 @@ describe("ConsoleLayout", () => {
       screen.getByRole("link", { name: "外观与品牌" }).getAttribute("href"),
     ).toBe("/console/appearance");
     expect(
-      screen.getByRole("link", { name: "开放平台" }).getAttribute("href"),
+      screen.getByRole("link", { name: "开放 API" }).getAttribute("href"),
     ).toBe("/console/open-platform");
     expect(screen.queryByText("已安装插件")).toBeNull();
     expect(screen.queryByText("插件市场")).toBeNull();
@@ -222,16 +222,18 @@ describe("ConsoleLayout", () => {
 
     // Flat items in 基础设施与安全
     expect(
-      screen.getByRole("link", { name: "站点与证书" }).getAttribute("href"),
+      screen
+        .getByRole("link", { name: "Web 站点 (Caddy)" })
+        .getAttribute("href"),
     ).toBe("/console/sites");
     expect(
       screen.getByRole("link", { name: "备份与恢复" }).getAttribute("href"),
     ).toBe("/console/backup");
     expect(
-      screen.getByRole("link", { name: "身份与权限" }).getAttribute("href"),
+      screen.getByRole("link", { name: "管理员与权限" }).getAttribute("href"),
     ).toBe("/console/admins");
     expect(
-      screen.getByRole("link", { name: "通知与审计" }).getAttribute("href"),
+      screen.getByRole("link", { name: "通知" }).getAttribute("href"),
     ).toBe("/console/notifications");
     expect(
       screen.getByRole("link", { name: "系统设置" }).getAttribute("href"),
@@ -259,19 +261,19 @@ describe("ConsoleLayout", () => {
     unmount();
 
     const { unmount: unmountCerts } = renderConsole("/console/certificates");
-    const sitesLink = screen.getByRole("link", { name: "站点与证书" });
+    const sitesLink = screen.getByRole("link", { name: "Web 站点 (Caddy)" });
     expect(sitesLink.getAttribute("href")).toBe("/console/sites");
     expect(sitesLink.className).toContain("bg-[var(--console-nav-active)]");
     unmountCerts();
 
     renderConsole("/console/audit");
-    const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
+    const notifyAuditLink = screen.getByRole("link", { name: "通知" });
     expect(notifyAuditLink.className).toContain(
       "bg-[var(--console-nav-active)]",
     );
   });
 
-  it("routes audit-only administrators to /console/audit on 通知与审计", () => {
+  it("routes audit-only administrators to /console/audit on 通知", () => {
     authState.admin = {
       role_preset: "security_auditor",
       is_super_admin: false,
@@ -281,7 +283,7 @@ describe("ConsoleLayout", () => {
     };
 
     renderConsole("/console/audit");
-    const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
+    const notifyAuditLink = screen.getByRole("link", { name: "通知" });
     expect(notifyAuditLink.getAttribute("href")).toBe("/console/audit");
     expect(notifyAuditLink.className).toContain(
       "bg-[var(--console-nav-active)]",

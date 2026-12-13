@@ -273,7 +273,7 @@ export function MfaSettingsPage({
                 </div>
               )}
               {notice && (
-                <div className="p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2">
+                <div className="p-3 text-sm bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)] rounded-md flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>{notice}</span>
                 </div>
@@ -454,7 +454,7 @@ export function MfaSettingsPage({
                 className={
                   passwordStatus.type === "error"
                     ? "p-3 text-sm bg-destructive/10 text-destructive rounded-md flex items-center gap-2"
-                    : "p-3 text-sm bg-emerald-500/10 text-emerald-700 rounded-md flex items-center gap-2"
+                    : "p-3 text-sm bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)] rounded-md flex items-center gap-2"
                 }
               >
                 {passwordStatus.type === "error" ? (

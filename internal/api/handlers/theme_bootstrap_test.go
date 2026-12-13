@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubThemeDomainResolver struct {
@@ -79,7 +79,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 
 	r := gin.New()
 	r.GET("/api/v1/mailbox/theme/bootstrap", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 42,
 			Address:   "alice@acme.test",

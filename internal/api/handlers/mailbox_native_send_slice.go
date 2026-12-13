@@ -26,9 +26,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -134,7 +134,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 	}
 	ref := mailboxsend.DraftRef{}
 	if req.DraftSource != nil {
-		folder, e := webmail.DecodeFolderName(req.DraftSource.Folder)
+		folder, e := mailbox.DecodeFolderName(req.DraftSource.Folder)
 		if e != nil || req.DraftSource.UID == 0 || req.DraftSource.UIDValidity == 0 {
 			authError(c, 400, "INVALID_PARAMS")
 			return
@@ -154,7 +154,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 		if e == nil && validity == ref.Validity {
 			_, e = client.GetMessage(c.Request.Context(), folder, ref.UID)
 		} else if e == nil {
-			e = webmail.ErrDraftChanged
+			e = mailbox.ErrDraftChanged
 		}
 		_ = client.Close()
 		if e != nil {
@@ -162,13 +162,13 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 			return
 		}
 	}
-	out := webmail.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
+	out := mailbox.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
 	identity.Apply(&out)
 	if !h.evaluateComposeBeforeSend(c, session, &out) {
 		return
 	}
-	out = webmail.FreezeOutgoing(out)
-	out.Raw = []byte(webmail.BuildMIME(out.From, out))
+	out = mailbox.FreezeOutgoing(out)
+	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
 	rawSealed, err := mailboxsend.Seal(h.Secrets, string(out.Raw))
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
@@ -214,7 +214,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 	if sendErr != nil {
 		status = ledgerUncertain
 		code = "MAILBOX_SEND_UNCERTAIN"
-		if errors.Is(sendErr, webmail.ErrSubmitFailed) {
+		if errors.Is(sendErr, mailbox.ErrSubmitFailed) {
 			status = ledgerRejected
 			code = "SMTP_UNAVAILABLE"
 		}
@@ -255,7 +255,7 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 // bytes live in Sent, APPEND when they do not, then close the copy state and
 // release the source draft. Every failure degrades to `pending` (never an
 // HTTP error — the response is already committed by the caller).
-func (h *MailboxNativeHandler) reconcileSentCopySlice(ctx context.Context, ledger SendLedger, claim store.MailboxSendReceipts, client webmail.Client, session webmail.Session) {
+func (h *MailboxNativeHandler) reconcileSentCopySlice(ctx context.Context, ledger SendLedger, claim store.MailboxSendReceipts, client mailbox.Client, session mailbox.Session) {
 	deferPending := func(cause error) {
 		println("ZZ defer:", cause.Error())
 		_ = ledger.DeferCopy(ctx, claim.TenantID, claim.MailboxID, claim.ID, claim.ClaimToken)
@@ -269,7 +269,7 @@ func (h *MailboxNativeHandler) reconcileSentCopySlice(ctx context.Context, ledge
 		deferPending(err)
 		return
 	}
-	finder, ok := client.(webmail.SentCopyFinder)
+	finder, ok := client.(mailbox.SentCopyFinder)
 	if !ok {
 		deferPending(errors.New("copy reconciliation unavailable"))
 		return
@@ -324,12 +324,12 @@ func (h *MailboxNativeHandler) reconcileSentCopySlice(ctx context.Context, ledge
 // saveDraftJournalSlice mirrors the PG draft journal semantics on the ledger:
 // claim the idempotency key (conflict on digest mismatch, conservative 409 on
 // an unfinished claim), APPEND via the IMAP DraftAppender, then complete.
-func (h *MailboxNativeHandler) saveDraftJournalSlice(c *gin.Context, appender webmail.DraftAppender, client webmail.Client, session webmail.Session, req mailboxDraftRequest, out webmail.Outgoing, folder string) (webmail.DraftSaveResult, bool) {
+func (h *MailboxNativeHandler) saveDraftJournalSlice(c *gin.Context, appender mailbox.DraftAppender, client mailbox.Client, session mailbox.Session, req mailboxDraftRequest, out mailbox.Outgoing, folder string) (mailbox.DraftSaveResult, bool) {
 	ledger := h.SendLedger
 	key := c.GetHeader("Idempotency-Key")
 	if !validScheduleKey(key) {
 		authError(c, 400, "INVALID_PARAMS")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	body, _ := json.Marshal(req)
 	sum := sha256.Sum256(body)
@@ -337,28 +337,28 @@ func (h *MailboxNativeHandler) saveDraftJournalSlice(c *gin.Context, appender we
 	random := make([]byte, 16)
 	if _, err := cryptoRand.Read(random); err != nil {
 		authError(c, 503, "INTERNAL_ERROR")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	out.MessageID = "<draft." + hex.EncodeToString(random) + "@urmail.invalid>"
-	raw := []byte(webmail.BuildDraftMIME(out.From, out))
+	raw := []byte(mailbox.BuildDraftMIME(out.From, out))
 	rawSum := sha256.Sum256(raw)
 	receipt := draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
 
 	status, stored, err := ledger.ClaimDraftSave(c.Request.Context(), session.TenantID, session.MailboxID, key, digest, out.MessageID)
 	if errors.Is(err, ErrLedgerConflict) {
 		authError(c, 409, "IDEMPOTENCY_CONFLICT")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	switch status {
 	case "done":
 		var prior draftSaveReceipt
 		if jsonErr := json.Unmarshal([]byte(stored), &prior); jsonErr != nil {
 			authError(c, 503, "DB_ERROR")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		if !prior.Result.CleanupPending {
 			return prior.Result, true
@@ -376,12 +376,12 @@ func (h *MailboxNativeHandler) saveDraftJournalSlice(c *gin.Context, appender we
 		// claimed by a concurrent request and still unfinished: conservative
 		// fail-closed (a second append here could duplicate the draft).
 		authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 }
 
 // finishFreshDraftSaveSlice appends the fresh draft and completes the claim.
-func (h *MailboxNativeHandler) finishFreshDraftSaveSlice(c *gin.Context, appender webmail.DraftAppender, client webmail.Client, session webmail.Session, key string, receipt *draftSaveReceipt, out webmail.Outgoing, folder string) (webmail.DraftSaveResult, bool) {
+func (h *MailboxNativeHandler) finishFreshDraftSaveSlice(c *gin.Context, appender mailbox.DraftAppender, client mailbox.Client, session mailbox.Session, key string, receipt *draftSaveReceipt, out mailbox.Outgoing, folder string) (mailbox.DraftSaveResult, bool) {
 	result, appendErr := appender.AppendPreparedDraft(c.Request.Context(), folder, out.Raw)
 	if appendErr != nil {
 		authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
@@ -411,7 +411,7 @@ func (h *MailboxNativeHandler) finishFreshDraftSaveSlice(c *gin.Context, appende
 // --- send receipts ---
 
 // listSendReceiptsSlice serves the owner-scoped receipt list from the ledger.
-func (h *MailboxNativeHandler) listSendReceiptsSlice(c *gin.Context, session webmail.Session) {
+func (h *MailboxNativeHandler) listSendReceiptsSlice(c *gin.Context, session mailbox.Session) {
 	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 32)
 	offset, _ := strconv.ParseInt(c.Query("offset"), 10, 32)
 	if limit <= 0 || limit > 100 {
@@ -433,7 +433,7 @@ func (h *MailboxNativeHandler) listSendReceiptsSlice(c *gin.Context, session web
 }
 
 // getSendReceiptSlice serves one owner-scoped receipt from the ledger.
-func (h *MailboxNativeHandler) getSendReceiptSlice(c *gin.Context, session webmail.Session) {
+func (h *MailboxNativeHandler) getSendReceiptSlice(c *gin.Context, session mailbox.Session) {
 	id, e := strconv.ParseInt(c.Param("id"), 10, 64)
 	if e != nil || id <= 0 {
 		authError(c, 400, "INVALID_PARAMS")
@@ -454,7 +454,7 @@ func (h *MailboxNativeHandler) getSendReceiptSlice(c *gin.Context, session webma
 // repairSendReceiptCopySlice mirrors mailboxsend.Service.Repair through the
 // ledger: reconcile the exact bytes in Sent, APPEND when missing, then close
 // the copy state under the owner claim.
-func (h *MailboxNativeHandler) repairSendReceiptCopySlice(c *gin.Context, session webmail.Session) {
+func (h *MailboxNativeHandler) repairSendReceiptCopySlice(c *gin.Context, session mailbox.Session) {
 	id, e := strconv.ParseInt(c.Param("id"), 10, 64)
 	if e != nil || id <= 0 {
 		authError(c, 400, "INVALID_PARAMS")
@@ -486,7 +486,7 @@ func (h *MailboxNativeHandler) repairSendReceiptCopySlice(c *gin.Context, sessio
 		authError(c, 409, "SENT_COPY_PENDING")
 		return
 	}
-	finder, ok := client.(webmail.SentCopyFinder)
+	finder, ok := client.(mailbox.SentCopyFinder)
 	if !ok {
 		_ = ledger.DeferCopy(c.Request.Context(), claim.TenantID, claim.MailboxID, claim.ID, claim.ClaimToken)
 		authError(c, 502, "IMAP_UNAVAILABLE")

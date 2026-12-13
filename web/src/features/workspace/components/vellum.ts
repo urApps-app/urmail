@@ -53,3 +53,26 @@ export const vellumTagAmber =
 /** Hairline text input on paper ground. */
 export const vellumInput =
   "h-[34px] rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-3 text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]";
+
+/** 44px single-line toolbar strip. */
+export const vellumToolbar =
+  "flex h-11 items-center gap-1 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-2";
+
+/** Capsule control group inside a toolbar. */
+export const vellumToolbarGroup =
+  "inline-flex items-center gap-0.5 rounded-full border border-[var(--um-border)] p-0.5";
+
+/** Compact list/item card surface. */
+export const vellumItemCard =
+  "rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2.5";
+
+/**
+ * Hover/focus reveal for secondary actions. Touch devices keep actions visible
+ * (`@media (hover: none)`). Pair with a `group` ancestor.
+ */
+export const vellumHoverActions =
+  "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+
+/** Icon-only control; expands to 44px touch target when hover is unavailable. */
+export const vellumIconButton =
+  "inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-secondary)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] min-h-8 min-w-8 [@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11";

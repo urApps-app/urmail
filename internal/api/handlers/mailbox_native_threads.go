@@ -8,14 +8,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // ThreadMembers serves GET /api/v1/mailbox/folders/:name/messages/:uid/thread
 // — the cross-folder member list of the thread containing (folder, uid).
 // Contract: Shared/design/THREAD-MEMBERS-API-CONTRACT.md (v0.6.20 task ②).
 func (h *MailboxNativeHandler) ThreadMembers(c *gin.Context) {
-	folder, err := webmail.DecodeFolderName(c.Param("name"))
+	folder, err := mailbox.DecodeFolderName(c.Param("name"))
 	if err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -39,7 +39,7 @@ func (h *MailboxNativeHandler) ThreadMembers(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
-	opts := webmail.ClampThreadMembersOpts(webmail.ThreadMembersOpts{
+	opts := mailbox.ClampThreadMembersOpts(mailbox.ThreadMembersOpts{
 		Limit:     int(limit64),
 		AnchorUID: uint32(anchor64),
 		Before:    before,
@@ -51,9 +51,9 @@ func (h *MailboxNativeHandler) ThreadMembers(c *gin.Context) {
 	result, err := client.GetThreadMembers(c.Request.Context(), folder, uint32(uid64), opts)
 	if err != nil {
 		switch {
-		case errors.Is(err, webmail.ErrThreadMemberNotFound):
+		case errors.Is(err, mailbox.ErrThreadMemberNotFound):
 			authError(c, http.StatusNotFound, "MESSAGE_NOT_FOUND")
-		case errors.Is(err, webmail.ErrInvalidThreadCursor):
+		case errors.Is(err, mailbox.ErrInvalidThreadCursor):
 			authError(c, http.StatusBadRequest, "INVALID_THREAD_QUERY")
 		default:
 			authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")

@@ -53,3 +53,58 @@ func (q *Queries) TenantDeliveryOutcomeCounts(ctx context.Context, arg TenantDel
 	}
 	return items, nil
 }
+
+const tenantDeliveryOutcomeCountsForDomains = `-- name: TenantDeliveryOutcomeCountsForDomains :many
+SELECT status,count(*)::bigint AS count FROM (
+ SELECT DISTINCT ON(instance,lifecycle_id,recipient) status
+ FROM delivery_events
+ WHERE tenant_id=$1 AND occurred_at >= $2 AND occurred_at <= $3::timestamptz
+   AND recipient IS NOT NULL AND status IN('sent','bounced','expired','deferred')
+   AND EXISTS (
+     SELECT 1 FROM unnest($4::text[]) AS allowed(fqdn)
+     WHERE allowed.fqdn = sender_domain OR allowed.fqdn = recipient_domain
+   )
+ ORDER BY instance,lifecycle_id,recipient,occurred_at DESC,id DESC
+) AS latest GROUP BY status ORDER BY status
+`
+
+type TenantDeliveryOutcomeCountsForDomainsParams struct {
+	TenantID    pgtype.Int8 `json:"tenant_id"`
+	OccurredAt  int64       `json:"occurred_at"`
+	WindowEnd   int64       `json:"window_end"`
+	DomainFqdns []string    `json:"domain_fqdns"`
+}
+
+type TenantDeliveryOutcomeCountsForDomainsRow struct {
+	Status string `json:"status"`
+	Count  int64  `json:"count"`
+}
+
+// TenantDeliveryOutcomeCountsForDomains matches either stored envelope
+// address domain: sender_domain or recipient_domain. Postfix orig_to is not
+// persisted (the parser ignores it). A forward shows up as the rewritten
+// envelope recipient, so the forward target domain is recipient_domain.
+func (q *Queries) TenantDeliveryOutcomeCountsForDomains(ctx context.Context, arg TenantDeliveryOutcomeCountsForDomainsParams) ([]TenantDeliveryOutcomeCountsForDomainsRow, error) {
+	rows, err := q.db.Query(ctx, tenantDeliveryOutcomeCountsForDomains,
+		arg.TenantID,
+		arg.OccurredAt,
+		arg.WindowEnd,
+		arg.DomainFqdns,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TenantDeliveryOutcomeCountsForDomainsRow{}
+	for rows.Next() {
+		var i TenantDeliveryOutcomeCountsForDomainsRow
+		if err := rows.Scan(&i.Status, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

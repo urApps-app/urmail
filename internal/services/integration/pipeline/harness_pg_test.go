@@ -13,10 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ---- 假依赖 ---------------------------------------------------------------
@@ -328,12 +328,12 @@ func (f *fixture) enableStages(pluginID string, mutate func(*Settings), stages .
 	}
 }
 
-func arrival(tenant, mailbox int64, email string, uid uint32, messageID string, attachments bool) Arrival {
+func arrival(tenant, mailboxID int64, email string, uid uint32, messageID string, attachments bool) Arrival {
 	return Arrival{
-		TenantID: tenant, MailboxID: mailbox, Email: email, Folder: "INBOX", UIDValidity: 7,
-		Message: webmail.MessageSummary{
+		TenantID: tenant, MailboxID: mailboxID, Email: email, Folder: "INBOX", UIDValidity: 7,
+		Message: mailbox.MessageSummary{
 			UID: uid, MessageID: messageID, Subject: "Quarterly report", Size: 1234, HasAttachments: attachments,
-			From: []webmail.Address{{Email: "boss@corp.test"}}, To: []webmail.Address{{Email: email}},
+			From: []mailbox.Address{{Email: "boss@corp.test"}}, To: []mailbox.Address{{Email: email}},
 		},
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestValidateLabelInput(t *testing.T) {
@@ -54,7 +54,7 @@ func TestUnsubscribeBlocksPrivateAndInvalidURLs(t *testing.T) {
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/messages/unsubscribe", bytes.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 1, Address: "a@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 1, Address: "a@example.com"})
 
 		h.UnsubscribeMessage(c)
 		if w.Code != http.StatusBadRequest {

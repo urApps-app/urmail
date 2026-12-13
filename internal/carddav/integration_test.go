@@ -12,22 +12,22 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // pgSessionLookup resolves mailbox sessions through the platform store, the
 // same path handlers.StoreMailboxNative uses in production.
 type pgSessionLookup struct{ q *store.Queries }
 
-func (l pgSessionLookup) GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error) {
+func (l pgSessionLookup) GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error) {
 	row, err := l.q.PlatformGetMailboxSession(ctx, tokenHash)
 	if err != nil {
-		return webmail.Session{}, err
+		return mailbox.Session{}, err
 	}
-	return webmail.Session{
+	return mailbox.Session{
 		TokenHash:       row.TokenHash,
 		TenantID:        row.TenantID,
 		MailboxID:       row.MailboxID,

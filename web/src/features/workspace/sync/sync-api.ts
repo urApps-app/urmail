@@ -1,4 +1,4 @@
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { sha256Hex } from "./sha256";
 import type {
   SyncAck,

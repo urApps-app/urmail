@@ -517,6 +517,9 @@ func (s *Service) UpdateNote(ctx context.Context, tenantID, callerMailboxID, not
 	if err != nil {
 		return nil, err
 	}
+	if in.ExpectedVersion != nil && *in.ExpectedVersion != note.Version {
+		return nil, ErrConflict
+	}
 	contentOrTitleChanged := false
 	if in.Title != nil {
 		trimmed := strings.TrimSpace(*in.Title)

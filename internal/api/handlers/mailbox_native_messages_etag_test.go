@@ -19,8 +19,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/rendercache"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // etagTestHandler builds the native fixture (fake IMAP, no PG) and
@@ -33,8 +33,8 @@ func etagTestHandler(t *testing.T, withCache bool) (*gin.Engine, *fakeIMAPClient
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	msg := &webmail.Message{
-		MessageSummary: webmail.MessageSummary{UID: 7, Subject: "original render"},
+	msg := &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "original render"},
 		UIDValidity:    42,
 		HTML:           "<p>original</p>",
 	}
@@ -49,7 +49,7 @@ func etagTestHandler(t *testing.T, withCache bool) (*gin.Engine, *fakeIMAPClient
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: imap},
 	}
 	if withCache {
@@ -66,7 +66,7 @@ type freshCopyIMAPClient struct {
 	fakeIMAPClient
 }
 
-func (f *freshCopyIMAPClient) GetMessage(ctx context.Context, folder string, uid uint32) (*webmail.Message, error) {
+func (f *freshCopyIMAPClient) GetMessage(ctx context.Context, folder string, uid uint32) (*mailbox.Message, error) {
 	msg, err := f.fakeIMAPClient.GetMessage(ctx, folder, uid)
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func etagRequest(t *testing.T, r *gin.Engine, token, path, ifNoneMatch string) *
 // the ETag matches the sha256 of the exact body bytes.
 func TestGetMessageETagConditionalRequests(t *testing.T) {
 	r, imap, token := etagTestHandler(t, true)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	path := "/api/v1/mailbox/folders/" + folder + "/messages/7"
 
 	// First open: fresh render.
@@ -177,7 +177,7 @@ func TestGetMessageETagConditionalRequests(t *testing.T) {
 // absent.
 func TestGetMessageETagWithoutRenderCache(t *testing.T) {
 	r, _, token := etagTestHandler(t, false)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	path := "/api/v1/mailbox/folders/" + folder + "/messages/7"
 
 	first := etagRequest(t, r, token, path, "")
@@ -206,7 +206,7 @@ func TestGetMessageETagWithoutRenderCache(t *testing.T) {
 
 func TestGetMessageRenderCacheIgnoresViewportWidth(t *testing.T) {
 	r, _, token := etagTestHandler(t, true)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	path := "/api/v1/mailbox/folders/" + folder + "/messages/7"
 
 	reqWide := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)

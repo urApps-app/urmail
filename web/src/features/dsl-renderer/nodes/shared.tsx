@@ -22,16 +22,21 @@ export function gapClass(gap: string | undefined): string {
 const TONE_BORDER: Record<Tone, string> = {
   neutral: "border-border",
   info: "border-border",
-  success: "border-[var(--um-success-border)]",
-  warning: "border-[var(--um-warning-border)]",
-  danger: "border-[var(--um-danger-border)]",
+  success: "border-[var(--console-status-ok-border,var(--um-success-border))]",
+  warning:
+    "border-[var(--console-status-warn-border,var(--um-warning-border))]",
+  danger:
+    "border-[var(--console-status-danger-border,var(--um-danger-border))]",
 };
 const TONE_FILL: Record<Tone, string> = {
   neutral: "bg-muted/40 text-foreground",
   info: "bg-muted/40 text-foreground",
-  success: "bg-[var(--um-success-fill)] text-[var(--um-success-text)]",
-  warning: "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
-  danger: "bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
+  success:
+    "bg-[var(--console-status-ok-fill,var(--um-success-fill))] text-[var(--console-status-ok-text,var(--um-success-text))]",
+  warning:
+    "bg-[var(--console-status-warn-fill,var(--um-warning-fill))] text-[var(--console-status-warn-text,var(--um-warning-text))]",
+  danger:
+    "bg-[var(--console-status-danger-fill,var(--um-danger-fill))] text-[var(--console-status-danger-text,var(--um-danger-text))]",
 };
 
 export function asTone(v: unknown): Tone {
@@ -51,11 +56,11 @@ export function toneBox(tone: Tone): string {
 export function toneText(tone: Tone): string {
   switch (tone) {
     case "success":
-      return "text-[var(--um-success-text)]";
+      return "text-[var(--console-status-ok-text,var(--um-success-text))]";
     case "warning":
-      return "text-[var(--um-warning-text)]";
+      return "text-[var(--console-status-warn-text,var(--um-warning-text))]";
     case "danger":
-      return "text-[var(--um-danger-text)]";
+      return "text-[var(--console-status-danger-text,var(--um-danger-text))]";
     default:
       return "text-muted-foreground";
   }
@@ -161,7 +166,7 @@ export function SourceGate({
       <div
         role="alert"
         data-testid="dsl-source-error"
-        className="flex items-center justify-between gap-3 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] px-3 py-2 text-sm text-[var(--um-danger-text)]"
+        className="flex items-center justify-between gap-3 rounded-md border border-[var(--console-status-danger-border,var(--um-danger-border))] bg-[var(--console-status-danger-fill,var(--um-danger-fill))] px-3 py-2 text-sm text-[var(--console-status-danger-text,var(--um-danger-text))]"
       >
         <span>{t("dsl.load_failed")}</span>
         <Button type="button" size="sm" variant="outline" onClick={rt.reload}>

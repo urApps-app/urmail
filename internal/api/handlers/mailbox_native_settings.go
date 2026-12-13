@@ -19,8 +19,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/domain/mailboxsettings"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // MailboxSettings is one mailbox's self-service identity snapshot.
@@ -225,15 +225,15 @@ type mailboxSettingsRequest struct {
 	ExpectedVersion  int64           `json:"expected_version"`
 }
 
-func (h *MailboxNativeHandler) settingsReady(c *gin.Context) (webmail.Session, bool) {
+func (h *MailboxNativeHandler) settingsReady(c *gin.Context) (mailbox.Session, bool) {
 	if !h.requireEnabled(c) || h.SelfSettings == nil {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
 	return session, true
 }
@@ -299,7 +299,7 @@ func (h *MailboxNativeHandler) PutSettings(c *gin.Context) {
 		authError(c, http.StatusBadRequest, mailboxsettings.ErrSignature.Error())
 		return
 	}
-	html, _ = webmail.SanitizeHTML(html)
+	html, _ = mailbox.SanitizeHTML(html)
 	prefs, err := mailboxsettings.Preferences(req.Preferences)
 	if err != nil {
 		authError(c, http.StatusBadRequest, mailboxsettings.ErrPreferences.Error())

@@ -42,7 +42,7 @@ test("HTML mail blocks CSS, SVG and image tracking in a sandboxed frame", async 
   });
   await page.goto("/__webmail_csp_fixture");
   await page.evaluate(async (origin) => {
-    const modulePath = "/src/features/webmail/sanitize-html-mail.ts";
+    const modulePath = "/src/features/mailbox/sanitize-html-mail.ts";
     const { sanitizeHtmlMail } = await import(/* @vite-ignore */ modulePath);
     const html = `<html><head><style>@import url('${origin}/__tracker/import.css'); @font-face {font-family: tracker;src:url('${origin}/__tracker/font.woff2')} .tracked {background-image:url('${origin}/__tracker/style.gif');font-family:tracker}</style></head><body><p class="tracked">Preserved message</p><p style="background-image:url('${origin}/__tracker/inline.gif')">Inline style</p><svg width="10" height="10"><image href="${origin}/__tracker/svg.gif" width="10" height="10"/></svg><img src="${origin}/__tracker/img.gif"><video poster="${origin}/__tracker/poster.gif" src="${origin}/__tracker/movie.mp4"></video></body></html>`;
     const frame = document.createElement("iframe");
@@ -91,7 +91,7 @@ test("one sanitized message reflows when only the reading pane changes width", a
   const html = await readFile(
     resolve(
       process.cwd(),
-      "../internal/webmail/testdata/corpus/INBOX-37846-infura-dark.golden.html",
+      "../internal/mailbox/testdata/corpus/INBOX-37846-infura-dark.golden.html",
     ),
     "utf8",
   );
@@ -113,7 +113,7 @@ test("one sanitized message reflows when only the reading pane changes width", a
   await page.goto("/__webmail_layout_fixture");
   const frame = page.locator("iframe");
   await frame.evaluate(async (element, html) => {
-    const modulePath = "/src/features/webmail/sanitize-html-mail.ts";
+    const modulePath = "/src/features/mailbox/sanitize-html-mail.ts";
     const { sanitizeHtmlMail } = await import(/* @vite-ignore */ modulePath);
     (element as HTMLIFrameElement).srcdoc = sanitizeHtmlMail(html);
   }, html);

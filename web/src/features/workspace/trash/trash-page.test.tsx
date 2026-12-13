@@ -17,8 +17,8 @@ const h = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/webmail/mailbox-api")>()),
+vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/mailbox/mailbox-api")>()),
   mailboxRequest: h.mailboxRequest,
   getMailboxAddress: () => "me@example.com",
 }));
@@ -180,7 +180,11 @@ describe("TrashPage", () => {
         ([, o]) => (o as { method?: string } | undefined)?.method === "DELETE",
       ),
     ).toBe(false);
-    fireEvent.click(screen.getByText("workspace.trash.purge_confirm"));
+    expect(screen.getByText("workspace.trash.purge_confirm")).toBeTruthy();
+    const purgeButtons = screen.getAllByRole("button", {
+      name: "workspace.trash.purge",
+    });
+    fireEvent.click(purgeButtons[purgeButtons.length - 1]);
     await waitFor(() =>
       expect(h.mailboxRequest).toHaveBeenCalledWith(
         "/api/v1/workspace/trash/event/11",

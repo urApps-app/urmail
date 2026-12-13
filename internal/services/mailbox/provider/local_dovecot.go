@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const defaultInboxFolder = "INBOX"
@@ -16,19 +16,19 @@ const defaultInboxFolder = "INBOX"
 // PrincipalIMAPDialer opens an authenticated IMAP session for a verified
 // mailbox Principal without requiring a plaintext user password.
 type PrincipalIMAPDialer interface {
-	DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (webmail.Client, error)
+	DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (mailbox.Client, error)
 }
 
 // PrincipalSubmitter submits outgoing mail on behalf of a verified mailbox
 // Principal without requiring a plaintext user password.
 type PrincipalSubmitter interface {
-	SendForPrincipal(ctx context.Context, p principal.Principal, targetAddress string, msg webmail.Outgoing) (webmail.Submission, error)
+	SendForPrincipal(ctx context.Context, p principal.Principal, targetAddress string, msg mailbox.Outgoing) (mailbox.Submission, error)
 }
 
-// MasterSubmitter adapts a webmail.Submitter using Dovecot/Postfix master-user
+// MasterSubmitter adapts a mailbox.Submitter using Dovecot/Postfix master-user
 // credentials so LocalDovecotProvider can submit mail without user passwords.
 type MasterSubmitter struct {
-	Submitter           webmail.Submitter
+	Submitter           mailbox.Submitter
 	MasterUser          string
 	MasterSecret        string
 	AllowedAddressCheck func(ctx context.Context, p principal.Principal, targetAddress string) bool
@@ -37,26 +37,26 @@ type MasterSubmitter struct {
 
 // SendForPrincipal authorizes p, emits an audit record, and submits msg via
 // "<targetAddress>*<MasterUser>" with MasterSecret.
-func (m MasterSubmitter) SendForPrincipal(ctx context.Context, p principal.Principal, targetAddress string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (m MasterSubmitter) SendForPrincipal(ctx context.Context, p principal.Principal, targetAddress string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	if err := validateMailboxPrincipal(p, p.MailboxID); err != nil {
-		return webmail.Submission{}, err
+		return mailbox.Submission{}, err
 	}
 	targetAddress = strings.TrimSpace(targetAddress)
 	if targetAddress == "" || strings.ContainsAny(targetAddress, "*\r\n\t ") {
-		return webmail.Submission{}, fmt.Errorf("%w: invalid target address", ErrInvalidInput)
+		return mailbox.Submission{}, fmt.Errorf("%w: invalid target address", ErrInvalidInput)
 	}
 	if m.AllowedAddressCheck != nil && !m.AllowedAddressCheck(ctx, p, targetAddress) {
-		return webmail.Submission{}, fmt.Errorf("%w: target address not permitted for principal", ErrForbiddenMailboxAccess)
+		return mailbox.Submission{}, fmt.Errorf("%w: target address not permitted for principal", ErrForbiddenMailboxAccess)
 	}
 	if m.Submitter == nil || m.MasterSecret == "" {
-		return webmail.Submission{}, fmt.Errorf("%w: submitter not configured", ErrUnsupported)
+		return mailbox.Submission{}, fmt.Errorf("%w: submitter not configured", ErrUnsupported)
 	}
 	masterUser := strings.TrimSpace(m.MasterUser)
 	if masterUser == "" {
 		masterUser = "urmail-master"
 	}
 	if strings.ContainsAny(masterUser, "*:\r\n\t ") {
-		return webmail.Submission{}, fmt.Errorf("%w: invalid master user", ErrInvalidInput)
+		return mailbox.Submission{}, fmt.Errorf("%w: invalid master user", ErrInvalidInput)
 	}
 	if m.AuditFunc != nil {
 		m.AuditFunc(ctx, p, targetAddress)
@@ -150,7 +150,7 @@ func (p *LocalDovecotProvider) authorizeAndResolve(ctx context.Context, reqMailb
 	return pr, targetAddr, nil
 }
 
-func (p *LocalDovecotProvider) dial(ctx context.Context, pr principal.Principal, targetAddr string) (webmail.Client, error) {
+func (p *LocalDovecotProvider) dial(ctx context.Context, pr principal.Principal, targetAddr string) (mailbox.Client, error) {
 	if p.dialer == nil {
 		return nil, fmt.Errorf("%w: imap dialer not configured", ErrUnsupported)
 	}
@@ -215,7 +215,7 @@ func (p *LocalDovecotProvider) ListMessages(ctx context.Context, req ListMessage
 		cursorUID = uint32(parsed)
 	}
 
-	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{
+	res, err := client.ListMessages(ctx, folder, mailbox.ListOpts{
 		Limit:     req.Limit,
 		Offset:    req.Offset,
 		Query:     req.Query,
@@ -455,7 +455,7 @@ func (p *LocalDovecotProvider) SendMessage(ctx context.Context, req SendMessageR
 	if from == "" {
 		from = targetAddr
 	}
-	outgoing := webmail.Outgoing{
+	outgoing := mailbox.Outgoing{
 		From:        from,
 		ReplyTo:     req.ReplyTo,
 		To:          append([]string(nil), req.To...),
@@ -467,10 +467,10 @@ func (p *LocalDovecotProvider) SendMessage(ctx context.Context, req SendMessageR
 		InReplyTo:   req.InReplyTo,
 		References:  req.References,
 		Date:        p.now().UTC(),
-		Attachments: make([]webmail.OutgoingAttachment, 0, len(req.Attachments)),
+		Attachments: make([]mailbox.OutgoingAttachment, 0, len(req.Attachments)),
 	}
 	for _, att := range req.Attachments {
-		outgoing.Attachments = append(outgoing.Attachments, webmail.OutgoingAttachment{
+		outgoing.Attachments = append(outgoing.Attachments, mailbox.OutgoingAttachment{
 			ContentID:   att.ContentID,
 			Inline:      att.Inline,
 			Filename:    att.Filename,
@@ -532,7 +532,7 @@ func (p *LocalDovecotProvider) SyncState(ctx context.Context, req SyncStateReque
 		UpdatedAt:       p.now().UTC(),
 	}
 
-	if sr, ok := client.(webmail.FolderStatusReader); ok {
+	if sr, ok := client.(mailbox.FolderStatusReader); ok {
 		total, unseen, countErr := sr.FolderCounts(ctx, folder)
 		if countErr == nil {
 			state.TotalMessages = int(total)
@@ -541,7 +541,7 @@ func (p *LocalDovecotProvider) SyncState(ctx context.Context, req SyncStateReque
 		}
 	}
 
-	listRes, err := client.ListMessages(ctx, folder, webmail.ListOpts{Limit: 1})
+	listRes, err := client.ListMessages(ctx, folder, mailbox.ListOpts{Limit: 1})
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +577,7 @@ func (p *LocalDovecotProvider) SyncDelta(ctx context.Context, req SyncDeltaReque
 		cursorUID = uint32(parsed)
 	}
 
-	res, err := client.ListMessages(ctx, folder, webmail.ListOpts{
+	res, err := client.ListMessages(ctx, folder, mailbox.ListOpts{
 		Limit:     req.Limit,
 		CursorUID: cursorUID,
 	})
@@ -667,7 +667,7 @@ func groupUIDsByFolder(defaultFolder string, ids []CanonicalMessageID) (map[stri
 	return byFolder, order, nil
 }
 
-func mapWebmailSummary(linkedAccountID int64, folder string, m webmail.MessageSummary) MessageSummary {
+func mapWebmailSummary(linkedAccountID int64, folder string, m mailbox.MessageSummary) MessageSummary {
 	resolvedFolder := folder
 	if m.Folder != "" {
 		resolvedFolder = m.Folder
@@ -697,7 +697,7 @@ func mapWebmailSummary(linkedAccountID int64, folder string, m webmail.MessageSu
 	}
 }
 
-func mapAddresses(in []webmail.Address) []Address {
+func mapAddresses(in []mailbox.Address) []Address {
 	if len(in) == 0 {
 		return nil
 	}

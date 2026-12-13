@@ -24,7 +24,7 @@ import {
   clearMailboxSession,
   deleteMailboxSession,
   getMailboxAddress,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { purgeClientSessionCaches } from "@/lib/query-client";
 import { Badge } from "@/components/ui/badge";
 import {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,14 @@ type QueueReader interface {
 // DeliveryStore reads only the authenticated tenant's delivery outcomes.
 type DeliveryStore interface {
 	TenantDeliveryOutcomeCounts(context.Context, store.TenantDeliveryOutcomeCountsParams) ([]store.TenantDeliveryOutcomeCountsRow, error)
+	TenantDeliveryOutcomeCountsForDomains(context.Context, store.TenantDeliveryOutcomeCountsForDomainsParams) ([]store.TenantDeliveryOutcomeCountsForDomainsRow, error)
+}
+
+// domainCatalog resolves tenant domains for optional delivery filters.
+// Production uses Platform. Tests may set domainLookup.
+type domainCatalog interface {
+	GetDomainByID(context.Context, store.GetDomainByIDParams) (store.GetDomainByIDRow, error)
+	ListDomainsByTenant(context.Context, int64) ([]store.ListDomainsByTenantRow, error)
 }
 
 // QueueController executes whitelisted queue flush/delete actions via root agent.
@@ -38,11 +47,22 @@ type QueueController interface {
 
 // DeliveryHandler exposes delivery freshness and scoped queue observations.
 type DeliveryHandler struct {
-	Store       DeliveryStore
-	Platform    *store.Queries
-	Queue       QueueReader
-	AgentSocket string
-	Stream      string
+	Store        DeliveryStore
+	Platform     *store.Queries
+	Queue        QueueReader
+	AgentSocket  string
+	Stream       string
+	domainLookup domainCatalog
+}
+
+func (h *DeliveryHandler) domains() domainCatalog {
+	if h.domainLookup != nil {
+		return h.domainLookup
+	}
+	if h.Platform == nil {
+		return nil
+	}
+	return h.Platform
 }
 
 // Health reports terminal-recipient outcomes, with explicit denominator and
@@ -68,7 +88,23 @@ func (h *DeliveryHandler) Health(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	start := now.Add(-window)
-	counts, err := requestStore(c, h.Store).TenantDeliveryOutcomeCounts(c.Request.Context(), store.TenantDeliveryOutcomeCountsParams{TenantID: pgtype.Int8{Int64: tenantID, Valid: true}, OccurredAt: timeutil.Micro(start), WindowEnd: timeutil.Micro(now)})
+	filter, ok := h.deliveryDomainFilter(c, tenantID)
+	if !ok {
+		return
+	}
+	params := store.TenantDeliveryOutcomeCountsParams{TenantID: pgtype.Int8{Int64: tenantID, Valid: true}, OccurredAt: timeutil.Micro(start), WindowEnd: timeutil.Micro(now)}
+	var counts []store.TenantDeliveryOutcomeCountsRow
+	var err error
+	if filter.restrict {
+		scoped, scopedErr := requestStore(c, h.Store).TenantDeliveryOutcomeCountsForDomains(c.Request.Context(), store.TenantDeliveryOutcomeCountsForDomainsParams{TenantID: params.TenantID, OccurredAt: params.OccurredAt, WindowEnd: params.WindowEnd, DomainFqdns: filter.fqdns})
+		err = scopedErr
+		counts = make([]store.TenantDeliveryOutcomeCountsRow, 0, len(scoped))
+		for _, row := range scoped {
+			counts = append(counts, store.TenantDeliveryOutcomeCountsRow(row))
+		}
+	} else {
+		counts, err = requestStore(c, h.Store).TenantDeliveryOutcomeCounts(c.Request.Context(), params)
+	}
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
 		return
@@ -121,8 +157,12 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
 		return
 	}
-	if h.Platform == nil || h.Queue == nil {
+	if h.Queue == nil || (h.Platform == nil && h.domainLookup == nil) {
 		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return
+	}
+	domainFQDN, domainOK := h.optionalDomainFQDN(c, tenantID)
+	if !domainOK {
 		return
 	}
 	snapshot, err := h.Queue.QueueSnapshot(c)
@@ -131,7 +171,16 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 		return
 	}
 	if access := middleware.GetAdminAccess(c); access != nil && access.IsSuperAdmin {
+		visible := snapshot.Entries
+		if domainFQDN != "" {
+			visible = filterQueueByFQDN(visible, domainFQDN)
+		}
+		snapshot.Entries = visible
 		c.JSON(http.StatusOK, snapshot)
+		return
+	}
+	if h.Platform == nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
 		return
 	}
 	visible := []agentd.QueueEntry{}
@@ -162,8 +211,102 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 		}
 	}
 	visible = filterQueueByDomainScope(c, h.Platform, tenantID, visible)
+	if domainFQDN != "" {
+		visible = filterQueueByFQDN(visible, domainFQDN)
+	}
 	snapshot.Entries = visible
 	c.JSON(http.StatusOK, snapshot)
+}
+
+// optionalDomainFQDN resolves ?domain_id. An empty query means no extra
+// filter. Out-of-scope ids are rejected before any queue or health rows
+// are read.
+func (h *DeliveryHandler) optionalDomainFQDN(c *gin.Context, tenantID int64) (string, bool) {
+	raw := strings.TrimSpace(c.Query("domain_id"))
+	if raw == "" {
+		return "", true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return "", false
+	}
+	if !requireDomainInScope(c, id) {
+		return "", false
+	}
+	catalog := h.domains()
+	if catalog == nil {
+		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
+		return "", false
+	}
+	row, err := catalog.GetDomainByID(c.Request.Context(), store.GetDomainByIDParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusNotFound, "NOT_FOUND")
+			return "", false
+		}
+		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(row.Fqdn)), true
+}
+
+type deliveryDomainFilter struct {
+	restrict bool
+	fqdns    []string
+}
+
+// deliveryDomainFilter is the health counterpart of the queue domain filter.
+// An explicit domain_id matches that domain. A selected-scope admin with no
+// domain_id is limited to allowed domains. "All" without a domain_id stays
+// unfiltered.
+func (h *DeliveryHandler) deliveryDomainFilter(c *gin.Context, tenantID int64) (deliveryDomainFilter, bool) {
+	fqdn, ok := h.optionalDomainFQDN(c, tenantID)
+	if !ok {
+		return deliveryDomainFilter{}, false
+	}
+	if fqdn != "" {
+		return deliveryDomainFilter{restrict: true, fqdns: []string{fqdn}}, true
+	}
+	access := middleware.GetAdminAccess(c)
+	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected {
+		return deliveryDomainFilter{}, true
+	}
+	catalog := h.domains()
+	if catalog == nil {
+		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
+		return deliveryDomainFilter{}, false
+	}
+	domains, err := catalog.ListDomainsByTenant(c.Request.Context(), tenantID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "TELEMETRY_UNAVAILABLE")
+		return deliveryDomainFilter{}, false
+	}
+	fqdns := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		if domainAllowed(c, domain.ID) {
+			fqdns = append(fqdns, strings.ToLower(domain.Fqdn))
+		}
+	}
+	return deliveryDomainFilter{restrict: true, fqdns: fqdns}, true
+}
+
+func filterQueueByFQDN(entries []agentd.QueueEntry, fqdn string) []agentd.QueueEntry {
+	allowed := map[string]struct{}{strings.ToLower(fqdn): {}}
+	filtered := make([]agentd.QueueEntry, 0, len(entries))
+	for _, entry := range entries {
+		if addrInFQDNSet(entry.Sender, allowed) {
+			filtered = append(filtered, entry)
+			continue
+		}
+		for _, recipient := range entry.Recipients {
+			if addrInFQDNSet(recipient.Address, allowed) {
+				filtered = append(filtered, entry)
+				break
+			}
+		}
+	}
+	return filtered
 }
 
 func allowedQueueDomainFQDNs(c *gin.Context, platform *store.Queries, tenantID int64) (map[string]struct{}, error) {

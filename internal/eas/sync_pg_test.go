@@ -17,8 +17,8 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // fakeMailSource is the seam stand-in used when no real Dovecot is available.
@@ -87,7 +87,7 @@ func (f *fakeMailSource) DeleteUIDs(_ context.Context, _ string, uids []uint32) 
 func (f *fakeMailSource) Close() error { return nil }
 
 // newEASRouterWithMail builds the router with a per-request mail source.
-func newEASRouterWithMail(t *testing.T, f pgFixture, sess webmail.Session, mail MailSource) (*gin.Engine, *Server) {
+func newEASRouterWithMail(t *testing.T, f pgFixture, sess mailbox.Session, mail MailSource) (*gin.Engine, *Server) {
 	t.Helper()
 	r, s := newEASRouter(t, f, sess)
 	s.Mail = func(context.Context, Session) (MailSource, error) { return mail, nil }
@@ -133,7 +133,7 @@ func msg(uid uint32, subject string, read bool) MailMessage {
 // TestSyncEmailIncremental walks the full email diff cycle on PG state.
 func TestSyncEmailIncremental(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := newFakeMail(11, msg(1, "one", false), msg(2, "two", false))
 	r, _ := newEASRouterWithMail(t, f, sess, mail)
 
@@ -247,7 +247,7 @@ func countTokens(nodes []*Node, token byte) int {
 // Status 9 and resets the stored state so the next key-0 sync is full.
 func TestSyncEmailUIDValidityInvalidation(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := newFakeMail(11, msg(1, "one", false))
 	r, sB := newEASRouterWithMail(t, f, sess, mail)
 	sPool := sB.Pool
@@ -292,7 +292,7 @@ func TestSyncEmailUIDValidityInvalidation(t *testing.T) {
 // object never resurrects.
 func TestSyncContactsIncremental(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	svc := appcollab.Service{Q: store.New(f.platform.Pool)}
 	principal := appcollab.Principal{TenantID: f.tenant, MailboxID: f.mailboxA}
@@ -380,7 +380,7 @@ func TestSyncContactsIncremental(t *testing.T) {
 // a Recurrence element plus the deleted-occurrence exception.
 func TestSyncCalendarEXDATE(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	svc := appcollab.Service{Q: store.New(f.platform.Pool)}
 	principal := appcollab.Principal{TenantID: f.tenant, MailboxID: f.mailboxA}
@@ -435,7 +435,7 @@ func TestSyncCalendarEXDATE(t *testing.T) {
 // collections: the RLS-scoped state resolves nothing and no A data leaks.
 func TestSyncCrossMailboxFailClosed(t *testing.T) {
 	f := newPGFixture(t)
-	sessB := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxB}
+	sessB := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxB}
 	r, _ := newEASRouter(t, f, sessB)
 	svc := appcollab.Service{Q: store.New(f.platform.Pool)}
 	_, err := svc.CreateContact(context.Background(), appcollab.Principal{TenantID: f.tenant, MailboxID: f.mailboxA}, f.book, collab.Contact{
@@ -467,7 +467,7 @@ func TestSyncCrossMailboxFailClosed(t *testing.T) {
 // and the remainder arrives on the following sync.
 func TestSyncCeilings(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	mail := newFakeMail(11, msg(1, "one", false), msg(2, "two", false), msg(3, "three", false))
 	r, s := newEASRouterWithMail(t, f, sess, mail)
 	backend := s.Sync.(*SyncBackend)

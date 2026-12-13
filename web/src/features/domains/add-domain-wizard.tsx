@@ -140,7 +140,7 @@ export function CopyableRecordRow({
       >
         {isCopied ? (
           <>
-            <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+            <Check className="h-3.5 w-3.5 mr-1 text-[var(--console-status-ok-text)]" />
             {t("action.copied", { defaultValue: "已复制" })}
           </>
         ) : (
@@ -278,7 +278,7 @@ export function DNSCheckStatusList({
             </>
           )}
           {!polling && isRequiredMailDNSReady(result) && (
-            <span className="flex items-center gap-1 text-emerald-600 font-medium">
+            <span className="flex items-center gap-1 text-[var(--console-status-ok-text)] font-medium">
               <CheckCircle2 className="h-4 w-4" />
               {t("domains.wizard.dns_ready", {
                 defaultValue: "核心邮件 DNS（MX / SPF / DKIM）已全部生效！",
@@ -465,7 +465,7 @@ export function ProviderCredentialSelector({
               )}
             </div>
             {matchedZoneId && (
-              <p className="text-xs text-emerald-600 flex items-center gap-1">
+              <p className="text-xs text-[var(--console-status-ok-text)] flex items-center gap-1">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {t("dns.vault.matched_zone", {
                   zone: `${zoneName} (${matchedZoneId})`,
@@ -922,7 +922,7 @@ export function AddDomainWizard({
                   active
                     ? "border-primary bg-primary/10 text-primary"
                     : done
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      ? "border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]"
                       : "text-muted-foreground"
                 }`}
               >

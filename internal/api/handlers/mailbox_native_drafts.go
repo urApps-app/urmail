@@ -13,8 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Draft API (S2 / W2) — IMAP \Drafts only. Scheduled send metadata is T2
@@ -75,7 +75,7 @@ func (h *MailboxNativeHandler) SaveDraft(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, saved := h.saveDraftJournal(c, client, session, req, webmail.Outgoing{
+	result, saved := h.saveDraftJournal(c, client, session, req, mailbox.Outgoing{
 		From: from, InReplyTo: inReplyTo, References: inReplyTo,
 		To: cleanAddrs(req.To), Cc: cleanAddrs(req.Cc), Bcc: cleanAddrs(req.Bcc),
 		Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts,
@@ -109,18 +109,18 @@ func (h *MailboxNativeHandler) ListDrafts(c *gin.Context) {
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	offset, _ := strconv.Atoi(c.Query("offset"))
-	opts := webmail.ClampListOpts(webmail.ListOpts{Limit: limit, Offset: offset})
+	opts := mailbox.ClampListOpts(mailbox.ListOpts{Limit: limit, Offset: offset})
 	result, err := client.ListMessages(c.Request.Context(), folder, opts)
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
 	}
 	if result.Messages == nil {
-		result.Messages = []webmail.MessageSummary{}
+		result.Messages = []mailbox.MessageSummary{}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"folder":   folder,
-		"name_enc": webmail.EncodeFolderName(folder),
+		"name_enc": mailbox.EncodeFolderName(folder),
 		"messages": result.Messages,
 		"total":    result.Total,
 		"limit":    opts.Limit,
@@ -187,12 +187,12 @@ func (h *MailboxNativeHandler) DeleteDraft(c *gin.Context) {
 		"deleted":  true,
 		"uid":      uint32(uid),
 		"folder":   folder,
-		"name_enc": webmail.EncodeFolderName(folder),
+		"name_enc": mailbox.EncodeFolderName(folder),
 	})
 }
 
-func decodeSendAttachments(c *gin.Context, in []mailboxSendAttachment) ([]webmail.OutgoingAttachment, bool) {
-	var atts []webmail.OutgoingAttachment
+func decodeSendAttachments(c *gin.Context, in []mailboxSendAttachment) ([]mailbox.OutgoingAttachment, bool) {
+	var atts []mailbox.OutgoingAttachment
 	totalBytes := 0
 	for _, a := range in {
 		if len(a.ContentID) > 998 || strings.ContainsFunc(a.ContentID, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) || r == '<' || r == '>' }) {
@@ -212,7 +212,7 @@ func decodeSendAttachments(c *gin.Context, in []mailboxSendAttachment) ([]webmai
 			authError(c, http.StatusRequestEntityTooLarge, "MAILBOX_MESSAGE_TOO_LARGE")
 			return nil, false
 		}
-		atts = append(atts, webmail.OutgoingAttachment{
+		atts = append(atts, mailbox.OutgoingAttachment{
 			ContentID: a.ContentID, Inline: a.Inline,
 			Filename:    strings.TrimSpace(a.Filename),
 			ContentType: strings.TrimSpace(a.ContentType),

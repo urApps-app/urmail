@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestDeliveryIdempotencyByMailboxFolderUIDValidityUID(t *testing.T) {
@@ -32,7 +32,7 @@ func TestDeliveryIdempotencyByMailboxFolderUIDValidityUID(t *testing.T) {
 			Email:       "m1@pipe.test",
 			Folder:      folder,
 			UIDValidity: uidValidity,
-			Message: webmail.MessageSummary{
+			Message: mailbox.MessageSummary{
 				UID:            uid,
 				MessageID:      sharedMsgID,
 				Subject:        "hello",

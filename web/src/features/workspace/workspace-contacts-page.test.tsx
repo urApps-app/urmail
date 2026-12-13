@@ -27,26 +27,23 @@ vi.mock("./org-directory-view", () => ({
   },
 }));
 
-vi.mock(
-  "@/features/webmail-next/components/contacts/webmail-contacts-workspace",
-  () => ({
-    WebmailContactsWorkspace: ({
-      hideBackToMail,
-      embedded,
-    }: {
-      hideBackToMail?: boolean;
-      embedded?: boolean;
-    }) => (
-      <div
-        data-testid="mock-personal-contacts"
-        data-hide-back={String(Boolean(hideBackToMail))}
-        data-embedded={String(Boolean(embedded))}
-      >
-        Personal Contacts
-      </div>
-    ),
-  }),
-);
+vi.mock("@/features/contacts/webmail-contacts-workspace", () => ({
+  WebmailContactsWorkspace: ({
+    hideBackToMail,
+    embedded,
+  }: {
+    hideBackToMail?: boolean;
+    embedded?: boolean;
+  }) => (
+    <div
+      data-testid="mock-personal-contacts"
+      data-hide-back={String(Boolean(hideBackToMail))}
+      data-embedded={String(Boolean(embedded))}
+    >
+      Personal Contacts
+    </div>
+  ),
+}));
 
 afterEach(() => {
   cleanup();

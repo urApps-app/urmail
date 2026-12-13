@@ -15,13 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type transferReceipt struct {
 	Digest   string                 `json:"digest"`
-	Response webmail.TransferResult `json:"response"`
+	Response mailbox.TransferResult `json:"response"`
 }
 
 func transferDigest(operation, folder string, req mailboxTransferRequest) string {
@@ -91,7 +91,7 @@ func (h *MailboxNativeHandler) transferJournal(c *gin.Context, key, digest strin
 	return true
 }
 
-func (h *MailboxNativeHandler) finishTransferJournal(c *gin.Context, key, digest string, result webmail.TransferResult, certain bool) bool {
+func (h *MailboxNativeHandler) finishTransferJournal(c *gin.Context, key, digest string, result mailbox.TransferResult, certain bool) bool {
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok || h.Pool == nil {
 		return false

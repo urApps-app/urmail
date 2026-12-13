@@ -25,9 +25,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailimport"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // MailboxImports keeps reviewed source facts separate from APPEND acceptance.
@@ -77,7 +77,7 @@ func importDBError(c *gin.Context, err error) bool {
 	}
 	return true
 }
-func (h *MailboxImports) principal(c *gin.Context) (webmail.Session, bool) {
+func (h *MailboxImports) principal(c *gin.Context) (mailbox.Session, bool) {
 	sess, ok := middleware.GetMailboxSession(c)
 	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
 		authError(c, 401, "MAILBOX_AUTHORIZATION_DENIED")
@@ -94,7 +94,7 @@ func (h *MailboxImports) principal(c *gin.Context) (webmail.Session, bool) {
 	}
 	return sess, true
 }
-func (h *MailboxImports) fresh(c *gin.Context, sess webmail.Session, password string) bool {
+func (h *MailboxImports) fresh(c *gin.Context, sess mailbox.Session, password string) bool {
 	if password == "" || len(password) > 4096 {
 		authError(c, 401, "MAIL_IMPORT_FRESH_AUTH_REQUIRED")
 		return false
@@ -187,7 +187,7 @@ func importJobDTO(job store.MailboxImportJobs, items []store.MailboxImportItems)
 		views = append(views, importItemDTO(item))
 		counts[item.Status]++
 	}
-	return gin.H{"id": job.ID, "version": job.Version, "status": importAggregate(job, items), "format": job.Format, "filename": job.Filename, "folder_enc": webmail.EncodeFolderName(job.Folder), "uid_validity": job.UidValidity, "source_digest": job.SourceDigest, "preview_digest": job.PreviewDigest, "duplicate_policy": job.DuplicatePolicy, "bytes": job.SourceBytes, "total": len(items), "expires_at": microTime(job.PreviewExpiresAt), "payload_expires_at": microTime(job.PayloadExpiresAt), "confirmed_at": microTimePtr(job.ConfirmedAt), "cancel_requested": job.CancelRequested, "counts": counts, "items": views}
+	return gin.H{"id": job.ID, "version": job.Version, "status": importAggregate(job, items), "format": job.Format, "filename": job.Filename, "folder_enc": mailbox.EncodeFolderName(job.Folder), "uid_validity": job.UidValidity, "source_digest": job.SourceDigest, "preview_digest": job.PreviewDigest, "duplicate_policy": job.DuplicatePolicy, "bytes": job.SourceBytes, "total": len(items), "expires_at": microTime(job.PreviewExpiresAt), "payload_expires_at": microTime(job.PayloadExpiresAt), "confirmed_at": microTimePtr(job.ConfirmedAt), "cancel_requested": job.CancelRequested, "counts": counts, "items": views}
 }
 
 // importViewMicros decodes a JSON timestamp written by PostgreSQL to_jsonb
@@ -264,7 +264,7 @@ func importItemsFromViews(views []mailboxImportItemView) []store.MailboxImportIt
 	return items
 }
 
-func importLoad(ctx context.Context, q *store.Queries, sess webmail.Session, id int64, lock bool, payload ...bool) (store.MailboxImportJobs, []store.MailboxImportItems, error) {
+func importLoad(ctx context.Context, q *store.Queries, sess mailbox.Session, id int64, lock bool, payload ...bool) (store.MailboxImportJobs, []store.MailboxImportItems, error) {
 	var job store.MailboxImportJobs
 	var err error
 	if lock {
@@ -289,7 +289,7 @@ func importLoad(ctx context.Context, q *store.Queries, sess webmail.Session, id 
 	items, err := q.ListMailboxImportItems(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: sess.TenantID}), store.ListMailboxImportItemsParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, JobID: id})
 	return job, items, err
 }
-func (h *MailboxImports) respond(c *gin.Context, sess webmail.Session, id int64, status int) {
+func (h *MailboxImports) respond(c *gin.Context, sess mailbox.Session, id int64, status int) {
 	tx, e := h.Native.Pool.MailboxTx(c.Request.Context(), sess.TenantID, sess.MailboxID)
 	if importDBError(c, e) {
 		return
@@ -377,8 +377,8 @@ func (h *MailboxImports) Preview(c *gin.Context) {
 		return
 	}
 	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	folder, e := webmail.DecodeFolderName(in.FolderEnc)
-	if e != nil || !webmail.ValidManagedFolder(folder) || in.UIDValidity == 0 || len(key) < 8 || len(key) > 200 || !slices.Contains([]string{"skip", "keep_both"}, in.DuplicatePolicy) {
+	folder, e := mailbox.DecodeFolderName(in.FolderEnc)
+	if e != nil || !mailbox.ValidManagedFolder(folder) || in.UIDValidity == 0 || len(key) < 8 || len(key) > 200 || !slices.Contains([]string{"skip", "keep_both"}, in.DuplicatePolicy) {
 		authError(c, 400, "MAIL_IMPORT_INVALID_SOURCE")
 		return
 	}
@@ -419,14 +419,14 @@ func (h *MailboxImports) Preview(c *gin.Context) {
 	if !mailboxExpectedValidity(c, client, folder, in.UIDValidity, true) {
 		return
 	}
-	finder, ok := client.(webmail.ImportCopyFinder)
+	finder, ok := client.(mailbox.ImportCopyFinder)
 	if !ok {
 		authError(c, 503, "MAIL_IMPORT_UNAVAILABLE")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
-	ctx = webmail.WithImportReadBudget(ctx, 32<<20)
+	ctx = mailbox.WithImportReadBudget(ctx, 32<<20)
 	prepared := make([]store.CreateMailboxImportItemParams, 0, len(parsed.Items))
 	seen := map[string][]int64{}
 	for _, item := range parsed.Items {

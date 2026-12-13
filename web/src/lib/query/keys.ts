@@ -19,9 +19,11 @@ export const consoleQueryKeys = {
     ["console", "aliases", params ?? {}] as const,
   admins: (params?: Record<string, unknown>) =>
     ["console", "admins", params ?? {}] as const,
-  deliveryHealth: (window: string) =>
-    ["console", "delivery", "health", window] as const,
-  deliveryQueue: ["console", "delivery", "queue"] as const,
+  deliveryScopePrefix: ["console", "delivery"] as const,
+  deliveryHealth: (window: string, domainId?: number | null) =>
+    ["console", "delivery", "health", window, domainId ?? null] as const,
+  deliveryQueue: (domainId?: number | null) =>
+    ["console", "delivery", "queue", domainId ?? null] as const,
   caddySites: (params?: Record<string, unknown>) =>
     ["console", "sites", params ?? {}] as const,
   certificates: (params?: Record<string, unknown>) =>

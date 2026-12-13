@@ -87,7 +87,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 const PLUGIN_SDK_ASSETS = "internal/api/handlers/plugin_sdk_assets.go";
-const THEME_DEFAULT_CSS = "web/src/features/webmail-next/theme-default.css";
+const THEME_DEFAULT_CSS = "web/src/features/mail/theme-default.css";
 const THEME_TOKENS_GO = "internal/services/integration/theme/tokens.go";
 const BUILTIN_THEME_DIR = "internal/services/integration/theme/builtin";
 
@@ -237,10 +237,10 @@ describe("sdk/ui-contract.json matches the code", () => {
       s.file.endsWith("webmail-next-workbench.tsx"),
     )?.text;
     const themeTokens = source.find((s) =>
-      s.file.endsWith("webmail-next/theme-tokens.ts"),
+      s.file.endsWith("mail/theme-tokens.ts"),
     )?.text;
     const defaultCss = source.find((s) =>
-      s.file.endsWith("webmail-next/theme-default.css"),
+      s.file.endsWith("mail/theme-default.css"),
     )?.text;
     for (const attr of listedLayout) {
       expect(attr.on).toBe("data-um-workspace");

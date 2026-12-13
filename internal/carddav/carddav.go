@@ -15,8 +15,8 @@ import (
 	"time"
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // MaxCardBytes bounds one uploaded vCard, matching the webmail import limit.
@@ -25,7 +25,7 @@ const MaxCardBytes = 200000
 // SessionLookup resolves still-valid mailbox sessions by token hash. It is
 // satisfied by handlers.StoreMailboxNative in production.
 type SessionLookup interface {
-	GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error)
+	GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error)
 }
 
 // Handler serves the CardDAV protocol for one authenticated mailbox.

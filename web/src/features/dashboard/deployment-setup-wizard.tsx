@@ -354,7 +354,7 @@ export function DeploymentSetupWizard({
                   active
                     ? "border-primary bg-primary/10 text-primary"
                     : done
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      ? "border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]"
                       : "text-muted-foreground"
                 }`}
               >
@@ -686,8 +686,8 @@ export function DeploymentSetupWizard({
         {/* Step 4: Create First Mailbox & Complete */}
         {step === 4 && (
           <div className="space-y-4 py-2">
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-3 rounded-lg border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] p-4">
+              <CheckCircle2 className="h-5 w-5 text-[var(--console-status-ok-text)] shrink-0 mt-0.5" />
               <div className="space-y-1 text-sm">
                 <div className="font-medium">
                   {t("setup.wizard.ready_title", {

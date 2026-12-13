@@ -13,8 +13,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	storepg "github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const snoozedFolderName = "Snoozed"
@@ -47,7 +47,7 @@ func toMailboxSnoozeView(r storepg.Snoozes) mailboxSnoozeView {
 	return mailboxSnoozeView{
 		ID:          r.ID,
 		Folder:      r.Folder,
-		FolderEnc:   webmail.EncodeFolderName(r.Folder),
+		FolderEnc:   mailbox.EncodeFolderName(r.Folder),
 		UID:         r.Uid,
 		UIDValidity: r.UidValidity,
 		SnoozeUntil: time.UnixMicro(r.SnoozeUntil).UTC(),
@@ -60,7 +60,7 @@ func toEnrichedMailboxSnoozeView(r storepg.PlatformListMailboxSnoozesEnrichedRow
 	return mailboxSnoozeView{
 		ID:          r.ID,
 		Folder:      r.Folder,
-		FolderEnc:   webmail.EncodeFolderName(r.Folder),
+		FolderEnc:   mailbox.EncodeFolderName(r.Folder),
 		UID:         r.Uid,
 		UIDValidity: r.UidValidity,
 		SnoozeUntil: time.UnixMicro(r.SnoozeUntil).UTC(),
@@ -129,7 +129,7 @@ func (h *MailboxNativeHandler) CreateMailboxSnooze(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	sourceFolder, err := webmail.DecodeFolderName(req.FolderEnc)
+	sourceFolder, err := mailbox.DecodeFolderName(req.FolderEnc)
 	if err != nil || sourceFolder == "" {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -152,7 +152,7 @@ func (h *MailboxNativeHandler) CreateMailboxSnooze(c *gin.Context) {
 			return
 		}
 	}
-	if fm, hasFM := client.(webmail.FolderManager); hasFM {
+	if fm, hasFM := client.(mailbox.FolderManager); hasFM {
 		_ = fm.CreateFolder(c.Request.Context(), snoozedFolderName)
 	}
 	moved, err := client.MoveMessages(c.Request.Context(), sourceFolder, []uint32{req.UID}, snoozedFolderName)
@@ -263,7 +263,7 @@ func (h *MailboxNativeHandler) CancelMailboxSnooze(c *gin.Context) {
 }
 
 // wakeDueSnoozes moves any due snoozed messages back to INBOX using an already-open IMAP client.
-func (h *MailboxNativeHandler) wakeDueSnoozes(ctx context.Context, session webmail.Session, client webmail.Client) {
+func (h *MailboxNativeHandler) wakeDueSnoozes(ctx context.Context, session mailbox.Session, client mailbox.Client) {
 	if h.Pool == nil || client == nil {
 		return
 	}

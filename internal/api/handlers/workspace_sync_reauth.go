@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // syncReauthLimiterScope 是 M5 同步确认里「重新输入邮箱密码」共用的限流分桶前缀：
@@ -17,7 +17,7 @@ const syncReauthLimiterScope = "mbox-sched"
 // verifyMailboxReauth 核验当前邮箱会话主体的密码（O-2 关闭：模式同 MailboxImports.fresh——
 // 登录限流 + 凭据查询必须与会话同一邮箱 + 密码哈希校验）。失败时已写响应，错误码不泄露密码是否存在：
 // 密码缺失 / 不匹配 / 账号不一致统一 403 FORBIDDEN；限流 429 AUTH_RATE_LIMITED。
-func verifyMailboxReauth(c *gin.Context, auth MailboxNativeAuth, sess webmail.Session, password string) bool {
+func verifyMailboxReauth(c *gin.Context, auth MailboxNativeAuth, sess mailbox.Session, password string) bool {
 	if auth == nil || password == "" || len(password) > 4096 {
 		authError(c, http.StatusForbidden, "FORBIDDEN")
 		return false

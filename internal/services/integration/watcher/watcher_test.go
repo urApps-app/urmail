@@ -8,25 +8,25 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type arrivalMailbox struct {
-	webmail.Client
+	mailbox.Client
 	validity, latest uint32
 }
 
-func (m *arrivalMailbox) ListMessages(_ context.Context, _ string, opts webmail.ListOpts) (webmail.ListResult, error) {
-	res := webmail.ListResult{UIDValidity: m.validity}
+func (m *arrivalMailbox) ListMessages(_ context.Context, _ string, opts mailbox.ListOpts) (mailbox.ListResult, error) {
+	res := mailbox.ListResult{UIDValidity: m.validity}
 	if opts.ArrivalsAfterUID == nil {
 		if m.latest != 0 {
-			res.Messages = []webmail.MessageSummary{{UID: m.latest}}
+			res.Messages = []mailbox.MessageSummary{{UID: m.latest}}
 		}
 		return res, nil
 	}
 	for uid := *opts.ArrivalsAfterUID + 1; uid <= m.latest && len(res.Messages) < opts.Limit; uid++ {
-		res.Messages = append(res.Messages, webmail.MessageSummary{UID: uid, Subject: "inbound"})
+		res.Messages = append(res.Messages, mailbox.MessageSummary{UID: uid, Subject: "inbound"})
 	}
 	return res, nil
 }

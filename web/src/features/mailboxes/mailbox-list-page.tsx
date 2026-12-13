@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
@@ -97,11 +97,6 @@ export function MailboxListPage() {
   const errorMessage = useApiErrorMessage();
 
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
-  const [domainFilter, setDomainFilter] = useState<string>(() =>
-    consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "all",
-  );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [batchMode, setBatchMode] = useState(false);
@@ -116,26 +111,23 @@ export function MailboxListPage() {
     }
   };
 
-  // Create dialog state
+  // Create dialog state. Domain fields are snapshotted when the dialog opens
+  // so a later top-bar change cannot rewrite an in-progress draft.
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedDomainId, setSelectedDomainId] = useState<string>(() =>
-    consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "",
+  const [draftDomainId, setDraftDomainId] = useState("");
+  const [draftLockedDomainId, setDraftLockedDomainId] = useState<number | null>(
+    null,
   );
+  const [draftDomains, setDraftDomains] = useState<DomainItem[]>([]);
 
-  useEffect(() => {
-    const nextFilter = consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "all";
-    setDomainFilter(nextFilter);
+  const selectedDomainId = consoleDomain?.selectedDomainId ?? null;
+  const [pageDomainId, setPageDomainId] = useState(selectedDomainId);
+  const domainChanged = pageDomainId !== selectedDomainId;
+  const listPage = domainChanged ? 1 : page;
+  if (domainChanged) {
+    setPageDomainId(selectedDomainId);
     setPage(1);
-    setSelectedDomainId(
-      consoleDomain?.selectedDomainId
-        ? String(consoleDomain.selectedDomainId)
-        : "",
-    );
-  }, [consoleDomain?.selectedDomainId]);
+  }
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -155,31 +147,28 @@ export function MailboxListPage() {
   const [deleteTarget, setDeleteTarget] = useState<MailboxItem | null>(null);
   const [batchDeleteIds, setBatchDeleteIds] = useState<number[] | null>(null);
 
+  const domains = consoleDomain?.domains ?? [];
+  const domainsLoading = consoleDomain?.domainsLoading ?? false;
+  const noDomains = !domainsLoading && domains.length === 0;
+  const listDomainId =
+    selectedDomainId != null ? String(selectedDomainId) : undefined;
+
   const queryParams = {
     q: search || undefined,
-    domain_id: domainFilter !== "all" ? domainFilter : undefined,
+    domain_id: listDomainId,
     status: statusFilter !== "all" ? statusFilter : undefined,
-    page,
+    page: listPage,
     page_size: PAGE_SIZE,
   };
-
-  const { data: domainsData } = useQuery({
-    queryKey: consoleQueryKeys.domains({ page_size: 100 }),
-    queryFn: ({ signal }) =>
-      request<{ domains: DomainItem[] }>("/api/v1/domains?page_size=100", {
-        signal,
-      }),
-  });
-  const domains = domainsData?.domains ?? [];
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: consoleQueryKeys.mailboxes(queryParams),
     queryFn: ({ signal }) => {
       const qs = new URLSearchParams();
       if (search) qs.set("q", search);
-      if (domainFilter !== "all") qs.set("domain_id", domainFilter);
+      if (listDomainId) qs.set("domain_id", listDomainId);
       if (statusFilter !== "all") qs.set("status", statusFilter);
-      qs.set("page", String(page));
+      qs.set("page", String(listPage));
       qs.set("page_size", String(PAGE_SIZE));
       return request<MailboxListResponse>(
         `/api/v1/mailboxes?${qs.toString()}`,
@@ -305,9 +294,10 @@ export function MailboxListPage() {
   });
 
   const openCreateModal = () => {
-    setSelectedDomainId(
-      (prev) => prev || (domains.length > 0 ? String(domains[0].id) : ""),
-    );
+    const locked = consoleDomain?.selectedDomainId ?? null;
+    setDraftLockedDomainId(locked);
+    setDraftDomains(domains);
+    setDraftDomainId(locked != null ? String(locked) : "");
     setLocalPart("");
     setDisplayName("");
     setPassword("");
@@ -340,7 +330,7 @@ export function MailboxListPage() {
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
-    const domId = Number(selectedDomainId || domains[0]?.id);
+    const domId = Number(draftDomainId);
     if (!domId || !localPart.trim() || !password) return;
     if (!validNewPassword(password)) {
       toast.error(t("error.PASSWORD_POLICY_INVALID"));
@@ -504,11 +494,7 @@ export function MailboxListPage() {
         description={t("page.mailboxes.subtitle")}
         actions={
           canWrite ? (
-            <Button
-              size="sm"
-              disabled={domains.length === 0}
-              onClick={openCreateModal}
-            >
+            <Button size="sm" disabled={noDomains} onClick={openCreateModal}>
               <Plus className="h-4 w-4 mr-1.5" />
               {t("page.mailboxes.create")}
             </Button>
@@ -516,7 +502,7 @@ export function MailboxListPage() {
         }
       />
 
-      {domains.length === 0 && !isLoading && (
+      {noDomains && !isLoading && (
         <InlineAlert
           variant="info"
           message={t("page.mailboxes.create_desc_no_domain")}
@@ -533,12 +519,9 @@ export function MailboxListPage() {
           }
         }}
         searchPlaceholder={t("action.search", { defaultValue: "搜索邮箱..." })}
-        hasActiveFilters={Boolean(
-          search || domainFilter !== "all" || statusFilter !== "all",
-        )}
+        hasActiveFilters={Boolean(search || statusFilter !== "all")}
         onReset={() => {
           setSearch("");
-          setDomainFilter("all");
           setStatusFilter("all");
           setPage(1);
         }}
@@ -562,29 +545,6 @@ export function MailboxListPage() {
         }
         filters={
           <>
-            {domains.length > 1 && (
-              <Select
-                value={domainFilter}
-                onValueChange={(v) => {
-                  setDomainFilter(v);
-                  setPage(1);
-                }}
-              >
-                <SelectTrigger className="h-9 w-40 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {t("filter.all_domains", { defaultValue: "全部域名" })}
-                  </SelectItem>
-                  {domains.map((d) => (
-                    <SelectItem key={d.id} value={String(d.id)}>
-                      @{d.fqdn}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
             <Select
               value={statusFilter}
               onValueChange={(v) => {
@@ -675,7 +635,7 @@ export function MailboxListPage() {
           );
         }}
         pagination={{
-          page,
+          page: listPage,
           pageSize: PAGE_SIZE,
           total,
           onPageChange: setPage,
@@ -696,21 +656,37 @@ export function MailboxListPage() {
               <label className="text-xs font-medium text-muted-foreground">
                 {t("page.mailboxes.field_domain")}
               </label>
-              <Select
-                value={selectedDomainId || String(domains[0]?.id ?? "")}
-                onValueChange={setSelectedDomainId}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {domains.map((d) => (
-                    <SelectItem key={d.id} value={String(d.id)}>
-                      @{d.fqdn}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {draftDomains.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("page.mailboxes.create_desc_no_domain")}
+                </p>
+              ) : (
+                <Select
+                  value={draftDomainId || undefined}
+                  onValueChange={setDraftDomainId}
+                  disabled={draftLockedDomainId != null}
+                >
+                  <SelectTrigger>
+                    <SelectValue
+                      placeholder={t("page.mailboxes.domain_required")}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {draftDomains.map((d) => (
+                      <SelectItem key={d.id} value={String(d.id)}>
+                        @{d.fqdn}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {draftDomains.length > 0 &&
+                draftLockedDomainId == null &&
+                !draftDomainId && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("page.mailboxes.domain_required")}
+                  </p>
+                )}
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">
@@ -757,7 +733,14 @@ export function MailboxListPage() {
               >
                 {t("action.cancel")}
               </Button>
-              <Button type="submit" disabled={createMutation.isPending}>
+              <Button
+                type="submit"
+                disabled={
+                  createMutation.isPending ||
+                  draftDomains.length === 0 ||
+                  !draftDomainId
+                }
+              >
                 {createMutation.isPending
                   ? t("page.mailboxes.creating")
                   : t("page.mailboxes.create")}

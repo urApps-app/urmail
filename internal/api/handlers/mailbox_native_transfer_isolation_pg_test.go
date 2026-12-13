@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // TestMailTransferReceiptIsTenantScopedPG pins the rejection side of the
@@ -18,15 +18,15 @@ import (
 // tenant's stored receipt; it performs its own copy and stores its own row.
 func TestMailTransferReceiptIsTenantScopedPG(t *testing.T) {
 	fixture := newNativeAIHTTPFixture(t)
-	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}, {Name: "Custom"}}}}
-	vault := webmail.NewMemoryVault()
+	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}, {Name: "Custom"}}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put("token", "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	h := &MailboxNativeHandler{Enabled: true, Pool: fixture.pool, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: fixture.principal.Address, client: f}}
 	copyAs := func(tenantID, mailboxID int64, key string) *httptest.ResponseRecorder {
 		t.Helper()
 		router := gin.New()
 		router.Use(func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: tenantID, MailboxID: mailboxID, Address: fixture.principal.Address})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: tenantID, MailboxID: mailboxID, Address: fixture.principal.Address})
 			c.Set(middleware.ContextMailboxTokenHash, "token")
 		})
 		router.POST("/folders/:name/messages/copy", h.CopyMessages)

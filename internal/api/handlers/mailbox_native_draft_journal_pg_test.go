@@ -18,7 +18,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type draftJournalIMAP struct {
@@ -32,43 +32,43 @@ type draftJournalIMAP struct {
 
 func (*draftJournalIMAP) EnsureDraftsFolder(context.Context) (string, error) { return "Drafts", nil }
 func (*draftJournalIMAP) Close() error                                       { return nil }
-func (*draftJournalIMAP) GetThreadMembers(context.Context, string, uint32, webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
-	return webmail.ThreadMembersResult{}, nil
+func (*draftJournalIMAP) GetThreadMembers(context.Context, string, uint32, mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
+	return mailbox.ThreadMembersResult{}, nil
 }
 
-type draftJournalDialer struct{ client webmail.Client }
+type draftJournalDialer struct{ client mailbox.Client }
 
-func (d draftJournalDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (d draftJournalDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	return d.client, nil
 }
 
-func (f *draftJournalIMAP) AppendPreparedDraft(_ context.Context, folder string, raw []byte) (webmail.DraftSaveResult, error) {
+func (f *draftJournalIMAP) AppendPreparedDraft(_ context.Context, folder string, raw []byte) (mailbox.DraftSaveResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.next++
 	f.appends++
 	f.raw[f.next] = append([]byte(nil), raw...)
 	if f.loseReply {
-		return webmail.DraftSaveResult{}, webmail.ErrDraftUncertain
+		return mailbox.DraftSaveResult{}, mailbox.ErrDraftUncertain
 	}
-	return webmail.DraftSaveResult{Folder: folder, NameEnc: webmail.EncodeFolderName(folder), UID: f.next, UIDValidity: 9}, nil
+	return mailbox.DraftSaveResult{Folder: folder, NameEnc: mailbox.EncodeFolderName(folder), UID: f.next, UIDValidity: 9}, nil
 }
-func (f *draftJournalIMAP) FindDraftCopy(_ context.Context, folder, id, digest string) (webmail.DraftSaveResult, bool, error) {
+func (f *draftJournalIMAP) FindDraftCopy(_ context.Context, folder, id, digest string) (mailbox.DraftSaveResult, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for uid, raw := range f.raw {
 		sum := sha256.Sum256(raw)
 		if strings.Contains(string(raw), "Message-ID: "+id) && hex.EncodeToString(sum[:]) == digest {
-			return webmail.DraftSaveResult{Folder: folder, NameEnc: webmail.EncodeFolderName(folder), UID: uid, UIDValidity: 9}, true, nil
+			return mailbox.DraftSaveResult{Folder: folder, NameEnc: mailbox.EncodeFolderName(folder), UID: uid, UIDValidity: 9}, true, nil
 		}
 	}
-	return webmail.DraftSaveResult{}, false, nil
+	return mailbox.DraftSaveResult{}, false, nil
 }
 func (f *draftJournalIMAP) GetRawMessage(_ context.Context, _ string, uid uint32) ([]byte, uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.raw[uid] == nil {
-		return nil, 0, webmail.ErrMessageNotFound
+		return nil, 0, mailbox.ErrMessageNotFound
 	}
 	return f.raw[uid], 9, nil
 }
@@ -84,15 +84,15 @@ func (f *draftJournalIMAP) DeleteMessages(_ context.Context, _ string, uids []ui
 func TestDraftSaveJournalReplayReconcileAndConflictPG(t *testing.T) {
 	fixture := newNativeAIHTTPFixture(t)
 	imap := &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{}, raw: map[uint32][]byte{}, next: 100}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put( //nolint:staticcheck // test adapter: Put is the interface under test
 		"token", "password")
 	h := &MailboxNativeHandler{Enabled: true, Pool: fixture.pool, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: fixture.principal.Address, client: imap}}
-	request := func(key string, body string, status int) webmail.DraftSaveResult {
+	request := func(key string, body string, status int) mailbox.DraftSaveResult {
 		t.Helper()
 		router := gin.New()
 		router.Use(func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
 			c.Set(middleware.ContextMailboxTokenHash, "token")
 		})
 		router.PUT("/drafts", h.SaveDraft)
@@ -104,7 +104,7 @@ func TestDraftSaveJournalReplayReconcileAndConflictPG(t *testing.T) {
 		if w.Code != status {
 			t.Fatalf("%s: %d %s", key, w.Code, w.Body.String())
 		}
-		var result webmail.DraftSaveResult
+		var result mailbox.DraftSaveResult
 		_ = json.Unmarshal(w.Body.Bytes(), &result)
 		return result
 	}
@@ -152,13 +152,13 @@ func TestDraftSaveJournalSingleConnectionConcurrentPG(t *testing.T) {
 	for uid := uint32(1); uid <= 8; uid++ {
 		imap.raw[uid] = []byte("Original persisted draft")
 	}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put( //nolint:staticcheck // test adapter: Put is the interface under test
 		"token", "password")
 	h := &MailboxNativeHandler{Enabled: true, Pool: pool, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: draftJournalDialer{client: imap}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID, Address: fixture.principal.Address})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 	})
 	router.PUT("/drafts", h.SaveDraft)

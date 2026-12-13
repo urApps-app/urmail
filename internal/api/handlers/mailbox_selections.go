@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // A preview freezes exact UID sets on the server, not a query to re-run after
@@ -76,7 +76,7 @@ type selectionPage struct {
 
 type selectionSnapshot struct {
 	emptyTrash        bool
-	owner             webmail.Session
+	owner             mailbox.Session
 	folder            string
 	groups            []selectionGroup
 	count, trashCount int
@@ -145,16 +145,16 @@ func (h *mailboxSelections) store(snapshot *selectionSnapshot) (string, bool) {
 
 // IMAP reserves every case spelling of INBOX for the same mailbox.
 func decodeSelectionFolder(encoded string) (string, error) {
-	name, err := webmail.DecodeFolderName(encoded)
+	name, err := mailbox.DecodeFolderName(encoded)
 	if strings.EqualFold(name, "INBOX") {
 		return "INBOX", nil
 	}
 	return name, err
 }
 
-func selectableFolder(folders []webmail.Folder, name string) bool {
+func selectableFolder(folders []mailbox.Folder, name string) bool {
 	folder, exists := folderInList(folders, name)
-	return exists && webmail.ValidManagedFolder(name) && !slices.ContainsFunc(folder.Flags, func(flag string) bool { return strings.EqualFold(flag, `\Noselect`) })
+	return exists && mailbox.ValidManagedFolder(name) && !slices.ContainsFunc(folder.Flags, func(flag string) bool { return strings.EqualFold(flag, `\Noselect`) })
 }
 
 func (h *mailboxSelections) prepare(c *gin.Context) {
@@ -174,7 +174,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
-	if _, err := webmail.BuildSearchCriteria(req.Query); err != nil {
+	if _, err := mailbox.BuildSearchCriteria(req.Query); err != nil {
 		authError(c, 400, "INVALID_SEARCH_QUERY")
 		return
 	}
@@ -183,7 +183,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		return
 	}
 	defer func() { _ = client.Close() }()
-	reader, ok := client.(webmail.SelectionReader)
+	reader, ok := client.(mailbox.SelectionReader)
 	if !ok {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
@@ -194,7 +194,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		return
 	}
 	snapshot := &selectionSnapshot{owner: owner, emptyTrash: req.EmptyTrash}
-	trash := webmail.ResolveTrashFolder(folders)
+	trash := mailbox.ResolveTrashFolder(folders)
 	if req.EmptyTrash {
 		target, err := decodeSelectionFolder(req.Folder)
 		if err != nil || target != trash || explicit || req.Query != "" || req.Subfolders || h.flagsOnly {
@@ -242,7 +242,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 			}
 			names = []string{snapshot.folder}
 		} else {
-			names = webmail.SearchableFolders(folders, req.Subfolders)
+			names = mailbox.SearchableFolders(folders, req.Subfolders)
 		}
 		matched := 0
 		for _, name := range names {
@@ -251,7 +251,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 				return
 			}
 			validity, uids, searchErr := reader.MatchingUIDs(c.Request.Context(), name, req.Query, req.EmptyTrash)
-			if errors.Is(searchErr, webmail.ErrInvalidSearchQuery) {
+			if errors.Is(searchErr, mailbox.ErrInvalidSearchQuery) {
 				authError(c, 400, "INVALID_SEARCH_QUERY")
 				return
 			}
@@ -344,7 +344,7 @@ func (h *mailboxSelections) apply(c *gin.Context) {
 	case "move":
 		var err error
 		op.To, err = decodeSelectionFolder(op.To)
-		if err != nil || !webmail.ValidManagedFolder(op.To) {
+		if err != nil || !mailbox.ValidManagedFolder(op.To) {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
@@ -377,9 +377,9 @@ func (h *mailboxSelections) apply(c *gin.Context) {
 	if len(snapshot.groups) > 0 {
 		group := snapshot.groups[0]
 		if folderAction {
-			group.uids = webmail.FolderSelectionBatch(group.uids)
+			group.uids = mailbox.FolderSelectionBatch(group.uids)
 		} else {
-			group.uids = group.uids[:min(len(group.uids), webmail.MaxPageSize)]
+			group.uids = group.uids[:min(len(group.uids), mailbox.MaxPageSize)]
 		}
 		client, owner, ready := h.dialIMAP(c)
 		if !ready {
@@ -447,9 +447,9 @@ func (h *mailboxSelections) apply(c *gin.Context) {
 
 // applyGroup always addresses a single validated UIDVALIDITY and at most one
 // page of immutable UIDs. Never retry an unacknowledged mutation implicitly.
-func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, owner webmail.Session, group selectionGroup, op selectionOperation, page *selectionPage) bool {
+func (h *mailboxSelections) applyGroup(c *gin.Context, client mailbox.Client, owner mailbox.Session, group selectionGroup, op selectionOperation, page *selectionPage) bool {
 	ctx := c.Request.Context()
-	reader, ok := client.(webmail.SelectionReader)
+	reader, ok := client.(mailbox.SelectionReader)
 	if !ok {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return false
@@ -466,7 +466,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 		authError(c, 409, "FOLDER_CONFLICT")
 		return false
 	}
-	trash := webmail.ResolveTrashFolder(folders)
+	trash := mailbox.ResolveTrashFolder(folders)
 	destination := op.To
 	if op.Action == "expunge" && group.folder != trash || op.Action == "trash" && group.folder == trash {
 		authError(c, 409, "FOLDER_CONFLICT")
@@ -476,7 +476,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 		authError(c, 400, "INVALID_PARAMS")
 		return false
 	}
-	manager, canTransfer := client.(webmail.FolderManager)
+	manager, canTransfer := client.(mailbox.FolderManager)
 	if op.Action == "trash" || op.Action == "move" {
 		if !canTransfer {
 			authError(c, 503, "WEBMAIL_DISABLED")
@@ -485,7 +485,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 		if op.Action == "trash" {
 			destination = trash
 			if destination == "" {
-				destination = webmail.TrashFolderName
+				destination = mailbox.TrashFolderName
 				if err = manager.CreateFolder(ctx, destination); err != nil {
 					authError(c, 502, "IMAP_UNAVAILABLE")
 					return false
@@ -503,12 +503,12 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 		present[uid] = true
 	}
 	targets := make([]uint32, 0, len(group.uids))
-	result := make(map[uint32]webmail.TransferItem, len(group.uids))
+	result := make(map[uint32]mailbox.TransferItem, len(group.uids))
 	for _, uid := range group.uids {
 		if present[uid] {
 			targets = append(targets, uid)
 		} else {
-			result[uid] = webmail.TransferItem{Status: "failed", Code: "MESSAGE_NOT_FOUND"}
+			result[uid] = mailbox.TransferItem{Status: "failed", Code: "MESSAGE_NOT_FOUND"}
 		}
 	}
 	if len(targets) > 0 {
@@ -517,7 +517,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 			if destination == group.folder {
 				// Moving to the current folder already satisfies this item.
 				for _, uid := range targets {
-					result[uid] = webmail.TransferItem{Status: "success"}
+					result[uid] = mailbox.TransferItem{Status: "success"}
 				}
 				break
 			}
@@ -539,9 +539,9 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 					}
 				}
 			} else {
-				var receipt webmail.TransferResult
+				var receipt mailbox.TransferResult
 				receipt, err = manager.TransferMessages(ctx, group.folder, targets, destination, true)
-				page.Destination = webmail.EncodeFolderName(destination)
+				page.Destination = mailbox.EncodeFolderName(destination)
 				page.Validity = receipt.UIDValidity
 				for _, item := range receipt.Results {
 					result[item.UID] = item
@@ -550,7 +550,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 				// leaves the destination of a vanished source uncertain.
 				for _, uid := range targets {
 					if _, found := result[uid]; !found {
-						result[uid] = webmail.TransferItem{Status: "unknown", Code: "TRANSFER_UNCERTAIN"}
+						result[uid] = mailbox.TransferItem{Status: "unknown", Code: "TRANSFER_UNCERTAIN"}
 					}
 				}
 			}
@@ -584,7 +584,7 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 		if page.Code == "" && item.Code != "" {
 			page.Code = item.Code
 		}
-		page.Results = append(page.Results, selectionItem{selectionRef: selectionRef{webmail.EncodeFolderName(group.folder), group.validity, uid}, Status: item.Status, DestinationUID: item.DestinationUID})
+		page.Results = append(page.Results, selectionItem{selectionRef: selectionRef{mailbox.EncodeFolderName(group.folder), group.validity, uid}, Status: item.Status, DestinationUID: item.DestinationUID})
 	}
 	return true
 }

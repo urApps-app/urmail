@@ -7,8 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailimport"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ExportMBOX exports only explicitly selected original UIDs from one generation.
@@ -47,7 +47,7 @@ func (h *MailboxImports) ExportMBOX(c *gin.Context) {
 	if !mailboxExpectedValidity(c, client, folder, uint32(validity), true) {
 		return
 	}
-	accessor, ok := client.(webmail.RawMessageAccessor)
+	accessor, ok := client.(mailbox.RawMessageAccessor)
 	if !ok {
 		authError(c, 503, "MAIL_IMPORT_UNAVAILABLE")
 		return

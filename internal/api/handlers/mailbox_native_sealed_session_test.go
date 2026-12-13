@@ -13,27 +13,27 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type sealedFakeSessions struct {
-	byHash   map[string]webmail.Session
+	byHash   map[string]mailbox.Session
 	tenantID int64
 	mailbox  int64
 	pwVer    string
 }
 
-func (s *sealedFakeSessions) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (webmail.Session, error) {
+func (s *sealedFakeSessions) Create(ctx context.Context, tokenHash, address, expectedHash string, remember bool) (mailbox.Session, error) {
 	return s.CreateWithSecret(ctx, tokenHash, address, expectedHash, remember, "")
 }
 
-func (s *sealedFakeSessions) CreateWithSecret(_ context.Context, tokenHash, address, _ string, remember bool, imapSecret string) (webmail.Session, error) {
+func (s *sealedFakeSessions) CreateWithSecret(_ context.Context, tokenHash, address, _ string, remember bool, imapSecret string) (mailbox.Session, error) {
 	ttl := 30 * time.Minute
 	if remember {
 		ttl = 30 * 24 * time.Hour
 	}
-	sess := webmail.Session{
+	sess := mailbox.Session{
 		TokenHash:       tokenHash,
 		TenantID:        s.tenantID,
 		MailboxID:       s.mailbox,
@@ -46,10 +46,10 @@ func (s *sealedFakeSessions) CreateWithSecret(_ context.Context, tokenHash, addr
 	return sess, nil
 }
 
-func (s *sealedFakeSessions) Get(_ context.Context, tokenHash string) (webmail.Session, error) {
+func (s *sealedFakeSessions) Get(_ context.Context, tokenHash string) (mailbox.Session, error) {
 	sess, ok := s.byHash[tokenHash]
 	if !ok {
-		return webmail.Session{}, webmail.ErrRevoked
+		return mailbox.Session{}, mailbox.ErrRevoked
 	}
 	return sess, nil
 }
@@ -59,7 +59,7 @@ func (s *sealedFakeSessions) Revoke(_ context.Context, tokenHash string) error {
 	return nil
 }
 
-func (s *sealedFakeSessions) GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error) {
+func (s *sealedFakeSessions) GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error) {
 	return s.Get(ctx, tokenHash)
 }
 
@@ -71,7 +71,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	}
 	// Fake mailbox auth returns the same hash; compute md5-like pwVer via CreateSession.
 	sessions := &sealedFakeSessions{
-		byHash:   map[string]webmail.Session{},
+		byHash:   map[string]mailbox.Session{},
 		tenantID: 7,
 		mailbox:  9,
 		pwVer:    "",
@@ -79,8 +79,8 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	// Match md5(hash) computed inside CreateSession.
 	auth := fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash}
 	secrets := authFixtureSecrets()
-	vault := webmail.NewMemoryVault()
-	dialer := &fakeDialer{wantAddress: "alice@example.test", client: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX", NameEnc: "INBOX", Delimiter: "/"}}}}
+	vault := mailbox.NewMemoryVault()
+	dialer := &fakeDialer{wantAddress: "alice@example.test", client: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX", NameEnc: "INBOX", Delimiter: "/"}}}}
 
 	h := &MailboxNativeHandler{
 		Enabled:  true,
@@ -140,7 +140,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	sessions.byHash[nonRememberedHash] = nonRemSess
 
 	// Simulate process restart by replacing Vault with an empty MemoryVault.
-	h.Vault = webmail.NewMemoryVault()
+	h.Vault = mailbox.NewMemoryVault()
 
 	// Both remembered and non-remembered active sessions recover transparently within expires_at.
 	for _, tc := range []struct {
@@ -164,7 +164,7 @@ func TestRememberedSessionRecoversVaultAfterRestart(t *testing.T) {
 	}
 
 	// Mismatched password_version must fail closed.
-	h.Vault = webmail.NewMemoryVault()
+	h.Vault = mailbox.NewMemoryVault()
 	tampered := sessions.byHash[rememberedHash]
 	tampered.PasswordVersion = "different-version"
 	sessions.byHash[rememberedHash] = tampered

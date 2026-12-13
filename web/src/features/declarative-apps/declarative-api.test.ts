@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api/client", () => ({ request: h.request }));
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: h.mailboxRequest,
 }));
 

@@ -11,19 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeMasterDialer struct {
 	called        bool
 	gotPrincipal  principal.Principal
 	gotTargetAddr string
-	client        webmail.Client
+	client        mailbox.Client
 	err           error
 }
 
-func (f *fakeMasterDialer) DialForPrincipal(_ context.Context, p principal.Principal, targetAddress string) (webmail.Client, error) {
+func (f *fakeMasterDialer) DialForPrincipal(_ context.Context, p principal.Principal, targetAddress string) (mailbox.Client, error) {
 	f.called = true
 	f.gotPrincipal = p
 	f.gotTargetAddr = targetAddress
@@ -36,7 +36,7 @@ func (f *fakeMasterDialer) DialForPrincipal(_ context.Context, p principal.Princ
 func seedDirectMailboxSession(sessions *fakeMailboxSessions, rawToken string, tenantID, mailboxID int64, address string) {
 	sum := sha256.Sum256([]byte(rawToken))
 	tokenHash := hex.EncodeToString(sum[:])
-	sessions.byHash[tokenHash] = webmail.Session{
+	sessions.byHash[tokenHash] = mailbox.Session{
 		TokenHash:       tokenHash,
 		TenantID:        tenantID,
 		MailboxID:       mailboxID,
@@ -47,23 +47,23 @@ func seedDirectMailboxSession(sessions *fakeMailboxSessions, rawToken string, te
 }
 
 func TestMailboxNativeMasterUserFallbackWhenVaultEmpty(t *testing.T) {
-	sessions := &fakeMailboxSessions{byHash: make(map[string]webmail.Session)}
+	sessions := &fakeMailboxSessions{byHash: make(map[string]mailbox.Session)}
 	rawToken := "mfa-hydrated-session-token"
 	seedDirectMailboxSession(sessions, rawToken, 7, 9, "alice@example.test")
 
 	normalDialer := &fakeDialer{
 		wantAddress: "alice@example.test",
-		client:      &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}},
+		client:      &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}},
 	}
 	masterDialer := &fakeMasterDialer{
-		client: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}},
+		client: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}},
 	}
 
 	h := &MailboxNativeHandler{
 		Enabled:      true,
 		Auth:         &fakeMailboxAuth{},
 		Sessions:     sessions,
-		Vault:        webmail.NewMemoryVault(),
+		Vault:        mailbox.NewMemoryVault(),
 		Dialer:       normalDialer,
 		MasterDialer: masterDialer,
 	}
@@ -87,7 +87,7 @@ func TestMailboxNativeMasterUserFallbackWhenVaultEmpty(t *testing.T) {
 		t.Fatalf("expected target address alice@example.test, got %q", masterDialer.gotTargetAddr)
 	}
 	var resp struct {
-		Folders []webmail.Folder `json:"folders"`
+		Folders []mailbox.Folder `json:"folders"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
@@ -98,23 +98,23 @@ func TestMailboxNativeMasterUserFallbackWhenVaultEmpty(t *testing.T) {
 }
 
 func TestMailboxNativeUsesVaultPasswordBeforeMasterDialer(t *testing.T) {
-	sessions := &fakeMailboxSessions{byHash: make(map[string]webmail.Session)}
+	sessions := &fakeMailboxSessions{byHash: make(map[string]mailbox.Session)}
 	rawToken := "password-session-token"
 	seedDirectMailboxSession(sessions, rawToken, 7, 9, "alice@example.test")
 
 	sum := sha256.Sum256([]byte(rawToken))
 	tokenHash := hex.EncodeToString(sum[:])
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	if err := vault.PutSession(sessions.byHash[tokenHash], "plain-imap-password"); err != nil {
 		t.Fatal(err)
 	}
 
 	normalDialer := &fakeDialer{
 		wantAddress: "alice@example.test",
-		client:      &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}},
+		client:      &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}},
 	}
 	masterDialer := &fakeMasterDialer{
-		client: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}}},
+		client: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}},
 	}
 
 	h := &MailboxNativeHandler{
@@ -141,18 +141,18 @@ func TestMailboxNativeUsesVaultPasswordBeforeMasterDialer(t *testing.T) {
 }
 
 func TestMailboxNativeMasterUserFallbackDeniedReturns401(t *testing.T) {
-	sessions := &fakeMailboxSessions{byHash: make(map[string]webmail.Session)}
+	sessions := &fakeMailboxSessions{byHash: make(map[string]mailbox.Session)}
 	rawToken := "denied-session-token"
 	seedDirectMailboxSession(sessions, rawToken, 7, 9, "alice@example.test")
 
 	masterDialer := &fakeMasterDialer{
-		err: errors.Join(webmail.ErrMasterDialDenied, errors.New("policy denied")),
+		err: errors.Join(mailbox.ErrMasterDialDenied, errors.New("policy denied")),
 	}
 	h := &MailboxNativeHandler{
 		Enabled:      true,
 		Auth:         &fakeMailboxAuth{},
 		Sessions:     sessions,
-		Vault:        webmail.NewMemoryVault(),
+		Vault:        mailbox.NewMemoryVault(),
 		Dialer:       &fakeDialer{wantAddress: "alice@example.test"},
 		MasterDialer: masterDialer,
 	}
@@ -170,7 +170,7 @@ func TestMailboxNativeMasterUserFallbackDeniedReturns401(t *testing.T) {
 
 func TestMailboxNativeWithoutMasterDialerReturnsReauthRequired(t *testing.T) {
 	t.Setenv("URMAIL_DOVECOT_MASTER_SECRET", "")
-	sessions := &fakeMailboxSessions{byHash: make(map[string]webmail.Session)}
+	sessions := &fakeMailboxSessions{byHash: make(map[string]mailbox.Session)}
 	rawToken := "no-vault-no-master-token"
 	seedDirectMailboxSession(sessions, rawToken, 7, 9, "alice@example.test")
 
@@ -178,7 +178,7 @@ func TestMailboxNativeWithoutMasterDialerReturnsReauthRequired(t *testing.T) {
 		Enabled:  true,
 		Auth:     &fakeMailboxAuth{},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test"},
 	}
 	r := newNativeTestRouter(t, h, sessions)

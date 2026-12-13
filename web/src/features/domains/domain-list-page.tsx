@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
@@ -79,6 +79,7 @@ interface DomainListResponse {
 export function DomainListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const auth = useOptionalAuth();
   const canManage = auth ? auth.hasPermission("domains:write") : true;
@@ -90,7 +91,13 @@ export function DomainListPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [vaultOpen, setVaultOpen] = useState(false);
+  const vaultOpen = canAddDomain && searchParams.get("vault") === "1";
+  const setVaultOpen = (open: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (open) next.set("vault", "1");
+    else next.delete("vault");
+    setSearchParams(next, { replace: true });
+  };
   const [deleteTarget, setDeleteTarget] = useState<DomainItem | null>(null);
 
   const queryParams = {
@@ -163,7 +170,7 @@ export function DomainListPage() {
               <span>{d.display_fqdn || d.fqdn}</span>
             </Link>
             {showHealthAlert && (
-              <div className="text-xs text-[var(--um-warning-text)] flex items-center gap-1">
+              <div className="text-xs text-[var(--console-status-warn-text)] flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span>{t(`domain.health.${health}`)}</span>
               </div>

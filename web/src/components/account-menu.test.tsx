@@ -24,7 +24,7 @@ vi.mock("@/app/providers", () => ({
   useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   getMailboxAddress: () => "alice@example.test",
   deleteMailboxSession: vi.fn().mockResolvedValue(undefined),
   clearMailboxSession: vi.fn(),

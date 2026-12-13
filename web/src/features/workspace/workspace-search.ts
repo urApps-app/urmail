@@ -1,5 +1,5 @@
 import { getCSRFToken } from "@/lib/api/client";
-import { getMailboxToken } from "@/features/webmail/mailbox-session";
+import { getMailboxToken } from "@/features/mailbox/mailbox-session";
 
 export interface WorkspaceSearchGroup {
   source: string;

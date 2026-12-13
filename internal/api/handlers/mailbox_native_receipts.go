@@ -16,9 +16,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func (h *MailboxNativeHandler) sendReceiptService() mailboxsend.Service {
@@ -30,7 +30,7 @@ func receiptJSON(row store.MailboxSendReceipts) gin.H {
 		out["accepted_at"] = timeutil.FromMicro(row.AcceptedAt)
 	}
 	if row.DraftUid > 0 && !row.DraftReleased {
-		out["draft_source"] = gin.H{"folder_enc": webmail.EncodeFolderName(row.DraftFolder), "uid": row.DraftUid, "uid_validity": row.DraftUidvalidity}
+		out["draft_source"] = gin.H{"folder_enc": mailbox.EncodeFolderName(row.DraftFolder), "uid": row.DraftUid, "uid_validity": row.DraftUidvalidity}
 	}
 	return out
 }
@@ -77,7 +77,7 @@ func (h *MailboxNativeHandler) ListSendReceipts(c *gin.Context) {
 			return
 		}
 	} else if folderEnc := c.Query("folder_enc"); folderEnc != "" {
-		folder, e := webmail.DecodeFolderName(folderEnc)
+		folder, e := mailbox.DecodeFolderName(folderEnc)
 		uid, ue := strconv.ParseUint(c.Query("uid"), 10, 32)
 		validity, ve := strconv.ParseUint(c.Query("uid_validity"), 10, 32)
 		if e != nil || ue != nil || ve != nil || uid == 0 || validity == 0 {
@@ -257,7 +257,7 @@ func (h *MailboxNativeHandler) draftDeletionLocked(c *gin.Context, folder string
 	return false
 }
 
-func (h *MailboxNativeHandler) copySessionAuthority(session webmail.Session) func(context.Context) error {
+func (h *MailboxNativeHandler) copySessionAuthority(session mailbox.Session) func(context.Context) error {
 	return func(ctx context.Context) error {
 		current, err := h.Sessions.Get(ctx, session.TokenHash)
 		if err != nil {

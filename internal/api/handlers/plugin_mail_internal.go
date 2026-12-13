@@ -23,9 +23,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/imageproxy"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -41,8 +41,8 @@ const (
 // Authentication is enforced via X-Internal-Secret.
 type PluginMailInternalHandler struct {
 	PlatformPool   *db.Pool
-	Dialer         webmail.Dialer
-	Submitter      webmail.Submitter
+	Dialer         mailbox.Dialer
+	Submitter      mailbox.Submitter
 	MaySend        func(context.Context, int64, int64) (bool, error)
 	SelfSettings   MailboxSelfSettingsStore
 	Secrets        SecretsBox
@@ -63,7 +63,7 @@ func (h *PluginMailInternalHandler) RequireInternalSecret() gin.HandlerFunc {
 	}
 }
 
-func (h *PluginMailInternalHandler) dialMailbox(ctx context.Context, pluginID string, mailboxID int64) (webmail.Client, string, string, error) {
+func (h *PluginMailInternalHandler) dialMailbox(ctx context.Context, pluginID string, mailboxID int64) (mailbox.Client, string, string, error) {
 	if h.PlatformPool == nil || h.Dialer == nil || h.Secrets == nil {
 		return nil, "", "", errors.New("plugin mail proxy unavailable")
 	}
@@ -134,7 +134,7 @@ func (h *PluginMailInternalHandler) ListFolders(c *gin.Context) {
 		return
 	}
 
-	visible := make([]webmail.Folder, 0, len(folders))
+	visible := make([]mailbox.Folder, 0, len(folders))
 	for _, f := range folders {
 		lower := strings.ToLower(strings.TrimSpace(f.Name))
 		if pluginHasIMAPFlag(f.Flags, `\Noselect`) || lower == "dovecot" || strings.HasPrefix(lower, "dovecot.") {
@@ -142,7 +142,7 @@ func (h *PluginMailInternalHandler) ListFolders(c *gin.Context) {
 		}
 		visible = append(visible, f)
 	}
-	if statusReader, ok := client.(webmail.FolderStatusReader); ok {
+	if statusReader, ok := client.(mailbox.FolderStatusReader); ok {
 		statusCtx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 		for i := range visible {
@@ -222,7 +222,7 @@ func pluginBuildListQuery(query string, unreadOnly, starredOnly bool) string {
 	return strings.Join(prefixes, " ") + " " + q
 }
 
-func pluginFormatAddressHeader(addrs []webmail.Address) string {
+func pluginFormatAddressHeader(addrs []mailbox.Address) string {
 	if len(addrs) == 0 {
 		return ""
 	}
@@ -262,7 +262,7 @@ func (h *PluginMailInternalHandler) ListMessages(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
-	res, err := client.ListMessages(c.Request.Context(), folder, webmail.ListOpts{
+	res, err := client.ListMessages(c.Request.Context(), folder, mailbox.ListOpts{
 		Limit:    limit,
 		Offset:   offset,
 		SortDesc: true,
@@ -338,7 +338,7 @@ func (h *PluginMailInternalHandler) ListMessages(c *gin.Context) {
 	})
 }
 
-func pluginResolveMessageDate(msg *webmail.Message) *time.Time {
+func pluginResolveMessageDate(msg *mailbox.Message) *time.Time {
 	if msg == nil {
 		return nil
 	}
@@ -351,7 +351,7 @@ func pluginResolveMessageDate(msg *webmail.Message) *time.Time {
 	return msg.InternalDate
 }
 
-func pluginSenderMatchesTrusted(from []webmail.Address, trusted []string) bool {
+func pluginSenderMatchesTrusted(from []mailbox.Address, trusted []string) bool {
 	if len(from) == 0 || len(trusted) == 0 {
 		return false
 	}
@@ -385,11 +385,11 @@ func pluginNormalizeSafeInlineImageMIME(raw string) (string, bool) {
 	}
 }
 
-func pluginBuildInlineCIDRewriter(ctx context.Context, client webmail.Client, folder string, uid uint32, atts []webmail.AttachmentMeta) func(string) (string, bool) {
+func pluginBuildInlineCIDRewriter(ctx context.Context, client mailbox.Client, folder string, uid uint32, atts []mailbox.AttachmentMeta) func(string) (string, bool) {
 	if client == nil || len(atts) == 0 {
 		return nil
 	}
-	byCID := make(map[string]webmail.AttachmentMeta)
+	byCID := make(map[string]mailbox.AttachmentMeta)
 	for _, a := range atts {
 		cid := strings.ToLower(strings.Trim(strings.TrimSpace(a.ContentID), "<>"))
 		if cid == "" || strings.TrimSpace(a.PartID) == "" {
@@ -491,7 +491,7 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	loadImagesExplicit := rawLoadImages != ""
 	loadImages := rawLoadImages == "1" || strings.EqualFold(rawLoadImages, "true")
 	markSeen := c.Query("mark_seen") != "0" && !strings.EqualFold(c.Query("mark_seen"), "false")
-	scheme := webmail.ParseColorScheme(c.Query("theme"))
+	scheme := mailbox.ParseColorScheme(c.Query("theme"))
 
 	pluginID := strings.TrimSpace(c.GetHeader("X-Plugin-ID"))
 	client, _, _, err := h.dialMailbox(c.Request.Context(), pluginID, mbID)
@@ -529,18 +529,18 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	hasRemoteImages := false
 	if strings.TrimSpace(htmlBody) != "" {
 		cidRewriter := pluginBuildInlineCIDRewriter(c.Request.Context(), client, folder, uint32(uid), m.Attachments)
-		inlined := webmail.InlineCSS(htmlBody, webmail.UAClassMobile, scheme)
-		sanitizeOpts := webmail.SanitizeOptions{
+		inlined := mailbox.InlineCSS(htmlBody, mailbox.UAClassMobile, scheme)
+		sanitizeOpts := mailbox.SanitizeOptions{
 			AllowRemoteImages: allowRemote,
 			CIDRewriter:       cidRewriter,
 		}
 		if allowRemote {
 			sanitizeOpts.RemoteImageProxy = pluginImageProxyRewriter(h.RenderKey, mbID, m.UID)
 		}
-		safe, notes := webmail.SanitizeHTMLOpts(inlined, sanitizeOpts)
-		hasRemoteImages = slices.Contains(notes, webmail.NoteRemoteImagesBlocked)
-		htmlBody = webmail.AdaptHTMLForViewport(safe, webmail.Viewport{
-			UAClass:     webmail.UAClassMobile,
+		safe, notes := mailbox.SanitizeHTMLOpts(inlined, sanitizeOpts)
+		hasRemoteImages = slices.Contains(notes, mailbox.NoteRemoteImagesBlocked)
+		htmlBody = mailbox.AdaptHTMLForViewport(safe, mailbox.Viewport{
+			UAClass:     mailbox.UAClassMobile,
 			Width:       390,
 			ColorScheme: scheme,
 		})
@@ -603,7 +603,7 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	})
 }
 
-func pluginFindSpecialFolder(ctx context.Context, client webmail.Client, flagName, fallback string) string {
+func pluginFindSpecialFolder(ctx context.Context, client mailbox.Client, flagName, fallback string) string {
 	folders, err := client.ListFolders(ctx)
 	if err != nil {
 		return fallback
@@ -1156,7 +1156,7 @@ func (h *PluginMailInternalHandler) SendMessage(c *gin.Context) {
 	if refs == "" {
 		refs = strings.TrimSpace(req.InReplyTo)
 	}
-	sub, err := h.Submitter.Send(c.Request.Context(), address, secret, webmail.Outgoing{
+	sub, err := h.Submitter.Send(c.Request.Context(), address, secret, mailbox.Outgoing{
 		From:        address,
 		To:          toAddrs,
 		Cc:          ccAddrs,

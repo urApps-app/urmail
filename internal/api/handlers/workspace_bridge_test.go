@@ -13,10 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace/pluginapi"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type bridgeFakeAccess struct {
@@ -99,7 +99,7 @@ func newBridgeFixture(t *testing.T) *bridgeFixture {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
 		c.Next()
 	})
 	f.h.RegisterRoutes(r.Group("/api/v1/mailbox"))

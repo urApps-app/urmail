@@ -152,7 +152,8 @@ export function MenuView({ node, path }: NodeProps<MenuNode>) {
                 }}
                 className={cn(
                   "flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
-                  item.danger && "text-[var(--um-danger-text)]",
+                  item.danger &&
+                    "text-[var(--console-status-danger-text,var(--um-danger-text))]",
                 )}
               >
                 {text(item.label)}

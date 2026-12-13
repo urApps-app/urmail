@@ -31,6 +31,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/eas"
 	"github.com/bushixiucai/urmail/internal/i18n"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/rendercache"
@@ -43,7 +44,6 @@ import (
 	syncengine "github.com/bushixiucai/urmail/internal/services/workspace/sync/engine"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Options carries the dependencies of the HTTP server.
@@ -100,10 +100,10 @@ type Options struct {
 	StorageRoot    string
 	MetricsToken   string
 	// WebmailVault holds IMAP passwords for live native sessions (process memory).
-	WebmailVault webmail.CredentialVault
+	WebmailVault mailbox.CredentialVault
 	// WebmailSubmitter is the loopback submission endpoint for mailbox-originated
 	// outbound mail such as calendar invitations.
-	WebmailSubmitter webmail.Submitter
+	WebmailSubmitter mailbox.Submitter
 
 	// Audit receives one row per successful mutating tenant request.
 	Audit middleware.AuditWriter
@@ -387,7 +387,7 @@ func New(opts Options) *gin.Engine {
 	mailboxBridge := &handlers.MailboxBridgeHandler{Pool: opts.PlatformPool, Key: bridgeKey, Sieve: opts.SieveActivator}
 	webmailVault := opts.WebmailVault
 	if webmailVault == nil {
-		webmailVault = webmail.NewMemoryVault()
+		webmailVault = mailbox.NewMemoryVault()
 	}
 	if revoker, ok := webmailVault.(interface{ DeleteMailbox(int64, int64) }); ok {
 		mailboxHandler.Vault = revoker
@@ -433,8 +433,8 @@ func New(opts Options) *gin.Engine {
 		Sessions:            mailboxSessionsStore,
 		ReadOnlyStore:       mailboxReadOnly,
 		Vault:               webmailVault,
-		Dialer:              webmail.NetDialer{DateIndex: &webmail.DateIndex{}, Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
-		Submitter:           webmail.NetSubmitter{Addr: smtpAddr, LoopbackPolicy: loopbackPolicy},
+		Dialer:              mailbox.NetDialer{DateIndex: &mailbox.DateIndex{}, Addr: opts.IMAPAddr, AuthenticationSecrets: opts.Secrets, LoopbackPolicy: loopbackPolicy},
+		Submitter:           mailbox.NetSubmitter{Addr: smtpAddr, LoopbackPolicy: loopbackPolicy},
 		Secrets:             opts.Secrets,
 		Pool:                opts.PlatformPool,
 		ConversationPool:    opts.AppPool,

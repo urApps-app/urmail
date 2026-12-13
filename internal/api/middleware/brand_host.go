@@ -12,8 +12,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ContextBrandID scopes a request made through an active brand host.
@@ -45,7 +45,7 @@ func brandHostBoundary(lookup BrandHostLookup, canonical ...string) gin.HandlerF
 		if len(canonical) > 0 && canonical[0] != "" {
 			c.Set(canonicalOriginKey, OriginHost(canonical[0]))
 		}
-		c.Request = c.Request.WithContext(webmail.WithOriginHost(c.Request.Context(), origin))
+		c.Request = c.Request.WithContext(mailbox.WithOriginHost(c.Request.Context(), origin))
 		if lookup == nil {
 			c.Next()
 			return

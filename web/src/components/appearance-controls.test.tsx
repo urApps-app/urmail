@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   hasMailboxSession: false,
   mailboxToken: null as string | null,
 }));
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   hasMailboxSession: () => state.hasMailboxSession,
   getMailboxToken: () => state.mailboxToken,
 }));

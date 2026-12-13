@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DAVSourcesSection } from "./dav-sources-section";
 
 const state = vi.hoisted(() => ({ request: vi.fn(), safeMode: false }));
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   getMailboxAddress: () => "member@example.test",
   mailboxRequest: state.request,
 }));

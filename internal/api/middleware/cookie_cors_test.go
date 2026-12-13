@@ -10,10 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestHostCookieAttributesHTTPSAndFallback(t *testing.T) {
@@ -212,13 +212,13 @@ func (f fakeAdminStore) GetSessionByID(_ context.Context, id string) (store.Sess
 	return store.Sessions{}, context.DeadlineExceeded
 }
 
-type fakeMailStore struct{ session webmail.Session }
+type fakeMailStore struct{ session mailbox.Session }
 
-func (f fakeMailStore) GetMailboxSession(_ context.Context, hash string) (webmail.Session, error) {
+func (f fakeMailStore) GetMailboxSession(_ context.Context, hash string) (mailbox.Session, error) {
 	if hash == f.session.TokenHash {
 		return f.session, nil
 	}
-	return webmail.Session{}, webmail.ErrRevoked
+	return mailbox.Session{}, mailbox.ErrRevoked
 }
 
 func TestCookieAuthAndCORSOriginAllowsDualSubdomain(t *testing.T) {
@@ -234,7 +234,7 @@ func TestCookieAuthAndCORSOriginAllowsDualSubdomain(t *testing.T) {
 	}
 
 	mailToken := "mail-cookie-secret"
-	mailSess := webmail.Session{
+	mailSess := mailbox.Session{
 		TokenHash:  mailboxprincipal.HashToken(mailToken),
 		TenantID:   1,
 		MailboxID:  9,

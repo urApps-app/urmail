@@ -13,8 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/sieve"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type ruleWriteFixture struct {
@@ -34,9 +34,9 @@ func (f *ruleWriteFixture) SetFlags(ctx context.Context, folder string, uids []u
 	}
 	return f.fakeIMAPClient.SetFlags(ctx, folder, uids, add, remove)
 }
-func (f *ruleWriteFixture) MoveMessages(ctx context.Context, folder string, uids []uint32, to string) (webmail.MoveResult, error) {
+func (f *ruleWriteFixture) MoveMessages(ctx context.Context, folder string, uids []uint32, to string) (mailbox.MoveResult, error) {
 	if !f.pinned || uids[0] == f.failMove {
-		return webmail.MoveResult{}, errors.New("lost MOVE acknowledgement")
+		return mailbox.MoveResult{}, errors.New("lost MOVE acknowledgement")
 	}
 	return f.fakeIMAPClient.MoveMessages(ctx, folder, uids, to)
 }
@@ -47,9 +47,9 @@ func TestApplyExistingRulesPartialWriteAndGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &fakeRulesTakeoverStore{script: script, mode: "managed"}
-	client := &ruleWriteFixture{fakeIMAPClient: &fakeIMAPClient{listed: webmail.ListResult{UIDValidity: 7, Messages: []webmail.MessageSummary{{UID: 1}, {UID: 2}, {UID: 3}}}}, generation: 7}
-	vault := webmail.NewMemoryVault()
-	owner := webmail.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test", TokenHash: "token", ExpiresAt: time.Now().Add(time.Hour)}
+	client := &ruleWriteFixture{fakeIMAPClient: &fakeIMAPClient{listed: mailbox.ListResult{UIDValidity: 7, Messages: []mailbox.MessageSummary{{UID: 1}, {UID: 2}, {UID: 3}}}}, generation: 7}
+	vault := mailbox.NewMemoryVault()
+	owner := mailbox.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test", TokenHash: "token", ExpiresAt: time.Now().Add(time.Hour)}
 	if err := vault.PutSession(owner, "fixture"); err != nil {
 		t.Fatal(err)
 	}

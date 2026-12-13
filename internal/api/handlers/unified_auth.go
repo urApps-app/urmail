@@ -23,10 +23,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // UnifiedAuthHandler serves the unified mailbox-first login endpoint
@@ -559,7 +559,7 @@ func (h *UnifiedAuthHandler) issueWorkspaceSession(c *gin.Context, tenantID, mai
 		}
 	}
 
-	var session webmail.Session
+	var session mailbox.Session
 	if canSeal {
 		session, err = sealedStore.CreateWithSecret(c.Request.Context(), tokenHash, canonical, hash, false, imapSecret)
 	} else {
@@ -579,7 +579,7 @@ func (h *UnifiedAuthHandler) issueWorkspaceSession(c *gin.Context, tenantID, mai
 		session.Address = canonical
 	}
 	if h.Mailbox.Vault != nil && password != "" {
-		if bounded, ok := h.Mailbox.Vault.(webmail.SessionVault); ok {
+		if bounded, ok := h.Mailbox.Vault.(mailbox.SessionVault); ok {
 			if bounded.PutSession(session, password) != nil {
 				_ = h.Mailbox.Sessions.Revoke(c.Request.Context(), tokenHash)
 				authError(c, http.StatusTooManyRequests, "RATE_LIMITED")

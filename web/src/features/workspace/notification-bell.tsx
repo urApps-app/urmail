@@ -2,7 +2,7 @@ import { Bell } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 
 // Kept separate from notifications-page so the shell can render the bell
 // without pulling the whole notifications page into the first-paint bundle.

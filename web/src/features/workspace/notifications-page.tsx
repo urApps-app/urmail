@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bell, Check, CheckCheck, SlidersHorizontal } from "lucide-react";
+import { Bell, CheckCheck, SlidersHorizontal } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   useInfiniteQuery,
@@ -8,7 +8,6 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { formatH23DateTime } from "@/lib/format-h23";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
@@ -17,10 +16,11 @@ import { cn } from "@/lib/utils";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { vellumCard, vellumTag } from "./components/vellum";
 import { WorkspacePageHeader } from "./components/workspace-page-header";
 import { NotificationBell } from "./notification-bell";
+import { NotificationRow } from "./notification-row";
 
 export { NotificationBell };
 
@@ -272,43 +272,79 @@ export function NotificationsPage() {
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl px-4 md:px-6">
         <WorkspacePageHeader
+          compact
           title={t("workspace.notifications.title")}
-          className="px-0 pt-6 md:px-0 md:pt-8"
-        />
-        <div
-          role="tablist"
-          aria-label={t("console.tabs_aria")}
-          className="mt-4 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = tab.id === activeTab;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() =>
-                  navigate(
-                    tab.id === "preferences"
-                      ? "/workspace/notifications/preferences"
-                      : "/workspace/notifications",
-                  )
-                }
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                  active
-                    ? "bg-[var(--um-surface)] font-medium text-[var(--um-ink)] shadow-[0_1px_2px_rgba(28,25,23,0.08)]"
-                    : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
-                )}
+          className="px-0 pt-6 md:px-0 md:pt-8 [&_h1]:text-[20px]"
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label={t("console.tabs_aria")}
+                className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5"
               >
-                {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+                {tabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = tab.id === activeTab;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() =>
+                        navigate(
+                          tab.id === "preferences"
+                            ? "/workspace/notifications/preferences"
+                            : "/workspace/notifications",
+                        )
+                      }
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                        active
+                          ? "bg-[var(--um-surface)] font-medium text-[var(--um-ink)] shadow-[0_1px_2px_rgba(28,25,23,0.08)]"
+                          : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
+                      )}
+                    >
+                      {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!prefs && (
+                <div className="flex items-center gap-2.5">
+                  <Switch
+                    id="notifications-only-unread"
+                    checked={unread}
+                    onCheckedChange={setUnread}
+                  />
+                  <label
+                    htmlFor="notifications-only-unread"
+                    className="cursor-pointer select-none text-[13px] text-[var(--um-ink-secondary)]"
+                  >
+                    {t("workspace.notifications.only_unread")}
+                  </label>
+                  {unreadItems.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
+                      disabled={markAll.isPending || mark.isPending}
+                      onClick={() =>
+                        markAll.mutate(unreadItems.map((item) => item.id))
+                      }
+                      data-testid="notifications-mark-all-read"
+                    >
+                      <CheckCheck className="mr-1.5 h-4 w-4" />
+                      {t("webmail_next.folder_mark_all_read")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          }
+        />
 
         <div className="space-y-4 py-4 md:py-6">
           {error && (
@@ -438,37 +474,6 @@ export function NotificationsPage() {
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5">
-                  <Switch
-                    id="notifications-only-unread"
-                    checked={unread}
-                    onCheckedChange={setUnread}
-                  />
-                  <label
-                    htmlFor="notifications-only-unread"
-                    className="cursor-pointer select-none text-[13px] text-[var(--um-ink-secondary)]"
-                  >
-                    {t("workspace.notifications.only_unread")}
-                  </label>
-                </div>
-                {unreadItems.length > 0 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
-                    disabled={markAll.isPending || mark.isPending}
-                    onClick={() =>
-                      markAll.mutate(unreadItems.map((item) => item.id))
-                    }
-                    data-testid="notifications-mark-all-read"
-                  >
-                    <CheckCheck className="mr-1.5 h-4 w-4" />
-                    {t("webmail_next.folder_mark_all_read")}
-                  </Button>
-                )}
-              </div>
               {inbox.isSuccess && items.length === 0 && (
                 <EmptyState
                   icon={<Bell className="h-5 w-5" />}
@@ -484,81 +489,13 @@ export function NotificationsPage() {
                   )}
                 >
                   {items.map((item) => (
-                    <li
+                    <NotificationRow
                       key={item.id}
-                      className="flex items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--um-row-hover)]"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span
-                          aria-hidden="true"
-                          data-testid={
-                            item.read_unix
-                              ? undefined
-                              : `notification-unread-dot-${item.id}`
-                          }
-                          className={cn(
-                            "mt-[7px] h-2 w-2 shrink-0 rounded-full",
-                            item.read_unix
-                              ? "bg-transparent"
-                              : "bg-[var(--brand-primary)]",
-                          )}
-                        />
-                        <div className="min-w-0">
-                          <div
-                            className={
-                              item.read_unix
-                                ? "text-[13.5px] text-[var(--um-ink-secondary)]"
-                                : "text-[13.5px] font-semibold text-[var(--um-ink)]"
-                            }
-                          >
-                            {item.link ? (
-                              <Link
-                                to={item.link}
-                                className="hover:underline"
-                                onClick={() => {
-                                  if (!item.read_unix) mark.mutate(item.id);
-                                }}
-                              >
-                                {t(item.title_key, {
-                                  replace: item.params,
-                                  defaultValue: item.type_id,
-                                })}
-                              </Link>
-                            ) : (
-                              t(item.title_key, {
-                                replace: item.params,
-                                defaultValue: item.type_id,
-                              })
-                            )}
-                          </div>
-                          {item.body_key && (
-                            <p className="mt-0.5 text-[13px] text-[var(--um-ink-secondary)]">
-                              {t(item.body_key, { replace: item.params })}
-                            </p>
-                          )}
-                          <time
-                            dateTime={new Date(
-                              item.created_unix * 1000,
-                            ).toISOString()}
-                            className="mt-1 block text-xs tabular-nums text-[var(--um-ink-muted)]"
-                          >
-                            {formatH23DateTime(item.created_unix)}
-                          </time>
-                        </div>
-                      </div>
-                      {!item.read_unix && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 shrink-0 rounded-lg p-0 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                          aria-label={t("workspace.notifications.mark")}
-                          title={t("workspace.notifications.mark")}
-                          onClick={() => mark.mutate(item.id)}
-                        >
-                          <Check className="h-4 w-4" />
-                        </Button>
-                      )}
-                    </li>
+                      item={item}
+                      onMark={(id) => {
+                        mark.mutate(id);
+                      }}
+                    />
                   ))}
                 </ul>
               )}

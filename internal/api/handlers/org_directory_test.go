@@ -15,8 +15,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubOrgStore struct {
@@ -281,7 +281,7 @@ func TestOrgDirectoryConsoleAndMailboxRoutes(t *testing.T) {
 	mbGroup := r.Group("/api/v1/mailbox")
 	mbGroup.Use(func(c *gin.Context) {
 		if c.GetHeader("X-Test-Mailbox-ID") == "1" {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{
 				TenantID:  1,
 				MailboxID: 1,
 				Address:   "alice@one.test",
@@ -400,7 +400,7 @@ func TestOrgDirectoryDomainScopeAndVisibilityFiltering(t *testing.T) {
 	})
 	mbGroup := r.Group("/api/v1/mailbox")
 	mbGroup.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 1,
 			Address:   "alice@one.test",

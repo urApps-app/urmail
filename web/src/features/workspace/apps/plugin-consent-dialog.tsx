@@ -21,7 +21,7 @@ import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { vellumTag } from "@/features/workspace/components/vellum";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";

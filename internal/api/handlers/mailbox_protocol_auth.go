@@ -14,9 +14,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	storepg "github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ProtocolAuth accepts standard client credentials over TLS (or the local
@@ -164,7 +164,7 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 		// Fail closed: a vault without SessionVault cannot track the real
 		// session expiry, so storing the password there would outlive the
 		// session it belongs to. There is no Put fallback in production.
-		bounded, ok := h.Vault.(webmail.SessionVault)
+		bounded, ok := h.Vault.(mailbox.SessionVault)
 		if !ok {
 			c.AbortWithStatus(http.StatusServiceUnavailable)
 			return
@@ -195,9 +195,9 @@ func (s protocolSessionLookup) BrandTenantMatches(ctx context.Context, tenant, b
 	return ok && checker.BrandTenantMatches(ctx, tenant, brand)
 }
 
-func (s protocolSessionLookup) GetMailboxSession(ctx context.Context, hash string) (webmail.Session, error) {
+func (s protocolSessionLookup) GetMailboxSession(ctx context.Context, hash string) (mailbox.Session, error) {
 	if s.handler == nil || s.handler.Sessions == nil {
-		return webmail.Session{}, errors.New("mailbox protocol sessions unavailable")
+		return mailbox.Session{}, errors.New("mailbox protocol sessions unavailable")
 	}
 	return s.handler.Sessions.Get(ctx, hash)
 }

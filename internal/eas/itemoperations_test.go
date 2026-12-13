@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func (f *sentFake) GetRawMessage(context.Context, string, uint32) ([]byte, uint32, error) {
@@ -35,12 +35,12 @@ func TestItemOperationsNormativeRequest(t *testing.T) {
 
 func TestItemOperationsFullBodyAttachmentsAndIsolation(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "fetch"}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "fetch"}
 	r, s := newEASRouter(t, f, sess)
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put(sess.TokenHash, "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	s.Vault = vault
-	original := &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 42, MessageID: "<original@eas.test>", Subject: "full"}, UIDValidity: 99, Text: strings.Repeat("complete body ", 200), HTML: "<p>complete html</p>", Attachments: []webmail.AttachmentMeta{{PartID: "2", Filename: "original.bin", Size: 3, ContentType: "application/octet-stream"}}}
+	original := &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 42, MessageID: "<original@eas.test>", Subject: "full"}, UIDValidity: 99, Text: strings.Repeat("complete body ", 200), HTML: "<p>complete html</p>", Attachments: []mailbox.AttachmentMeta{{PartID: "2", Filename: "original.bin", Size: 3, ContentType: "application/octet-stream"}}}
 	client := &sentFake{original: original, uidv: 99}
 	s.Dialer = &sentDialer{client: client}
 	if err := UpsertDevice(t.Context(), f.platform, sess, Device{DeviceID: "phone", ProtocolVersion: "14.1"}); err != nil {

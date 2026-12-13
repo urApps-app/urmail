@@ -146,7 +146,7 @@ export function ReapprovalDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-amber-600" />
+            <ShieldAlert className="h-4 w-4 text-[var(--console-status-warn-text)]" />
             {t("page.open_platform.plugins.reapproval_title", {
               name: plugin ? getPluginName(plugin) : "",
             })}

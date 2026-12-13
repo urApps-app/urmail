@@ -13,18 +13,18 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // invitationMessage builds the RFC 5546-ish invitation mail: a text body for
 // clients without calendar support plus a text/calendar attachment carrying
 // METHOD, UID, SEQUENCE, ORGANIZER and ATTENDEE lines. One message per
 // attendee keeps each recipient's To line single-valued.
-func invitationMessage(inv collab.Invitation, attendee string) (webmail.Outgoing, error) {
+func invitationMessage(inv collab.Invitation, attendee string) (mailbox.Outgoing, error) {
 	body, err := collab.InvitationICS(inv)
 	if err != nil {
-		return webmail.Outgoing{}, err
+		return mailbox.Outgoing{}, err
 	}
 	subject := "Invitation: " + inv.Event.Summary
 	if inv.Method == collab.MethodCancel {
@@ -39,12 +39,12 @@ func invitationMessage(inv collab.Invitation, attendee string) (webmail.Outgoing
 		inv.Event.Location, inv.Organizer,
 	)
 	contentType := "text/calendar; charset=utf-8; method=" + inv.Method
-	return webmail.Outgoing{
+	return mailbox.Outgoing{
 		From:    inv.Organizer,
 		To:      []string{attendee},
 		Subject: subject,
 		Text:    text,
-		Attachments: []webmail.OutgoingAttachment{{
+		Attachments: []mailbox.OutgoingAttachment{{
 			Filename:    "invite.ics",
 			ContentType: contentType,
 			Content:     []byte(body),
@@ -66,14 +66,14 @@ func textLead(method string) string {
 // normal sends (the Submitter's raw DATA is available for a later Sent
 // APPEND, which the invitation path does not perform inline).
 // SendInvitationsAs uses an empty submission password (test/fake submitters).
-func SendInvitationsAs(submitter webmail.Submitter) collab.InviteSender {
+func SendInvitationsAs(submitter mailbox.Submitter) collab.InviteSender {
 	return SendInvitationsAsWithPassword(submitter, func(context.Context, string) (string, error) { return "", nil })
 }
 
 // SendInvitationsAsWithPassword resolves the organizer's vaulted submission
 // password per invitation burst; production wiring must inject the credential
 // vault lookup so real SMTP AUTH succeeds.
-func SendInvitationsAsWithPassword(submitter webmail.Submitter, password func(ctx context.Context, address string) (string, error)) collab.InviteSender {
+func SendInvitationsAsWithPassword(submitter mailbox.Submitter, password func(ctx context.Context, address string) (string, error)) collab.InviteSender {
 	if submitter == nil {
 		return nil
 	}
@@ -112,7 +112,7 @@ func SendInvitationsAsWithPassword(submitter webmail.Submitter, password func(ct
 // cancelWithNotice marks a delete-with-notify: before the tombstone write it
 // delivers a METHOD:CANCEL invitation for the stored event. Refusing when
 // the notice cannot be delivered keeps storage and attendee calendars honest.
-func (h MailboxCalendarHandler) cancelWithNotice(c *gin.Context, session webmail.Session, p appcollab.Principal, id, version int64) {
+func (h MailboxCalendarHandler) cancelWithNotice(c *gin.Context, session mailbox.Session, p appcollab.Principal, id, version int64) {
 	if !h.allowInvitation(c) {
 		return
 	}

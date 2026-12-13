@@ -198,7 +198,7 @@ export function PlatformDNSCredentialsDialog({
             )}
 
             {statusMessage && (
-              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+              <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] p-3 text-sm text-[var(--console-status-ok-text)] flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{statusMessage}</span>
               </div>

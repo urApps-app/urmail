@@ -7,8 +7,12 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import {
+  MemoryRouter,
+  RouterProvider,
+  createMemoryRouter,
+} from "react-router-dom";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import { TasksPage } from "./tasks-page";
 import type { WorkspaceTask } from "./types";
 
@@ -34,7 +38,7 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
     err instanceof Error ? err.message : "Error",
 }));
 
-vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
+vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {
     ...actual,
@@ -119,7 +123,7 @@ describe("TasksPage", () => {
       "Fwd: Q4 Budget Review",
     );
     expect(screen.getByTestId("task-source-badge-1").getAttribute("href")).toBe(
-      "/workspace/mail/read?folder=INBOX&uid=101",
+      "/workspace/popout/read?folder=INBOX&uid=101",
     );
     expect(screen.queryByTestId("task-source-badge-2")).toBeNull();
 
@@ -383,5 +387,61 @@ describe("TasksPage", () => {
     const clearBtn = screen.getByTestId("tasks-clear-filters-btn");
     fireEvent.click(clearBtn);
     expect(screen.getByTestId("tasks-board-view")).toBeTruthy();
+  });
+
+  it("closes the drawer on Back and keeps the task list", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+    });
+    const router = createMemoryRouter(
+      [{ path: "/workspace/tasks", element: <TasksPage /> }],
+      { initialEntries: ["/workspace/tasks"] },
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-title-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("task-title-1"));
+    expect(screen.getByTestId("task-dialog")).toBeTruthy();
+    expect(router.state.location.search).toContain("task=1");
+
+    await router.navigate(-1);
+    await waitFor(() => {
+      expect(screen.queryByTestId("task-dialog")).toBeNull();
+    });
+    expect(screen.getByTestId("tasks-list-view")).toBeTruthy();
+    expect(router.state.location.search).not.toContain("task=");
+  });
+
+  it("shows an in-drawer error for an unknown task and clears the param", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+    });
+    const router = createMemoryRouter(
+      [{ path: "/workspace/tasks", element: <TasksPage /> }],
+      { initialEntries: ["/workspace/tasks?task=999"] },
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("task-dialog-error")).toBeTruthy();
+    expect(screen.getByTestId("tasks-list-view")).toBeTruthy();
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain("task=");
+    });
   });
 });

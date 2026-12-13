@@ -306,7 +306,7 @@ export function WorkspaceCommandPalette({
       {
         id: "act-compose",
         label: t("workspace.home.quick_compose", { defaultValue: "Compose" }),
-        to: "/workspace/mail/compose",
+        to: "/workspace/popout/compose",
         group: "actions",
         groupLabel: actionsGroupLabel,
         icon: PenSquare,

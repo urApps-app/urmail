@@ -8,53 +8,18 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import {
-  ArrowLeft,
-  Calendar,
-  CheckSquare,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  Home,
-  Laptop,
-  LogIn,
-  Mail,
-  Moon,
-  PenSquare,
-  RotateCcw,
-  Save,
-  Send,
-  Smartphone,
-  Sun,
-  Trash2,
-  Upload,
-  Users,
-} from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import {
   useConsoleBreadcrumb,
   useConsoleFullBleed,
   useOptionalConsoleDomain,
 } from "@/app/console-context";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import {
   isStepUpCancelled,
   useStepUpRetry,
 } from "@/features/openplatform/use-step-up-retry";
-import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
-import { cn } from "@/lib/utils";
 import {
   discardAppearanceDraft,
   getAppearanceSettings,
@@ -64,36 +29,19 @@ import {
   uploadAppearanceAsset,
 } from "./api";
 import { BUILTIN_DEFAULT_THEME_ID } from "./builtin-theme";
+import { CustomizerControls } from "./customizer-controls";
+import { CustomizerPreview } from "./customizer-preview";
+import { CustomizerToolbar, type DomainSummary } from "./customizer-toolbar";
 import {
-  DEFAULT_PRIMARY_COLOR_DARK,
-  DEFAULT_PRIMARY_COLOR_LIGHT,
-  LOGIN_BG_GRADIENT_PRESETS,
-  LOGIN_BG_SOLID_PRESETS,
   type AppearanceScope,
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
-  ColorModeDefault,
-  DensityDefault,
-  FontStackPreset,
-  LoginBackground,
   PreviewFrameSnapshot,
   PreviewView,
-  RadiusPreset,
   SiteIdentity,
   ThemeOptionsPayload,
   ThemeStyleVariation,
 } from "./types";
-
-interface DomainSummary {
-  id: number;
-  name?: string;
-  fqdn?: string;
-  display_fqdn?: string;
-}
-
-function getDomainLabel(d: DomainSummary): string {
-  return d.fqdn || d.display_fqdn || d.name || `#${d.id}`;
-}
 
 function hasAnyDraft(res: AppearanceSettingsResponse | null): boolean {
   if (!res) return false;
@@ -167,130 +115,6 @@ function mergeOptions(
   };
 }
 
-function InheritanceBadge({
-  show,
-  inherited,
-  onReset,
-  inheritedLabel,
-  resetLabel,
-}: {
-  show: boolean;
-  inherited: boolean;
-  onReset: () => void;
-  inheritedLabel: string;
-  resetLabel: string;
-}) {
-  if (!show) return null;
-  return inherited ? (
-    <Badge variant="secondary" className="text-xs">
-      {inheritedLabel}
-    </Badge>
-  ) : (
-    <button
-      type="button"
-      onClick={onReset}
-      className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-    >
-      {resetLabel}
-    </button>
-  );
-}
-
-interface VisualOptionItem<T extends string> {
-  value: T;
-  label: string;
-  preview?: React.ReactNode;
-}
-
-function VisualOptionGroup<T extends string>({
-  ariaLabel,
-  value,
-  options,
-  onChange,
-  columns = 3,
-}: {
-  ariaLabel: string;
-  value: T;
-  options: Array<VisualOptionItem<T>>;
-  onChange: (next: T) => void;
-  columns?: 2 | 3 | 4;
-}) {
-  const gridCols =
-    columns === 2
-      ? "grid-cols-2"
-      : columns === 4
-        ? "grid-cols-4"
-        : "grid-cols-3";
-  return (
-    <div
-      role="radiogroup"
-      aria-label={ariaLabel}
-      className={`grid ${gridCols} gap-1.5`}
-    >
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => onChange(opt.value)}
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors cursor-pointer",
-              active
-                ? "border-primary bg-primary/10 text-primary shadow-[var(--console-shadow-card,none)]"
-                : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] text-muted-foreground hover:border-foreground/25 hover:text-foreground",
-            )}
-          >
-            {opt.preview}
-            <span className="truncate max-w-full">{opt.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-interface AccordionSectionProps {
-  id: string;
-  title: string;
-  isOpen: boolean;
-  onToggle: (id: string) => void;
-  children: React.ReactNode;
-}
-
-function AccordionSection({
-  id,
-  title,
-  isOpen,
-  onToggle,
-  children,
-}: AccordionSectionProps) {
-  return (
-    <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-hidden">
-      <button
-        type="button"
-        onClick={() => onToggle(id)}
-        aria-expanded={isOpen}
-        className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold tracking-tight text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
-      >
-        <span>{title}</span>
-        {isOpen ? (
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-      </button>
-      {isOpen && (
-        <div className="border-t border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--card))] px-3.5 py-3.5 space-y-3.5">
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function CustomizerPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -312,18 +136,29 @@ export function CustomizerPage() {
     if (consoleDomain?.selectedDomainId) return "domain";
     return canManagePlatform ? "platform" : "domain";
   });
-  const [domains, setDomains] = useState<DomainSummary[]>([]);
   const [selectedDomainId, setSelectedDomainId] = useState<number | null>(
     () => consoleDomain?.selectedDomainId ?? null,
   );
 
   useEffect(() => {
-    if (userOverrodeScopeRef.current) return;
-    if (consoleDomain?.selectedDomainId) {
+    const next = consoleDomain?.selectedDomainId ?? null;
+    setSelectedDomainId(next);
+    if (!userOverrodeScopeRef.current && next != null) {
       setScope("domain");
-      setSelectedDomainId(consoleDomain.selectedDomainId);
     }
   }, [consoleDomain?.selectedDomainId]);
+
+  const domains = useMemo<DomainSummary[]>(() => {
+    const raw = consoleDomain?.domains ?? [];
+    const visible =
+      domainScope === "selected"
+        ? raw.filter((domain) => allowedDomainIds.includes(domain.id))
+        : raw;
+    return visible.map((domain) => ({
+      id: domain.id,
+      fqdn: domain.fqdn,
+    }));
+  }, [allowedDomainIds, consoleDomain?.domains, domainScope]);
 
   const [settingsRes, setSettingsRes] =
     useState<AppearanceSettingsResponse | null>(null);
@@ -368,38 +203,6 @@ export function CustomizerPage() {
       return { ...prev, [id]: nextOpen };
     });
   }, []);
-
-  // Fetch domains on mount
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const domainsData = await request<{ domains: DomainSummary[] }>(
-          "/api/v1/domains?page_size=100",
-          {
-            cache: "no-store",
-          },
-        );
-        if (cancelled) return;
-        const rawDomains = domainsData.domains ?? [];
-        const filteredDomains =
-          domainScope === "selected"
-            ? rawDomains.filter((d) => allowedDomainIds.includes(d.id))
-            : rawDomains;
-        setDomains(filteredDomains);
-        if (!canManagePlatform && filteredDomains.length > 0) {
-          setSelectedDomainId((prev) => prev ?? filteredDomains[0].id);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(errorMessageRef.current(err));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [allowedDomainIds, canManagePlatform, domainScope]);
 
   const loadSettings = useCallback(
     async (targetScope: AppearanceScope, domainId: number | null) => {
@@ -591,7 +394,10 @@ export function CustomizerPage() {
     }
   };
 
+  const domainSelectionMissing = scope === "domain" && selectedDomainId == null;
+
   const handleSaveDraft = async (): Promise<number | undefined> => {
+    if (scope === "domain" && selectedDomainId == null) return undefined;
     setSaving(true);
     try {
       const savedRes = await saveAppearanceDraft({
@@ -692,6 +498,7 @@ export function CustomizerPage() {
   };
 
   const handlePublishClick = async () => {
+    if (scope === "domain" && selectedDomainId == null) return;
     let nextRevision = settingsRes?.settings.revision;
     if (isDirty) {
       const savedRevision = await handleSaveDraft();
@@ -805,1300 +612,77 @@ export function CustomizerPage() {
     return false;
   };
 
-  const inheritedLabel = t("appearance.customizer.inherited_from_platform", {
-    defaultValue: "Inherited from platform",
-  });
-  const resetLabel = t("appearance.customizer.reset", {
-    defaultValue: "Reset",
-  });
-
   const serverHasDraft = hasAnyDraft(settingsRes);
   const showUnpublishedBadge = isDirty || serverHasDraft;
   const platformBaselineIdentity = settingsRes?.platform_baseline?.identity;
-
-  const loginBg: LoginBackground = effectiveOptions.login_background ?? {
-    type: "solid",
-    value: "var(--um-ground)",
-  };
-
-  const toolbarTrayClass =
-    "inline-flex items-center gap-0.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5";
-
-  const toolbarSegmentClass = (active: boolean) =>
-    cn(
-      "h-6 px-2 text-xs font-medium shadow-none",
-      active
-        ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
-        : "text-muted-foreground hover:text-foreground hover:bg-transparent",
-    );
 
   return (
     <div className="h-screen min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--console-canvas,var(--background))]">
       {/* Left Panel: 380px Control Rail */}
       <div className="w-full lg:w-[380px] shrink-0 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] min-h-0">
-        {/* Sticky Top Bar */}
-        <div
-          data-testid="customizer-sticky-topbar"
-          className="shrink-0 sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                window.history.length > 1 ? navigate(-1) : navigate("/console")
-              }
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>
-                {t("common.back", {
-                  defaultValue: "返回",
-                })}
-              </span>
-            </button>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 px-2.5 text-xs whitespace-nowrap"
-                disabled={saving || publishing || loading}
-                onClick={() => void handleSaveDraft()}
-              >
-                <Save className="mr-1 h-3 w-3" />
-                {t("appearance.customizer.save_draft", {
-                  defaultValue: "Save Draft",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 px-2.5 text-xs whitespace-nowrap"
-                disabled={saving || publishing || loading}
-                onClick={() => void handlePublishClick()}
-              >
-                <Send className="mr-1 h-3 w-3" />
-                {t("appearance.customizer.publish", {
-                  defaultValue: "Publish",
-                })}
-              </Button>
-            </div>
-          </div>
-
-          {/* Scope Switcher */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-0.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={cn(
-                  "h-7 text-xs font-medium",
-                  scope === "platform"
-                    ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
-                    : "text-muted-foreground hover:text-foreground hover:bg-transparent",
-                )}
-                disabled={!canManagePlatform}
-                onClick={() => {
-                  userOverrodeScopeRef.current = true;
-                  setScope("platform");
-                }}
-              >
-                {t("appearance.customizer.scope_platform", {
-                  defaultValue: "Platform Default",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={cn(
-                  "h-7 text-xs font-medium",
-                  scope === "domain"
-                    ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
-                    : "text-muted-foreground hover:text-foreground hover:bg-transparent",
-                )}
-                disabled={domains.length === 0}
-                onClick={() => {
-                  userOverrodeScopeRef.current = true;
-                  setScope("domain");
-                  if (!selectedDomainId && domains.length > 0) {
-                    setSelectedDomainId(domains[0].id);
-                  }
-                }}
-              >
-                {t("appearance.customizer.scope_domain", {
-                  defaultValue: "Domain Override",
-                })}
-              </Button>
-            </div>
-            {scope === "domain" && (
-              <Select
-                value={selectedDomainId ? String(selectedDomainId) : ""}
-                onValueChange={(val) => {
-                  userOverrodeScopeRef.current = true;
-                  setSelectedDomainId(Number(val));
-                }}
-              >
-                <SelectTrigger
-                  className="h-8 text-xs bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border,var(--border))]"
-                  aria-label={t("appearance.customizer.select_domain", {
-                    defaultValue: "Select domain",
-                  })}
-                >
-                  <SelectValue
-                    placeholder={t("appearance.customizer.select_domain", {
-                      defaultValue: "Select domain",
-                    })}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {domains.map((d) => (
-                    <SelectItem key={d.id} value={String(d.id)}>
-                      {getDomainLabel(d)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          {/* Status & Secondary Actions Sub-line */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            {showUnpublishedBadge ? (
-              <Badge
-                variant="warning"
-                className="text-xs shrink-0 gap-1.5 font-medium"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--um-warning-text)]"
-                />
-                {t("appearance.customizer.unpublished_changes", {
-                  defaultValue: "Unpublished changes",
-                })}
-              </Badge>
-            ) : (
-              <Badge
-                variant="secondary"
-                className="text-xs shrink-0 gap-1.5 font-normal border border-[var(--console-border,var(--border))]"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--um-success-text)]"
-                />
-                {t("appearance.customizer.up_to_date", {
-                  defaultValue: "Published",
-                })}
-              </Badge>
-            )}
-
-            {(showUnpublishedBadge || scope === "domain") && (
-              <div className="flex items-center gap-1.5">
-                {showUnpublishedBadge && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    disabled={saving || publishing || loading}
-                    onClick={() => void handleDiscardDraft()}
-                  >
-                    <Trash2 className="mr-1 h-3 w-3" />
-                    {t("appearance.customizer.discard_draft", {
-                      defaultValue: "Discard Draft",
-                    })}
-                  </Button>
-                )}
-                {scope === "domain" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    disabled={
-                      saving || publishing || loading || !selectedDomainId
-                    }
-                    onClick={() => void handleResetAllInheritance()}
-                  >
-                    <RotateCcw className="mr-1 h-3 w-3" />
-                    {t("appearance.customizer.reset_all_inheritance", {
-                      defaultValue: "Reset All Inheritance",
-                    })}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Scrollable Accordion Controls */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
-          {loadError && (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-              {loadError}
-            </div>
-          )}
-
-          {/* Accordion Sections */}
-          <div className="space-y-2.5">
-            {/* 1. Site Identity */}
-            <AccordionSection
-              id="identity"
-              title={t("appearance.customizer.section.identity", {
-                defaultValue: "Site Identity",
-              })}
-              isOpen={openSections.identity}
-              onToggle={toggleSection}
-            >
-              {/* site_name */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="appearance-site-name"
-                    className="text-xs font-medium"
-                  >
-                    {t("appearance.customizer.site_name", {
-                      defaultValue: "Site Name",
-                    })}
-                  </label>
-                  {scope === "domain" &&
-                    (isFieldInherited("site_name") ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {t("appearance.customizer.inherited_from_platform", {
-                          defaultValue: "Inherited from platform",
-                        })}
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleResetInheritanceField(["site_name"])
-                        }
-                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {t("appearance.customizer.reset", {
-                          defaultValue: "Reset",
-                        })}
-                      </button>
-                    ))}
-                </div>
-                <Input
-                  id="appearance-site-name"
-                  value={identityDraft.site_name ?? ""}
-                  placeholder={
-                    scope === "domain"
-                      ? platformBaselineIdentity?.site_name || "urMail"
-                      : "urMail"
-                  }
-                  onChange={(e) =>
-                    updateIdentityField("site_name", e.target.value)
-                  }
-                />
-              </div>
-
-              {/* primary_color_light */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="appearance-primary-light"
-                    className="text-xs font-medium"
-                  >
-                    {t("appearance.customizer.primary_color_light", {
-                      defaultValue: "Primary Color (Light)",
-                    })}
-                  </label>
-                  {scope === "domain" &&
-                    (isFieldInherited("primary_color_light") ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {t("appearance.customizer.inherited_from_platform", {
-                          defaultValue: "Inherited from platform",
-                        })}
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleResetInheritanceField([
-                            "primary_color_light",
-                          ])
-                        }
-                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {t("appearance.customizer.reset", {
-                          defaultValue: "Reset",
-                        })}
-                      </button>
-                    ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label={t(
-                      "appearance.customizer.primary_color_light_picker",
-                      {
-                        defaultValue: "Pick light primary color",
-                      },
-                    )}
-                    value={
-                      identityDraft.primary_color_light ||
-                      platformBaselineIdentity?.primary_color_light ||
-                      DEFAULT_PRIMARY_COLOR_LIGHT
-                    }
-                    onChange={(e) =>
-                      updateIdentityField("primary_color_light", e.target.value)
-                    }
-                    className="h-9 w-11 rounded border bg-background p-1 cursor-pointer"
-                  />
-                  <Input
-                    id="appearance-primary-light"
-                    value={identityDraft.primary_color_light ?? ""}
-                    placeholder={
-                      platformBaselineIdentity?.primary_color_light ||
-                      DEFAULT_PRIMARY_COLOR_LIGHT
-                    }
-                    onChange={(e) =>
-                      updateIdentityField("primary_color_light", e.target.value)
-                    }
-                  />
-                  {Boolean(identityDraft.primary_color_light) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-9 px-2 text-xs text-muted-foreground shrink-0"
-                      onClick={() =>
-                        updateIdentityField("primary_color_light", "")
-                      }
-                    >
-                      {t("appearance.customizer.reset_to_theme_default", {
-                        defaultValue: "Reset to theme default",
-                      })}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {/* primary_color_dark */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="appearance-primary-dark"
-                    className="text-xs font-medium"
-                  >
-                    {t("appearance.customizer.primary_color_dark", {
-                      defaultValue: "Primary Color (Dark)",
-                    })}
-                  </label>
-                  {scope === "domain" &&
-                    (isFieldInherited("primary_color_dark") ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {t("appearance.customizer.inherited_from_platform", {
-                          defaultValue: "Inherited from platform",
-                        })}
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleResetInheritanceField([
-                            "primary_color_dark",
-                          ])
-                        }
-                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {t("appearance.customizer.reset", {
-                          defaultValue: "Reset",
-                        })}
-                      </button>
-                    ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label={t(
-                      "appearance.customizer.primary_color_dark_picker",
-                      {
-                        defaultValue: "Pick dark primary color",
-                      },
-                    )}
-                    value={
-                      identityDraft.primary_color_dark ||
-                      platformBaselineIdentity?.primary_color_dark ||
-                      DEFAULT_PRIMARY_COLOR_DARK
-                    }
-                    onChange={(e) =>
-                      updateIdentityField("primary_color_dark", e.target.value)
-                    }
-                    className="h-9 w-11 rounded border bg-background p-1 cursor-pointer"
-                  />
-                  <Input
-                    id="appearance-primary-dark"
-                    value={identityDraft.primary_color_dark ?? ""}
-                    placeholder={
-                      platformBaselineIdentity?.primary_color_dark ||
-                      DEFAULT_PRIMARY_COLOR_DARK
-                    }
-                    onChange={(e) =>
-                      updateIdentityField("primary_color_dark", e.target.value)
-                    }
-                  />
-                  {Boolean(identityDraft.primary_color_dark) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-9 px-2 text-xs text-muted-foreground shrink-0"
-                      onClick={() =>
-                        updateIdentityField("primary_color_dark", "")
-                      }
-                    >
-                      {t("appearance.customizer.reset_to_theme_default", {
-                        defaultValue: "Reset to theme default",
-                      })}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {/* Logo upload */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium">
-                    {t("appearance.customizer.logo", { defaultValue: "Logo" })}
-                  </span>
-                  {scope === "domain" &&
-                    (isFieldInherited("logo_url") ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {t("appearance.customizer.inherited_from_platform", {
-                          defaultValue: "Inherited from platform",
-                        })}
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleResetInheritanceField([
-                            "logo_url",
-                            "logo_asset_sha256",
-                          ])
-                        }
-                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {t("appearance.customizer.reset", {
-                          defaultValue: "Reset",
-                        })}
-                      </button>
-                    ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  {effectiveIdentity.logo_url && (
-                    <img
-                      src={effectiveIdentity.logo_url}
-                      alt="Logo preview"
-                      className="h-8 w-8 rounded border object-contain p-0.5"
-                    />
-                  )}
-                  <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingField === "logo"
-                        ? t("appearance.customizer.uploading", {
-                            defaultValue: "Uploading...",
-                          })
-                        : t("appearance.customizer.upload_logo", {
-                            defaultValue: "Upload Logo",
-                          })}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => void handleUploadAsset(e, "logo")}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {/* Favicon upload */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium">
-                    {t("appearance.customizer.favicon", {
-                      defaultValue: "Favicon",
-                    })}
-                  </span>
-                  {scope === "domain" &&
-                    (isFieldInherited("favicon_url") ? (
-                      <Badge variant="secondary" className="text-xs">
-                        {t("appearance.customizer.inherited_from_platform", {
-                          defaultValue: "Inherited from platform",
-                        })}
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleResetInheritanceField([
-                            "favicon_url",
-                            "favicon_asset_sha256",
-                          ])
-                        }
-                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {t("appearance.customizer.reset", {
-                          defaultValue: "Reset",
-                        })}
-                      </button>
-                    ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  {effectiveIdentity.favicon_url && (
-                    <img
-                      src={effectiveIdentity.favicon_url}
-                      alt="Favicon preview"
-                      className="h-6 w-6 rounded border object-contain p-0.5"
-                    />
-                  )}
-                  <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingField === "favicon"
-                        ? t("appearance.customizer.uploading", {
-                            defaultValue: "Uploading...",
-                          })
-                        : t("appearance.customizer.upload_favicon", {
-                            defaultValue: "Upload Favicon",
-                          })}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => void handleUploadAsset(e, "favicon")}
-                    />
-                  </label>
-                </div>
-              </div>
-            </AccordionSection>
-
-            {/* 2. Theme & Color Mode */}
-            <AccordionSection
-              id="theme"
-              title={t("appearance.customizer.section.theme", {
-                defaultValue: "Theme & Color Mode",
-              })}
-              isOpen={openSections.theme}
-              onToggle={toggleSection}
-            >
-              {styleVariations.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium">
-                      {t("appearance.customizer.style_variation", {
-                        defaultValue: "Style Variation",
-                      })}
-                    </span>
-                    <InheritanceBadge
-                      show={scope === "domain"}
-                      inherited={isOptionInherited("style_variation")}
-                      onReset={() => handleResetOptionField("style_variation")}
-                      inheritedLabel={inheritedLabel}
-                      resetLabel={resetLabel}
-                    />
-                  </div>
-                  <div
-                    className="grid grid-cols-2 gap-2"
-                    data-testid="style-variations-picker"
-                  >
-                    {styleVariations.map((variation) => {
-                      const activeVarId =
-                        effectiveOptions.style_variation ||
-                        styleVariations[0]?.id;
-                      const isActive = activeVarId === variation.id;
-                      const swatches =
-                        variation.swatches && variation.swatches.length > 0
-                          ? variation.swatches.slice(0, 3)
-                          : [
-                              variation.tokens?.light?.["--um-ground"] ??
-                                "var(--background)",
-                              variation.tokens?.light?.["--um-surface"] ??
-                                "var(--card)",
-                              variation.tokens?.light?.["--brand-primary"] ??
-                                "var(--primary)",
-                            ];
-                      return (
-                        <button
-                          key={variation.id}
-                          type="button"
-                          data-testid={`style-variation-${variation.id}`}
-                          onClick={() => handleSelectStyleVariation(variation)}
-                          className={`flex flex-col items-start gap-1.5 rounded-md border p-2 text-left transition-colors cursor-pointer ${
-                            isActive
-                              ? "border-primary bg-primary/10"
-                              : "border-border bg-background hover:bg-muted/40"
-                          }`}
-                        >
-                          <div className="flex items-center gap-1">
-                            {swatches.map((color, idx) => (
-                              <span
-                                key={`${variation.id}-sw-${idx}`}
-                                className="h-4 w-4 rounded-full border border-border/60"
-                                style={{ backgroundColor: color }}
-                              />
-                            ))}
-                          </div>
-                          <span className="text-xs font-medium truncate w-full">
-                            {variation.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.color_mode_default", {
-                      defaultValue: "Default Color Mode",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("color_mode_default")}
-                    onReset={() => handleResetOptionField("color_mode_default")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.color_mode_default", {
-                    defaultValue: "Default Color Mode",
-                  })}
-                  value={effectiveOptions.color_mode_default ?? "light"}
-                  onChange={(val) =>
-                    updateOptionsField(
-                      "color_mode_default",
-                      val as ColorModeDefault,
-                    )
-                  }
-                  options={[
-                    {
-                      value: "light",
-                      label: t("appearance.customizer.color_mode_light", {
-                        defaultValue: "Light",
-                      }),
-                      preview: <Sun className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      value: "dark",
-                      label: t("appearance.customizer.color_mode_dark", {
-                        defaultValue: "Dark",
-                      }),
-                      preview: <Moon className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      value: "system",
-                      label: t("appearance.customizer.color_mode_system", {
-                        defaultValue: "System",
-                      }),
-                      preview: <Laptop className="h-3.5 w-3.5" />,
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="flex items-center justify-between rounded-md border p-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-medium">
-                    {t("appearance.customizer.color_mode_locked", {
-                      defaultValue: "Lock Color Mode",
-                    })}
-                  </span>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("color_mode_locked")}
-                    onReset={() => handleResetOptionField("color_mode_locked")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <Switch
-                  checked={Boolean(effectiveOptions.color_mode_locked)}
-                  onCheckedChange={(checked) =>
-                    updateOptionsField("color_mode_locked", checked)
-                  }
-                />
-              </div>
-            </AccordionSection>
-
-            {/* 3. Typography & Radius */}
-            <AccordionSection
-              id="typography"
-              title={t("appearance.customizer.section.typography", {
-                defaultValue: "Typography & Radius",
-              })}
-              isOpen={openSections.typography}
-              onToggle={toggleSection}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.radius", {
-                      defaultValue: "Corner Radius",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("radius")}
-                    onReset={() => handleResetOptionField("radius")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.radius", {
-                    defaultValue: "Corner Radius",
-                  })}
-                  value={effectiveOptions.radius ?? "standard"}
-                  onChange={(val) =>
-                    updateOptionsField("radius", val as RadiusPreset)
-                  }
-                  options={[
-                    {
-                      value: "sharp",
-                      label: t("appearance.customizer.opt_radius_sharp", {
-                        defaultValue: "Sharp",
-                      }),
-                      preview: (
-                        <span className="h-3.5 w-5 border border-current rounded-none" />
-                      ),
-                    },
-                    {
-                      value: "standard",
-                      label: t("appearance.customizer.opt_radius_standard", {
-                        defaultValue: "Standard",
-                      }),
-                      preview: (
-                        <span className="h-3.5 w-5 border border-current rounded" />
-                      ),
-                    },
-                    {
-                      value: "rounded",
-                      label: t("appearance.customizer.opt_radius_rounded", {
-                        defaultValue: "Rounded",
-                      }),
-                      preview: (
-                        <span className="h-3.5 w-5 border border-current rounded-full" />
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.font_stack", {
-                      defaultValue: "Font Stack",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("font_stack")}
-                    onReset={() => handleResetOptionField("font_stack")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.font_stack", {
-                    defaultValue: "Font Stack",
-                  })}
-                  value={effectiveOptions.font_stack ?? "system"}
-                  onChange={(val) =>
-                    updateOptionsField("font_stack", val as FontStackPreset)
-                  }
-                  options={[
-                    {
-                      value: "system",
-                      label: t("appearance.customizer.opt_font_system", {
-                        defaultValue: "System",
-                      }),
-                      preview: <span className="text-xs font-sans">Aa</span>,
-                    },
-                    {
-                      value: "sans",
-                      label: t("appearance.customizer.opt_font_sans", {
-                        defaultValue: "Sans",
-                      }),
-                      preview: <span className="text-xs font-sans">Ag</span>,
-                    },
-                    {
-                      value: "serif",
-                      label: t("appearance.customizer.opt_font_serif", {
-                        defaultValue: "Serif",
-                      }),
-                      preview: <span className="text-xs font-serif">Aa</span>,
-                    },
-                    {
-                      value: "cjk",
-                      label: t("appearance.customizer.opt_font_cjk", {
-                        defaultValue: "CJK",
-                      }),
-                      preview: <span className="text-xs">汉</span>,
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.density_default", {
-                      defaultValue: "Default Density",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("density_default")}
-                    onReset={() => handleResetOptionField("density_default")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.density_default", {
-                    defaultValue: "Default Density",
-                  })}
-                  value={effectiveOptions.density_default ?? "comfortable"}
-                  onChange={(val) =>
-                    updateOptionsField("density_default", val as DensityDefault)
-                  }
-                  options={[
-                    {
-                      value: "compact",
-                      label: t("appearance.customizer.opt_density_compact", {
-                        defaultValue: "Compact",
-                      }),
-                    },
-                    {
-                      value: "comfortable",
-                      label: t(
-                        "appearance.customizer.opt_density_comfortable",
-                        {
-                          defaultValue: "Comfortable",
-                        },
-                      ),
-                    },
-                    {
-                      value: "list_only",
-                      label: t("appearance.customizer.opt_density_list_only", {
-                        defaultValue: "List Only",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-            </AccordionSection>
-
-            {/* 5. Login Page */}
-            <AccordionSection
-              id="login"
-              title={t("appearance.customizer.section.login", {
-                defaultValue: "Login Page",
-              })}
-              isOpen={openSections.login}
-              onToggle={toggleSection}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.login_bg_type", {
-                      defaultValue: "Background Type",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("login_background")}
-                    onReset={() => handleResetOptionField("login_background")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.login_bg_type", {
-                    defaultValue: "Background Type",
-                  })}
-                  value={loginBg.type ?? "solid"}
-                  onChange={(val) =>
-                    updateOptionsField("login_background", {
-                      ...loginBg,
-                      type: val as "solid" | "gradient" | "image",
-                    })
-                  }
-                  options={[
-                    {
-                      value: "solid",
-                      label: t("appearance.customizer.opt_bg_solid", {
-                        defaultValue: "Solid",
-                      }),
-                    },
-                    {
-                      value: "gradient",
-                      label: t("appearance.customizer.opt_bg_gradient", {
-                        defaultValue: "Gradient",
-                      }),
-                    },
-                    {
-                      value: "image",
-                      label: t("appearance.customizer.opt_bg_image", {
-                        defaultValue: "Image",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              {loginBg.type === "image" ? (
-                <div className="space-y-1.5">
-                  <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingField === "login_bg"
-                        ? t("appearance.customizer.uploading", {
-                            defaultValue: "Uploading...",
-                          })
-                        : t("appearance.customizer.upload_login_bg", {
-                            defaultValue: "Upload Background Image",
-                          })}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => void handleUploadAsset(e, "login_bg")}
-                    />
-                  </label>
-                  {loginBg.value && (
-                    <Input
-                      value={loginBg.value}
-                      onChange={(e) =>
-                        updateOptionsField("login_background", {
-                          ...loginBg,
-                          value: e.target.value,
-                        })
-                      }
-                    />
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="space-y-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t("appearance.customizer.login_bg_presets", {
-                        defaultValue: "预设配色",
-                      })}
-                    </span>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {(loginBg.type === "gradient"
-                        ? LOGIN_BG_GRADIENT_PRESETS
-                        : LOGIN_BG_SOLID_PRESETS
-                      ).map((preset) => {
-                        const selected = loginBg.value === preset.value;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() =>
-                              updateOptionsField("login_background", {
-                                type: preset.type,
-                                value: preset.value,
-                              })
-                            }
-                            className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[10px] transition-colors cursor-pointer ${
-                              selected
-                                ? "border-primary ring-1 ring-primary"
-                                : "border-border hover:border-foreground/40"
-                            }`}
-                          >
-                            <span
-                              className="h-5 w-full rounded border border-border/40"
-                              style={
-                                preset.type === "gradient"
-                                  ? { backgroundImage: preset.value }
-                                  : { backgroundColor: preset.value }
-                              }
-                            />
-                            <span className="truncate w-full text-center">
-                              {t(preset.labelKey, {
-                                defaultValue: preset.defaultLabel,
-                              })}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">
-                      {t("appearance.customizer.login_bg_value", {
-                        defaultValue: "Background Value",
-                      })}
-                    </label>
-                    <Input
-                      value={loginBg.value ?? ""}
-                      placeholder={
-                        loginBg.type === "gradient"
-                          ? "linear-gradient(135deg, var(--um-ground) 0%, var(--um-surface-muted) 100%)"
-                          : "var(--um-ground)"
-                      }
-                      onChange={(e) =>
-                        updateOptionsField("login_background", {
-                          ...loginBg,
-                          value: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.login_tagline_zh", {
-                      defaultValue: "Login Tagline (zh-CN)",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isOptionInherited("login_tagline")}
-                    onReset={() => handleResetOptionField("login_tagline")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <Input
-                  value={optionsDraft.login_tagline?.["zh-CN"] ?? ""}
-                  placeholder={
-                    scope === "domain"
-                      ? effectiveOptions.login_tagline?.["zh-CN"] || ""
-                      : ""
-                  }
-                  onChange={(e) =>
-                    updateOptionsField("login_tagline", {
-                      ...(optionsDraft.login_tagline ?? {}),
-                      "zh-CN": e.target.value,
-                    })
-                  }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">
-                  {t("appearance.customizer.login_tagline_en", {
-                    defaultValue: "Login Tagline (en)",
-                  })}
-                </label>
-                <Input
-                  value={optionsDraft.login_tagline?.en ?? ""}
-                  placeholder={
-                    scope === "domain"
-                      ? effectiveOptions.login_tagline?.en || ""
-                      : ""
-                  }
-                  onChange={(e) =>
-                    updateOptionsField("login_tagline", {
-                      ...(optionsDraft.login_tagline ?? {}),
-                      en: e.target.value,
-                    })
-                  }
-                />
-              </div>
-            </AccordionSection>
-          </div>
-        </div>
+        <CustomizerToolbar
+          saving={saving}
+          publishing={publishing}
+          loading={loading}
+          scope={scope}
+          canManagePlatform={canManagePlatform}
+          domains={domains}
+          selectedDomainId={selectedDomainId}
+          showUnpublishedBadge={showUnpublishedBadge}
+          persistDisabled={domainSelectionMissing}
+          platformScopeUnavailable={!canManagePlatform}
+          onNavigateBack={() => navigate("/console")}
+          onSaveDraft={() => void handleSaveDraft()}
+          onPublish={() => void handlePublishClick()}
+          onSelectPlatformScope={() => {
+            userOverrodeScopeRef.current = true;
+            setScope("platform");
+          }}
+          onSelectDomainScope={() => {
+            userOverrodeScopeRef.current = true;
+            setScope("domain");
+          }}
+          onDomainChange={(val) => {
+            userOverrodeScopeRef.current = true;
+            const next = Number(val);
+            setSelectedDomainId(next);
+            consoleDomain?.setSelectedDomainId(next);
+          }}
+          onDiscardDraft={() => void handleDiscardDraft()}
+          onResetAllInheritance={() => void handleResetAllInheritance()}
+        />
+        <CustomizerControls
+          loadError={loadError}
+          openSections={openSections}
+          toggleSection={toggleSection}
+          scope={scope}
+          isFieldInherited={isFieldInherited}
+          handleResetInheritanceField={handleResetInheritanceField}
+          identityDraft={identityDraft}
+          platformBaselineIdentity={platformBaselineIdentity}
+          updateIdentityField={updateIdentityField}
+          effectiveIdentity={effectiveIdentity}
+          uploadingField={uploadingField}
+          handleUploadAsset={handleUploadAsset}
+          styleVariations={styleVariations}
+          effectiveOptions={effectiveOptions}
+          isOptionInherited={isOptionInherited}
+          handleResetOptionField={handleResetOptionField}
+          updateOptionsField={updateOptionsField}
+          handleSelectStyleVariation={handleSelectStyleVariation}
+          optionsDraft={optionsDraft}
+        />
       </div>
-
-      {/* Right Panel: Live Preview */}
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--console-canvas,var(--muted))]">
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-2">
-          <div className={toolbarTrayClass}>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewViewport === "desktop")}
-              onClick={() => setPreviewViewport("desktop")}
-            >
-              <Laptop className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_desktop", {
-                defaultValue: "Desktop",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewViewport === "mobile")}
-              onClick={() => setPreviewViewport("mobile")}
-            >
-              <Smartphone className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_mobile", {
-                defaultValue: "Mobile",
-              })}
-            </Button>
-          </div>
-
-          <div className={cn(toolbarTrayClass, "flex-wrap")}>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "home")}
-              onClick={() => setPreviewView("home")}
-            >
-              <Home className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_home", {
-                defaultValue: "首页",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(
-                previewView === "webmail" || previewView === "mail",
-              )}
-              onClick={() => setPreviewView("mail")}
-            >
-              <Mail className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_mail", {
-                defaultValue: "邮件",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "compose")}
-              onClick={() => setPreviewView("compose")}
-            >
-              <PenSquare className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_compose", {
-                defaultValue: "写信",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "calendar")}
-              onClick={() => setPreviewView("calendar")}
-            >
-              <Calendar className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_calendar", {
-                defaultValue: "日历",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "tasks")}
-              onClick={() => setPreviewView("tasks")}
-            >
-              <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_tasks", {
-                defaultValue: "任务",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "notes")}
-              onClick={() => setPreviewView("notes")}
-            >
-              <FileText className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_notes", {
-                defaultValue: "笔记",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "contacts")}
-              onClick={() => setPreviewView("contacts")}
-            >
-              <Users className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_contacts", {
-                defaultValue: "通讯录",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewView === "login")}
-              onClick={() => setPreviewView("login")}
-            >
-              <LogIn className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_login", {
-                defaultValue: "登录",
-              })}
-            </Button>
-          </div>
-
-          <div className={toolbarTrayClass}>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewColorMode === "light")}
-              onClick={() => setPreviewColorMode("light")}
-            >
-              <Sun className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_light", {
-                defaultValue: "Light",
-              })}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={toolbarSegmentClass(previewColorMode === "dark")}
-              onClick={() => setPreviewColorMode("dark")}
-            >
-              <Moon className="mr-1.5 h-3.5 w-3.5" />
-              {t("appearance.customizer.preview_dark", {
-                defaultValue: "Dark",
-              })}
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 bg-[var(--console-canvas,var(--muted))] bg-[radial-gradient(var(--console-border)_1px,transparent_1px)] [background-size:16px_16px] p-4 flex flex-col items-center overflow-hidden">
-          <iframe
-            ref={iframeRef}
-            title={t("appearance.customizer.preview_iframe_title", {
-              defaultValue: "Appearance Preview",
-            })}
-            src="/console/appearance/preview-frame"
-            onLoad={postPreviewSnapshot}
-            className={cn(
-              "w-full flex-1 min-h-[480px] lg:min-h-0 rounded-lg border border-[var(--console-border,var(--border))] bg-background shadow-[var(--console-shadow-card,none)] transition-[max-width] duration-200",
-              previewViewport === "mobile" && "max-w-[420px]",
-            )}
-          />
-        </div>
-      </div>
+      <CustomizerPreview
+        previewViewport={previewViewport}
+        setPreviewViewport={setPreviewViewport}
+        previewView={previewView}
+        setPreviewView={setPreviewView}
+        previewColorMode={previewColorMode}
+        setPreviewColorMode={setPreviewColorMode}
+        iframeRef={iframeRef}
+        postPreviewSnapshot={postPreviewSnapshot}
+      />
       {stepUpDialog}
     </div>
   );

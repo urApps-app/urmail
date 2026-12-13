@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Bell, Clock, ScrollText, Settings2 } from "lucide-react";
+import { Bell, Clock, Settings2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NotificationAdmin } from "@/features/platform/notification-admin";
 import { ReminderPolicy } from "@/features/platform/reminder-policy";
+import { NotificationsAuditTabs } from "./notifications-audit-tabs";
 
 type Notice = {
   id: number;
@@ -29,55 +30,6 @@ type Notice = {
   state: string;
   created_at: string;
 };
-
-type NotificationsAuditSection = "notifications" | "audit";
-
-export function NotificationsAuditTabs({
-  active,
-}: {
-  active: NotificationsAuditSection;
-}) {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const auth = useOptionalAuth();
-  const canReadNotifications = auth
-    ? auth.hasPermission("notifications:read") ||
-      auth.hasPermission("notifications:manage")
-    : true;
-  const canReadAudit = auth
-    ? auth.hasPermission("audit:read") || auth.hasPermission("audit:export")
-    : true;
-
-  const tabs: ConsoleTabItem<NotificationsAuditSection>[] = [
-    {
-      id: "notifications",
-      label: t("nav.notifications", { defaultValue: "通知" }),
-      icon: Bell,
-      hidden: !canReadNotifications,
-    },
-    {
-      id: "audit",
-      label: t("nav.audit", { defaultValue: "审计日志" }),
-      icon: ScrollText,
-      hidden: !canReadAudit,
-    },
-  ];
-
-  return (
-    <ConsoleTabs
-      tabs={tabs}
-      value={active}
-      onChange={(next) => {
-        if (next !== active) {
-          navigate(
-            next === "audit" ? "/console/audit" : "/console/notifications",
-          );
-        }
-      }}
-      ariaLabel={t("nav.notifications", { defaultValue: "通知" })}
-    />
-  );
-}
 
 type NotifyTab = "logs" | "channels" | "reminders" | "member";
 

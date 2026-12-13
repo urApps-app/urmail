@@ -7,13 +7,13 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestSyncCalendarDeviceWritesAndCASPG(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	collection := "cal:" + strconv.FormatInt(f.cal, 10)
 	key := "0"

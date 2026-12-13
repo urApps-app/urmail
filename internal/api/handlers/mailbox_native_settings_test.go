@@ -13,9 +13,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/sieve"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeSelfSettings struct {
@@ -103,7 +103,7 @@ func TestMailboxSettingsOptimisticConflictAndHappyPath(t *testing.T) {
 	loginAttempts = newLoginLimiter()
 	token := "settings-token-0001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	store := &fakeSelfSettings{settings: MailboxSettings{Version: 3, Preferences: json.RawMessage(`{"thread":true}`)}}
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, SelfSettings: store}
 	r := newSettingsTestRouter(h, sessions)
@@ -157,8 +157,8 @@ func TestMailboxFromIdentityAuthorization(t *testing.T) {
 	loginAttempts = newLoginLimiter()
 	token := "identity-token-0001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
-	vault := webmail.NewMemoryVault()
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put(hash, "pw") //nolint:staticcheck // test adapter seeding, Put exists for this
 	submit := &fakeSubmitter{}
 	store := &fakeSelfSettings{allowedFrom: map[string]bool{"team@example.test": true}}
@@ -213,7 +213,7 @@ func TestMailboxQuotaAndIdentities(t *testing.T) {
 	loginAttempts = newLoginLimiter()
 	token := "quota-token-0001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	store := &fakeSelfSettings{quotaUsed: 1234, quotaTotal: 4096, identities: []string{"team@example.test"}}
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, SelfSettings: store}
 	r := newSettingsTestRouter(h, sessions)
@@ -246,7 +246,7 @@ func TestMailboxRulesSelfService(t *testing.T) {
 	loginAttempts = newLoginLimiter()
 	token := "rules-token-0001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	rulesStore := &fakeRulesStore{mode: "managed", script: ""}
 	activator := &fakeActivator{}
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, Rules: rulesStore, Sieve: activator}

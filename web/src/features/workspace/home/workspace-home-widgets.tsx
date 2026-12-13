@@ -67,7 +67,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { cn } from "@/lib/utils";
 
 export type HomeWidgetSize = "1x1" | "2x1";

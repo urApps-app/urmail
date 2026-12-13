@@ -10,7 +10,7 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 	"go.uber.org/zap"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // Arrival 是一封新到达收件箱的邮件（水位线推进事务里的一项）。
@@ -20,7 +20,7 @@ type Arrival struct {
 	Email       string
 	Folder      string
 	UIDValidity uint32
-	Message     webmail.MessageSummary
+	Message     mailbox.MessageSummary
 }
 
 // TaskMessage 是任务载荷里的邮件快照：只有元数据，没有正文，没有附件内容。
@@ -29,7 +29,7 @@ type TaskMessage struct {
 	Email string `json:"email"`
 }
 
-func formatAddress(list []webmail.Address) string {
+func formatAddress(list []mailbox.Address) string {
 	if len(list) == 0 {
 		return ""
 	}

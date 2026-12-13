@@ -6,16 +6,16 @@ import (
 
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // TestSyncKeyBelowTrashFloorForcesFullResyncPG：回收站清理之后，落后于 floor 的 SyncKey 得到 Status 9（全量重同步），
 // 而不是悄悄丢掉被清理条目的删除；重同步后拿到的 SyncKey 不会因落在被清理的空洞里再次失效（无限循环）。
 func TestSyncKeyBelowTrashFloorForcesFullResyncPG(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	r, _ := newEASRouter(t, f, sess)
 	restore := trash.UseFloorSource(trash.NewPoolFloors(f.platform))
 	t.Cleanup(restore)

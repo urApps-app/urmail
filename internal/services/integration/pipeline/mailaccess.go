@@ -14,7 +14,7 @@ import (
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // MailSession 是管线访问某个邮箱的最小能力集合。生产实现经 IMAP master 登录；测试用内存假实现。
@@ -54,9 +54,9 @@ type MailAccess interface {
 // ErrMailIdentityChanged 表示 UIDVALIDITY 已变化，原邮件身份失效。
 var ErrMailIdentityChanged = errors.New("pipeline: mailbox generation changed")
 
-// IMAPAccess 用 webmail.Client 实现 MailAccess；Dial 由 urmaild 注入（master 登录，邮箱密码不落地）。
+// IMAPAccess 用 mailbox.Client 实现 MailAccess；Dial 由 urmaild 注入（master 登录，邮箱密码不落地）。
 type IMAPAccess struct {
-	Dial func(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error)
+	Dial func(ctx context.Context, tenantID, mailboxID int64, email string) (mailbox.Client, error)
 }
 
 // Open 实现 MailAccess。
@@ -71,7 +71,7 @@ func (a IMAPAccess) Open(ctx context.Context, tenantID, mailboxID int64, email s
 	return &imapSession{client: client}, nil
 }
 
-type imapSession struct{ client webmail.Client }
+type imapSession struct{ client mailbox.Client }
 
 func (s *imapSession) Close() error { return s.client.Close() }
 
@@ -251,7 +251,7 @@ func (s *imapSession) ListUIDs(ctx context.Context, folder string, from, to *tim
 		offset   int
 	)
 	for len(uids) < limit {
-		page, err := s.client.ListMessages(ctx, folder, webmail.ListOpts{Limit: webmail.MaxPageSize, Offset: offset, SortBy: "date", SortDesc: true})
+		page, err := s.client.ListMessages(ctx, folder, mailbox.ListOpts{Limit: mailbox.MaxPageSize, Offset: offset, SortBy: "date", SortDesc: true})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -278,14 +278,14 @@ func (s *imapSession) ListUIDs(ctx context.Context, folder string, from, to *tim
 			}
 		}
 		offset += len(page.Messages)
-		if len(page.Messages) < webmail.MaxPageSize {
+		if len(page.Messages) < mailbox.MaxPageSize {
 			break
 		}
 	}
 	return uids, validity, nil
 }
 
-func addrs(list []webmail.Address) []string {
+func addrs(list []mailbox.Address) []string {
 	out := make([]string, 0, len(list))
 	for _, a := range list {
 		if e := strings.TrimSpace(a.Email); e != "" {

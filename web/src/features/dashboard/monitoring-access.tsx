@@ -1,10 +1,10 @@
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { composeAbortSignal, getSessionToken } from "@/lib/api/client";
-import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import { getMailboxToken } from "@/features/mailbox/mailbox-api";
 import {
   grafanaEntry,
   isGrafanaEntry,

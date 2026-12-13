@@ -57,6 +57,7 @@ var postgresTimestampArgIndexes = map[string][]int{
 	"RecordDeliveryEvent":                    {13},
 	"SetMailboxImportJob":                    {4},
 	"TenantDeliveryOutcomeCounts":            {1, 2},
+	"TenantDeliveryOutcomeCountsForDomains":  {1, 2},
 	"UpdateDomainStatus":                     {3},
 	"UpdateTLSCertificateStatus":             {3, 4, 7},
 	"UpsertTLSCertificate":                   {8, 9, 13},

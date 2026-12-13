@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestIsPrivateOrBlockedIP_RFC6890(t *testing.T) {
@@ -66,7 +66,7 @@ func TestUnsubscribeMessage_PortAndRateLimit(t *testing.T) {
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}}
 	r := gin.New()
 	r.POST("/unsubscribe", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 99, Address: "u@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 99, Address: "u@example.com"})
 		h.UnsubscribeMessage(c)
 	})
 

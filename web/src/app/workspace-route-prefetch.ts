@@ -28,8 +28,8 @@ type Loader = () => Promise<unknown>;
 
 export const workspaceRouteLoaders = {
   home: () => import("@/features/workspace/home/workspace-home-page"),
-  mail: () => import("@/features/webmail-next/webmail-next-entry"),
-  calendar: () => import("@/features/webmail-next/calendar-entry"),
+  mail: () => import("@/features/mail/webmail-next-entry"),
+  calendar: () => import("@/features/mail/calendar-entry"),
   contacts: () => import("@/features/workspace/workspace-contacts-page"),
   tasks: () => import("@/features/workspace/tasks/tasks-page"),
   notes: () => import("@/features/workspace/notes/notes-page"),
@@ -45,7 +45,7 @@ const dataPrefetchers: Partial<Record<WorkspaceRouteId, DataPrefetcher>> = {
   // intentionally light (no workbench chunk) and dedupes fresh / in-flight
   // queries, so repeated hovers are cheap.
   mail: () =>
-    import("@/features/webmail-next/prefetch").then((m) =>
+    import("@/features/mail/prefetch").then((m) =>
       m.prefetchMailList(queryClient),
     ),
 };

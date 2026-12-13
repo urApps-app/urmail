@@ -18,9 +18,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -208,7 +208,7 @@ func (c *HTTPPluginHookInvoker) InvokeHook(ctx context.Context, stage string, re
 // breaker) the send fails open unless the host last reported that this stage
 // has an approved security_critical fail-closed hook, in which case the send is
 // refused with 503 COMPOSE_HOOK_REJECTED so nothing slips past the missing check.
-func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session webmail.Session, out *webmail.Outgoing) bool {
+func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session mailbox.Session, out *mailbox.Outgoing) bool {
 	if h == nil || h.HookInvoker == nil || out == nil {
 		return true
 	}
@@ -291,7 +291,7 @@ func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session
 	return true
 }
 
-func applyComposeHookHeaders(out *webmail.Outgoing, addHeaders, setHeaders [][2]string) {
+func applyComposeHookHeaders(out *mailbox.Outgoing, addHeaders, setHeaders [][2]string) {
 	if out == nil {
 		return
 	}

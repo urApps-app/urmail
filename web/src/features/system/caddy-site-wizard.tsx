@@ -406,7 +406,7 @@ export function CaddySiteWizard({
           </div>
         )}
         {feedback && (
-          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+          <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-3 py-2 text-sm text-[var(--console-status-ok-text)]">
             {feedback}
           </div>
         )}
@@ -746,7 +746,7 @@ export function CaddySiteWizard({
             {previewOutput && (
               <div className="rounded-md border bg-muted/40 p-3 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-medium">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <CheckCircle2 className="h-4 w-4 text-[var(--console-status-ok-text)]" />
                   {t("caddy_sites.preview_ok", {
                     defaultValue: "Caddy 配置渲染与语法校验通过",
                   })}
@@ -839,7 +839,7 @@ export function CaddySiteWizard({
             </div>
 
             {dnsProbe && !dnsProbe.proxy_allowed && (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <div className="rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] px-3 py-2 text-xs text-[var(--console-status-warn-text)]">
                 {t("caddy_sites.mail_proxy_forbidden_note", {
                   defaultValue:
                     "检测到邮件相关主机名：邮件类记录严禁开启 Cloudflare 代理，已锁定为直连。",
@@ -848,7 +848,7 @@ export function CaddySiteWizard({
             )}
 
             {cloudflareProxied && (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <div className="rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] px-3 py-2 text-xs text-[var(--console-status-warn-text)]">
                 {t("caddy_sites.proxy_dns01_tip", {
                   defaultValue:
                     "已开启 Cloudflare 代理：建议在「证书与 ACME」中为该域名使用 DNS-01 签发证书，避免代理干扰 HTTP-01。",

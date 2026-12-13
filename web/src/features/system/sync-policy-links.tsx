@@ -213,7 +213,7 @@ export function SyncLinksTable({ pluginId }: { pluginId?: string } = {}) {
                     )}
                     {isCalendar && link.sched_lock && (
                       <div
-                        className="mt-1 text-[var(--um-warning-text)]"
+                        className="mt-1 text-[var(--console-status-warn-text)]"
                         data-testid={`sync-link-sched-lock-${link.id}`}
                       >
                         {t(

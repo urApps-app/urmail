@@ -15,6 +15,11 @@ const authState = vi.hoisted(() => ({
   domainScope: "all" as "all" | "selected",
 }));
 
+const deliveryConsole = vi.hoisted(() => ({
+  selectedDomainId: null as number | null,
+  fqdn: null as string | null,
+}));
+
 const mockRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("react-i18next", () => ({
@@ -29,6 +34,21 @@ vi.mock("@/app/auth-context", () => ({
   useOptionalAuth: () => ({
     hasPermission: (p: string) => authState.permissions.includes(p),
     domainScope: authState.domainScope,
+  }),
+}));
+
+vi.mock("@/app/console-context", () => ({
+  useOptionalConsoleDomain: () => ({
+    selectedDomainId: deliveryConsole.selectedDomainId,
+    selectedDomain:
+      deliveryConsole.selectedDomainId == null || deliveryConsole.fqdn == null
+        ? null
+        : { id: deliveryConsole.selectedDomainId, fqdn: deliveryConsole.fqdn },
+    domains: [],
+    domainsLoading: false,
+    setSelectedDomainId: (id: number | null) => {
+      deliveryConsole.selectedDomainId = id;
+    },
   }),
 }));
 
@@ -100,13 +120,16 @@ describe("DeliveryPage", () => {
   beforeEach(() => {
     authState.permissions = ["delivery:read", "delivery:manage"];
     authState.domainScope = "all";
+    deliveryConsole.selectedDomainId = null;
+    deliveryConsole.fqdn = null;
     mockRequest.mockReset();
     mockRequest.mockImplementation(
       (path: string, opts?: { method?: string }) => {
-        if (path.startsWith("/api/v1/mail/health")) {
+        const url = new URL(String(path), "http://localhost");
+        if (url.pathname === "/api/v1/mail/health") {
           return Promise.resolve(sampleHealth);
         }
-        if (path === "/api/v1/mail/queue" && !opts?.method) {
+        if (url.pathname === "/api/v1/mail/queue" && !opts?.method) {
           return Promise.resolve(sampleQueue);
         }
         return Promise.resolve({ ok: true });
@@ -207,5 +230,28 @@ describe("DeliveryPage", () => {
     ).toBeNull();
     expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "action.delete" })).toBeTruthy();
+  });
+
+  it("sends the top-bar domain_id to health and queue", async () => {
+    deliveryConsole.selectedDomainId = 7;
+    deliveryConsole.fqdn = "acme.example";
+    renderDelivery();
+
+    expect(
+      await screen.findByText("已按域名 @acme.example 筛选队列"),
+    ).toBeTruthy();
+    await waitFor(() => {
+      const paths = mockRequest.mock.calls.map((call) => String(call[0]));
+      expect(
+        paths.some(
+          (path) =>
+            path.includes("/api/v1/mail/health") &&
+            path.includes("domain_id=7"),
+        ),
+      ).toBe(true);
+      expect(
+        paths.some((path) => path.includes("/api/v1/mail/queue?domain_id=7")),
+      ).toBe(true);
+    });
   });
 });

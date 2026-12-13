@@ -154,7 +154,7 @@ export function SyncDiagnosticsPanel({ pluginId }: { pluginId?: string }) {
               {t("console.sync.diag.breakers")}
               {tripped.length > 0 && (
                 <span
-                  className="ml-2 font-normal text-[var(--um-warning-text)]"
+                  className="ml-2 font-normal text-[var(--console-status-warn-text)]"
                   data-testid="sync-diag-tripped"
                 >
                   {t("console.sync.diag.tripped", { count: tripped.length })}
@@ -221,7 +221,7 @@ export function SyncDiagnosticsPanel({ pluginId }: { pluginId?: string }) {
                       </div>
                       {!d.replayable && (
                         <div
-                          className="text-[var(--um-warning-text)]"
+                          className="text-[var(--console-status-warn-text)]"
                           data-testid={`sync-dead-letter-locked-${d.id}`}
                         >
                           {t("console.sync.diag.not_replayable")}

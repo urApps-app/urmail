@@ -24,10 +24,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // dummyPasswordHash is verified against whenever a login names an unknown
@@ -662,11 +662,11 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		}
 	}
 
-	var validMailboxSession *webmail.Session
+	var validMailboxSession *mailbox.Session
 	if h.Mailbox != nil && h.Mailbox.Sessions != nil {
 		if mboxToken, ok := middleware.ReadMailboxSessionCookie(c); ok && mboxToken != "" {
 			mboxSess, mErr := h.Mailbox.Sessions.Get(ctx, mailboxprincipal.HashToken(mboxToken))
-			if webmail.ClassifySessionLookup(mboxSess, mErr, time.Now()) == webmail.Valid &&
+			if mailbox.ClassifySessionLookup(mboxSess, mErr, time.Now()) == mailbox.Valid &&
 				mboxSess.Address != "" &&
 				middleware.SessionOriginAllowed(c, mboxSess.OriginHost) {
 				validMailboxSession = &mboxSess
