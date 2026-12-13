@@ -161,7 +161,7 @@ test("checkbox selection archives loaded rows without changing the open message"
   page,
 }) => {
   const fixture = await setupBulkFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("mail-row-21")).toBeVisible();
   expect(fixture.details).toEqual([]);
   await page.getByTestId("mail-row-23").click();

@@ -120,6 +120,11 @@ function WorkspaceContactsPageDefault({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  data-testid={
+                    tab.id === "org"
+                      ? "contacts-tab-org"
+                      : "contacts-tab-personal"
+                  }
                   onClick={() => setTab(tab.id)}
                   className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                     active

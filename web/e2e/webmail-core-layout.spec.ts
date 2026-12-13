@@ -80,7 +80,7 @@ test.describe("Webmail Core Layout & Responsiveness", () => {
   }) => {
     await setupMockFixture(page, "zh-CN");
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     await expect(page.getByTestId("webmail-header")).toBeVisible();
     await expect(page.getByTestId("webmail-navigation-rail")).toBeVisible();
@@ -123,7 +123,7 @@ test.describe("Webmail Core Layout & Responsiveness", () => {
   }) => {
     await setupMockFixture(page, "en");
     await page.setViewportSize({ width: 1024, height: 768 });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     await expect(page.getByTestId("webmail-header")).toBeVisible();
     await expect(page.getByTestId("webmail-message-list-pane")).toBeVisible();
@@ -142,7 +142,7 @@ test.describe("Webmail Core Layout & Responsiveness", () => {
   }) => {
     await setupMockFixture(page, "zh-CN");
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     await expect(page.getByTestId("webmail-header")).toBeVisible();
     const scrollWidth = await page.evaluate(
@@ -156,7 +156,7 @@ test.describe("Webmail Core Layout & Responsiveness", () => {
   }) => {
     await setupMockFixture(page, "en");
     await page.setViewportSize({ width: 640, height: 480 });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     await expect(page.getByTestId("webmail-header")).toBeVisible();
     const scrollWidth = await page.evaluate(

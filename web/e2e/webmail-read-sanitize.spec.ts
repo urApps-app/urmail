@@ -123,7 +123,7 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     });
 
     await setupReadFixture(page);
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     // Click message to read
     const row = page.getByTestId("mail-row-301");
@@ -168,7 +168,7 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     page,
   }) => {
     await setupReadFixture(page);
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     const row = page.getByTestId("mail-row-301");
     await row.click();
@@ -209,7 +209,7 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     await setupReadFixture(page, {
       preferences: { allow_all_remote_images: true },
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     const row = page.getByTestId("mail-row-301");
     await row.click();
@@ -223,12 +223,8 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     expect(allowedSrc).toContain("https://tracker.test/allowed.png");
     expect(allowedSrc).not.toContain("//tracker.test/proto.png");
 
-    // Explicitly click show images to establish manual consent
-    // Now open settings drawer and switch to privacy tab
-    await page.getByTestId("webmail-settings-btn").click();
-    await expect(page.getByTestId("webmail-settings-drawer")).toBeVisible();
-
-    await page.getByTestId("settings-nav-privacy").click();
+    // Open workspace privacy settings (settings drawer was removed).
+    await page.goto("/workspace/settings?tab=privacy");
     await expect(page.getByTestId("remote-images-section")).toBeVisible();
 
     // Toggle global setting to OFF
@@ -237,8 +233,9 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
 
-    // Close settings drawer
-    await page.getByTestId("btn-close-settings-drawer").click();
+    // Return to the message
+    await page.goto("/workspace/mail");
+    await page.getByTestId("mail-row-301").click();
 
     // Global is now disabled: the absolute remote URL leaves srcDoc and the
     // manual load bar is shown. Protocol-relative URLs stay stripped.
@@ -255,10 +252,11 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     await page.getByTestId("show-images-button").click();
     await expect(page.getByTestId("remote-images-banner")).toBeHidden();
 
-    // Reopen settings and confirm turning settings on/off does not revoke manual consent
-    await page.getByTestId("webmail-settings-btn").click();
-    await page.getByTestId("settings-nav-privacy").click();
-    await page.getByTestId("btn-close-settings-drawer").click();
+    // Revisit privacy settings and confirm manual consent is not revoked.
+    await page.goto("/workspace/settings?tab=privacy");
+    await expect(page.getByTestId("remote-images-section")).toBeVisible();
+    await page.goto("/workspace/mail");
+    await page.getByTestId("mail-row-301").click();
 
     // Manual consent remains intact
     await expect(page.getByTestId("remote-images-banner")).toBeHidden();
@@ -269,7 +267,7 @@ test("reading view spans the pane width without a centered paper card", async ({
   page,
 }) => {
   await setupReadFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await page.getByTestId("mail-row-301").click();
   await expect(page.getByTestId("mail-html-frame")).toBeVisible();
 
@@ -309,7 +307,7 @@ test("dark-themed HTML mail keeps background and text colors after sanitization"
   // Prod Infura dark mail shape: white text over a dark canvas. The sanitizer
   // must keep the color pair (plus table bgcolor) or it collapses into
   // white-on-white.
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   const result = await page.evaluate(async () => {
     const modulePath = "/src/features/mailbox/sanitize-html-mail.ts";
     const { sanitizeHtmlMail } = await import(/* @vite-ignore */ modulePath);
@@ -360,7 +358,7 @@ test("tall dark MJML mail renders without clipping — frame height tracks conte
     });
   });
 
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await page.getByTestId("mail-row-301").click();
   const frame = page.getByTestId("mail-html-frame");
   await expect(frame).toBeVisible();

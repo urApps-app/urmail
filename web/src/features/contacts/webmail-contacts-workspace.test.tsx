@@ -506,12 +506,14 @@ describe("WebmailContactsWorkspace", () => {
       );
     });
 
-    // Export .vcf & .csv
+    // Export .vcf & .csv (via More menu)
+    fireEvent.click(screen.getByTestId("btn-contacts-more"));
     fireEvent.click(screen.getByTestId("btn-contacts-export-vcf"));
     expect(peopleApi.downloadPeopleFile).toHaveBeenCalledWith(
       "/contacts/export.vcf",
       "contacts.vcf",
     );
+    fireEvent.click(screen.getByTestId("btn-contacts-more"));
     fireEvent.click(screen.getByTestId("btn-contacts-export-csv"));
     expect(peopleApi.downloadPeopleFile).toHaveBeenCalledWith(
       "/contacts/export.csv",
@@ -519,6 +521,7 @@ describe("WebmailContactsWorkspace", () => {
     );
 
     // Import dialog preview -> commit -> invalidation
+    fireEvent.click(screen.getByTestId("btn-contacts-more"));
     fireEvent.click(screen.getByTestId("btn-contacts-import"));
     const file = new File(["BEGIN:VCARD"], "contacts.vcf");
     Object.defineProperty(file, "text", { value: async () => "BEGIN:VCARD" });
@@ -671,6 +674,7 @@ describe("WebmailContactsWorkspace", () => {
     });
 
     // Import 1MB limit check
+    fireEvent.click(screen.getByTestId("btn-contacts-more"));
     fireEvent.click(screen.getByTestId("btn-contacts-import"));
     const bigFile = new File(["x"], "huge.vcf");
     Object.defineProperty(bigFile, "size", { value: 1024 * 1024 + 10 });

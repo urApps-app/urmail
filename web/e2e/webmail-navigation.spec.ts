@@ -173,13 +173,13 @@ for (const locale of ["en", "zh-CN"]) {
     );
     for (const { width, height, label } of views) {
       await page.setViewportSize({ width, height });
-      await page.goto("/webmail/inbox");
+      await page.goto("/workspace/mail");
       await expect(
         page.getByText("Viewport fixture", { exact: true }),
       ).toBeVisible();
       const mobile = width < 768;
       const more = page.getByTestId(
-        mobile ? "webmail-more-btn" : "webmail-settings-btn",
+        mobile ? "workspace-mobile-more-btn" : "workspace-nav-settings",
       );
       const compose = page.getByTestId(
         mobile ? "mobile-compose-fab" : "webmail-compose-button",
@@ -190,27 +190,21 @@ for (const locale of ["en", "zh-CN"]) {
       const listBox = await bounded(list, width);
       if (mobile) {
         expect(Math.abs(listBox!.width - width)).toBeLessThanOrEqual(2);
-        const nav = page.getByTestId("webmail-mobile-bottom-nav");
-        for (const [module, key] of [
-          ["contacts", "contacts.title"],
-          ["calendar", "webmail_next.app_calendar"],
-        ] as const) {
-          await nav.getByRole("button", { name: t[key], exact: true }).click();
-          await expect(
-            page.getByTestId(`webmail-${module}-workspace`),
-          ).toBeVisible();
-          await expect(page).toHaveURL(new RegExp("/webmail/" + module));
-        }
-        await nav
-          .getByRole("button", {
-            name: t["webmail_next.app_mail"],
-            exact: true,
-          })
-          .click();
+        const nav = page.getByTestId("workspace-mobile-bar");
+        await expect(nav).toBeVisible();
+        await page.getByTestId("workspace-mobile-nav-contacts").click();
+        await expect(page.getByTestId("workspace-contacts-page")).toBeVisible();
+        await expect(page).toHaveURL(/\/workspace\/contacts/);
+        await page.getByTestId("workspace-mobile-nav-calendar").click();
+        await expect(
+          page.getByTestId("webmail-calendar-workspace"),
+        ).toBeVisible();
+        await expect(page).toHaveURL(/\/workspace\/calendar/);
+        await page.getByTestId("workspace-mobile-nav-mail").click();
         await more.click();
-        await bounded(page.getByTestId("webmail-more-settings"), width);
-        await bounded(page.getByTestId("webmail-more-logout"), width);
-        await page.getByTestId("webmail-more-commands").click();
+        await bounded(page.getByTestId("workspace-mobile-menu"), width);
+        await bounded(page.getByTestId("workspace-mobile-sign-out"), width);
+        await page.getByTestId("workspace-mobile-command-trigger").click();
         await bounded(page.getByTestId("command-palette-input"), width);
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("command-palette-input")).toBeHidden();
@@ -395,7 +389,7 @@ test("cross-folder equal UIDs keep separate actions and retry only failed select
 }) => {
   const { t, operations } = await crossFolderFixture(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(
     page.getByText("Viewport fixture", { exact: true }),
   ).toBeVisible();
@@ -483,7 +477,7 @@ test("a delayed cross-folder search cannot replace a newer folder search", async
       });
     } else return route.fallback();
   });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(
     page.getByText("Viewport fixture", { exact: true }),
   ).toBeVisible();
@@ -655,7 +649,7 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
     });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   const list = page.getByTestId("webmail-message-list");
   const rows = list.locator('[data-testid^="mail-row-"]');
   const pane = page.getByTestId("webmail-reading-pane");

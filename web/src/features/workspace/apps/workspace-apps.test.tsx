@@ -200,10 +200,11 @@ describe("WorkspaceAppsPage", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByTestId("workspace-app-revoke-crm-bridge"),
+        screen.getByTestId("workspace-app-more-crm-bridge"),
       ).toBeTruthy();
     });
 
+    fireEvent.click(screen.getByTestId("workspace-app-more-crm-bridge"));
     fireEvent.click(screen.getByTestId("workspace-app-revoke-crm-bridge"));
 
     // Must require confirmation before sending DELETE
@@ -269,12 +270,14 @@ describe("WorkspaceAppsPage", () => {
     const aiCard = screen.getByTestId("workspace-app-card-urmail-ai");
     expect(aiCard.textContent).toContain("urMail · v2.1.0");
 
+    fireEvent.click(screen.getByTestId("workspace-app-more-external-mail"));
     const settingsBtn = screen.getByTestId(
       "workspace-app-settings-external-mail",
     );
     expect(settingsBtn.getAttribute("href")).toBe(
       "/workspace/settings?tab=plugin%3Aexternal-mail",
     );
+    fireEvent.click(screen.getByTestId("workspace-app-more-urmail-ai"));
     expect(screen.queryByTestId("workspace-app-settings-urmail-ai")).toBeNull();
   });
 });
@@ -860,8 +863,10 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
       expect(
         screen.getByTestId(`workspace-builtin-app-card-${id}`),
       ).toBeTruthy();
-      expect(screen.getByTestId(`workspace-builtin-pin-${id}`)).toBeTruthy();
+      expect(screen.getByTestId(`workspace-app-more-${id}`)).toBeTruthy();
       expect(screen.getByTestId(`workspace-builtin-open-${id}`)).toBeTruthy();
+      fireEvent.click(screen.getByTestId(`workspace-app-more-${id}`));
+      expect(screen.getByTestId(`workspace-builtin-pin-${id}`)).toBeTruthy();
     }
   });
 });

@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // 品牌 #174 登录后显示缺口（pm-fe-brand174-webmail-display-1）：
-// W1（修复前必须真实失败）：邮箱真登录 → /webmail?brand=mail174 →
+// W1（修复前必须真实失败）：邮箱真登录 → /workspace/mail?brand=mail174 →
 //   document.title 含 "Brand174 Mail" 且 --primary = #f70。
 // W2 默认回退：无 brand 参数 → 标题不泄漏品牌（现状语义保持）。
-// W3 登录前不回归：/webmail/login 页面行为按当时实际记录。
+// W3 登录前不回归：/login 页面行为按当时实际记录。
 
 const _MAILBRAND_HOST = "mail.example.com"; // 引擎直连回环宿主（UIUX 同法）
 
 async function mailboxLogin(page: Page, base: string, brand?: string) {
-  const url = new URL("/webmail/login", base);
+  const url = new URL("/login", base);
   if (brand) url.searchParams.set("brand", brand);
   await page.goto(url.href);
   await expect(page.locator("#email")).toBeVisible({ timeout: 20000 });
@@ -27,7 +27,10 @@ test("W1 post-login webmail consumes platform brand", async ({
   baseURL,
 }) => {
   await mailboxLogin(page, baseURL as string, "mail174");
-  const brandedURL = new URL("/webmail?brand=mail174", baseURL as string);
+  const brandedURL = new URL(
+    "/workspace/mail?brand=mail174",
+    baseURL as string,
+  );
   await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -53,7 +56,7 @@ test("W1 post-login webmail consumes platform brand", async ({
     .toBe("#f70");
 
   // CSS 残留检查：回退默认面后上一品牌样式不得残留（ThemeInjector cleanup 契约）
-  await page.goto(new URL("/webmail", baseURL as string).href);
+  await page.goto(new URL("/workspace/mail", baseURL as string).href);
   await expect(
     page.locator('[data-testid="webmail-message-list"]'),
   ).toBeVisible({ timeout: 20000 });
@@ -73,7 +76,7 @@ test("W2 default fallback keeps no-brand semantics", async ({
   baseURL,
 }) => {
   await mailboxLogin(page, baseURL as string);
-  await page.goto(new URL("/webmail", baseURL as string).href);
+  await page.goto(new URL("/workspace/mail", baseURL as string).href);
   const title = await page.title();
   expect(title).not.toContain("Brand174 Mail");
 });
@@ -82,7 +85,7 @@ test("W3 pre-login webmail login page face recorded", async ({
   page,
   baseURL,
 }) => {
-  const url = new URL("/webmail/login", base_url(baseURL as string));
+  const url = new URL("/login", base_url(baseURL as string));
   url.searchParams.set("brand", "mail174");
   await page.goto(url.href);
   const _title = await page.title();
