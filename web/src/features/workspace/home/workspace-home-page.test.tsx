@@ -304,24 +304,42 @@ describe("WorkspaceHomePage", () => {
     );
   });
 
-  it("renders recent mail list and links to standalone read route", async () => {
-    renderHome();
+  it("renders recent mail list and opens read popout in a new window", async () => {
+    const originalOpen = window.open;
+    const popup = {
+      opener: {} as Window | null,
+      location: { replace: vi.fn() },
+      close: vi.fn(),
+    };
+    window.open = vi.fn(() => popup as unknown as Window);
+    try {
+      renderHome();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("recent-mail-item-101")).toBeTruthy();
-    });
+      await waitFor(() => {
+        expect(screen.getByTestId("recent-mail-item-101")).toBeTruthy();
+      });
 
-    const firstMail = screen.getByTestId("recent-mail-item-101");
-    expect(firstMail.textContent).toContain("Q4 Planning");
-    expect(firstMail.textContent).toContain("Bob");
-    expect(firstMail.textContent).not.toContain("<bob@acme.test>");
-    expect(firstMail.getAttribute("href")).toBe(
-      "/workspace/popout/read?folder=INBOX&uid=101",
-    );
+      const firstMail = screen.getByTestId("recent-mail-item-101");
+      expect(firstMail.textContent).toContain("Q4 Planning");
+      expect(firstMail.textContent).toContain("Bob");
+      expect(firstMail.textContent).not.toContain("<bob@acme.test>");
+      expect(firstMail.getAttribute("href")).toBe(
+        "/workspace/popout/read?folder=INBOX&uid=101",
+      );
 
-    const secondMail = screen.getByTestId("recent-mail-item-102");
-    expect(secondMail.textContent).toContain("Read Receipt");
-    expect(secondMail.textContent).toContain("carol@acme.test");
+      fireEvent.click(firstMail);
+      expect(window.open).toHaveBeenCalledWith(
+        expect.stringContaining("/workspace/popout/read?folder=INBOX&uid=101"),
+        "urmail-mail-popout-read",
+        expect.stringContaining("width=1024"),
+      );
+
+      const secondMail = screen.getByTestId("recent-mail-item-102");
+      expect(secondMail.textContent).toContain("Read Receipt");
+      expect(secondMail.textContent).toContain("carol@acme.test");
+    } finally {
+      window.open = originalOpen;
+    }
   });
 
   it("creates a quick task and completes an existing task via checkbox", async () => {

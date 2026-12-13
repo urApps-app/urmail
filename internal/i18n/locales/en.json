@@ -3774,6 +3774,7 @@
   "webmail_next.permanent_delete_scoped": "Permanently delete {{count}} message(s) from {{folder}}? This cannot be undone.",
   "webmail_next.plugin_sidebar_toggle": "Toggle plugin sidebar",
   "webmail_next.popout_dock": "Pop out to dock",
+  "webmail_next.popout_blocked": "Allow pop-up windows to open compose in a new window",
   "webmail_next.popout_window": "Open in new window",
   "webmail_next.preview_attachment": "Preview",
   "webmail_next.preview_failed": "Failed to load preview",

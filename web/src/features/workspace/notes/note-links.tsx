@@ -5,6 +5,12 @@ import { useTranslation } from "react-i18next";
 import { CheckSquare, Mail, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+import { popoutReadPath } from "@/features/mail/popout-url";
+import {
+  MAIL_POPOUT_READ_TARGET,
+  tryOpenMailPopoutFromClick,
+} from "@/features/mail/popout-window";
 import { useBuiltinAccess } from "@/features/workspace/builtin-access";
 import { listTasks } from "@/features/workspace/tasks/api";
 import { vellumTag } from "@/features/workspace/components/vellum";
@@ -116,13 +122,27 @@ export function NoteLinks({
           className={cn(vellumTag, "max-w-[260px] gap-1")}
         >
           {ref.folder && ref.uid ? (
-            <Link
-              to={`/workspace/popout/read?folder=${encodeURIComponent(ref.folder)}&uid=${ref.uid}`}
+            <a
+              href={popoutReadPath(ref.folder, ref.uid)}
               className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
+              onClick={(event) => {
+                if (
+                  tryOpenMailPopoutFromClick(
+                    event,
+                    popoutReadPath(ref.folder!, ref.uid!),
+                    MAIL_POPOUT_READ_TARGET,
+                  ) === "blocked"
+                ) {
+                  toast({
+                    title: t("webmail_next.popout_blocked"),
+                    variant: "warning",
+                  });
+                }
+              }}
             >
               <Mail className="h-3 w-3 shrink-0" />
               <span className="truncate">{ref.subject}</span>
-            </Link>
+            </a>
           ) : (
             <>
               <Mail className="h-3 w-3 shrink-0" />

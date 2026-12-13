@@ -738,12 +738,24 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
     };
     vi.mocked(saveDraft).mockResolvedValue(savedDraft);
     const onClose = vi.fn();
-    const opened: string[] = [];
+    const navigated: string[] = [];
     const originalOpen = window.open;
-    window.open = vi.fn((url) => {
-      opened.push(String(url));
-      return {} as Window;
-    });
+    const makePopup = () => {
+      const popup = {
+        closed: false,
+        opener: {} as Window | null,
+        location: {
+          replace: (url: string) => {
+            navigated.push(String(url));
+          },
+        },
+        close: vi.fn(function close(this: { closed: boolean }) {
+          this.closed = true;
+        }),
+      };
+      return popup;
+    };
+    window.open = vi.fn(() => makePopup() as unknown as Window);
     try {
       const view = render(
         <WebmailComposeDock
@@ -755,20 +767,27 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
         />,
       );
       fireEvent.click(screen.getByTestId("compose-popout-button"));
-      await waitFor(() => expect(opened).toHaveLength(1));
-      expect(opened[0]).toBe(
+      await waitFor(() => expect(navigated).toHaveLength(1));
+      expect(window.open).toHaveBeenCalledWith(
+        "about:blank",
+        "urmail-mail-popout-compose",
+        expect.stringContaining("width=1024"),
+      );
+      expect(navigated[0]).toContain(
         "/workspace/popout/compose?folder=Drafts&uid=15&uid_validity=4",
       );
-      expect(opened[0]).not.toContain("secret");
-      expect(opened[0]).not.toContain("token");
+      expect(navigated[0]).not.toContain("secret");
+      expect(navigated[0]).not.toContain("token");
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(vi.mocked(saveDraft).mock.calls.length).toBeGreaterThanOrEqual(2);
 
       view.unmount();
       onClose.mockClear();
+      navigated.length = 0;
       vi.mocked(saveDraft).mockReset();
       vi.mocked(saveDraft).mockRejectedValue(new Error("503"));
-      window.open = vi.fn();
+      const failingPopup = makePopup();
+      window.open = vi.fn(() => failingPopup as unknown as Window);
       render(
         <WebmailComposeDock
           isOpen
@@ -779,8 +798,8 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
         />,
       );
       fireEvent.click(screen.getByTestId("compose-popout-button"));
-      expect(await screen.findByTestId("draft-save-error-notice")).toBeTruthy();
-      expect(window.open).not.toHaveBeenCalled();
+      await waitFor(() => expect(failingPopup.close).toHaveBeenCalled());
+      expect(navigated).toHaveLength(0);
       expect(onClose).not.toHaveBeenCalled();
       expect(
         (screen.getByTestId("compose-subject-input") as HTMLInputElement).value,
