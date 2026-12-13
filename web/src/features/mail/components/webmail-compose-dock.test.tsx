@@ -762,7 +762,7 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
       expect(opened[0]).not.toContain("secret");
       expect(opened[0]).not.toContain("token");
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(saveDraft.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(vi.mocked(saveDraft).mock.calls.length).toBeGreaterThanOrEqual(2);
 
       view.unmount();
       onClose.mockClear();
