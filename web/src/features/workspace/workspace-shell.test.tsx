@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,11 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell } from "./workspace-shell";
+import {
+  getMailOverlayService,
+  openMailOverlayMessage,
+  resetMailOverlayService,
+} from "./mail-overlay/overlay-service";
 
 const authState = {
   isAuthenticated: true,
@@ -89,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetMailOverlayService();
   vi.restoreAllMocks();
   authState.isAdmin = false;
   authState.admin = null;
@@ -117,6 +124,56 @@ describe("WorkspaceShell", () => {
     expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+  });
+
+  it("opens bridge mail requests in a shell overlay without unmounting the app view (R2)", async () => {
+    vi.spyOn(mailboxApi, "getMessage").mockResolvedValue({
+      uid: 3,
+      uid_validity: 1,
+      folder_enc: "INBOX",
+      subject: "Overlay subject",
+      text: "hello",
+      html: "<p>hello</p>",
+      from: [{ email: "client@example.test" }],
+      to: [{ email: "member@acme.test" }],
+      cc: [],
+      bcc: [],
+      flags: [],
+      size: 10,
+      attachments: [],
+    } as never);
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/apps/app-1"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route
+              path="apps/:pluginId"
+              element={<div data-testid="workspace-app-iframe-marker" />}
+            />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByTestId("workspace-app-iframe-marker"),
+    ).toBeTruthy();
+    // The shell registers the overlay service on mount.
+    await waitFor(() => expect(getMailOverlayService()).not.toBeNull());
+
+    await act(async () => {
+      expect(openMailOverlayMessage({ folder: "INBOX", uid: 3 })).toBe(true);
+    });
+    expect(await screen.findByTestId("workspace-mail-overlay")).toBeTruthy();
+    // The routed app view stays mounted underneath the dialog: no navigation.
+    expect(screen.getByTestId("workspace-app-iframe-marker")).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("workspace-mail-overlay")).toBeNull(),
+    );
+    expect(screen.getByTestId("workspace-app-iframe-marker")).toBeTruthy();
   });
 
   it("renders single-shell rail without outer top bar and hides Admin Console for regular members", async () => {

@@ -3674,7 +3674,7 @@
   "webmail_next.deselect_all": "Clear selection",
   "webmail_next.detail_load_failed": "Couldn't load message.",
   "webmail_next.discard_draft": "Discard",
-  "webmail_next.draft_local_only": "Local only — not yet saved to the server",
+  "webmail_next.draft_external_local_only": "External account drafts stay in this browser only — send before closing.",
   "webmail_next.draft_retry_save": "Retry save",
   "webmail_next.draft_save_failed": "Draft save failed — changes kept locally only",
   "webmail_next.draft_saved": "Draft saved",

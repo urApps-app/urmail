@@ -58,6 +58,7 @@ import {
   writeStorageValue,
 } from "./workspace-storage";
 import { WorkspaceRuntimeProvider } from "./workspace-runtime";
+import { MailOverlayProvider } from "./mail-overlay/mail-overlay-provider";
 import { useWorkspaceTheme } from "./workspace-theme-context";
 import { NotificationBell } from "./notification-bell";
 import { isNavItemActive, WORKSPACE_NAV_ITEMS } from "./shell/nav-items";
@@ -483,6 +484,13 @@ function WorkspaceShellDefault() {
             </main>
           </WorkspaceMobileChrome>
         </div>
+
+        {/*
+          Residual R2: the mail overlay lives in the shell, next to the routed
+          outlet, so bridge-driven reads/composers open above the app iframe
+          instead of navigating away and unmounting it.
+        */}
+        <MailOverlayProvider />
 
         <WorkspaceCommandPalette
           open={commandOpen}

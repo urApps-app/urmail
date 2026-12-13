@@ -64,6 +64,35 @@ function formatLocalDateTimeInput(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * Composer keys for external source accounts are namespaced `source:…`
+ * (mail-sources.ts `sourceAccountKey`). A mailbox identity is always an email
+ * address, so this prefix alone proves the sender cannot own a server draft
+ * (R3 short-term strategy).
+ */
+const EXTERNAL_ACCOUNT_KEY_PREFIX = "source:";
+
+/** Anything the composer would be asked to persist (mirrors the hook). */
+function hasComposeContent(draft: {
+  subject: string;
+  text: string;
+  html?: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  attachments?: OutgoingAttachment[];
+}): boolean {
+  return Boolean(
+    draft.subject.trim() ||
+    draft.text.trim() ||
+    (draft.html ?? "").trim() ||
+    draft.to.length ||
+    (draft.cc ?? []).length ||
+    (draft.bcc ?? []).length ||
+    (draft.attachments ?? []).length,
+  );
+}
+
 export interface WebmailComposeDockProps {
   isOpen: boolean;
   onClose: () => void;
@@ -317,6 +346,7 @@ export function WebmailComposeDock({
     saveErrorCode,
     retrySave,
     flushPending,
+    localOnly,
     savedForSend,
     restoredFromStash,
   } = useDebouncedDraft(
@@ -324,12 +354,47 @@ export function WebmailComposeDock({
     defaultFrom,
     onTrashDraft,
     onMailChanged,
-    { composerId },
+    {
+      composerId,
+      // Lifecycle flushes stay inert while the dock is closed.
+      active: isOpen,
+      // R3: external source accounts have no server-side draft. Deciding from
+      // the hook's own From (not a prop) means a draft restored into this
+      // composer is already local-only on its first save attempt.
+      serverDraftDisabled: (candidate) => {
+        if (!candidate) return false;
+        if (candidate.startsWith(EXTERNAL_ACCOUNT_KEY_PREFIX)) return true;
+        // A draft saved before this strategy can still carry the external
+        // account's address as its From; it maps to a composer key below.
+        // A real mailbox identity with that address must keep server drafts.
+        const address = candidate.toLowerCase();
+        if (identities.some((id) => id.address.toLowerCase() === address))
+          return false;
+        return externalAccounts.some(
+          (account) => account.email?.toLowerCase() === address,
+        );
+      },
+    },
   );
   const from = draft.from || defaultFrom;
   const selectedExternalAccount = externalAccounts.find(
     (account) => sourceAccountKey(account) === from,
   );
+  // R3: a draft resumed from the server (or from an older stash) can still
+  // carry the external account's address as its From. Once the source accounts
+  // are known, map it back to the composer key so the selector selects that
+  // account and the draft stays local-only. A From that already is a source
+  // key, or that is a real mailbox identity, is left untouched (no loop).
+  useEffect(() => {
+    if (!isOpen || !draft.from || externalAccounts.length === 0) return;
+    if (draft.from.startsWith(EXTERNAL_ACCOUNT_KEY_PREFIX)) return;
+    const address = draft.from.toLowerCase();
+    if (identities.some((id) => id.address.toLowerCase() === address)) return;
+    const match = externalAccounts.find(
+      (account) => account.email?.toLowerCase() === address,
+    );
+    if (match) updateDraft({ from: sourceAccountKey(match) });
+  }, [draft.from, externalAccounts, identities, isOpen, updateDraft]);
   const draftTextRef = useRef(draft.text);
   draftTextRef.current = draft.text;
   const updateDraftRef = useRef(updateDraft);
@@ -849,15 +914,7 @@ export function WebmailComposeDock({
       });
       return;
     }
-    const hasContent = Boolean(
-      draft.subject.trim() ||
-      draft.text.trim() ||
-      (draft.html ?? "").trim() ||
-      draft.to.length ||
-      (draft.cc ?? []).length ||
-      (draft.bcc ?? []).length ||
-      (draft.attachments ?? []).length,
-    );
+    const hasContent = hasComposeContent(draft);
     popoutPendingRef.current = true;
     void (async () => {
       try {
@@ -1441,12 +1498,18 @@ export function WebmailComposeDock({
                     <span role="status">
                       {t("page.webmail.compose_reading_attachments")}
                     </span>
+                  ) : discardError ? (
+                    <span role="alert">{t(discardError)}</span>
+                  ) : localOnly && hasComposeContent(draft) ? (
+                    // R3: external source accounts never reach the server
+                    // draft endpoint, so this draft is deliberately local.
+                    <span data-testid="draft-local-only-notice" role="status">
+                      {t("webmail_next.draft_external_local_only")}
+                    </span>
                   ) : isSaving ? (
                     <span data-testid="draft-status-indicator">
                       {t("webmail_next.saving_draft", "Saving draft...")}
                     </span>
-                  ) : discardError ? (
-                    <span role="alert">{t(discardError)}</span>
                   ) : lastSaveFailed ? (
                     <span
                       data-testid="draft-save-error-notice"
@@ -1475,7 +1538,7 @@ export function WebmailComposeDock({
                             (draft.subject.trim() ||
                               draft.text.trim() ||
                               draft.to.length > 0)
-                          ? t("webmail_next.draft_local_only")
+                          ? t("webmail_next.draft_external_local_only")
                           : ""}
                     </span>
                   )}

@@ -643,22 +643,25 @@ export function repairSentCopy(id: number) {
   );
 }
 
+/** Body of `PUT /api/v1/mailbox/drafts` (save or replace one IMAP draft). */
+export interface DraftSaveBody {
+  from?: string;
+  in_reply_to?: string;
+  reply_source?: MailboxAISource;
+  uid?: number;
+  uid_validity?: number;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  attachments?: OutgoingAttachment[];
+}
+
 /** Save (or replace) a draft via IMAP APPEND into SPECIAL-USE \Drafts. */
 export async function saveDraft(
-  body: {
-    from?: string;
-    in_reply_to?: string;
-    reply_source?: MailboxAISource;
-    uid?: number;
-    uid_validity?: number;
-    to?: string[];
-    cc?: string[];
-    bcc?: string[];
-    subject: string;
-    text: string;
-    html?: string;
-    attachments?: OutgoingAttachment[];
-  },
+  body: DraftSaveBody,
   requestKey: string = crypto.randomUUID(),
 ) {
   assertAttachmentTotal(body.attachments);
@@ -674,6 +677,76 @@ export async function saveDraft(
     body,
     idempotencyKey: requestKey,
   });
+}
+
+/**
+ * Browsers cap the sum of in-flight `keepalive` request bodies at 64 KiB, so a
+ * last-chance draft stays safely below that (R1 / Q4 zero-loss).
+ */
+export const DRAFT_KEEPALIVE_MAX_BYTES = 60 * 1024;
+
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder === "function") {
+    return new TextEncoder().encode(value).length;
+  }
+  return value.length;
+}
+
+/**
+ * Serialize a draft for the `pagehide` keepalive save, or `null` when the
+ * payload cannot ride a keepalive request. Attachments arrive base64-encoded
+ * and routinely push a draft past the cap; such a payload is skipped (the
+ * beforeunload prompt and the local stash stay the safety net) instead of
+ * being truncated into a corrupt draft.
+ */
+export function serializeDraftForKeepalive(body: DraftSaveBody): string | null {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(body);
+  } catch {
+    return null;
+  }
+  return utf8ByteLength(serialized) > DRAFT_KEEPALIVE_MAX_BYTES
+    ? null
+    : serialized;
+}
+
+/**
+ * Last-chance draft save fired from `pagehide` (R1). The document is being
+ * discarded, so the regular `mailboxRequest` plumbing (timeout, abort signal,
+ * etag cache, error surfacing) cannot run: a bare `keepalive` fetch lets the
+ * browser deliver the PUT after the page is gone. The caller passes the
+ * already-serialized body produced by {@link serializeDraftForKeepalive}.
+ * Failures are intentionally silent — there is no UI left to report them to.
+ */
+export function flushDraftOnPageHide(
+  serializedBody: string,
+  requestKey: string,
+): boolean {
+  if (typeof fetch !== "function") return false;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "Idempotency-Key": requestKey,
+  };
+  // Only the headers the endpoint authorizes: identity and CSRF. The viewport
+  // adaptation headers are not worth the bytes while the page is unloading.
+  const token = getMailboxToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const csrf = getCSRFToken();
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  try {
+    void fetch("/api/v1/mailbox/drafts", {
+      method: "PUT",
+      headers,
+      credentials: "include",
+      keepalive: true,
+      body: serializedBody,
+    }).catch(() => undefined);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function listDrafts(

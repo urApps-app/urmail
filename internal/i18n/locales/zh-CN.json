@@ -3674,7 +3674,7 @@
   "webmail_next.deselect_all": "取消全选",
   "webmail_next.detail_load_failed": "邮件正文加载失败",
   "webmail_next.discard_draft": "放弃草稿",
-  "webmail_next.draft_local_only": "仅本地暂存，尚未保存到服务器",
+  "webmail_next.draft_external_local_only": "外部账号草稿仅保存在本机，关闭前请发送。",
   "webmail_next.draft_retry_save": "重试保存",
   "webmail_next.draft_save_failed": "草稿保存失败——更改仅保留在本机",
   "webmail_next.draft_saved": "草稿已保存",

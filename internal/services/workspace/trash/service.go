@@ -92,6 +92,19 @@ func (s *Service) List(ctx context.Context, owner Owner, kind Kind, cursor strin
 // 匹配范围是标题、所属集合名（日历 / 通讯录）与外部来源名（workspace.dav_sources.name）；
 // q 为空时不过滤。匹配用 strpos(lower(col), lower(q)) 而不是 LIKE，所以 q 里的 % 与 _
 // 是字面量，不会被当成通配符注入。q 与 cursor 可以组合：先过滤、再按键集分页。
+//
+// 生产量级与索引阈值（2026-12-13 生产实测）：主机 A 的 mailbox_events / mailbox_contacts
+// 各 5 行，单邮箱可见回收站最多 3 / 4 行；主机 B 两类均为 0 行。在 30 天保留期与这个行数下，
+// 三列 strpos 的顺序扫描代价可忽略，因此当前不建索引，也不引入迁移 272。
+//
+// 触发条件（满足任一即排期）：单邮箱可见回收站 > 2000 行，或 EXPLAIN (ANALYZE, BUFFERS)
+// 实测 p95 > 100ms。届时需要两步一起做：
+//   - 把这里的 strpos(lower(col), lower($6)) 改成 lower(col) LIKE '%' || <已转义的 q> || '%' ESCAPE '\'
+//     或 ILIKE，因为 strpos 无法使用 pg_trgm 的 GIN 索引；q 必须自行转义 \ 、% 、_ 以保持
+//     「字面量匹配」语义，并保留 % / _ 的回归用例（见 service_search_pg_test.go）。
+//   - 新增迁移 272：CREATE EXTENSION pg_trgm，并为 mailbox_events(summary)、
+//     mailbox_contacts(display_name)、mailbox_calendars(name)、mailbox_addressbooks(name)、
+//     dav_sources(name) 建 GIN (col gin_trgm_ops) 索引，具体列以届时 EXPLAIN 为准。
 func (s *Service) ListSearch(ctx context.Context, owner Owner, kind Kind, cursor, q string, limit int) (ListPage, error) {
 	if err := s.validate(owner); err != nil {
 		return ListPage{}, err

@@ -2,9 +2,11 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { ApiRequestError } from "@/lib/api/client";
 import {
+  flushDraftOnPageHide,
   getExpiredMailboxSession,
   getMailboxAddress,
   saveDraft,
+  serializeDraftForKeepalive,
   type MailboxAISource,
   type OutgoingAttachment,
 } from "@/features/mailbox/mailbox-api";
@@ -181,6 +183,20 @@ export interface UseDebouncedDraftOptions {
    * it (one `:new` slot); each popout passes its own id.
    */
   composerId?: string;
+  /**
+   * R3 short-term strategy: an external source account is not a mailbox
+   * identity (`source:<plugin>:<source>:<account>:` is not a valid From), so
+   * the drafts endpoint rejects it and the composer must not autosave to the
+   * server at all. When disabled the hook only writes the local stash, never
+   * reports a save failure, and reports `localOnly`.
+   *
+   * The callback form lets the hook decide from its own current From — it
+   * knows the restored draft before the caller can, so the very first
+   * post-restore save attempt is already local-only.
+   */
+  serverDraftDisabled?: boolean | ((from: string | undefined) => boolean);
+  /** The composer is open; page-lifecycle flushes stay inert while closed. */
+  active?: boolean;
 }
 
 type InitialStash = {
@@ -295,6 +311,20 @@ export function useDebouncedDraft(
   const inFlight = useRef<Promise<boolean> | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  // --- R3: local-only (external source account) drafts ---------------------
+  // Resolved from the live From so a restored draft is covered on first save.
+  const serverDraftDisabledOption = options?.serverDraftDisabled;
+  const composeFrom = draft.from || defaultFrom;
+  const serverDraftDisabled =
+    typeof serverDraftDisabledOption === "function"
+      ? serverDraftDisabledOption(composeFrom || undefined)
+      : serverDraftDisabledOption === true;
+  const serverDraftDisabledRef = useRef(serverDraftDisabled);
+  serverDraftDisabledRef.current = serverDraftDisabled;
+  /** `pagehide` fires once per document; a bfcache restore re-arms the save. */
+  const pageHideFlushedRef = useRef(false);
+  const active = options?.active !== false;
+
   /** Move the stash to the slot that matches the current draft identity. */
   const syncStorageKey = useCallback(
     (next: DraftPayload) => {
@@ -321,6 +351,18 @@ export function useDebouncedDraft(
         return true;
       }
       const editVersion = editVersionRef.current;
+
+      // R3: external source accounts have no server-side draft. The stash
+      // write in `updateDraft` is already durable, so this is a complete save:
+      // no request, no failure state, nothing left pending.
+      if (serverDraftDisabledRef.current) {
+        writeStoredDraft(storageKeyRef.current, currentDraft);
+        if (editVersionRef.current === editVersion) {
+          dirtyRef.current = false;
+          setIsDirty(false);
+        }
+        return true;
+      }
 
       setIsSaving(true);
       // A new attempt supersedes the previous failure indication; there is
@@ -430,6 +472,13 @@ export function useDebouncedDraft(
       syncStorageKey(next);
       writeStoredDraft(storageKeyRef.current, next);
       cancelDebounce();
+      if (serverDraftDisabledRef.current) {
+        // Local-only draft: the stash write above is the whole save, so there
+        // is no server round-trip to debounce (R3).
+        dirtyRef.current = false;
+        setIsDirty(false);
+        return;
+      }
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
         void saveLatest();
@@ -451,6 +500,70 @@ export function useDebouncedDraft(
     }
     return null;
   }, [retrySave]);
+
+  /**
+   * Q4 zero-loss last chance: `pagehide` runs when the document is going away
+   * (tab close, navigation, mobile background kill), too late for a normal
+   * retryable `saveDraft`. One `keepalive` PUT is attempted when all of these
+   * hold: content exists, edits are pending, no save is in flight (a second
+   * PUT would race into a duplicate draft), the payload fits the browser's
+   * keepalive body cap, and this is not a local-only external-account draft.
+   * Returns true when the request was dispatched.
+   */
+  const flushOnPageHide = useCallback((): boolean => {
+    if (pageHideFlushedRef.current) return false;
+    if (serverDraftDisabledRef.current) return false;
+    const current = draftRef.current;
+    if (!hasDraftContent(current)) return false;
+    if (!dirtyRef.current || inFlight.current) return false;
+    const serialized = serializeDraftForKeepalive({
+      from: current.from || defaultFrom || undefined,
+      to: current.to,
+      cc: current.cc,
+      bcc: current.bcc,
+      subject: current.subject,
+      text: current.text,
+      html: current.html,
+      attachments: current.attachments,
+      in_reply_to: current.in_reply_to,
+      reply_source: current.reply_source,
+      // Reusing the saved identity updates that draft instead of appending a
+      // second copy (the response cannot be read while the page unloads).
+      uid: current.uid,
+      uid_validity: current.uid_validity,
+    });
+    // Oversized payloads (attachments are base64) cannot ride a keepalive
+    // request; the beforeunload prompt and the stash remain the safety net.
+    if (!serialized) return false;
+    if (!flushDraftOnPageHide(serialized, crypto.randomUUID())) return false;
+    pageHideFlushedRef.current = true;
+    return true;
+  }, [defaultFrom]);
+
+  // Page lifecycle: a hidden page is still alive, so the ordinary (retryable,
+  // error-surfacing) save path runs; `pagehide` is the last chance and falls
+  // back to the keepalive PUT. `pageshow` re-arms the guard after a bfcache
+  // restore. beforeunload stays as the user-facing warning (see the dock).
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") void flushPending();
+    };
+    const onPageHide = () => {
+      flushOnPageHide();
+    };
+    const onPageShow = () => {
+      pageHideFlushedRef.current = false;
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [active, flushOnPageHide, flushPending]);
 
   // Popout/send: always persist the latest ref, then save once more so
   // keystrokes that landed during the first flight are not left local-only.
@@ -484,6 +597,9 @@ export function useDebouncedDraft(
       if (inFlight.current) await inFlight.current;
       const { uid, uid_validity: validity } = draftRef.current;
       if (
+        // R3: a local-only external-account draft has no server copy, so
+        // discarding it must never move anything in the Drafts folder.
+        !serverDraftDisabledRef.current &&
         uid &&
         (!validity ||
           !trashSavedDraft ||
@@ -527,7 +643,10 @@ export function useDebouncedDraft(
     saveErrorCode,
     retrySave,
     flushPending,
+    flushOnPageHide,
     flushLatest,
+    /** True while this composer keeps its draft in the browser only (R3). */
+    localOnly: serverDraftDisabled,
     savedForSend: async () => {
       if (!(await flushLatest())) throw new Error("Draft save failed");
       const saved = draftRef.current;

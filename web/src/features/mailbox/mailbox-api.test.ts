@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_REQUEST_TIMEOUT_MS } from "@/lib/api/client";
+import { DEFAULT_REQUEST_TIMEOUT_MS, setCSRFToken } from "@/lib/api/client";
 import {
   attachmentDecodedBytes,
   attachmentTotalBytes,
   assertAttachmentTotal,
   clearMailboxSession,
+  DRAFT_KEEPALIVE_MAX_BYTES,
   fetchMailboxStatus,
+  flushDraftOnPageHide,
   getMailboxAddress,
   getMailboxExpiresAt,
   getMailboxToken,
@@ -22,6 +24,7 @@ import {
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   saveDraft,
   scheduleSend,
+  serializeDraftForKeepalive,
   sendMessage,
   setMailboxSession,
 } from "./mailbox-api";
@@ -673,4 +676,79 @@ it("honors timeoutMs: 0 to disable the wall-clock cap", async () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+it("serializes a keepalive draft body and skips one over the body cap", () => {
+  const body = { to: ["a@b.test"], subject: "s", text: "t" };
+  const serialized = serializeDraftForKeepalive(body);
+  expect(serialized).not.toBeNull();
+  expect(JSON.parse(serialized as string)).toEqual(body);
+  // 64 KiB is the browser keepalive budget for the sum of in-flight bodies.
+  expect(DRAFT_KEEPALIVE_MAX_BYTES).toBeLessThan(64 * 1024);
+  expect(
+    serializeDraftForKeepalive({
+      subject: "s",
+      text: "A".repeat(DRAFT_KEEPALIVE_MAX_BYTES),
+    }),
+  ).toBeNull();
+  expect(
+    serializeDraftForKeepalive({
+      subject: "s",
+      text: "t",
+      attachments: [
+        {
+          filename: "big.bin",
+          content_type: "application/octet-stream",
+          content_base64: "A".repeat(70_000),
+        },
+      ],
+    }),
+  ).toBeNull();
+});
+
+it("flushes the draft with a keepalive PUT carrying identity and CSRF", () => {
+  setMailboxSession(
+    {
+      token: "keepalive-mailbox",
+      address: "user@domain.test",
+      expires_at: "2099-12-31T23:59:59Z",
+    },
+    false,
+  );
+  setCSRFToken("csrf-keepalive");
+  const fetcher = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({}),
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const serialized = serializeDraftForKeepalive({ subject: "s", text: "t" });
+  expect(flushDraftOnPageHide(serialized as string, "idem-key-1")).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const [url, init] = fetcher.mock.calls[0] as [
+    string,
+    Record<string, unknown>,
+  ];
+  expect(url).toBe("/api/v1/mailbox/drafts");
+  expect(init).toMatchObject({
+    method: "PUT",
+    keepalive: true,
+    credentials: "include",
+    body: serialized,
+  });
+  expect(init.headers).toMatchObject({
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "Idempotency-Key": "idem-key-1",
+    Authorization: "Bearer keepalive-mailbox",
+    "X-CSRF-Token": "csrf-keepalive",
+  });
+});
+
+it("keeps a failed pagehide flush silent and reports a missing fetch", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+  expect(flushDraftOnPageHide("{}", "idem-key-2")).toBe(true);
+  // The rejection is swallowed: nobody is left to show it to.
+  await Promise.resolve();
+  vi.stubGlobal("fetch", undefined);
+  expect(flushDraftOnPageHide("{}", "idem-key-3")).toBe(false);
 });

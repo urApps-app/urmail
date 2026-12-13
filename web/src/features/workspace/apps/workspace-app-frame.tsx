@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useInRouterContext } from "react-router-dom";
 import { Settings } from "lucide-react";
+import i18n from "i18next";
 import { useOptionalAuth } from "@/app/auth-context";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
@@ -12,6 +13,13 @@ import {
   mailboxRequest,
 } from "@/features/mailbox/mailbox-api";
 import { vellumCard } from "@/features/workspace/components/vellum";
+import { popoutComposePath } from "@/features/mail/popout-url";
+import {
+  getMailOverlayService,
+  normalizeMailOverlayComposeFields,
+  normalizeMailOverlayMessage,
+  saveMailOverlayComposerDraft,
+} from "../mail-overlay/overlay-service";
 import {
   BridgeError,
   callBridgeData,
@@ -73,13 +81,43 @@ export function executeWorkspaceFrameAction(
     // Prefills a draft only; the user always reviews and sends it themselves.
     // A body is flushed to a server draft first and never enters the URL.
     //
-    // Decision Q3 A / N2: an iframe bridge call carries no user gesture, so it
-    // must never try to open a window (a popup would be blocked anyway). It
-    // navigates to the in-app compose route without `window=1`: the workspace
-    // shell stays, and closing with `history.back()` returns to the app route.
-    // The app iframe itself still unmounts while the compose route is shown and
-    // remounts on return; removing that would need the Q3 D overlay (not done).
+    // Residual R2: inside the workspace shell the request goes to the shell
+    // mail overlay instead of `navigate()`. The routed page swap used to
+    // unmount the app iframe, so returning to the app remounted it and lost
+    // its state. Without a registered overlay (window popouts, tests, legacy
+    // hosts) the previous in-app navigation stays untouched.
+    //
+    // Decision Q3 A: an iframe bridge call carries no user gesture, so it
+    // must never try to open a window (a popup would be blocked anyway).
     const body = typeof data.body === "string" ? data.body.trim() : "";
+    const overlay = getMailOverlayService();
+    if (overlay) {
+      if (!body) {
+        const fields = normalizeMailOverlayComposeFields(data);
+        if (overlay.openComposer({ fields })) return;
+      } else {
+        // Persist the body first so the overlay resumes a durable draft; a
+        // failed save keeps the app mounted and only reports the failure.
+        void saveMailOverlayComposerDraft(data).then((draft) => {
+          if (!draft) {
+            toast.error(i18n.t("webmail_next.draft_save_failed"));
+            return;
+          }
+          const current = getMailOverlayService();
+          if (current?.openComposer({ draft })) return;
+          // The shell went away while the draft was saving; fall back to the
+          // route so the user still lands on the saved draft.
+          navigate(
+            popoutComposePath({
+              folder: draft.folder,
+              uid: draft.uid,
+              uidValidity: draft.uidValidity,
+            }),
+          );
+        });
+        return;
+      }
+    }
     if (!body) {
       const qs = composerQueryFromParams(data).toString();
       navigate(`/workspace/popout/compose${qs ? `?${qs}` : ""}`);
@@ -91,8 +129,11 @@ export function executeWorkspaceFrameAction(
     return;
   }
   if (type === "openMessage") {
-    // Same as openCompose: in-app read route without `window=1`, so the shell
-    // stays; the app iframe remounts on return.
+    // Residual R2: the shell overlay opens the reader without changing the
+    // route, so the calling app iframe keeps running underneath. A host with
+    // no overlay registered keeps the in-app read route.
+    const request = normalizeMailOverlayMessage(data);
+    if (request && getMailOverlayService()?.openMessage(request)) return;
     const path = messagePathFromParams(data);
     if (path) navigate(path);
     return;

@@ -2,6 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.7.5] - 2026-12-14
+
+### 优化与修复
+- **草稿零丢失**：页面隐藏时走正常草稿保存；`pagehide` 增加单次 `keepalive` 兜底（60 KiB 上限，已有 uid 时更新原草稿，附件超限跳过），并保留 `beforeunload` 提示，覆盖关闭标签/切后台/移动端杀进程前最后 800ms 的编辑。
+- **外部账号草稿**：外部来源账号不是合法邮箱身份，服务端草稿会被拒；现在外部账号写信只写本地 stash，明确提示“仅保存在本机”，不再产生保存失败；恢复旧草稿时按邮箱把 From 归一化为来源账号 key。
+- **工作台邮件浮层**：插件应用经 bridge 打开邮件/写信时，改为在工作台壳层内用浮层呈现（读信、回复、写信、发送/丢弃/撤销发送复用同一 composer），不再切换路由，调用方 iframe 保持挂载、应用状态不丢；无浮层宿主仍回退原站内导航。
+- **回收站搜索**：补充生产量级与索引阈值说明（当前个位数/邮箱，暂不建索引；触发阈值与 `strpos`→`LIKE/ILIKE + pg_trgm` 的升级路径已记录）。
+- **发布记录**：回填 `[2.7.3]`（嵌入式 VERSION 与插件兼容性加固）与 `[2.7.1]`（备份 schema 授权、CAS 增量 Maildir 备份）历史条目。
+
 ## [2.7.4] - 2026-12-13
 
 ### 优化与修复
@@ -12,11 +21,29 @@
 - **文案**：审计页标题恢复为“审计日志 / Audit log”，修正返回按钮在英文界面显示中文的问题，弹窗被拦截提示按读信 / 写信拆分。
 - **基线与工程**：插件宿主移除已无引用的构建版本变量，Catalog 更新动作常量补齐文档注释；e2e 翻译断言、`.gitattributes` 中邮件语料路径与 v2.7.3 之后的目录结构对齐；新增回收站搜索与投递域过滤的后端集成测试。
 
+## [2.7.3] - 2026-12-12
+
+### 优化与修复
+
+- **核心版本改为编译期嵌入**：新增 `version.go`，以 `go:embed` 读取仓库根 `VERSION` 并暴露 `CoreVersion()`，不再依赖环境变量、`ldflags` 或 git commit SHA；`init` 校验版本号必须是合法 SemVer 且不低于最低契约基线，非法输入（分支名、短 SHA）明确失败而不是静默降级。
+- **运行态契约注册表**：新增 `RunningCoreContracts()`（按当前嵌入版本取内建契约）、`ContractsForVersion(version)`（按显式目标版本取契约，版本非法返回错误）与 `ValidateRunningContracts()`（启动与测试期校验契约下限），`CurrentCoreContracts` 保持纯内建函数语义。
+- **插件兼容性评估统一走运行态嵌入式版本**：gateway bootstrap、Open API、catalog scheduler 与 `urmailctl plugin enable` / 回滚路径全部改用运行态版本评估，避免同一进程内出现「评估版本」与「运行版本」不一致导致的误判。
+- **控制台插件兼容性可见**：插件详情页与已安装列表展示兼容性结论与可降级动作（回滚到可用版本），Open API 类型同步补充对应字段。
+
 ## [2.7.2] - 2026-12-12
 
 ### 优化与修复
 - **控制台 UI/UX 与 Vellum 令牌精修**：统一控制台表格与页面骨架原语（`DashboardPage`、`SystemPage`、`SiteDetailPage`、`AdminsPage`、`Domains`、`Mailboxes`、`Organization`、`Plugins`、`DeclarativeApps`、`AppearanceCustomizer`），优化命令面板与四域信息架构细节。
 - **修复进入邮件页暗色主题回退**：保持 `WorkspaceThemeContext.userPreferences` 与 `theme_mode`/外观偏好同步，在 `WorkspaceRuntimeProvider` 中从 bootstrap 回填 `theme_mode` 时不再覆盖用户修改，并在 `useWebmailPreferences` 中改用 `PATCH` 保留工作台偏好设置。
+
+## [2.7.1] - 2026-12-12
+
+### 优化与修复
+
+- **修复备份 schema 授权（迁移 `0271`）**：备份角色此前对平台 schema 缺少必要授权，自动备份在部分实例上失败；迁移 `0271` 补齐授权并附 up / down 与授权回归测试。
+- **CAS 增量 Maildir 备份**：新增按内容摘要寻址去重的增量备份引擎（`internal/backupauto/cas.go`），只写入变化的对象，清单与保留策略同步适配。
+- **离站备份**：`urmailctl backup` 新增离站目标，与本地备份共用同一份 CAS 对象与保留策略。
+- **spool 清理与校验**：新增 spool 清理任务与备份校验增强，按保留期清理过期中间产物，损坏时明确失败而不是静默跳过。
 
 ## [2.7.0] - 2026-12-12
 

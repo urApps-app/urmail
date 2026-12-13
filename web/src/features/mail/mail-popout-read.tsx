@@ -1,3 +1,12 @@
+/**
+ * Mail reader shared by the read popout route and the workspace shell
+ * overlay (residual R2).
+ *
+ * `MailPopoutRead` keeps the route behaviour (window mode closes the tab, a
+ * reply opens a new compose window on desktop); `MailOverlayRead` renders the
+ * same surface with `embedded` and hands the prepared reply draft to the
+ * overlay composer instead of navigating.
+ */
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -23,20 +32,116 @@ import {
   openMailPopoutPlaceholder,
   shouldOpenPopout,
 } from "./popout-window";
+import type { MailComposeDraftRef } from "@/features/workspace/mail-overlay/overlay-service";
 
 const POPOUT_BLOCKED_COMPOSE_DEFAULT =
   "Allow pop-up windows to open the composer in a new window";
 
-export function MailPopoutRead() {
+export type MailReplyMode = "reply" | "reply-all" | "forward";
+
+/** Why a reply could not be prepared; the surface maps it to a locale key. */
+export type MailReplyErrorReason = "attachments" | "draft";
+
+export class MailReplyError extends Error {
+  readonly reason: MailReplyErrorReason;
+
+  constructor(reason: MailReplyErrorReason) {
+    super(reason);
+    this.name = "MailReplyError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * Prepare and persist the reply/reply-all/forward draft for a message.
+ *
+ * Shared by the popout route and the shell overlay so both resolve the From
+ * identity the same way (review F3) and keep `in_reply_to`/`reply_source`.
+ * Throws `MailReplyError` with the failing step so the caller can show the
+ * forward-attachments or draft-save notice.
+ */
+export async function saveReplyDraft(
+  mode: MailReplyMode,
+  message: MessageDetail,
+  folder: string,
+): Promise<MailComposeDraftRef> {
+  let attachments: OutgoingAttachment[] | undefined;
+  if (
+    mode === "forward" &&
+    (message.attachments?.length || message.attachments_capped)
+  ) {
+    try {
+      attachments = await loadOutgoingAttachments(
+        message.folder_enc || folder,
+        message.uid,
+        message,
+      );
+    } catch {
+      throw new MailReplyError("attachments");
+    }
+  }
+  const draft = draftFromMessage(mode, message);
+  // Review F3: resolve the From identity before saving, otherwise the
+  // resumed composer falls back to whatever default the window has.
+  const { settings, identities } = await loadComposeIdentity();
+  const from = settings
+    ? chooseMailboxIdentity(settings, identities, draft) || undefined
+    : undefined;
+  try {
+    const saved = await saveDraft({
+      from,
+      to: splitComposeAddresses(draft.to),
+      cc: splitComposeAddresses(draft.cc),
+      bcc: splitComposeAddresses(draft.bcc),
+      subject: draft.subject ?? "",
+      text: draft.text ?? "",
+      html: draft.html,
+      attachments,
+      in_reply_to: draft.inReplyTo,
+      reply_source: draft.aiSource,
+    });
+    if (!saved.saved || !saved.uid || !saved.name_enc) {
+      throw new MailReplyError("draft");
+    }
+    return {
+      folder: saved.name_enc,
+      uid: saved.uid,
+      uidValidity: saved.uid_validity,
+    };
+  } catch (error) {
+    if (error instanceof MailReplyError) throw error;
+    throw new MailReplyError("draft");
+  }
+}
+
+export interface MailReadSurfaceProps {
+  folder: string;
+  uid: number;
+  uidValidity?: number;
+  /** A real browser window (`window=1`): the reader fills the tab. */
+  windowMode?: boolean;
+  /** Overlay: fill the host dialog and never touch history or windows. */
+  embedded?: boolean;
+  onClose: () => void;
+  /**
+   * Overlay only: open the prepared draft in the host composer. Returns
+   * `false` when nothing handled it (the surface then reports a save error).
+   */
+  onReplyRequest?: (draft: MailComposeDraftRef) => boolean;
+}
+
+export function MailReadSurface({
+  folder,
+  uid,
+  uidValidity,
+  windowMode = false,
+  embedded = false,
+  onClose,
+  onReplyRequest,
+}: MailReadSurfaceProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const location = useLocation();
-  const [params] = useSearchParams();
-  const folder = params.get("folder")?.trim() ?? "";
-  const uid = Number(params.get("uid"));
-  const uidValidity = Number(params.get("uid_validity")) || undefined;
   const valid = Boolean(folder) && Number.isSafeInteger(uid) && uid > 0;
-  const windowMode = isWorkspacePopoutWindowMode(location.search);
 
   const [message, setMessage] = useState<MessageDetail | null>(null);
   const [loading, setLoading] = useState(valid);
@@ -82,16 +187,17 @@ export function MailPopoutRead() {
     };
   }, [attempt, folder, uid, uidValidity, valid]);
 
-  const openReply = (mode: "reply" | "reply-all" | "forward") => {
+  const openReply = (mode: MailReplyMode) => {
     if (!message) return;
     if (replyPendingRef.current) return;
     replyPendingRef.current = true;
     setReplyError(null);
     const source = message;
-    // Decision Q1 A: replying from a reading window opens a NEW compose
-    // window; the reader never turns into a composer. The window is reserved
-    // synchronously so the click gesture is still active (review F17/N5).
-    const openWindow = windowMode && shouldOpenPopout();
+    // Decision Q1 A: a reading window replies into a NEW compose window; the
+    // reader never turns into a composer. The window is reserved synchronously
+    // so the click gesture is still active (review F17/N5). The overlay never
+    // opens a window: its composer lives in the shell dialog.
+    const openWindow = !embedded && windowMode && shouldOpenPopout();
     let popup: Window | null = null;
     if (openWindow) {
       popup = openMailPopoutPlaceholder(
@@ -112,51 +218,17 @@ export function MailPopoutRead() {
     }
     void (async () => {
       try {
-        let attachments: OutgoingAttachment[] | undefined;
-        if (
-          mode === "forward" &&
-          (source.attachments?.length || source.attachments_capped)
-        ) {
-          try {
-            attachments = await loadOutgoingAttachments(
-              source.folder_enc || folder,
-              source.uid,
-              source,
-            );
-          } catch {
-            popup?.close();
-            setReplyError(t("page.webmail.forward_attachments_failed"));
-            return;
-          }
-        }
-        const draft = draftFromMessage(mode, source);
-        // Review F3: resolve the From identity before saving, otherwise the
-        // resumed composer falls back to whatever default the window has.
-        const { settings, identities } = await loadComposeIdentity();
-        const from = settings
-          ? chooseMailboxIdentity(settings, identities, draft) || undefined
-          : undefined;
-        const saved = await saveDraft({
-          from,
-          to: splitComposeAddresses(draft.to),
-          cc: splitComposeAddresses(draft.cc),
-          bcc: splitComposeAddresses(draft.bcc),
-          subject: draft.subject ?? "",
-          text: draft.text ?? "",
-          html: draft.html,
-          attachments,
-          in_reply_to: draft.inReplyTo,
-          reply_source: draft.aiSource,
-        });
-        if (!saved.saved || !saved.uid || !saved.name_enc) {
-          popup?.close();
+        const saved = await saveReplyDraft(mode, source, folder);
+        const handled = !popup && onReplyRequest?.(saved);
+        if (handled) return;
+        if (!popup && onReplyRequest) {
           setReplyError(t("webmail_next.draft_save_failed"));
           return;
         }
         const path = popoutComposePath({
-          folder: saved.name_enc,
+          folder: saved.folder,
           uid: saved.uid,
-          uidValidity: saved.uid_validity,
+          uidValidity: saved.uidValidity,
           windowMode: openWindow,
         });
         if (popup) {
@@ -171,23 +243,28 @@ export function MailPopoutRead() {
           return;
         }
         navigate(path);
-      } catch {
+      } catch (err) {
         popup?.close();
-        setReplyError(t("webmail_next.draft_save_failed"));
+        setReplyError(
+          err instanceof MailReplyError && err.reason === "attachments"
+            ? t("page.webmail.forward_attachments_failed")
+            : t("webmail_next.draft_save_failed"),
+        );
       } finally {
         replyPendingRef.current = false;
       }
     })();
   };
 
-  // Window mode fills the tab; in-app keeps the shell and stays constrained
-  // inside it (review N4 / decision Q3 A).
-  const rootClass = windowMode ? "h-dvh" : "h-full min-h-0";
+  // Window mode fills the tab; in-app and overlay stay constrained inside the
+  // shell (review N4 / decision Q3 A).
+  const rootClass = !embedded && windowMode ? "h-dvh" : "h-full min-h-0";
   return (
     <div
-      data-testid="mail-popout-read"
+      data-testid={embedded ? "mail-read-surface" : "mail-popout-read"}
       data-um-workspace=""
-      data-window-mode={windowMode ? "true" : "false"}
+      data-window-mode={!embedded && windowMode ? "true" : "false"}
+      data-embedded={embedded ? "true" : "false"}
       className={`flex ${rootClass} flex-col bg-background`}
     >
       {replyError ? (
@@ -209,9 +286,31 @@ export function MailPopoutRead() {
         onReply={() => openReply("reply")}
         onReplyAll={() => openReply("reply-all")}
         onForward={() => openReply("forward")}
-        // Window mode closes the tab; in-app pops history back to the source.
-        onBack={() => closeMailPopout(navigate, { windowMode })}
+        // Window mode closes the tab, the in-app route pops history, and the
+        // overlay closes its dialog; all three land back where reading began.
+        onBack={onClose}
       />
     </div>
+  );
+}
+
+/** Route page: reads `/workspace/popout/read?folder=&uid=[&uid_validity=]`. */
+export function MailPopoutRead() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const folder = params.get("folder")?.trim() ?? "";
+  const uid = Number(params.get("uid"));
+  const uidValidity = Number(params.get("uid_validity")) || undefined;
+  const windowMode = isWorkspacePopoutWindowMode(location.search);
+  return (
+    <MailReadSurface
+      folder={folder}
+      uid={uid}
+      uidValidity={uidValidity}
+      windowMode={windowMode}
+      // Window mode closes the tab; in-app pops history back to the source.
+      onClose={() => closeMailPopout(navigate, { windowMode })}
+    />
   );
 }
