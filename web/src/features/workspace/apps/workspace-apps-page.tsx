@@ -13,6 +13,7 @@ import {
   CheckSquare,
   FileText,
   Mail,
+  MoreHorizontal,
   Pin,
   PinOff,
   RefreshCw,
@@ -197,6 +198,68 @@ function AppsSectionHeading({ title }: { title: string }) {
         {title}
       </h2>
     </div>
+  );
+}
+
+/** Unmounts menu contents when closed so secondary actions stay off the a11y tree. */
+function AppCardMoreMenu({
+  testId,
+  children,
+}: {
+  testId: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className={cn(btnGhost, "w-8 px-0")}
+        data-testid={testId}
+        aria-label={t("workspace.nav.more")}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </Button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 bottom-full z-30 mb-1 min-w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+        >
+          {children(() => setOpen(false))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AppMoreMenuItem({
+  testId,
+  onClick,
+  disabled,
+  children,
+}: {
+  testId?: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-testid={testId}
+      disabled={disabled}
+      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-[var(--um-row-hover)] disabled:pointer-events-none disabled:opacity-50"
+      onClick={onClick}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -631,30 +694,35 @@ export function WorkspaceAppsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--um-border)] px-4 py-3">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className={btnGhost}
-                      data-testid={`workspace-builtin-pin-${app.id}`}
-                      onClick={() => workspaceTheme?.toggleCoreAppPin?.(app.id)}
+                    <AppCardMoreMenu
+                      testId={`workspace-app-more-${app.id}`}
                     >
-                      {isPinned ? (
-                        <>
-                          <PinOff className="mr-1.5 h-3.5 w-3.5" />
-                          {t("workspace.apps.unpin_sidebar", {
-                            defaultValue: "Unpin from Sidebar",
-                          })}
-                        </>
-                      ) : (
-                        <>
-                          <Pin className="mr-1.5 h-3.5 w-3.5" />
-                          {t("workspace.apps.pin_sidebar", {
-                            defaultValue: "Pin to Sidebar",
-                          })}
-                        </>
+                      {(close) => (
+                        <AppMoreMenuItem
+                          testId={`workspace-builtin-pin-${app.id}`}
+                          onClick={() => {
+                            workspaceTheme?.toggleCoreAppPin?.(app.id);
+                            close();
+                          }}
+                        >
+                          {isPinned ? (
+                            <>
+                              <PinOff className="h-3.5 w-3.5" />
+                              {t("workspace.apps.unpin_sidebar", {
+                                defaultValue: "Unpin from Sidebar",
+                              })}
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="h-3.5 w-3.5" />
+                              {t("workspace.apps.pin_sidebar", {
+                                defaultValue: "Pin to Sidebar",
+                              })}
+                            </>
+                          )}
+                        </AppMoreMenuItem>
                       )}
-                    </Button>
+                    </AppCardMoreMenu>
                     <Button
                       asChild
                       size="sm"
@@ -843,18 +911,23 @@ export function WorkspaceAppsPage() {
                         </Button>
                       ) : isSettingsOnlyWorkspaceApp(app) ? (
                         <>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className={btnGhost}
-                            disabled={revokeMutation.isPending}
-                            onClick={() => setRevokeTarget(app)}
-                            data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                          <AppCardMoreMenu
+                            testId={`workspace-app-more-${app.plugin_id}`}
                           >
-                            <Unlink className="mr-1.5 h-4 w-4" />
-                            {t("workspace.apps.revoke_access")}
-                          </Button>
+                            {(close) => (
+                              <AppMoreMenuItem
+                                testId={`workspace-app-revoke-${app.plugin_id}`}
+                                disabled={revokeMutation.isPending}
+                                onClick={() => {
+                                  setRevokeTarget(app);
+                                  close();
+                                }}
+                              >
+                                <Unlink className="h-3.5 w-3.5" />
+                                {t("workspace.apps.revoke_access")}
+                              </AppMoreMenuItem>
+                            )}
+                          </AppCardMoreMenu>
                           <Button
                             asChild
                             size="sm"
@@ -873,34 +946,37 @@ export function WorkspaceAppsPage() {
                         </>
                       ) : (
                         <>
-                          {hasPluginSettingsTab(app) && (
-                            <Button
-                              asChild
-                              variant="outline"
-                              size="sm"
-                              className={btnSecondary}
-                              data-testid={`workspace-app-settings-${app.plugin_id}`}
-                            >
-                              <Link
-                                to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
-                              >
-                                <Settings className="mr-1.5 h-4 w-4" />
-                                {t("workspace.apps.settings")}
-                              </Link>
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className={btnGhost}
-                            disabled={revokeMutation.isPending}
-                            onClick={() => setRevokeTarget(app)}
-                            data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                          <AppCardMoreMenu
+                            testId={`workspace-app-more-${app.plugin_id}`}
                           >
-                            <Unlink className="mr-1.5 h-4 w-4" />
-                            {t("workspace.apps.revoke_access")}
-                          </Button>
+                            {(close) => (
+                              <>
+                                {hasPluginSettingsTab(app) ? (
+                                  <Link
+                                    role="menuitem"
+                                    data-testid={`workspace-app-settings-${app.plugin_id}`}
+                                    to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
+                                    className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                    onClick={close}
+                                  >
+                                    <Settings className="h-3.5 w-3.5" />
+                                    {t("workspace.apps.settings")}
+                                  </Link>
+                                ) : null}
+                                <AppMoreMenuItem
+                                  testId={`workspace-app-revoke-${app.plugin_id}`}
+                                  disabled={revokeMutation.isPending}
+                                  onClick={() => {
+                                    setRevokeTarget(app);
+                                    close();
+                                  }}
+                                >
+                                  <Unlink className="h-3.5 w-3.5" />
+                                  {t("workspace.apps.revoke_access")}
+                                </AppMoreMenuItem>
+                              </>
+                            )}
+                          </AppCardMoreMenu>
                           <Button
                             type="button"
                             size="sm"

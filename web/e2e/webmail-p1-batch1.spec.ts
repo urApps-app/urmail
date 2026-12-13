@@ -244,7 +244,7 @@ test("P1-1 row context menu opens by mouse and Shift+F10 and moves via submenu",
   page,
 }) => {
   const fixture = await setupFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("mail-row-11")).toBeVisible();
 
   // Mouse: context menu opens on the row.
@@ -277,7 +277,7 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
   page,
 }) => {
   const fixture = await setupFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("mail-row-11")).toBeVisible();
 
   for (const uid of [11, 12, 13])
@@ -323,7 +323,7 @@ test("P1-7 creates a folder, renames and deletes a custom folder", async ({
   page,
 }) => {
   const fixture = await setupFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("mail-row-11")).toBeVisible();
 
   // Create: immediately usable as a move target.

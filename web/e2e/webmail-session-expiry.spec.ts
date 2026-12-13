@@ -59,10 +59,10 @@ test("an expired token lands on the login page without firing doomed requests", 
     localStorage.setItem("urmail.locale", "en");
   }, EXPIRED_SESSION);
 
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
 
   // Route guard recognises the dead session before the inbox mounts.
-  await expect(page).toHaveURL(/\/webmail\/login/);
+  await expect(page).toHaveURL(/\/login/);
   await expect
     .poll(() => doomedCalls.length, {
       message: "expired session must not fire authenticated requests",
@@ -92,7 +92,7 @@ test("a mid-session 401 preserves the workbench and offers one login recovery", 
     const url = new URL(route.request().url());
     if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
       throw new Error("Fixture attempted non-loopback access");
-    if (url.pathname === "/webmail/login") loginLoads.push(url.pathname);
+    if (url.pathname === "/login") loginLoads.push(url.pathname);
     const path = url.pathname;
     if (!path.startsWith("/api/")) return route.continue();
     if (path.endsWith("/mailbox/status"))
@@ -132,10 +132,10 @@ test("a mid-session 401 preserves the workbench and offers one login recovery", 
     localStorage.setItem("urmail.locale", "en");
   });
 
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("webmail-reauth-modal")).toBeVisible();
   await expect(page.getByTestId("session-expired-banner")).toHaveCount(1);
-  await expect(page).toHaveURL(/\/webmail\/inbox/);
+  await expect(page).toHaveURL(/\/workspace\/mail/);
   // The token is cleared so a refresh does not loop back into the inbox.
   const stored = await page.evaluate(() =>
     sessionStorage.getItem("urmail.mailbox-token"),
@@ -242,13 +242,13 @@ for (const remembered of [false, true]) {
         });
       return route.fulfill({ json: {} });
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await expect(
       page.getByText("Before expiry", { exact: true }),
     ).toBeVisible();
     const peer = remembered ? await context.newPage() : null;
     if (peer) {
-      await peer.goto(new URL("/webmail/inbox", page.url()).href);
+      await peer.goto(new URL("/workspace/mail", page.url()).href);
       await expect(
         peer.getByText("Before expiry", { exact: true }),
       ).toBeVisible();

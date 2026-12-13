@@ -110,7 +110,7 @@ test.describe("Webmail List & Threading", () => {
     page,
   }) => {
     await setupListFixture(page);
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     // Wait for message list to load
     const listPane = page.getByTestId("webmail-message-list-pane");
@@ -169,7 +169,7 @@ test.describe("Webmail List & Threading", () => {
     }) => {
       await page.setViewportSize({ width: 320, height: 800 });
       await setupListFixture(page, locale);
-      await page.goto("/webmail/inbox");
+      await page.goto("/workspace/mail");
       await expect(page.getByTestId("mail-row-202")).toBeVisible();
       const select = page.getByTestId("sort-toggle-button");
       const checkLabel = async (expected: string) => {
@@ -240,7 +240,7 @@ test.describe("Webmail List & Threading", () => {
         },
       });
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     const search = page.getByTestId("webmail-search-input");
     await search.fill("search");
     await search.press("Enter");
@@ -298,7 +298,7 @@ test.describe("Webmail List & Threading", () => {
           },
         });
       });
-      await page.goto("/webmail/inbox");
+      await page.goto("/workspace/mail");
       await expect(page.getByTestId("mail-row-1")).toBeVisible();
       await page.getByTestId("message-rows-container").evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -316,7 +316,7 @@ test.describe("Webmail List & Threading", () => {
     page,
   }) => {
     await setupListFixture(page);
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     // Opening a thread requires an explicit row action.
     await expect(page.getByTestId("mail-row-202")).toBeVisible();
@@ -401,7 +401,7 @@ for (const locale of ["zh-CN", "en"]) {
           (w) => localStorage.setItem("urmail.webmail.list_width", String(w)),
           width,
         );
-      await page.goto("/webmail/inbox");
+      await page.goto("/workspace/mail");
       const pane = page.getByTestId("webmail-message-list-pane");
       const name = page.getByTestId("folder-name-header");
       const count = page.getByTestId("loaded-range");
@@ -576,7 +576,7 @@ test("indexed rows freeze the filtered conversation scope and anchor each member
     }
     return route.fallback();
   });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("loaded-range")).toContainText(
     "2 / 2 行 · 共 4 封",
   );
@@ -727,7 +727,7 @@ test("indexed pagination keeps fifty rows on failure and replaces expired pages 
       },
     });
   });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByTestId("loaded-range")).toContainText(
     "50 / 103 行 · 共 103 封",
   );
@@ -837,7 +837,7 @@ test("rows from different generations never share a write scope and an individua
       });
     return route.fallback();
   });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await page.getByTestId("list-load-more").click();
   await page.getByTestId("mail-check-812").click();
   await page.getByTestId("bulk-read").click();
@@ -908,7 +908,7 @@ test("an enabled index honors Retry-After on initial load, refresh and continuat
       },
     });
   });
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   const first = page.getByTestId("mail-row-811");
   await expect(first).toBeVisible();
   const bootRequests = attempts.first.length;
@@ -1027,7 +1027,7 @@ for (const status of [403, 404]) {
         });
       return route.fallback();
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await page
       .getByTestId("mail-row-801")
       .getByText("Independent alert")

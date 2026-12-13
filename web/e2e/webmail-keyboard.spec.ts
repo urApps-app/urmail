@@ -150,7 +150,7 @@ test("keyboard moves the cursor, archives, and trashes without deleting", async 
   page,
 }) => {
   const fixture = await setupKeyboardFixture(page);
-  await page.goto("/webmail/inbox");
+  await page.goto("/workspace/mail");
   await expect(page.getByText("First note")).toBeVisible();
   await expect(page.getByTestId("webmail-quota-bar")).toHaveCount(0);
   await expect(page.getByText("1.2 GB / 5.0 GB")).toHaveCount(0);

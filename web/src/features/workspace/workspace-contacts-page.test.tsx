@@ -65,14 +65,18 @@ describe("WorkspaceContactsPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "workspace.nav.contacts" }),
     ).toBeTruthy();
+    expect(screen.getByTestId("contacts-tab-org").getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(
+      screen.getByTestId("contacts-tab-personal").getAttribute("aria-selected"),
+    ).toBe("false");
     const orgDir = screen.getByTestId("mock-org-directory");
     expect(orgDir).toBeTruthy();
     expect(orgDir.getAttribute("data-hide-header")).toBe("true");
     expect(screen.queryByTestId("mock-personal-contacts")).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("tab", { name: "workspace.contacts.tab_personal" }),
-    );
+    fireEvent.click(screen.getByTestId("contacts-tab-personal"));
     const personal = await screen.findByTestId("mock-personal-contacts");
     expect(personal).toBeTruthy();
     expect(personal.getAttribute("data-hide-back")).toBe("true");

@@ -93,7 +93,7 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
     page,
   }) => {
     await setupComposeFixture(page);
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
 
     // Click compose button in rail
     const composeBtn = page.getByTestId("webmail-compose-button");
@@ -153,7 +153,7 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
       },
     });
 
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await page.getByTestId("webmail-compose-button").click();
     await expect(page.getByTestId("webmail-compose-dock")).toBeVisible();
 
@@ -231,7 +231,7 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
             : { sent: true, receipt: { status: "accepted" } },
       });
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await page.getByTestId("webmail-compose-button").click();
     const to = page.getByTestId("compose-to-input");
     await to.fill("partner@example.test");
@@ -270,7 +270,7 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
         ++directSends;
       },
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await page.getByTestId("webmail-compose-button").click();
     const to = page.getByTestId("compose-to-input");
     await to.fill("partner@example.test");
@@ -327,7 +327,7 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
         ? route.abort("failed")
         : route.fulfill({ json: { cancelled: true } });
     });
-    await page.goto("/webmail/inbox");
+    await page.goto("/workspace/mail");
     await page.getByTestId("webmail-compose-button").click();
     const to = page.getByTestId("compose-to-input");
     await to.fill("partner@example.test");

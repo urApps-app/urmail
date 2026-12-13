@@ -10,6 +10,7 @@ import {
   CopyCheck,
   Download,
   FolderPlus,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -78,6 +79,7 @@ export function ContactsSidebar({
   const { t } = useTranslation();
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [renamingGroupId, setRenamingGroupId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<
@@ -487,61 +489,86 @@ export function ContactsSidebar({
         </div>
       </div>
 
-      {/* Import & Export */}
-      <div className="mt-auto p-2 border-t border-[var(--um-border)] space-y-1">
-        <div className="px-1 text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]">
-          {t("webmail_next.contacts_import_export")}
+      {/* Import / export / trash live in More; CardDAV stays visible. */}
+      <div className="mt-auto space-y-1 border-t border-[var(--um-border)] p-2">
+        <div className="relative">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="btn-contacts-more"
+            aria-label={t("workspace.nav.more")}
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+            onClick={() => setMoreOpen((open) => !open)}
+            className="h-auto w-full justify-start gap-2 px-2.5 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t("workspace.nav.more")}</span>
+          </Button>
+          {moreOpen ? (
+            <div
+              role="menu"
+              data-testid="contacts-more-menu"
+              className="absolute bottom-full left-0 z-30 mb-1 w-full min-w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="btn-contacts-import"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-[var(--um-row-hover)]"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenImport();
+                }}
+              >
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                {t("webmail_next.contacts_import_btn")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="btn-contacts-export-vcf"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-[var(--um-row-hover)]"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onExportVcf();
+                }}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                {t("people.export_contacts")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="btn-contacts-export-csv"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-[var(--um-row-hover)]"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onExportCsv();
+                }}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                {t("webmail_next.contacts_export_csv")}
+              </button>
+              <Link
+                to="/workspace/trash?kind=contact"
+                role="menuitem"
+                data-testid="contacts-trash-link"
+                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                onClick={() => setMoreOpen(false)}
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                {t("workspace.trash.title")}
+              </Link>
+            </div>
+          ) : null}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="btn-contacts-import"
-          onClick={onOpenImport}
-          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] justify-start gap-2"
-        >
-          <Upload className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">
-            {t("webmail_next.contacts_import_btn")}
-          </span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="btn-contacts-export-vcf"
-          onClick={onExportVcf}
-          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] justify-start gap-2"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{t("people.export_contacts")}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="btn-contacts-export-csv"
-          onClick={onExportCsv}
-          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] justify-start gap-2"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">
-            {t("webmail_next.contacts_export_csv")}
-          </span>
-        </Button>
-        <Link
-          to="/workspace/trash?kind=contact"
-          data-testid="contacts-trash-link"
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-        >
-          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t("workspace.trash.title")}</span>
-        </Link>
 
         {/* CardDAV Sync URL Card */}
         <div
           data-testid="contacts-carddav-card"
-          className="mt-2 p-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-1.5"
+          className="mt-2 space-y-1.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-2.5 shadow-[var(--um-shadow-card)]"
         >
           <div className="flex items-center justify-between gap-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--um-ink)]">
