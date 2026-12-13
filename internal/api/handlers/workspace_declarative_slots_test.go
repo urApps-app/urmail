@@ -11,8 +11,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // 声明式应用的槽位视图必须在 GET /workspace/ui-actions 里以 `view`（与 `title`）下发：
@@ -41,7 +41,7 @@ func TestDeclarativeSlotActionsCarryViewPG(t *testing.T) {
 	h := WorkspacePlatformHandler{PlatformPool: pool, Access: &workspaceAnyScopeAccess{}}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
 		c.Next()
 	})
 	h.RegisterMemberRoutes(r)

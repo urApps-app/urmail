@@ -15,9 +15,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubMeAuthStore struct {
@@ -51,13 +51,13 @@ func (s *stubMeAuthStore) GetSessionByID(_ context.Context, id string) (store.Se
 }
 
 type stubMeMailboxSessions struct {
-	byHash  map[string]webmail.Session
+	byHash  map[string]mailbox.Session
 	created int
 }
 
-func (s *stubMeMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (webmail.Session, error) {
+func (s *stubMeMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (mailbox.Session, error) {
 	s.created++
-	sess := webmail.Session{
+	sess := mailbox.Session{
 		TokenHash: tokenHash,
 		Address:   address,
 		TenantID:  1,
@@ -65,19 +65,19 @@ func (s *stubMeMailboxSessions) Create(_ context.Context, tokenHash, address, _ 
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	}
 	if s.byHash == nil {
-		s.byHash = make(map[string]webmail.Session)
+		s.byHash = make(map[string]mailbox.Session)
 	}
 	s.byHash[tokenHash] = sess
 	return sess, nil
 }
 
-func (s *stubMeMailboxSessions) Get(_ context.Context, tokenHash string) (webmail.Session, error) {
+func (s *stubMeMailboxSessions) Get(_ context.Context, tokenHash string) (mailbox.Session, error) {
 	if s.byHash == nil {
-		return webmail.Session{}, pgx.ErrNoRows
+		return mailbox.Session{}, pgx.ErrNoRows
 	}
 	sess, ok := s.byHash[tokenHash]
 	if !ok {
-		return webmail.Session{}, pgx.ErrNoRows
+		return mailbox.Session{}, pgx.ErrNoRows
 	}
 	return sess, nil
 }
@@ -106,7 +106,7 @@ func TestAuthMe_UnifiedStates(t *testing.T) {
 	t.Run("mailbox-only session cookie returns unified workspace state", func(t *testing.T) {
 		rawTok := "mailbox-cookie-secret"
 		sessions := &stubMeMailboxSessions{
-			byHash: map[string]webmail.Session{
+			byHash: map[string]mailbox.Session{
 				mailboxprincipal.HashToken(rawTok): {
 					TokenHash: mailboxprincipal.HashToken(rawTok),
 					TenantID:  1,

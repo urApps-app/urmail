@@ -876,4 +876,20 @@ func TestUpdateNoteOptimisticLockConflict(t *testing.T) {
 	if _, err := st.UpdateNote(ctx, *note, true); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict on stale version, got %v", err)
 	}
+
+	stale := 1
+	title := "Client stale"
+	if _, err := svc.UpdateNote(ctx, 1, 10, note.ID, UpdateNoteInput{
+		Title:           &title,
+		ExpectedVersion: &stale,
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for expected_version, got %v", err)
+	}
+	current, err := svc.GetNote(ctx, 1, 10, note.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Title == title {
+		t.Fatalf("stale update applied title %q", current.Title)
+	}
 }

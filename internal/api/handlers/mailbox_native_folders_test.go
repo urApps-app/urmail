@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type managedFolderFixture struct {
@@ -21,7 +21,7 @@ type managedFolderFixture struct {
 
 func (f *managedFolderFixture) CreateFolder(_ context.Context, name string) error {
 	f.mutations++
-	f.folders = append(f.folders, webmail.Folder{Name: name, Delimiter: "/"})
+	f.folders = append(f.folders, mailbox.Folder{Name: name, Delimiter: "/"})
 	return nil
 }
 func (f *managedFolderFixture) RenameFolder(_ context.Context, _, _ string) error {
@@ -32,9 +32,9 @@ func (f *managedFolderFixture) DeleteFolder(_ context.Context, _ string) error {
 	f.mutations++
 	return nil
 }
-func (f *managedFolderFixture) TransferMessages(_ context.Context, _ string, uids []uint32, to string, _ bool) (webmail.TransferResult, error) {
+func (f *managedFolderFixture) TransferMessages(_ context.Context, _ string, uids []uint32, to string, _ bool) (mailbox.TransferResult, error) {
 	f.mutations++
-	result := webmail.TransferResult{Destination: to, UIDValidity: 12, Results: []webmail.TransferItem{{UID: uids[0], Status: "success", DestinationUID: 50}}}
+	result := mailbox.TransferResult{Destination: to, UIDValidity: 12, Results: []mailbox.TransferItem{{UID: uids[0], Status: "success", DestinationUID: 50}}}
 	if f.transferError {
 		result.Results[0].Status = "unknown"
 		result.Results[0].DestinationUID = 0
@@ -45,13 +45,13 @@ func (f *managedFolderFixture) TransferMessages(_ context.Context, _ string, uid
 
 func TestFolderManagementGuardsAndUncertainOutcomes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "INBOX"}, {Name: "Drafts", Flags: []string{`\Drafts`}}, {Name: "Custom", Delimiter: "/"}, {Name: "Trash", Flags: []string{`\Trash`}}}}}
-	vault := webmail.NewMemoryVault()
+	f := &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}, {Name: "Drafts", Flags: []string{`\Drafts`}}, {Name: "Custom", Delimiter: "/"}, {Name: "Trash", Flags: []string{`\Trash`}}}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put("token", "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: "alice@example.test", client: f}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 	})
 	router.POST("/folders", h.CreateFolder)
@@ -83,7 +83,7 @@ func TestFolderManagementGuardsAndUncertainOutcomes(t *testing.T) {
 	f.listed.Total = 1
 	request("DELETE", "/folders/Custom?uid_validity=9", "", 409)
 	f.listed.Total = 0
-	f.folders = append(f.folders, webmail.Folder{Name: "Custom/Child"})
+	f.folders = append(f.folders, mailbox.Folder{Name: "Custom/Child"})
 	request("DELETE", "/folders/Custom?uid_validity=9", "", 409)
 	if f.mutations != count {
 		t.Fatal("rejected operation mutated IMAP")
@@ -103,9 +103,9 @@ type lateAppendFolderFixture struct {
 	deleted   bool
 }
 
-func (f *lateAppendFolderFixture) ListMessages(context.Context, string, webmail.ListOpts) (webmail.ListResult, error) {
+func (f *lateAppendFolderFixture) ListMessages(context.Context, string, mailbox.ListOpts) (mailbox.ListResult, error) {
 	f.messages["Custom"] = []string{"late MIME attachment payload"}
-	return webmail.ListResult{Total: 0}, nil
+	return mailbox.ListResult{Total: 0}, nil
 }
 func (f *lateAppendFolderFixture) RenameFolder(_ context.Context, from, to string) error {
 	f.messages[to] = f.messages[from]
@@ -119,13 +119,13 @@ func (f *lateAppendFolderFixture) DeleteFolder(_ context.Context, name string) e
 	return nil
 }
 func TestFolderDeletionPreservesConcurrentLateArrival(t *testing.T) {
-	f := &lateAppendFolderFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "Custom", Delimiter: "."}, {Name: "Waste", Delimiter: ".", Flags: []string{`\Trash`}}}}}, messages: map[string][]string{}}
-	vault := webmail.NewMemoryVault()
+	f := &lateAppendFolderFixture{managedFolderFixture: &managedFolderFixture{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "Custom", Delimiter: "."}, {Name: "Waste", Delimiter: ".", Flags: []string{`\Trash`}}}}}, messages: map[string][]string{}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put("token", "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: "alice@example.test", client: f}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "alice@example.test"})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 	})
 	router.DELETE("/folders/:name", h.DeleteFolder)

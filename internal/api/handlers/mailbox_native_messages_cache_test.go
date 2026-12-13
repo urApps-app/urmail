@@ -15,8 +15,8 @@ import (
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/rendercache"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
@@ -26,8 +26,8 @@ func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	msg := &webmail.Message{
-		MessageSummary: webmail.MessageSummary{UID: 7, Subject: "original render"},
+	msg := &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "original render"},
 		UIDValidity:    42,
 		HTML:           "<p>original</p>",
 	}
@@ -37,13 +37,13 @@ func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
 		Enabled:     true,
 		Auth:        fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions:    sessions,
-		Vault:       webmail.NewMemoryVault(),
+		Vault:       mailbox.NewMemoryVault(),
 		Dialer:      &fakeDialer{wantAddress: "alice@example.test", client: imap},
 		RenderCache: rendercache.New(),
 	}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", password)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	get := func(path string, uaClass string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()

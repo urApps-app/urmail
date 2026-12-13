@@ -17,10 +17,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	ci "github.com/bushixiucai/urmail/internal/conversationindex"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // TestConversationMailboxRuntime requires the isolated fixture's real Dovecot,
@@ -46,7 +46,7 @@ func TestConversationMailboxRuntime(t *testing.T) {
 		t.Fatal(e)
 	}
 	principal := StoreMailboxNative{Q: store.New(platform.Pool)}
-	h := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: webmail.NewMemoryVault(), Pool: platform, ConversationPool: app, ConversationFilters: &ConversationFilters{}, Dialer: webmail.NetDialer{DateIndex: &webmail.DateIndex{}, Addr: "127.0.0.1:993", Timeout: 30 * time.Second}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: mailbox.NewMemoryVault(), Pool: platform, ConversationPool: app, ConversationFilters: &ConversationFilters{}, Dialer: mailbox.NetDialer{DateIndex: &mailbox.DateIndex{}, Addr: "127.0.0.1:993", Timeout: 30 * time.Second}}
 	router := newNativeTestRouter(t, h, principal)
 	group := router.Group("/api/v1/mailbox")
 	group.Use(middleware.RequireMailboxAuth(principal))
@@ -171,7 +171,7 @@ func TestConversationMailboxRuntime(t *testing.T) {
 	}
 	thread := fmt.Sprintf("/folders/b64.SU5CT1g/messages/%d/thread?conversation_id=%s&uid_validity=%d&limit=20", chosen.UID, chosen.ConversationID, first.Validity)
 	var members struct {
-		Rows   []webmail.MessageSummary `json:"messages"`
+		Rows   []mailbox.MessageSummary `json:"messages"`
 		Total  int
 		Oldest string
 		Older  bool `json:"has_more_older"`

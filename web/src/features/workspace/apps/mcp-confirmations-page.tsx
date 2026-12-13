@@ -32,7 +32,7 @@ import { WorkspacePageHeader } from "@/features/workspace/components/workspace-p
 import {
   getMailboxAddress,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { workspaceKeys } from "@/lib/query/workspace-keys";

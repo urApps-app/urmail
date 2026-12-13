@@ -118,7 +118,7 @@ describe("AdminsPage", () => {
   it("renders admin summary cards, list, and protects self/last super admin from deletion", async () => {
     renderAdmins();
 
-    expect(screen.getByRole("heading", { name: "身份与权限" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "管理员与权限" })).toBeTruthy();
     expect(
       screen.getByRole("tab", { name: "管理员与角色 (RBAC)" }),
     ).toBeTruthy();

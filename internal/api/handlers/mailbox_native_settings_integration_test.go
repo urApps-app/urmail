@@ -12,10 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Mailbox A must never reach mailbox B's settings, quota or identities:
@@ -60,16 +60,16 @@ func TestMailboxSettingsIsolationQuotaAndIdentitiesPG(t *testing.T) {
 
 	session := func(token, local string, id int64) middleware.MailboxSessionLookup {
 		hash := mailboxprincipal.HashToken(token)
-		return &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: tenant, MailboxID: id, Address: local + "@self.example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+		return &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: tenant, MailboxID: id, Address: local + "@self.example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	auth := r.Group("/api/v1/mailbox")
 	auth.Use(middleware.RequireMailboxAuth(session("alice-token-0001", "alice", alice)))
-	auth.GET("/settings", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]webmail.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).GetSettings)
-	auth.PUT("/settings", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]webmail.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).PutSettings)
-	auth.GET("/quota", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]webmail.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).GetQuota)
-	auth.GET("/identities", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]webmail.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).ListIdentities)
+	auth.GET("/settings", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]mailbox.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).GetSettings)
+	auth.PUT("/settings", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]mailbox.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).PutSettings)
+	auth.GET("/quota", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]mailbox.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).GetQuota)
+	auth.GET("/identities", (&MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]mailbox.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}).ListIdentities)
 
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader([]byte(body)))
@@ -133,7 +133,7 @@ func TestMailboxSettingsIsolationQuotaAndIdentitiesPG(t *testing.T) {
 
 	// Bob's session must see empty defaults, never Alice's row, and cannot
 	// write over her version.
-	bobHandler := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]webmail.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}
+	bobHandler := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{byHash: map[string]mailbox.Session{}}, SelfSettings: StoreMailboxSelfSettings{Pool: p}}
 	bobRouter := gin.New()
 	bobAuth := bobRouter.Group("/api/v1/mailbox")
 	bobAuth.Use(middleware.RequireMailboxAuth(session("bob-token-0001", "bob", bob)))

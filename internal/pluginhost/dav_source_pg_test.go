@@ -21,12 +21,12 @@ import (
 	"github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestHostedDAVSourceMirrorRevocationPG(t *testing.T) {
@@ -153,7 +153,7 @@ func main(){}
 	device := gin.New()
 	calendar := caldav.NewServer(store.New(pool))
 	device.Handle("REPORT", "/caldav/*path", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: owner.TenantID, MailboxID: owner.MailboxID})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: owner.TenantID, MailboxID: owner.MailboxID})
 	},
 		handlers.ReconcileDAVGrants(svc), func(c *gin.Context) {
 			ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})

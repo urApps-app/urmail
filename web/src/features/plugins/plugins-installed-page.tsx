@@ -20,12 +20,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import {
-  DataTable,
-  FilterBar,
-  InlineAlert,
-  PageHeader,
-} from "@/components/console";
+import { DataTable, FilterBar, InlineAlert } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,8 +64,8 @@ import {
   uninstallPlugin,
   upgradePluginFromCatalog,
 } from "./api";
+import { AppCenterFrame } from "./app-center-frame";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
-import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 import {
   isReapprovalRequiredError,
   ReapprovalDialog,
@@ -784,7 +779,7 @@ export function PluginsInstalledPage() {
             {canWritePlugins && plugin.status === "pending_reapproval" && (
               // A staged upgrade keeps the old version running until a
               // super admin approves the enlarged permissions here.
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--um-warning-border)] bg-[var(--um-warning-bg,transparent)] px-2.5 py-1.5 text-xs text-[var(--um-warning-text)]">
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] px-2.5 py-1.5 text-xs text-[var(--console-status-warn-text)]">
                 <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                 <span className="flex-1 min-w-0">
                   {t("page.plugins.permission_diff_title", {
@@ -952,70 +947,67 @@ export function PluginsInstalledPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("page.plugins.installed_title", {
-          defaultValue: "Installed Plugins",
-        })}
-        description={t("page.plugins.installed_desc", {
-          defaultValue:
-            "Manage installed WASM plugins, configure settings, and monitor updates.",
-        })}
-        badge={
-          devMode ? (
-            <Badge variant="warning">
-              {t("page.plugins.dev_mode_badge", { defaultValue: "Dev Mode" })}
-            </Badge>
-          ) : undefined
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {canWritePlugins && upgradeableUpdates.length > 0 && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={batchOperating}
-                onClick={() =>
-                  setStepUpAction({
-                    kind: "upgrade_all",
-                    updates: upgradeableUpdates,
-                  })
-                }
-              >
-                <ArrowUpCircle className="h-4 w-4 mr-1.5" />
-                {t("page.plugins.upgrade_all", {
-                  defaultValue: "Upgrade All ({{count}})",
-                  count: upgradeableUpdates.length,
-                })}
-              </Button>
-            )}
-            {canWritePlugins && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setUploadOpen(true)}
-              >
-                <Upload className="h-4 w-4 mr-1.5" />
-                {t("page.plugins.upload_urplug", {
-                  defaultValue: "Upload .urplug",
-                })}
-              </Button>
-            )}
+    <AppCenterFrame
+      active="installed"
+      title={t("page.plugins.installed_title", {
+        defaultValue: "Installed Plugins",
+      })}
+      description={t("page.plugins.installed_desc", {
+        defaultValue:
+          "Manage installed WASM plugins, configure settings, and monitor updates.",
+      })}
+      badge={
+        devMode ? (
+          <Badge variant="warning">
+            {t("page.plugins.dev_mode_badge", { defaultValue: "Dev Mode" })}
+          </Badge>
+        ) : undefined
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {canWritePlugins && upgradeableUpdates.length > 0 && (
             <Button
+              variant="outline"
               size="sm"
-              onClick={() => navigate("/console/plugins/catalog")}
+              disabled={batchOperating}
+              onClick={() =>
+                setStepUpAction({
+                  kind: "upgrade_all",
+                  updates: upgradeableUpdates,
+                })
+              }
             >
-              <Store className="h-4 w-4 mr-1.5" />
-              {t("page.plugins.browse_catalog", {
-                defaultValue: "Browse Catalog",
+              <ArrowUpCircle className="h-4 w-4 mr-1.5" />
+              {t("page.plugins.upgrade_all", {
+                defaultValue: "Upgrade All ({{count}})",
+                count: upgradeableUpdates.length,
               })}
             </Button>
-          </div>
-        }
-      />
-
-      <PluginsGovernanceTabs active="installed" />
-
+          )}
+          {canWritePlugins && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload className="h-4 w-4 mr-1.5" />
+              {t("page.plugins.upload_urplug", {
+                defaultValue: "Upload .urplug",
+              })}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={() => navigate("/console/plugins/catalog")}
+          >
+            <Store className="h-4 w-4 mr-1.5" />
+            {t("page.plugins.browse_catalog", {
+              defaultValue: "Browse Catalog",
+            })}
+          </Button>
+        </div>
+      }
+    >
       <section
         className="rounded-lg border border-border bg-card p-4 space-y-3"
         aria-label={t("workspace.apps.builtins")}
@@ -1476,6 +1468,6 @@ export function PluginsInstalledPage() {
         }}
       />
       {stepUpDialog}
-    </div>
+    </AppCenterFrame>
   );
 }

@@ -11,7 +11,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { DataTable, InlineAlert, PageHeader } from "@/components/console";
+import { DataTable, InlineAlert } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,7 @@ import {
   syncCatalogSource,
 } from "./api";
 import type { CatalogSourceRecord, TrustedPublisherRecord } from "./types";
-import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
+import { AppCenterFrame } from "./app-center-frame";
 import {
   SuperAdminHint,
   usePluginLifecycleErrorMessage,
@@ -406,19 +406,16 @@ export function PluginsSourcesPage() {
   );
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("page.plugins.sources_title", {
-          defaultValue: "Catalog Sources & Trusted Publishers",
-        })}
-        description={t("page.plugins.sources_desc", {
-          defaultValue:
-            "Manage signed index subscriptions and Ed25519 publisher trust keys shared by Plugins and Themes.",
-        })}
-      />
-
-      <PluginsGovernanceTabs active="sources" />
-
+    <AppCenterFrame
+      active="sources"
+      title={t("page.plugins.sources_title", {
+        defaultValue: "Catalog Sources & Trusted Publishers",
+      })}
+      description={t("page.plugins.sources_desc", {
+        defaultValue:
+          "Manage signed index subscriptions and Ed25519 publisher trust keys shared by Plugins and Themes.",
+      })}
+    >
       {loadError && (
         <InlineAlert
           variant="destructive"
@@ -595,6 +592,6 @@ export function PluginsSourcesPage() {
         }}
       />
       {stepUpDialog}
-    </div>
+    </AppCenterFrame>
   );
 }

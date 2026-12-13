@@ -66,6 +66,7 @@ export function DeliveryPage() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
   const consoleDomain = useOptionalConsoleDomain();
+  const activeDomainId = consoleDomain?.selectedDomainId ?? null;
   const activeDomainFqdn = consoleDomain?.selectedDomain?.fqdn ?? null;
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
@@ -78,16 +79,26 @@ export function DeliveryPage() {
   const [selectedEntry, setSelectedEntry] = useState<QueueEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QueueEntry | null>(null);
 
+  const domainQuery =
+    activeDomainId != null ? `&domain_id=${activeDomainId}` : "";
   const healthQuery = useQuery({
-    queryKey: consoleQueryKeys.deliveryHealth(windowVal),
+    queryKey: consoleQueryKeys.deliveryHealth(windowVal, activeDomainId),
     queryFn: ({ signal }) =>
-      request<Health>(`/api/v1/mail/health?window=${windowVal}`, { signal }),
+      request<Health>(`/api/v1/mail/health?window=${windowVal}${domainQuery}`, {
+        signal,
+      }),
     refetchInterval: 30_000,
   });
 
   const queueQuery = useQuery({
-    queryKey: consoleQueryKeys.deliveryQueue,
-    queryFn: ({ signal }) => request<Queue>("/api/v1/mail/queue", { signal }),
+    queryKey: consoleQueryKeys.deliveryQueue(activeDomainId),
+    queryFn: ({ signal }) =>
+      request<Queue>(
+        activeDomainId != null
+          ? `/api/v1/mail/queue?domain_id=${activeDomainId}`
+          : "/api/v1/mail/queue",
+        { signal },
+      ),
     refetchInterval: 30_000,
   });
 
@@ -109,7 +120,7 @@ export function DeliveryPage() {
             }),
       );
       void queryClient.invalidateQueries({
-        queryKey: consoleQueryKeys.deliveryQueue,
+        queryKey: ["console", "delivery", "queue"],
       });
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -126,7 +137,7 @@ export function DeliveryPage() {
         t("delivery.delete_entry_ok", { defaultValue: "队列邮件已移除" }),
       );
       void queryClient.invalidateQueries({
-        queryKey: consoleQueryKeys.deliveryQueue,
+        queryKey: ["console", "delivery", "queue"],
       });
       void queryClient.invalidateQueries({
         queryKey: consoleQueryKeys.overview,
@@ -142,18 +153,6 @@ export function DeliveryPage() {
   const queue = queueQuery.data;
 
   const filteredEntries = (queue?.entries ?? []).filter((entry) => {
-    if (activeDomainFqdn) {
-      const suffix = `@${activeDomainFqdn.toLowerCase()}`;
-      const normalize = (addr: string) =>
-        addr.trim().toLowerCase().replace(/^<|>$/g, "");
-      const senderMatch = normalize(entry.sender).endsWith(suffix);
-      const rcptMatch = (entry.recipients ?? []).some((r) =>
-        normalize(r.address).endsWith(suffix),
-      );
-      if (!senderMatch && !rcptMatch) {
-        return false;
-      }
-    }
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     if (
@@ -426,7 +425,7 @@ export function DeliveryPage() {
           <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             <span>
               {t("delivery.domain_filter_active", {
-                domain: activeDomainFqdn,
+                fqdn: activeDomainFqdn,
                 defaultValue: `已按域名 @${activeDomainFqdn} 筛选队列`,
               })}
             </span>

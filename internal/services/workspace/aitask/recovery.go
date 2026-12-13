@@ -9,13 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // RiskFinding reads an existing verdict after mailbox/source verification.
 // Missing evidence, including expired v4 findings, leaves the banner absent.
-func (s *Service) RiskFinding(ctx context.Context, who Owner, folder string, uid, validity uint32) (*webmail.PhishingFinding, error) {
+func (s *Service) RiskFinding(ctx context.Context, who Owner, folder string, uid, validity uint32) (*mailbox.PhishingFinding, error) {
 	if validity == 0 {
 		return nil, nil //nolint:nilnil // No applicable verdict leaves the mailbox banner absent.
 	}
@@ -50,7 +50,7 @@ func (s *Service) RiskFinding(ctx context.Context, who Owner, folder string, uid
 	if !validateResult(Risk, raw) {
 		return nil, ErrProvider
 	}
-	var out webmail.PhishingFinding
+	var out mailbox.PhishingFinding
 	if err = json.Unmarshal(raw, &out); err != nil {
 		return nil, err
 	}

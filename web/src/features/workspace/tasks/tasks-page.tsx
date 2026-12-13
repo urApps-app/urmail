@@ -1,6 +1,4 @@
-import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import {
-  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -10,42 +8,15 @@ import {
 } from "react";
 import { TasksAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  Calendar,
-  Check,
-  Edit3,
-  Kanban,
-  List,
-  Mail,
-  Plus,
-  Search,
-  Trash2,
-  User,
-  X,
-} from "lucide-react";
+import { Kanban, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
-import { getMailboxAddress } from "@/features/webmail/mailbox-api";
+import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import {
-  vellumCard,
-  vellumCardHead,
-  vellumCardTitle,
-  vellumTag,
-  vellumTagAmber,
-  vellumTagTerracotta,
-} from "@/features/workspace/components/vellum";
+import { vellumCard } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
@@ -56,16 +27,37 @@ import {
   listTasks,
   updateTask,
 } from "./api";
-import { TaskDialog, type TaskFormValues } from "./task-dialog";
-import { TaskStatusSelect, type TaskStatusOption } from "./task-status-select";
-import type { TaskPriority, TaskStatus, WorkspaceTask } from "./types";
+import { TaskBoard } from "./task-board";
+import { TaskDrawer, type TaskFormValues } from "./task-drawer";
+import { TaskFilters } from "./task-filters";
+import { TaskList } from "./task-list";
+import type { TaskStatusOption } from "./task-status-select";
+import type { TaskStatus, WorkspaceTask } from "./types";
 
 type ViewMode = "list" | "board";
+
+const TASK_OVERLAY_KEYS = [
+  "task",
+  "new",
+  "from_subject",
+  "from_folder",
+  "from_uid",
+] as const;
+
+function hasTaskOverlay(params: URLSearchParams): boolean {
+  return TASK_OVERLAY_KEYS.some((key) => params.has(key));
+}
+
+function stripTaskOverlay(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const key of TASK_OVERLAY_KEYS) next.delete(key);
+  return next;
+}
 
 /** 超过该条数才对屏外行启用 content-visibility（小列表保持像素级不变）。 */
 const LONG_LIST_THRESHOLD = 60;
 
-const BOARD_COLUMNS: TaskStatus[] = ["todo", "in_progress", "done", "archived"];
+const TASK_STATUSES: TaskStatus[] = ["todo", "in_progress", "done", "archived"];
 
 /** Ink-on-paper primary / secondary buttons (explicit tokens: dialogs portal outside .um-shell). */
 const BTN_PRIMARY =
@@ -76,353 +68,6 @@ const SEGMENT_BASE =
   "h-7 gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
 const SEGMENT_ACTIVE =
   "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]";
-const PILL_SELECT =
-  "h-9 rounded-full border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3.5 text-[13px] text-[var(--um-ink)] shadow-none focus-visible:ring-[var(--brand-primary)]";
-const QUIET_SELECT =
-  "rounded-lg border-transparent bg-transparent px-2 text-xs text-[var(--um-ink-secondary)] shadow-none hover:border-[var(--um-border-strong)] hover:bg-[var(--um-surface)] focus-visible:ring-[var(--brand-primary)]";
-const SELECT_CONTENT =
-  "border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)]";
-const ICON_BTN =
-  "h-8 w-8 rounded-lg text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
-/** 16px / 5px radius ink-outlined checkbox; hit area extended for touch. */
-const TASK_CB =
-  "relative grid h-4 w-4 shrink-0 place-items-center rounded-[5px] border-[1.5px] border-[var(--um-ink-muted)] text-[var(--um-ground)] transition-colors after:absolute after:-inset-2 after:content-[''] hover:border-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]";
-const TASK_CB_DONE = "border-[var(--um-ink)] bg-[var(--um-ink)]";
-
-function formatDueDate(iso?: string | null): string | null {
-  if (!iso) return null;
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
-  return match ? match[1] : iso;
-}
-
-function todayIso(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
-function isOverdue(dueLabel: string | null, status: TaskStatus): boolean {
-  if (!dueLabel || status === "done" || status === "archived") return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(dueLabel) && dueLabel < todayIso();
-}
-
-/** urgent = terracotta, high = amber, others = neutral soft tag. */
-function PriorityTag({
-  priority,
-  t,
-}: {
-  priority: TaskPriority;
-  t: ReturnType<typeof useTranslation>["t"];
-}) {
-  const cls =
-    priority === "urgent"
-      ? vellumTagTerracotta
-      : priority === "high"
-        ? vellumTagAmber
-        : vellumTag;
-  return (
-    <span className={cls}>{t(`workspace.tasks.priority.${priority}`)}</span>
-  );
-}
-
-function SourceTag({
-  task,
-  compact = false,
-}: {
-  task: WorkspaceTask;
-  compact?: boolean;
-}) {
-  if (!task.source_subject) return null;
-  const width = compact ? "max-w-full" : "max-w-[260px]";
-  const inner = (
-    <>
-      <Mail className="mr-1 h-3 w-3 shrink-0" />
-      <span className="truncate">{task.source_subject}</span>
-    </>
-  );
-  if (task.source_folder && task.source_message_uid) {
-    return (
-      <Link
-        to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
-        data-testid={`task-source-badge-${task.id}`}
-        className={cn(
-          vellumTag,
-          width,
-          "underline-offset-4 transition-colors hover:text-[var(--um-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-        )}
-      >
-        {inner}
-      </Link>
-    );
-  }
-  return (
-    <span
-      data-testid={`task-source-badge-${task.id}`}
-      className={cn(vellumTag, width)}
-    >
-      {inner}
-    </span>
-  );
-}
-
-type TFn = ReturnType<typeof useTranslation>["t"];
-
-interface TaskItemProps {
-  task: WorkspaceTask;
-  t: TFn;
-  statusOptions: TaskStatusOption[];
-  onOpen: (task: WorkspaceTask) => void;
-  onDelete: (task: WorkspaceTask) => void;
-  onStatusChange: (task: WorkspaceTask, status: TaskStatus) => void;
-  /** 长列表时启用 content-visibility，屏外行跳过样式 / 布局 / 绘制。 */
-  skipOffscreen?: boolean;
-}
-
-/** 列表行：memo + 稳定回调，筛选/输入时只重渲染真正变化的行。 */
-const TaskListRow = memo(function TaskListRow({
-  task,
-  t,
-  statusOptions,
-  onOpen,
-  onDelete,
-  onStatusChange,
-  skipOffscreen,
-}: TaskItemProps) {
-  const dueLabel = formatDueDate(task.due_at);
-  const isDone = task.status === "done";
-  const overdue = isOverdue(dueLabel, task.status);
-  return (
-    <div
-      data-testid={`task-row-${task.id}`}
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--um-border)] px-3 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)]",
-        skipOffscreen &&
-          "[contain-intrinsic-size:auto_72px] [content-visibility:auto]",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={isDone}
-          data-testid={`task-toggle-${task.id}`}
-          aria-label={t("workspace.tasks.action.toggle_done")}
-          onClick={() => onStatusChange(task, isDone ? "todo" : "done")}
-          className={cn(TASK_CB, "mt-0.5", isDone && TASK_CB_DONE)}
-        >
-          {isDone && <Check className="h-3 w-3" strokeWidth={3} />}
-        </button>
-
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <button
-              type="button"
-              data-testid={`task-title-${task.id}`}
-              onClick={() => onOpen(task)}
-              className={cn(
-                "rounded-sm text-left text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] hover:underline underline-offset-4",
-                isDone
-                  ? "text-[var(--um-ink-muted)] line-through"
-                  : "text-[var(--um-ink)]",
-              )}
-            >
-              {task.title}
-            </button>
-
-            <PriorityTag priority={task.priority} t={t} />
-
-            <span className={vellumTag}>
-              {t(`workspace.tasks.scope.${task.scope_type}`)}
-            </span>
-
-            <SourceTag task={task} />
-          </div>
-
-          {task.description && (
-            <p className="line-clamp-1 text-xs text-[var(--um-ink-muted)]">
-              {task.description}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--um-ink-muted)]">
-            {task.assignee_email && (
-              <span className="inline-flex items-center gap-1">
-                <User className="h-3 w-3" />
-                {task.assignee_email}
-              </span>
-            )}
-            {dueLabel && (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 tabular-nums",
-                  overdue && vellumTagTerracotta,
-                )}
-              >
-                <Calendar className="h-3 w-3" />
-                {dueLabel}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5 max-md:w-full max-md:pl-7">
-        <WorkspaceUIActions
-          point="tasks.item.actions"
-          context={{ task_id: task.id }}
-        />
-        <TaskStatusSelect
-          value={task.status}
-          options={statusOptions}
-          onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
-          testId={`task-row-status-${task.id}`}
-          triggerClassName={cn(QUIET_SELECT, "h-8 w-[118px]")}
-          contentClassName={SELECT_CONTENT}
-        />
-
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid={`task-edit-${task.id}`}
-          aria-label={t("action.edit")}
-          onClick={() => onOpen(task)}
-          className={ICON_BTN}
-        >
-          <Edit3 className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid={`task-delete-${task.id}`}
-          aria-label={t("action.delete")}
-          onClick={() => onDelete(task)}
-          className={cn(ICON_BTN, "hover:text-[var(--um-danger-strong)]")}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-    </div>
-  );
-});
-
-/** 看板卡片：同上。 */
-const TaskBoardCard = memo(function TaskBoardCard({
-  task,
-  t,
-  statusOptions,
-  onOpen,
-  onDelete,
-  onStatusChange,
-  skipOffscreen,
-}: TaskItemProps) {
-  const dueLabel = formatDueDate(task.due_at);
-  const isDone = task.status === "done";
-  const overdue = isOverdue(dueLabel, task.status);
-  return (
-    <div
-      data-testid={`task-card-${task.id}`}
-      className={cn(
-        "space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3",
-        skipOffscreen &&
-          "[contain-intrinsic-size:auto_150px] [content-visibility:auto]",
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <button
-          type="button"
-          data-testid={`task-card-title-${task.id}`}
-          onClick={() => onOpen(task)}
-          className={cn(
-            "rounded-sm text-left text-[13.5px] font-medium leading-snug underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-            isDone
-              ? "text-[var(--um-ink-muted)] line-through"
-              : "text-[var(--um-ink)]",
-          )}
-        >
-          {task.title}
-        </button>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <WorkspaceUIActions
-            point="tasks.item.actions"
-            context={{ task_id: task.id }}
-          />
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            data-testid={`task-card-edit-${task.id}`}
-            aria-label={t("action.edit")}
-            onClick={() => onOpen(task)}
-            className={cn(ICON_BTN, "h-6 w-6")}
-          >
-            <Edit3 className="h-3 w-3" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            data-testid={`task-card-delete-${task.id}`}
-            aria-label={t("action.delete")}
-            onClick={() => onDelete(task)}
-            className={cn(
-              ICON_BTN,
-              "h-6 w-6 hover:text-[var(--um-danger-strong)]",
-            )}
-          >
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        </div>
-      </div>
-
-      {task.description && (
-        <p className="line-clamp-2 text-xs text-[var(--um-ink-muted)]">
-          {task.description}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <PriorityTag priority={task.priority} t={t} />
-        <span className={vellumTag}>
-          {t(`workspace.tasks.scope.${task.scope_type}`)}
-        </span>
-        <SourceTag task={task} compact />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] pt-2 text-[11px] text-[var(--um-ink-muted)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {task.assignee_email && (
-            <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
-              <User className="h-3 w-3 shrink-0" />
-              {task.assignee_email}
-            </span>
-          )}
-          {dueLabel && (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 tabular-nums",
-                overdue && vellumTagTerracotta,
-              )}
-            >
-              <Calendar className="h-3 w-3 shrink-0" />
-              {dueLabel}
-            </span>
-          )}
-        </div>
-
-        <TaskStatusSelect
-          value={task.status}
-          options={statusOptions}
-          onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
-          triggerClassName={cn(QUIET_SELECT, "h-6 w-[105px] px-2 text-[11px]")}
-          contentClassName={SELECT_CONTENT}
-        />
-      </div>
-    </div>
-  );
-});
 
 export function TasksPageDefault() {
   const { t } = useTranslation();
@@ -432,6 +77,7 @@ export function TasksPageDefault() {
   toastRef.current = toast;
   const formatApiErrorRef = useRef(formatApiError);
   formatApiErrorRef.current = formatApiError;
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
@@ -467,23 +113,106 @@ export function TasksPageDefault() {
   const [editingTask, setEditingTask] = useState<WorkspaceTask | null>(null);
   const [prefill, setPrefill] = useState<Partial<TaskFormValues> | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceTask | null>(null);
+  const [taskLinkError, setTaskLinkError] = useState<string | null>(null);
 
-  const handoffConsumedRef = useRef(false);
-  const taskDeepLinkConsumedRef = useRef(false);
+  const taskLinkErrorRef = useRef<string | null>(null);
+  const pushedOverlayRef = useRef(false);
+  const closingOverlayRef = useRef(false);
+  const appliedOverlayRef = useRef<string | null>(null);
+
+  const rememberLinkError = useCallback((value: string | null) => {
+    taskLinkErrorRef.current = value;
+    setTaskLinkError(value);
+  }, []);
+
+  const requestClose = useCallback(() => {
+    closingOverlayRef.current = true;
+    rememberLinkError(null);
+    setDialogOpen(false);
+    setEditingTask(null);
+    if (pushedOverlayRef.current) {
+      pushedOverlayRef.current = false;
+      navigate(-1);
+      return;
+    }
+    if (hasTaskOverlay(searchParams)) {
+      setSearchParams(stripTaskOverlay(searchParams), { replace: true });
+    }
+  }, [navigate, rememberLinkError, searchParams, setSearchParams]);
+
+  const writeOverlay = useCallback(
+    (mutate: (next: URLSearchParams) => void) => {
+      const next = new URLSearchParams(searchParams);
+      mutate(next);
+      closingOverlayRef.current = false;
+      if (!hasTaskOverlay(searchParams)) {
+        pushedOverlayRef.current = true;
+        setSearchParams(next);
+        return;
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
 
   useEffect(() => {
-    if (handoffConsumedRef.current) return;
-    const fromSubject = searchParams.get("from_subject")?.trim() || "";
     const assignee = searchParams.get("assignee")?.trim() || "";
+    if (assignee && !hasTaskOverlay(searchParams)) {
+      setAssigneeFilter(assignee);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (closingOverlayRef.current) {
+      if (!hasTaskOverlay(searchParams)) closingOverlayRef.current = false;
+      return;
+    }
+    const fromSubject = searchParams.get("from_subject")?.trim() || "";
     const isNew = searchParams.get("new") === "1";
+    const taskIdRaw = searchParams.get("task")?.trim() || "";
+    const assignee = searchParams.get("assignee")?.trim() || "";
     const fromFolder = searchParams.get("from_folder")?.trim() || "";
     const fromUidRaw = searchParams.get("from_uid")?.trim() || "";
     const fromUid =
       fromUidRaw && /^\d+$/.test(fromUidRaw) ? Number(fromUidRaw) : null;
 
+    if (!fromSubject && !isNew && !taskIdRaw) {
+      appliedOverlayRef.current = null;
+      if (!taskLinkErrorRef.current) setDialogOpen(false);
+      return;
+    }
+    if (taskIdRaw && !fromSubject && !isNew && tasksQuery.isLoading) return;
+
+    const key = `${taskIdRaw}|${isNew ? "1" : ""}|${fromSubject}|${fromFolder}|${fromUidRaw}`;
+    if (appliedOverlayRef.current === key) return;
+
+    if (taskIdRaw && !fromSubject && !isNew) {
+      const matched = /^\d+$/.test(taskIdRaw)
+        ? tasks.find((item) => item.id === Number(taskIdRaw))
+        : undefined;
+      if (!matched) {
+        appliedOverlayRef.current = key;
+        setEditingTask(null);
+        setPrefill(null);
+        rememberLinkError(taskIdRaw);
+        setDialogOpen(true);
+        const next = new URLSearchParams(searchParams);
+        next.delete("task");
+        setSearchParams(next, { replace: true });
+        return;
+      }
+      appliedOverlayRef.current = key;
+      rememberLinkError(null);
+      setEditingTask(matched);
+      setPrefill(null);
+      setDialogOpen(true);
+      return;
+    }
+
+    appliedOverlayRef.current = key;
+    rememberLinkError(null);
+    setEditingTask(null);
     if (fromSubject) {
-      handoffConsumedRef.current = true;
-      setEditingTask(null);
       setPrefill({
         title: fromSubject,
         assignee_email: assignee,
@@ -491,60 +220,58 @@ export function TasksPageDefault() {
         source_folder: fromFolder || null,
         source_message_uid: fromUid,
       });
-      setDialogOpen(true);
-    } else if (isNew) {
-      handoffConsumedRef.current = true;
-      setEditingTask(null);
+    } else {
       setPrefill(assignee ? { assignee_email: assignee } : null);
-      setDialogOpen(true);
-    } else if (assignee) {
-      handoffConsumedRef.current = true;
-      setAssigneeFilter(assignee);
     }
-  }, [searchParams]);
-
-  useEffect(() => {
-    if (taskDeepLinkConsumedRef.current || tasksQuery.isLoading) return;
-    const taskIdRaw = searchParams.get("task")?.trim() || "";
-    if (!taskIdRaw || !/^\d+$/.test(taskIdRaw)) return;
-    const targetId = Number(taskIdRaw);
-    const matched = tasks.find((item) => item.id === targetId);
-    if (matched) {
-      taskDeepLinkConsumedRef.current = true;
-      setEditingTask(matched);
-      setPrefill(null);
-      setDialogOpen(true);
-    }
-  }, [searchParams, tasks, tasksQuery.isLoading]);
-
-  const clearHandoffParams = useCallback(() => {
-    if (
-      searchParams.has("from_subject") ||
-      searchParams.has("from_folder") ||
-      searchParams.has("from_uid") ||
-      searchParams.has("new") ||
-      searchParams.has("task")
-    ) {
-      const next = new URLSearchParams(searchParams);
-      next.delete("from_subject");
-      next.delete("from_folder");
-      next.delete("from_uid");
-      next.delete("new");
-      next.delete("task");
-      setSearchParams(next, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
+    setDialogOpen(true);
+  }, [
+    rememberLinkError,
+    searchParams,
+    setSearchParams,
+    tasks,
+    tasksQuery.isLoading,
+  ]);
 
   const openCreateDialog = () => {
+    appliedOverlayRef.current = "|1|||";
+    rememberLinkError(null);
     setEditingTask(null);
     setPrefill(assigneeFilter ? { assignee_email: assigneeFilter } : null);
     setDialogOpen(true);
+    writeOverlay((next) => {
+      next.set("new", "1");
+      next.delete("task");
+      next.delete("from_subject");
+      next.delete("from_folder");
+      next.delete("from_uid");
+    });
   };
 
   const openEditDialog = (task: WorkspaceTask) => {
+    appliedOverlayRef.current = `${task.id}||||`;
+    rememberLinkError(null);
     setEditingTask(task);
     setPrefill(null);
     setDialogOpen(true);
+    writeOverlay((next) => {
+      next.set("task", String(task.id));
+      next.delete("new");
+      next.delete("from_subject");
+      next.delete("from_folder");
+      next.delete("from_uid");
+    });
+  };
+
+  const retryTaskLink = () => {
+    const raw = taskLinkErrorRef.current;
+    void tasksQuery.refetch().then((result) => {
+      if (!raw || !/^\d+$/.test(raw)) return;
+      const matched = (result.data ?? []).find(
+        (item) => item.id === Number(raw),
+      );
+      if (!matched) return;
+      openEditDialog(matched);
+    });
   };
 
   const handleSubmitDialog = async (values: TaskFormValues) => {
@@ -586,7 +313,6 @@ export function TasksPageDefault() {
           (prev = []) => [created, ...prev],
         );
         void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-        clearHandoffParams();
         toast({
           variant: "success",
           title: t("workspace.tasks.toast.created"),
@@ -606,13 +332,12 @@ export function TasksPageDefault() {
           (prev = []) => [created, ...prev],
         );
         void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-        clearHandoffParams();
         toast({
           variant: "success",
           title: t("workspace.tasks.toast.created"),
         });
       }
-      setDialogOpen(false);
+      requestClose();
     } catch (err) {
       toast({
         variant: "destructive",
@@ -673,7 +398,7 @@ export function TasksPageDefault() {
   );
   const statusOptions = useMemo<TaskStatusOption[]>(
     () =>
-      BOARD_COLUMNS.map((col) => ({
+      TASK_STATUSES.map((col) => ({
         value: col,
         label: t(`workspace.tasks.status.${col}`),
       })),
@@ -743,19 +468,6 @@ export function TasksPageDefault() {
     assigneeFilter,
     deferredSearchQuery,
   ]);
-
-  const tasksByStatus = useMemo(() => {
-    const map: Record<TaskStatus, WorkspaceTask[]> = {
-      todo: [],
-      in_progress: [],
-      done: [],
-      archived: [],
-    };
-    for (const task of filteredTasks) {
-      map[task.status]?.push(task);
-    }
-    return map;
-  }, [filteredTasks]);
 
   const skipOffscreen = filteredTasks.length > LONG_LIST_THRESHOLD;
 
@@ -871,97 +583,25 @@ export function TasksPageDefault() {
             }
           />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] max-w-xs flex-1 max-md:max-w-none">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--um-ink-muted)]" />
-              <Input
-                data-testid="tasks-search-input"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t("workspace.tasks.filter.search_placeholder")}
-                className="h-9 rounded-full border-[var(--um-border-strong)] bg-[var(--um-surface)] pl-9 text-[13px] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-[var(--brand-primary)]"
-              />
-            </div>
-
-            {viewMode === "list" && (
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger
-                  data-testid="tasks-status-filter"
-                  className={cn(PILL_SELECT, "w-[150px]")}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className={SELECT_CONTENT}>
-                  <SelectItem value="all">
-                    {t("workspace.tasks.filter.all_statuses")}
-                  </SelectItem>
-                  <SelectItem value="todo">
-                    {t("workspace.tasks.status.todo")}
-                  </SelectItem>
-                  <SelectItem value="in_progress">
-                    {t("workspace.tasks.status.in_progress")}
-                  </SelectItem>
-                  <SelectItem value="done">
-                    {t("workspace.tasks.status.done")}
-                  </SelectItem>
-                  <SelectItem value="archived">
-                    {t("workspace.tasks.status.archived")}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-
-            <Select value={scopeFilter} onValueChange={setScopeFilter}>
-              <SelectTrigger
-                data-testid="tasks-scope-filter"
-                className={cn(PILL_SELECT, "w-[150px]")}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={SELECT_CONTENT}>
-                <SelectItem value="all">
-                  {t("workspace.tasks.filter.all_scopes")}
-                </SelectItem>
-                <SelectItem value="personal">
-                  {t("workspace.tasks.scope.personal")}
-                </SelectItem>
-                <SelectItem value="department">
-                  {t("workspace.tasks.scope.department")}
-                </SelectItem>
-                <SelectItem value="group">
-                  {t("workspace.tasks.scope.group")}
-                </SelectItem>
-                <SelectItem value="team">
-                  {t("workspace.tasks.scope.team")}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-
-            {assigneeFilter && (
-              <span
-                data-testid="tasks-assignee-filter-chip"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--um-border-strong)] bg-[var(--um-surface-muted)] pl-3 pr-2 text-xs text-[var(--um-ink)]"
-              >
-                <User className="h-3 w-3 text-[var(--um-ink-muted)]" />
-                <span>{assigneeFilter}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAssigneeFilter("");
-                    if (searchParams.has("assignee")) {
-                      const next = new URLSearchParams(searchParams);
-                      next.delete("assignee");
-                      setSearchParams(next, { replace: true });
-                    }
-                  }}
-                  aria-label={t("action.clear")}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )}
-          </div>
+          <TaskFilters
+            t={t}
+            viewMode={viewMode}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            scopeFilter={scopeFilter}
+            onScopeFilterChange={setScopeFilter}
+            assigneeFilter={assigneeFilter}
+            onClearAssignee={() => {
+              setAssigneeFilter("");
+              if (searchParams.has("assignee")) {
+                const next = new URLSearchParams(searchParams);
+                next.delete("assignee");
+                setSearchParams(next, { replace: true });
+              }
+            }}
+          />
 
           {loading ? (
             <div
@@ -1013,80 +653,41 @@ export function TasksPageDefault() {
                 data-testid="tasks-list-view"
                 className={cn(vellumCard, "flex flex-col overflow-hidden px-1")}
               >
-                {filteredTasks.map((task) => (
-                  <TaskListRow
-                    key={task.id}
-                    task={task}
-                    t={t}
-                    statusOptions={statusOptions}
-                    onOpen={openEditFromRow}
-                    onDelete={requestDeleteTask}
-                    onStatusChange={onRowStatusChange}
-                    skipOffscreen={skipOffscreen}
-                  />
-                ))}
+                <TaskList
+                  tasks={filteredTasks}
+                  t={t}
+                  statusOptions={statusOptions}
+                  onOpen={openEditFromRow}
+                  onDelete={requestDeleteTask}
+                  onStatusChange={onRowStatusChange}
+                  skipOffscreen={skipOffscreen}
+                />
               </div>
             </div>
           ) : (
-            <div
-              data-testid="tasks-board-view"
-              className="grid min-h-0 flex-1 grid-cols-1 content-start gap-4 overflow-auto pb-2 md:grid-cols-2 xl:grid-cols-4"
-            >
-              {BOARD_COLUMNS.map((columnStatus) => {
-                const colTasks = tasksByStatus[columnStatus];
-                return (
-                  <section
-                    key={columnStatus}
-                    data-testid={`tasks-board-column-${columnStatus}`}
-                    className={cn(
-                      vellumCard,
-                      "flex min-h-[200px] flex-col bg-[var(--um-surface-subtle)] px-3.5 pb-3.5 pt-3",
-                    )}
-                  >
-                    <div className={cn(vellumCardHead, "mb-3")}>
-                      <h2 className={vellumCardTitle}>
-                        {t(`workspace.tasks.status.${columnStatus}`)}
-                      </h2>
-                      <span className={cn(vellumTag, "tabular-nums")}>
-                        {colTasks.length}
-                      </span>
-                    </div>
-                    <div className="flex flex-1 flex-col gap-2.5">
-                      {colTasks.length === 0 ? (
-                        <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-[var(--um-ink-muted)]">
-                          {t("workspace.tasks.board.empty_column")}
-                        </div>
-                      ) : (
-                        colTasks.map((task) => (
-                          <TaskBoardCard
-                            key={task.id}
-                            task={task}
-                            t={t}
-                            statusOptions={statusOptions}
-                            onOpen={openEditFromRow}
-                            onDelete={requestDeleteTask}
-                            onStatusChange={onRowStatusChange}
-                            skipOffscreen={skipOffscreen}
-                          />
-                        ))
-                      )}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
+            <TaskBoard
+              tasks={filteredTasks}
+              t={t}
+              statusOptions={statusOptions}
+              onOpen={openEditFromRow}
+              onDelete={requestDeleteTask}
+              onStatusChange={onRowStatusChange}
+              skipOffscreen={skipOffscreen}
+            />
           )}
         </div>
 
-        <TaskDialog
+        <TaskDrawer
           open={dialogOpen}
           onOpenChange={(open) => {
-            setDialogOpen(open);
-            if (!open) clearHandoffParams();
+            if (!open) requestClose();
+            else setDialogOpen(true);
           }}
           editingTask={editingTask}
           initialPrefill={prefill}
           saving={saving}
+          linkError={taskLinkError}
+          onRetryLink={retryTaskLink}
           onSubmit={handleSubmitDialog}
         />
 

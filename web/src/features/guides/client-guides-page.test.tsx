@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import { ClientGuidesPage, allGuideKeys } from "./client-guides-page";
 
 // Same mock pattern as the webmail feature tests.

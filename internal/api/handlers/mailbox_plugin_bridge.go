@@ -23,9 +23,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -285,7 +285,7 @@ func resolveMailboxOrgContextFromResolver(ctx context.Context, resolver any, ten
 	return 0, nil, nil, nil
 }
 
-func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res PluginResolver, sess webmail.Session, pluginID, subPath string) (string, bool) {
+func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res PluginResolver, sess mailbox.Session, pluginID, subPath string) (string, bool) {
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	rec, err := res.GetPlugin(ctx, pluginID)
 	if err != nil {

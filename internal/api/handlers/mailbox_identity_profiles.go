@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/domain/mailboxsettings"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type mailboxIdentityProfile struct {
@@ -20,13 +20,13 @@ type mailboxIdentityProfile struct {
 	AutoBcc       string `json:"auto_bcc,omitempty"`
 }
 
-func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess webmail.Session, raw string) (string, string, bool) {
+func (h *MailboxNativeHandler) authorizedIdentity(c *gin.Context, sess mailbox.Session, raw string) (string, string, bool) {
 	identity, ok := h.deliveryIdentity(c, sess, raw)
 	return identity.Address, identity.Header, ok
 }
 
-func (h *MailboxNativeHandler) deliveryIdentity(c *gin.Context, sess webmail.Session, raw string) (webmail.DeliveryIdentity, bool) {
-	var identity webmail.DeliveryIdentity
+func (h *MailboxNativeHandler) deliveryIdentity(c *gin.Context, sess mailbox.Session, raw string) (mailbox.DeliveryIdentity, bool) {
+	var identity mailbox.DeliveryIdentity
 	address := normalizeFromCandidate(raw)
 	if address == "" {
 		if strings.TrimSpace(raw) != "" {
@@ -89,7 +89,7 @@ func (h *MailboxNativeHandler) deliveryIdentity(c *gin.Context, sess webmail.Ses
 	identity.Header = header
 	return identity, true
 }
-func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess webmail.Session, raw json.RawMessage) (json.RawMessage, bool) {
+func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess mailbox.Session, raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {
 		return nil, true
 	}
@@ -123,7 +123,7 @@ func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess we
 			authError(c, 400, "MAILBOX_SETTINGS_SIGNATURE_INVALID")
 			return nil, false
 		}
-		html, _ = webmail.SanitizeHTML(html)
+		html, _ = mailbox.SanitizeHTML(html)
 		replyTo := normalizeFromCandidate(profile.ReplyTo)
 		if strings.TrimSpace(profile.ReplyTo) != "" && replyTo == "" {
 			authError(c, 400, "INVALID_PARAMS")
@@ -149,7 +149,7 @@ func (h *MailboxNativeHandler) normalizeIdentityProfiles(c *gin.Context, sess we
 	}
 	return encoded, true
 }
-func (h *MailboxNativeHandler) validatePresentationPreferences(c *gin.Context, sess webmail.Session, raw json.RawMessage) bool {
+func (h *MailboxNativeHandler) validatePresentationPreferences(c *gin.Context, sess mailbox.Session, raw json.RawMessage) bool {
 	var values map[string]any
 	_ = json.Unmarshal(raw, &values)
 	if value, ok := values["quote_original"]; ok {

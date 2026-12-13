@@ -16,8 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type mailboxImportAction struct {
@@ -51,7 +51,7 @@ func importAudit(ctx context.Context, q *store.Queries, job store.MailboxImportJ
 	}
 	return q.RecordMailboxImportAudit(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: job.TenantID}), store.RecordMailboxImportAuditParams{TenantID: job.TenantID, MailboxID: job.MailboxID, JobID: job.ID, Action: "mailbox.import." + action, Detail: raw})
 }
-func (h *MailboxImports) action(c *gin.Context) (webmail.Session, int64, mailboxImportAction, bool) {
+func (h *MailboxImports) action(c *gin.Context) (mailbox.Session, int64, mailboxImportAction, bool) {
 	sess, ok := h.principal(c)
 	if !ok {
 		return sess, 0, mailboxImportAction{}, false
@@ -342,10 +342,10 @@ func (h *MailboxImports) Cancel(c *gin.Context) {
 	h.respond(c, sess, id, 200)
 }
 
-func (h *MailboxImports) run(c *gin.Context, sess webmail.Session, expected store.MailboxImportJobs, reconcile bool) {
+func (h *MailboxImports) run(c *gin.Context, sess mailbox.Session, expected store.MailboxImportJobs, reconcile bool) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 65*time.Second)
 	defer cancel()
-	ctx = webmail.WithImportReadBudget(ctx, 32<<20)
+	ctx = mailbox.WithImportReadBudget(ctx, 32<<20)
 	tx, e := h.Native.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)
 	if importDBError(c, e) {
 		return
@@ -403,12 +403,12 @@ func (h *MailboxImports) run(c *gin.Context, sess webmail.Session, expected stor
 	if !mailboxExpectedValidity(c, client, job.Folder, uint32(job.UidValidity), true) {
 		return
 	} // #nosec G115 -- persisted generation constrained to uint32.
-	finder, ok := client.(webmail.ImportCopyFinder)
+	finder, ok := client.(mailbox.ImportCopyFinder)
 	if !ok {
 		authError(c, 503, "MAIL_IMPORT_UNAVAILABLE")
 		return
 	}
-	importer, ok := client.(webmail.MessageImporter)
+	importer, ok := client.(mailbox.MessageImporter)
 	if !ok {
 		authError(c, 503, "MAIL_IMPORT_UNAVAILABLE")
 		return
@@ -509,7 +509,7 @@ func (h *MailboxImports) run(c *gin.Context, sess webmail.Session, expected stor
 		item.Status = "unknown"
 		item.ErrorCode = "MAIL_IMPORT_ACK_UNKNOWN"
 		if appendErr == nil && outcome.UID != 0 && int64(outcome.UIDValidity) == job.UidValidity {
-			accessor, available := client.(webmail.RawMessageAccessor)
+			accessor, available := client.(mailbox.RawMessageAccessor)
 			if available {
 				stored, validity, verifyErr := accessor.GetRawMessage(ctx, job.Folder, outcome.UID)
 				if verifyErr == nil && int64(validity) == job.UidValidity && importHash(stored) == item.RawSha256 {
@@ -527,7 +527,7 @@ func (h *MailboxImports) run(c *gin.Context, sess webmail.Session, expected stor
 		}
 	}
 }
-func (h *MailboxImports) saveItem(ctx context.Context, sess webmail.Session, item store.MailboxImportItems, token string, start, reconciled, clearPayload bool) bool {
+func (h *MailboxImports) saveItem(ctx context.Context, sess mailbox.Session, item store.MailboxImportItems, token string, start, reconciled, clearPayload bool) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	tx, e := h.Native.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)
@@ -553,7 +553,7 @@ func (h *MailboxImports) saveItem(ctx context.Context, sess webmail.Session, ite
 	}
 	return tx.Commit(ctx) == nil
 }
-func (h *MailboxImports) claimItem(ctx context.Context, c *gin.Context, sess webmail.Session, expected store.MailboxImportJobs, item store.MailboxImportItems, token string) bool {
+func (h *MailboxImports) claimItem(ctx context.Context, c *gin.Context, sess mailbox.Session, expected store.MailboxImportJobs, item store.MailboxImportItems, token string) bool {
 	tx, e := h.Native.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)
 	if importDBError(c, e) {
 		return false
@@ -593,7 +593,7 @@ func (h *MailboxImports) claimItem(ctx context.Context, c *gin.Context, sess web
 	}
 	return tx.Commit(ctx) == nil
 }
-func (h *MailboxImports) release(c *gin.Context, sess webmail.Session, expected store.MailboxImportJobs, token, originalStatus string) {
+func (h *MailboxImports) release(c *gin.Context, sess mailbox.Session, expected store.MailboxImportJobs, token, originalStatus string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tx, e := h.Native.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)

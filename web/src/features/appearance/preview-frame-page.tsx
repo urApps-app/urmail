@@ -19,11 +19,11 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 import {
   applySkinTokensToDocument,
   resolveMergedSkinTokens,
-} from "@/features/webmail-next/theme-tokens";
+} from "@/features/mail/theme-tokens";
 import {
   getPreviewSampleData,
   type PreviewFolderId,

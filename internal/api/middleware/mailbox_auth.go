@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -23,12 +23,12 @@ const (
 
 // MailboxSessionLookup resolves a still-valid mailbox_sessions row.
 type MailboxSessionLookup interface {
-	GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error)
+	GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error)
 }
 
 // RequireMailboxAuth validates a Bearer mailbox token or webmail session cookie.
 // It never accepts a panel session and does not require Roundcube HMAC.
-func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.CredentialVault) gin.HandlerFunc {
+func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...mailbox.CredentialVault) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if lookup == nil {
@@ -64,12 +64,12 @@ func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.Credentia
 		session, err := lookup.GetMailboxSession(c.Request.Context(), hash)
 		// An aborted HTTP request or temporary database failure does not revoke
 		// a still-valid credential. Fail closed without erasing the shared vault.
-		status := webmail.ClassifySessionLookup(session, err, time.Now())
-		if status == webmail.InfrastructureUnavailable {
+		status := mailbox.ClassifySessionLookup(session, err, time.Now())
+		if status == mailbox.InfrastructureUnavailable {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR", "message": "error.DB_ERROR"}})
 			return
 		}
-		if status == webmail.RevokedOrInvalid || session.Address == "" {
+		if status == mailbox.RevokedOrInvalid || session.Address == "" {
 			for _, vault := range vaults {
 				if vault != nil {
 					vault.Delete(hash)
@@ -104,12 +104,12 @@ func RequireMailboxAuth(lookup MailboxSessionLookup, vaults ...webmail.Credentia
 }
 
 // GetMailboxSession returns the native webmail session from context.
-func GetMailboxSession(c *gin.Context) (webmail.Session, bool) {
+func GetMailboxSession(c *gin.Context) (mailbox.Session, bool) {
 	val, ok := c.Get(ContextMailboxSession)
 	if !ok {
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
-	session, ok := val.(webmail.Session)
+	session, ok := val.(mailbox.Session)
 	return session, ok
 }
 
@@ -144,7 +144,7 @@ func TryResolveAnySession(c *gin.Context, authStore SessionStore, mailboxLookup 
 		}
 		if mbToken != "" {
 			sess, err := mailboxLookup.GetMailboxSession(c.Request.Context(), mailboxprincipal.HashToken(mbToken))
-			if webmail.ClassifySessionLookup(sess, err, time.Now()) == webmail.SessionValid {
+			if mailbox.ClassifySessionLookup(sess, err, time.Now()) == mailbox.SessionValid {
 				c.Set(ContextMailboxSession, sess)
 				c.Set(ContextMailboxAddress, sess.Address)
 				return true

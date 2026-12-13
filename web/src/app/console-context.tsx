@@ -5,15 +5,23 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { useOptionalAuth } from "@/app/auth-context";
+import { toast } from "@/components/ui/toast";
 import { isPluginNeedsAttention } from "@/features/plugins/api";
 import { request } from "@/lib/api/client";
-import type { PaginatedResponse } from "@/lib/query/keys";
+import { consoleQueryKeys, type PaginatedResponse } from "@/lib/query/keys";
 
 const DOMAIN_CONTEXT_STORAGE_KEY = "urmail.console.domain_id";
+const DOMAIN_CONTEXT_PAGE_SIZE = 100;
 
 const DOMAIN_CONTEXT_PERMISSIONS = [
   "domains:read",
@@ -90,6 +98,19 @@ export interface ConsoleContextValue {
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
 
+function clearStaleDomainScopedQueries(queryClient: QueryClient) {
+  // Prefix match covers every param variant of mailboxes, aliases,
+  // deliveryHealth, and deliveryQueue.
+  const prefixes = [
+    consoleQueryKeys.mailboxes().slice(0, 2),
+    consoleQueryKeys.aliases().slice(0, 2),
+    consoleQueryKeys.deliveryScopePrefix,
+  ];
+  for (const queryKey of prefixes) {
+    queryClient.removeQueries({ queryKey });
+  }
+}
+
 function readStoredDomainId(): number | null {
   try {
     const raw = window.sessionStorage.getItem(DOMAIN_CONTEXT_STORAGE_KEY);
@@ -103,6 +124,9 @@ function readStoredDomainId(): number | null {
 
 export function ConsoleProvider({ children }: { children: ReactNode }) {
   const auth = useOptionalAuth();
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+  const announcedStaleDomainId = useRef<number | null>(null);
   const [selectedDomainId, setSelectedDomainIdState] = useState<number | null>(
     readStoredDomainId,
   );
@@ -116,7 +140,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     auth.hasAnyPermission(...DOMAIN_CONTEXT_PERMISSIONS),
   );
 
-  const { data: domainsResponse, isLoading: domainsLoading } = useQuery({
+  const {
+    data: domainsResponse,
+    isLoading: domainsLoading,
+    isSuccess: domainsLoaded,
+  } = useQuery({
     queryKey: ["console", "context-domains"] as const,
     queryFn: ({ signal }) =>
       request<DomainsContextResponse>("/api/v1/domains?page_size=100", {
@@ -252,6 +280,44 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  useEffect(() => {
+    // An in-flight or failed list is not proof the stored domain is gone.
+    // Reset only after a successful load, so an empty list cannot flash a reset.
+    if (!domainsLoaded || domainsLoading) return;
+    if (selectedDomainId == null) {
+      announcedStaleDomainId.current = null;
+      return;
+    }
+    if (domains.some((domain) => domain.id === selectedDomainId)) {
+      announcedStaleDomainId.current = null;
+      return;
+    }
+    // page_size=100 may truncate; keep selection when the list is incomplete.
+    const total = domainsResponse?.total;
+    const listComplete =
+      typeof total === "number"
+        ? domains.length >= total
+        : domains.length < DOMAIN_CONTEXT_PAGE_SIZE;
+    if (!listComplete) return;
+    if (announcedStaleDomainId.current === selectedDomainId) return;
+    announcedStaleDomainId.current = selectedDomainId;
+    setSelectedDomainId(null);
+    toast({
+      title: t("console.domain_context.reset_to_all"),
+      variant: "warning",
+    });
+    clearStaleDomainScopedQueries(queryClient);
+  }, [
+    domains,
+    domainsLoaded,
+    domainsLoading,
+    domainsResponse?.total,
+    queryClient,
+    selectedDomainId,
+    setSelectedDomainId,
+    t,
+  ]);
+
   const selectedDomain = useMemo<ConsoleDomainItem | null>(
     () => domains.find((d) => d.id === selectedDomainId) ?? null,
     [domains, selectedDomainId],
@@ -311,6 +377,7 @@ export function useOptionalConsoleDomain() {
     selectedDomain: ctx?.selectedDomain ?? null,
     setSelectedDomainId: ctx?.setSelectedDomainId ?? NOOP_SET_DOMAIN,
     domains: ctx?.domains ?? EMPTY_DOMAINS,
+    domainsLoading: ctx?.domainsLoading ?? false,
   };
 }
 

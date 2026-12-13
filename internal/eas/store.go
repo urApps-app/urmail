@@ -8,12 +8,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // Session is the authenticated mailbox principal carried from the API
 // middleware. A request without one never reaches the command layer.
-type Session = webmail.Session
+type Session = mailbox.Session
 
 // Device is the persisted per-device transport state.
 type Device struct {

@@ -17,26 +17,26 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const canceledScheduleStatus = "cancelled" //nolint:misspell // Keep the existing API status.
 
 type scheduleHTTPDialer struct{}
 
-func (scheduleHTTPDialer) Dial(context.Context, string, string) (webmail.Client, error) {
-	return &fakeIMAPClient{folders: []webmail.Folder{{Name: "Drafts", Flags: []string{`\Drafts`}}}, message: &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 42, Subject: "scheduled"}, To: []webmail.Address{{Email: "recipient@example.test"}}, Text: "body"}}, nil
+func (scheduleHTTPDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
+	return &fakeIMAPClient{folders: []mailbox.Folder{{Name: "Drafts", Flags: []string{`\Drafts`}}}, message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 42, Subject: "scheduled"}, To: []mailbox.Address{{Email: "recipient@example.test"}}, Text: "body"}}, nil
 }
 
 func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	p, _ := testdb.OpenMigrated(t)
 	ctx := context.Background()
 	q := store.New(p.Pool)
-	var tenant, mailbox int64
+	var tenant, mailboxID int64
 	if err := p.QueryRow(ctx, `WITH b AS(INSERT INTO brands(slug,name)VALUES('schedule-http','Schedule')RETURNING id),t AS(INSERT INTO tenants(brand_id,name,slug,status)SELECT id,'Schedule','schedule-http','active' FROM b RETURNING id)SELECT id FROM t`).Scan(&tenant); err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +44,13 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	if err := p.QueryRow(ctx, `INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at)VALUES($1,'schedule.example.test','active','fixture',now())RETURNING id`, tenant).Scan(&domain); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes)VALUES($1,$2,'alice','alice@schedule.example.test','fixture',1024)RETURNING id`, tenant, domain).Scan(&mailbox); err != nil {
+	if err := p.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes)VALUES($1,$2,'alice','alice@schedule.example.test','fixture',1024)RETURNING id`, tenant, domain).Scan(&mailboxID); err != nil {
 		t.Fatal(err)
 	}
 	token := "schedule-http-token"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: tenant, MailboxID: mailbox, Address: "alice@schedule.example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
-	vault := webmail.NewMemoryVault()
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: tenant, MailboxID: mailboxID, Address: "alice@schedule.example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put(hash, "fixture-password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	box, err := secrets.New(make([]byte, 32))
 	if err != nil {
@@ -210,7 +210,7 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 		t.Fatalf("completed repair replay %d", w.Code)
 	}
 	// Mailbox authentication still requires exact tenant/mailbox scope.
-	sessions.byHash[hash] = webmail.Session{TokenHash: hash, TenantID: tenant + 1, MailboxID: mailbox, Address: "other@schedule.example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	sessions.byHash[hash] = mailbox.Session{TokenHash: hash, TenantID: tenant + 1, MailboxID: mailboxID, Address: "other@schedule.example.test", ExpiresAt: time.Now().Add(time.Hour)}
 	if w = request(http.MethodPost, repairPath, "", nil); w.Code != http.StatusNotFound {
 		t.Fatalf("cross tenant repair %d", w.Code)
 	}
@@ -225,9 +225,9 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 type sentRepairHTTPDialer struct{}
 type sentRepairHTTPClient struct{ *fakeIMAPClient }
 
-func (sentRepairHTTPDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (sentRepairHTTPDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	return &sentRepairHTTPClient{fakeIMAPClient: &fakeIMAPClient{}}, nil
 }
-func (*sentRepairHTTPClient) FindSentCopy(context.Context, []byte) (webmail.DraftSaveResult, bool, error) {
-	return webmail.DraftSaveResult{Folder: "Sent", UID: 77, UIDValidity: 9}, true, nil
+func (*sentRepairHTTPClient) FindSentCopy(context.Context, []byte) (mailbox.DraftSaveResult, bool, error) {
+	return mailbox.DraftSaveResult{Folder: "Sent", UID: 77, UIDValidity: 9}, true, nil
 }

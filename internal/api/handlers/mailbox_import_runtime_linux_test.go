@@ -21,16 +21,16 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/mailimport"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type importRuntimeDialer struct {
-	inner   webmail.NetDialer
+	inner   mailbox.NetDialer
 	mu      sync.Mutex
 	loseACK bool
 }
 
-func (d *importRuntimeDialer) Dial(ctx context.Context, address, password string) (webmail.Client, error) {
+func (d *importRuntimeDialer) Dial(ctx context.Context, address, password string) (mailbox.Client, error) {
 	c, e := d.inner.Dial(ctx, address, password)
 	if e != nil {
 		return nil, e
@@ -39,24 +39,24 @@ func (d *importRuntimeDialer) Dial(ctx context.Context, address, password string
 }
 
 type importRuntimeClient struct {
-	webmail.Client
+	mailbox.Client
 	owner *importRuntimeDialer
 }
 
-func (c *importRuntimeClient) FindImportCopies(ctx context.Context, folder string, raw []byte, v uint32) ([]webmail.DraftSaveResult, error) {
-	return c.Client.(webmail.ImportCopyFinder).FindImportCopies(ctx, folder, raw, v)
+func (c *importRuntimeClient) FindImportCopies(ctx context.Context, folder string, raw []byte, v uint32) ([]mailbox.DraftSaveResult, error) {
+	return c.Client.(mailbox.ImportCopyFinder).FindImportCopies(ctx, folder, raw, v)
 }
 func (c *importRuntimeClient) GetRawMessage(ctx context.Context, folder string, uid uint32) ([]byte, uint32, error) {
-	return c.Client.(webmail.RawMessageAccessor).GetRawMessage(ctx, folder, uid)
+	return c.Client.(mailbox.RawMessageAccessor).GetRawMessage(ctx, folder, uid)
 }
-func (c *importRuntimeClient) ImportMessage(ctx context.Context, folder string, raw []byte) (webmail.DraftSaveResult, error) {
-	result, e := c.Client.(webmail.MessageImporter).ImportMessage(ctx, folder, raw)
+func (c *importRuntimeClient) ImportMessage(ctx context.Context, folder string, raw []byte) (mailbox.DraftSaveResult, error) {
+	result, e := c.Client.(mailbox.MessageImporter).ImportMessage(ctx, folder, raw)
 	c.owner.mu.Lock()
 	lose := c.owner.loseACK
 	c.owner.loseACK = false
 	c.owner.mu.Unlock()
 	if e == nil && lose {
-		return webmail.DraftSaveResult{}, errors.New("injected loss after real Dovecot APPEND acceptance")
+		return mailbox.DraftSaveResult{}, errors.New("injected loss after real Dovecot APPEND acceptance")
 	}
 	return result, e
 }
@@ -135,8 +135,8 @@ service stats {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { _ = daemon.Process.Signal(syscall.SIGTERM); _ = daemon.Wait() })
-	dialer := &importRuntimeDialer{inner: webmail.NetDialer{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Timeout: 5 * time.Second}}
-	var client webmail.Client
+	dialer := &importRuntimeDialer{inner: mailbox.NetDialer{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Timeout: 5 * time.Second}}
+	var client mailbox.Client
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		client, e = dialer.Dial(t.Context(), "alice@mail-import.test", f.password)
@@ -155,7 +155,7 @@ service stats {
 	}
 	f.native.Dialer = dialer
 	raw := []byte("Message-ID: <real-dovecot-ack-lost@fixture.test>\r\nFrom: sender@fixture.test\r\nTo: alice@mail-import.test\r\nSubject: Runtime MIME attachment\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=runtime-boundary\r\n\r\n--runtime-boundary\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nOriginal body with From and >From.\r\n--runtime-boundary\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=original.bin\r\n\r\nAAECA//+ECA=\r\n--runtime-boundary--\r\n")
-	input := map[string]any{"format": "eml", "filename": "real.eml", "content_base64": base64.StdEncoding.EncodeToString(raw), "folder_enc": webmail.EncodeFolderName("INBOX"), "uid_validity": validity, "duplicate_policy": "skip"}
+	input := map[string]any{"format": "eml", "filename": "real.eml", "content_base64": base64.StdEncoding.EncodeToString(raw), "folder_enc": mailbox.EncodeFolderName("INBOX"), "uid_validity": validity, "duplicate_policy": "skip"}
 	status, out := f.call(t, "POST", "/imports/preview", f.token, input, "runtime-real-import-key")
 	if status != 201 {
 		t.Fatal("real preview", status, out)
@@ -180,11 +180,11 @@ service stats {
 		t.Fatal(e)
 	}
 	defer func() { _ = client.Close() }()
-	received, v, e := client.(webmail.RawMessageAccessor).GetRawMessage(t.Context(), "INBOX", uid)
+	received, v, e := client.(mailbox.RawMessageAccessor).GetRawMessage(t.Context(), "INBOX", uid)
 	if e != nil || v != validity || !bytes.Equal(received, raw) {
 		t.Fatal("real MIME octets changed", v, e)
 	}
-	matches, e := client.(webmail.ImportCopyFinder).FindImportCopies(t.Context(), "INBOX", raw, validity)
+	matches, e := client.(mailbox.ImportCopyFinder).FindImportCopies(t.Context(), "INBOX", raw, validity)
 	if e != nil || len(matches) != 1 {
 		t.Fatal("real accepted copy duplicated", matches, e)
 	}
@@ -193,7 +193,7 @@ service stats {
 		t.Fatal("real duplicate preview", status, out)
 	}
 
-	exportURL := f.server.URL + "/api/v1/mailbox/folders/" + url.PathEscape(webmail.EncodeFolderName("INBOX")) + "/export.mbox?uid_validity=" + strconv.FormatUint(uint64(validity), 10) + "&uids=" + strconv.FormatUint(uint64(uid), 10)
+	exportURL := f.server.URL + "/api/v1/mailbox/folders/" + url.PathEscape(mailbox.EncodeFolderName("INBOX")) + "/export.mbox?uid_validity=" + strconv.FormatUint(uint64(validity), 10) + "&uids=" + strconv.FormatUint(uint64(uid), 10)
 	request, e := http.NewRequestWithContext(t.Context(), http.MethodGet, exportURL, nil)
 	if e != nil {
 		t.Fatal(e)

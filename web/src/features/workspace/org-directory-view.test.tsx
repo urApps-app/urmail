@@ -21,7 +21,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
   // Read by the `directory.person.card` plugin slot; no session → no plugin UI.
   getMailboxAddress: () => null,
@@ -125,7 +125,7 @@ describe("OrgDirectoryView", () => {
 
     const aliceCard = screen.getByTestId("colleague-card-101");
     const mailLink = aliceCard.querySelector(
-      'a[href="/workspace/mail/compose?to=alice%40acme.test"]',
+      'a[href="/workspace/popout/compose?to=alice%40acme.test"]',
     );
     const taskLink = aliceCard.querySelector(
       'a[href="/workspace/tasks?new=1&assignee=alice%40acme.test"]',
@@ -136,7 +136,7 @@ describe("OrgDirectoryView", () => {
     const bobCard = screen.getByTestId("colleague-card-102");
     expect(
       bobCard.querySelector(
-        'a[href="/workspace/mail/compose?to=bob%40acme.test"]',
+        'a[href="/workspace/popout/compose?to=bob%40acme.test"]',
       ),
     ).toBeTruthy();
     expect(

@@ -18,9 +18,9 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	domaincollab "github.com/bushixiucai/urmail/internal/domain/collab"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // schedHTTP 是 M5 T2b 的 HTTP 层 PG 夹具：真实邮箱 + 一条可写日历链路 + 与生产一致的路由与处理器。
@@ -61,7 +61,7 @@ func newSchedHTTP(t *testing.T, upstream string) *schedHTTP {
 	r.Use(func(c *gin.Context) {
 		// 模拟 RequireMailboxAuth：X-Test-Session 同时充当会话令牌哈希（缺省即未登录）。
 		if sess := c.GetHeader("X-Test-Session"); sess != "" {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: s.tenant, MailboxID: s.box, Address: s.addr, TokenHash: sess})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: s.tenant, MailboxID: s.box, Address: s.addr, TokenHash: sess})
 		}
 		switch c.GetHeader("X-Test-Role") {
 		case "super":

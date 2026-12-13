@@ -19,9 +19,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	storepg "github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -223,7 +223,7 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 		if !ok {
 			return
 		}
-		if _, err := h.Submitter.Send(c.Request.Context(), session.Address, pw, webmail.Outgoing{
+		if _, err := h.Submitter.Send(c.Request.Context(), session.Address, pw, mailbox.Outgoing{
 			From:    session.Address,
 			To:      []string{target},
 			Subject: "Confirm your urMail forwarding address",

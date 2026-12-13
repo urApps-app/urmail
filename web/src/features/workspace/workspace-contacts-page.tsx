@@ -9,9 +9,9 @@ import {
 import { OrgDirectoryView } from "./org-directory-view";
 import { vellumPageTitle } from "./components/vellum";
 const WebmailContactsWorkspace = lazy(() =>
-  import("@/features/webmail-next/components/contacts/webmail-contacts-workspace").then(
-    (m) => ({ default: m.WebmailContactsWorkspace }),
-  ),
+  import("@/features/contacts/webmail-contacts-workspace").then((m) => ({
+    default: m.WebmailContactsWorkspace,
+  })),
 );
 
 export type ContactsPageTab = "org" | "personal";
@@ -153,12 +153,12 @@ function WorkspaceContactsPageDefault({
                 onBackToMail={() => navigate("/workspace/mail")}
                 onComposeTo={(address) =>
                   navigate(
-                    `/workspace/mail/compose?to=${encodeURIComponent(address)}`,
+                    `/workspace/popout/compose?to=${encodeURIComponent(address)}`,
                   )
                 }
                 onComposeMany={(addresses) =>
                   navigate(
-                    `/workspace/mail/compose?to=${encodeURIComponent(addresses.join(","))}`,
+                    `/workspace/popout/compose?to=${encodeURIComponent(addresses.join(","))}`,
                   )
                 }
                 onViewCorrespondence={(email) =>

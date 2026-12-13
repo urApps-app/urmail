@@ -1,4 +1,10 @@
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest, saveDraft } from "@/features/mailbox/mailbox-api";
+import {
+  popoutComposePath,
+  splitComposeAddresses,
+  WORKSPACE_POPOUT_COMPOSE,
+  WORKSPACE_POPOUT_READ,
+} from "@/features/mail/popout-url";
 
 /**
  * Host side of the `data.query` / `data.write` Host Bridge methods.
@@ -215,7 +221,7 @@ export function messagePathFromParams(
   // The reader expects the folder path as stored; URLSearchParams encodes it once.
   query.set("folder", folder);
   query.set("uid", String(uid));
-  return `/workspace/mail/read?${query.toString()}`;
+  return `${WORKSPACE_POPOUT_READ}?${query.toString()}`;
 }
 
 export const COMPOSER_LIMITS = {
@@ -239,6 +245,40 @@ export function composerQueryFromParams(
   put("cc", COMPOSER_LIMITS.address);
   put("bcc", COMPOSER_LIMITS.address);
   put("subject", COMPOSER_LIMITS.subject);
-  put("body", COMPOSER_LIMITS.body);
   return out;
+}
+
+/**
+ * Compose popout target. A body is saved as a server draft first and is not
+ * placed on the URL. Save failure returns null so the caller stays put.
+ */
+export async function composerPopoutTarget(
+  params: Record<string, unknown>,
+): Promise<string | null> {
+  const query = composerQueryFromParams(params);
+  const body =
+    typeof params.body === "string"
+      ? params.body.slice(0, COMPOSER_LIMITS.body)
+      : "";
+  if (!body.trim()) {
+    const qs = query.toString();
+    return `${WORKSPACE_POPOUT_COMPOSE}${qs ? `?${qs}` : ""}`;
+  }
+  try {
+    const saved = await saveDraft({
+      to: splitComposeAddresses(query.get("to")),
+      cc: splitComposeAddresses(query.get("cc")),
+      bcc: splitComposeAddresses(query.get("bcc")),
+      subject: query.get("subject") ?? "",
+      text: body,
+    });
+    if (!saved.saved || !saved.uid || !saved.name_enc) return null;
+    return popoutComposePath({
+      folder: saved.name_enc,
+      uid: saved.uid,
+      uidValidity: saved.uid_validity,
+    });
+  } catch {
+    return null;
+  }
 }

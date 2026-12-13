@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // TestMailboxNativeListMessagesPreview checks that the list endpoint requests
@@ -23,9 +23,9 @@ func TestMailboxNativeListMessagesPreview(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	imap := &fakeIMAPClient{
-		folders: []webmail.Folder{{Name: "INBOX", Delimiter: "/"}},
-		listed: webmail.ListResult{
-			Messages: []webmail.MessageSummary{{UID: 5, Subject: "weekly", Preview: "Hello snippet line"}},
+		folders: []mailbox.Folder{{Name: "INBOX", Delimiter: "/"}},
+		listed: mailbox.ListResult{
+			Messages: []mailbox.MessageSummary{{UID: 5, Subject: "weekly", Preview: "Hello snippet line"}},
 			Total:    1,
 		},
 	}
@@ -33,12 +33,12 @@ func TestMailboxNativeListMessagesPreview(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: imap},
 	}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", password)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 
 	list := func(url string) []byte {
 		t.Helper()

@@ -12,8 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubMailboxPluginDiscoveryStore struct {
@@ -44,7 +44,7 @@ func TestMailboxPluginsListActiveNilPoolReturnsEmpty(t *testing.T) {
 	r := gin.New()
 	h := &MailboxPluginsHandler{}
 	r.GET("/plugins", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 7})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 7})
 		h.ListActive(c)
 	})
 
@@ -127,7 +127,7 @@ func TestMailboxPluginsListActiveFiltersByDomainScopeAndReturnsCapabilities(t *t
 	r := gin.New()
 	h := &MailboxPluginsHandler{PluginStore: store}
 	r.GET("/plugins", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 42,
 			Address:   "alice@example.com",

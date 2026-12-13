@@ -15,8 +15,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type workspaceSearchAccess struct{ consent bool }
@@ -60,7 +60,7 @@ func TestWorkspacePlatformSearchConsentAndPrivacyPG(t *testing.T) {
 	r := gin.New()
 	r.Use(gin.LoggerWithWriter(&accessLog))
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
 		c.Next()
 	})
 	h.RegisterMemberRoutes(r.Group("/api/v1"))
@@ -96,7 +96,7 @@ func TestWorkspacePlatformCapabilitiesETag(t *testing.T) {
 	h := WorkspacePlatformHandler{Access: &workspaceSearchAccess{}}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
 		c.Next()
 	})
 	h.RegisterMemberRoutes(r.Group("/api/v1"))

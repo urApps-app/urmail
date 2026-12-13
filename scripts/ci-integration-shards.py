@@ -75,7 +75,7 @@ MEASURED_SECONDS = {
     "internal/onboarding": 17.600,
     "internal/carddav": 17.000,
     "internal/aliassenders": 13.600,
-    "internal/webmail": 13.500,
+    "internal/mailbox": 13.500,
     "internal/airetrieval": 10.500,
     "internal/brandhost": 7.400,
     "internal/certs": 2.900,

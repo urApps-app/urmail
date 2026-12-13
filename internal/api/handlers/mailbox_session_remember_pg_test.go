@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // A remembered login extends the mailbox session to ~30 days; a plain login
@@ -42,7 +42,7 @@ func TestMailboxSessionRememberExtendsTTLOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	principal := StoreMailboxNative{Q: q}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	handler := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: vault}
 	router := gin.New()
 	router.POST("/api/v1/mailbox/session", handler.CreateSession)

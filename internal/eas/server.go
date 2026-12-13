@@ -14,7 +14,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // Content types and header names fixed by MS-ASHTTP.
@@ -59,13 +59,13 @@ type EmailFolderLister func(ctx context.Context, sess Session, tokenHash string)
 // Server is the EAS transport. Construct with NewServer.
 type Server struct {
 	Pool          *db.Pool
-	Submitter     webmail.Submitter
-	Dialer        webmail.Dialer
+	Submitter     mailbox.Submitter
+	Dialer        mailbox.Dialer
 	MaySend       func(context.Context, int64, int64) (bool, error)
 	SenderAllowed func(context.Context, int64, string, string) (bool, error)
 	// Vault resolves the IMAP secret for the bearer token; required only when
 	// EmailFolders is set.
-	Vault webmail.CredentialVault
+	Vault mailbox.CredentialVault
 	// EmailFolders lists IMAP folders; when nil the hierarchy contains only
 	// the collab addressbook and calendar.
 	EmailFolders EmailFolderLister

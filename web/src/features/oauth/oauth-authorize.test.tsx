@@ -12,7 +12,7 @@ import { WebmailOAuthAuthorizePage } from "./webmail-oauth-authorize-page";
 import {
   clearMailboxSession,
   setMailboxSession,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -94,7 +94,7 @@ describe("ConsoleOAuthAuthorizePage", () => {
 });
 
 describe("WebmailOAuthAuthorizePage", () => {
-  it("redirects to /webmail/login when no mailbox session exists", async () => {
+  it("redirects to /login when no mailbox session exists", async () => {
     render(
       <MemoryRouter
         initialEntries={[
@@ -107,7 +107,7 @@ describe("WebmailOAuthAuthorizePage", () => {
             element={<WebmailOAuthAuthorizePage />}
           />
           <Route
-            path="/webmail/login"
+            path="/login"
             element={<div data-testid="webmail-login-redirect" />}
           />
         </Routes>

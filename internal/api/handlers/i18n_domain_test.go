@@ -11,8 +11,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/i18n"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakePluginPackageReader struct {
@@ -260,7 +260,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	// 7. Mailbox session on disallowed domain -> 403.
 	rMailbox := gin.New()
 	rMailbox.GET("/mb/i18n/plugins/:plugin_id/:locale", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 7, Address: "u@blocked.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 7, Address: "u@blocked.test"})
 		h.GetPluginI18n(c)
 	})
 	reqMB := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/mb/i18n/plugins/login-helper/en", nil)

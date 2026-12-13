@@ -16,14 +16,14 @@ import {
   getMailboxToken,
   hasMailboxSession,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
   type ThemeBootstrapOptions,
   type ThemeUserChoice,
-} from "@/features/webmail-next/theme-tokens";
-import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
+} from "@/features/mail/theme-tokens";
+import type { UserAppearanceSyncPayload } from "@/features/mail/use-webmail-preferences";
 import {
   HIDDEN_CORE_APPS_STORAGE_KEY,
   persistAppearancePreference,

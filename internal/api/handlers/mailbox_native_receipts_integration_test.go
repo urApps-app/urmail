@@ -21,30 +21,30 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func durableNativeReceiptFixture(t *testing.T) (*MailboxNativeHandler, *gin.Engine, string, *fakeSubmitter) {
 	t.Helper()
 	p, _ := testdb.OpenMigrated(t)
 	ctx := t.Context()
-	var tenant, mailbox, domain int64
+	var tenant, mailboxID, domain int64
 	if e := p.QueryRow(ctx, `WITH b AS(INSERT INTO brands(slug,name)VALUES('http-receipt','Receipt')RETURNING id),t AS(INSERT INTO tenants(brand_id,name,slug,status)SELECT id,'Receipt','http-receipt','active' FROM b RETURNING id)SELECT id FROM t`).Scan(&tenant); e != nil {
 		t.Fatal(e)
 	}
 	if e := p.QueryRow(ctx, `INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at)VALUES($1,'http-receipt.test','active','proof',now())RETURNING id`, tenant).Scan(&domain); e != nil {
 		t.Fatal(e)
 	}
-	if e := p.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes)VALUES($1,$2,'alice','alice@http-receipt.test','fixture',1024)RETURNING id`, tenant, domain).Scan(&mailbox); e != nil {
+	if e := p.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes)VALUES($1,$2,'alice','alice@http-receipt.test','fixture',1024)RETURNING id`, tenant, domain).Scan(&mailboxID); e != nil {
 		t.Fatal(e)
 	}
 	token := "http-receipt-fixture-token"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TenantID: tenant, MailboxID: mailbox, Address: "alice@http-receipt.test", TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour)}}}
-	vault := webmail.NewMemoryVault()
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TenantID: tenant, MailboxID: mailboxID, Address: "alice@http-receipt.test", TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour)}}}
+	vault := mailbox.NewMemoryVault()
 	vault.Put(hash, "fixture-password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	box, e := secrets.New(bytes.Repeat([]byte{3}, 32))
 	if e != nil {
@@ -116,7 +116,7 @@ func TestImmediateSMTPAcceptanceSurvivesIMAPFailureAndRequestReplay(t *testing.T
 }
 func TestImmediateUncertainReceiptIsReturnedAndCannotReplaySMTP(t *testing.T) {
 	_, r, token, submit := durableNativeReceiptFixture(t)
-	submit.err = webmail.ErrSubmitUncertain
+	submit.err = mailbox.ErrSubmitUncertain
 	w := durableSendRequest(t, r, token, "uncertain-http-send-0001", "original")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"uncertain"`) || !strings.Contains(w.Body.String(), `"sent":false`) {
 		t.Fatalf("uncertain outcome not explicit: %d %s", w.Code, w.Body.String())
@@ -134,10 +134,10 @@ func TestSubmittedDraftCannotAutosaveDiscardOrEnterAnotherSend(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	client := &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{folders: []webmail.Folder{{Name: "Drafts", Flags: []string{`\Drafts`}}}, message: &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 42}, UIDValidity: 9}}, raw: map[uint32][]byte{42: []byte("source draft")}, next: 100}
+	client := &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "Drafts", Flags: []string{`\Drafts`}}}, message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 42}, UIDValidity: 9}}, raw: map[uint32][]byte{42: []byte("source draft")}, next: 100}
 	h.Dialer = &fakeDialer{wantAddress: session.Address, client: client}
-	out := webmail.FreezeOutgoing(webmail.Outgoing{From: session.Address, To: []string{"recipient@example.test"}, Text: "fixture"})
-	out.Raw = []byte(webmail.BuildMIME(out.From, out))
+	out := mailbox.FreezeOutgoing(mailbox.Outgoing{From: session.Address, To: []string{"recipient@example.test"}, Text: "fixture"})
+	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
 	service := h.sendReceiptService()
 	row, _, e := service.Prepare(ctx, session.TenantID, session.MailboxID, "locked-draft-send-0001", strings.Repeat("a", 64), "fixture-password", out, mailboxsend.DraftRef{Folder: "Drafts", UID: 42, Validity: 9}, 0)
 	if e != nil {
@@ -262,7 +262,7 @@ func TestImmediateDraftSourceCannotDeleteInboxMessage(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	client := &fakeIMAPClient{message: &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 42}, UIDValidity: 9}}
+	client := &fakeIMAPClient{message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 42}, UIDValidity: 9}}
 	h.Dialer = &fakeDialer{wantAddress: session.Address, client: client}
 	req := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/mailbox/send", strings.NewReader(`{"to":["recipient@example.test"],"text":"fixture","draft_source":{"folder_enc":"INBOX","uid":42,"uid_validity":9}}`))
 	req.Header.Set("Authorization", "Bearer "+token)

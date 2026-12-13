@@ -14,9 +14,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
@@ -72,7 +72,7 @@ func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: tenantID, MailboxID: mailboxID, Address: "alice@mb-wave2.example"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: tenantID, MailboxID: mailboxID, Address: "alice@mb-wave2.example"})
 		c.Next()
 	})
 	r.GET("/snoozes", h.ListMailboxSnoozes)

@@ -13,11 +13,11 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	dc "github.com/bushixiucai/urmail/internal/domain/collections"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/declarative"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace/pluginapi"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const declHandlerManifest = `{
@@ -109,7 +109,7 @@ func newDeclFixture(t *testing.T, session bool) *declFixture {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		if session {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
 		}
 		c.Next()
 	})
@@ -278,7 +278,7 @@ func TestWorkspaceAppsMarksDeclarativeAppsUnsigned(t *testing.T) {
 	h := &WorkspacePluginsHandler{PluginStore: catalog, AccessStore: newStubWorkspaceAccessStore()}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
 		c.Next()
 	})
 	h.RegisterMailboxRoutes(r)

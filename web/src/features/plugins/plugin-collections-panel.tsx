@@ -67,9 +67,9 @@ function UsageBar({
   const pct = percent(used, max);
   const tone =
     pct >= 90
-      ? "bg-[var(--um-danger-text)]"
+      ? "bg-[var(--console-status-danger)]"
       : pct >= 75
-        ? "bg-[var(--um-warning-text)]"
+        ? "bg-[var(--console-status-warn)]"
         : "bg-primary";
   return (
     <div className="min-w-[10rem] space-y-1" data-testid={testId}>

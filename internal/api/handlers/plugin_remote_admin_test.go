@@ -17,13 +17,13 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/remotehttp"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/integration/mcptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const remoteAdminManifest = `{
@@ -287,9 +287,9 @@ func TestMCPToolConfirmHandlerRequiresMailboxSessionPG(t *testing.T) {
 	r.Use(func(c *gin.Context) {
 		switch c.GetHeader("X-Test-Mailbox") {
 		case "1":
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 1})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 1})
 		case "2":
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 2})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 2})
 		}
 		c.Next()
 	})

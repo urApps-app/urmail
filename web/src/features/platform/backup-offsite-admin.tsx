@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Classic Paper & Ink design tokens (03-DESIGN-SYSTEM-AND-STYLES.md §2).
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 
 interface BackupRun {
   id: number;
@@ -1063,7 +1063,7 @@ export function BackupOffsiteAdmin({
               <div
                 role="alert"
                 data-testid="backup-validation-errors"
-                className="space-y-1 text-sm text-[var(--um-danger-text)]"
+                className="space-y-1 text-sm text-[var(--console-status-danger-text)]"
               >
                 {validationErrors.map((key) => (
                   <p key={key}>{t(key)}</p>
@@ -1120,7 +1120,7 @@ export function BackupOffsiteAdmin({
                 className={
                   testNotice.ok
                     ? "text-sm"
-                    : "text-sm text-[var(--um-danger-text)]"
+                    : "text-sm text-[var(--console-status-danger-text)]"
                 }
               >
                 {testNotice.text}

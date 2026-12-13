@@ -16,8 +16,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestCalendarInvitationDurableSMTPAndCancelCASPG(t *testing.T) {
@@ -70,7 +70,7 @@ func TestCalendarInvitationDurableSMTPAndCancelCASPG(t *testing.T) {
 		t.Fatal("invitation omitted single-instance override")
 	}
 	unknown := create("Uncertain")
-	submit.err = webmail.ErrSubmitUncertain
+	submit.err = mailbox.ErrSubmitUncertain
 	unknownPath := fmt.Sprintf("/api/v1/mailbox/calendars/events/%d/invitations", unknown.ID)
 	if rec := request("POST", unknownPath, `{"confirm":true}`); rec.Code != 409 || !strings.Contains(rec.Body.String(), "MAILBOX_SEND_UNCERTAIN") {
 		t.Fatalf("unknown result retryable: %d %s", rec.Code, rec.Body.String())

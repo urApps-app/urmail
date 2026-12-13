@@ -15,8 +15,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubMailboxSelfSettingsStore struct {
@@ -112,7 +112,7 @@ func setupAppearancePrefsTestEnv(t *testing.T) (
 func newMailboxAppearanceRouter(prefsH *MailboxAppearancePrefsHandler, bootH *ThemeBootstrapHandler) *gin.Engine {
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 42,
 			Address:   "alice@example.test",

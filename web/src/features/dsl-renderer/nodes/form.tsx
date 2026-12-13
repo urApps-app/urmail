@@ -22,7 +22,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_TEXT = 20000;
 
 const INPUT_CLASS =
-  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-[var(--um-danger-border)]";
+  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-[var(--console-status-danger-border,var(--um-danger-border))]";
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -232,7 +232,7 @@ export function FormView({ node, path }: NodeProps<FormNode>) {
               {f.required === true && (
                 <span
                   aria-hidden="true"
-                  className="ml-0.5 text-[var(--um-danger-text)]"
+                  className="ml-0.5 text-[var(--console-status-danger-text,var(--um-danger-text))]"
                 >
                   *
                 </span>
@@ -346,7 +346,7 @@ export function FormView({ node, path }: NodeProps<FormNode>) {
               <p
                 id={`${id}-err`}
                 role="alert"
-                className="text-xs text-[var(--um-danger-text)]"
+                className="text-xs text-[var(--console-status-danger-text,var(--um-danger-text))]"
               >
                 {err}
               </p>

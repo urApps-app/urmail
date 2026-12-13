@@ -23,8 +23,8 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubUnifiedMailboxAuth struct {
@@ -71,9 +71,9 @@ func (s *stubUnifiedMailboxSessions) BrandTenantMatches(_ context.Context, _, _ 
 	return true
 }
 
-func (s *stubUnifiedMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (webmail.Session, error) {
+func (s *stubUnifiedMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (mailbox.Session, error) {
 	s.created++
-	return webmail.Session{
+	return mailbox.Session{
 		TokenHash: tokenHash,
 		Address:   address,
 		TenantID:  1,
@@ -82,8 +82,8 @@ func (s *stubUnifiedMailboxSessions) Create(_ context.Context, tokenHash, addres
 	}, nil
 }
 
-func (s *stubUnifiedMailboxSessions) Get(_ context.Context, _ string) (webmail.Session, error) {
-	return webmail.Session{}, pgx.ErrNoRows
+func (s *stubUnifiedMailboxSessions) Get(_ context.Context, _ string) (mailbox.Session, error) {
+	return mailbox.Session{}, pgx.ErrNoRows
 }
 
 func (s *stubUnifiedMailboxSessions) Revoke(_ context.Context, hash string) error {
@@ -208,7 +208,7 @@ func TestUnifiedLogin(t *testing.T) {
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "member@example.com", hash: mboxHash},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: &stubUnifiedAdminStore{},
 		}
@@ -266,7 +266,7 @@ func TestUnifiedLogin(t *testing.T) {
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 20, address: "admin@example.com", hash: mboxHash},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: adminStore,
 		}
@@ -341,7 +341,7 @@ func TestUnifiedLogin(t *testing.T) {
 					mfaSecret:  pgtype.Text{String: totpKey.Secret(), Valid: true},
 				},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: &stubUnifiedAdminStore{},
 		}
@@ -416,7 +416,7 @@ func TestUnifiedLogin(t *testing.T) {
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "brand@example.com", hash: mboxHash},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: &stubUnifiedAdminStore{},
 		}
@@ -532,7 +532,7 @@ func TestUnifiedLogin(t *testing.T) {
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "member@example.com", hash: mboxHash},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: &stubUnifiedAdminStore{},
 		}
@@ -652,7 +652,7 @@ func TestUnifiedLogin(t *testing.T) {
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "member@example.com", hash: mboxHash},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: adminStore,
 			AuthPolicy: policyHandler,
@@ -795,7 +795,7 @@ func TestUnifiedLogin_SingleMFASourceAndChallengeContract(t *testing.T) {
 					mfaSecret:  pgtype.Text{String: mboxKey.Secret(), Valid: true},
 				},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: adminStore,
 		}
@@ -890,7 +890,7 @@ func TestUnifiedLogin_SingleMFASourceAndChallengeContract(t *testing.T) {
 					mfaSecret:  pgtype.Text{String: mboxKey.Secret(), Valid: true},
 				},
 				Sessions: sessions,
-				Vault:    webmail.NewMemoryVault(),
+				Vault:    mailbox.NewMemoryVault(),
 			},
 			AdminStore: &stubUnifiedAdminStore{},
 		}

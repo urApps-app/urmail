@@ -1,37 +1,9 @@
-import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
-import { useBuiltinAccess } from "../builtin-access";
-import {
-  memo,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NotesAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  CheckSquare,
-  ChevronLeft,
-  Columns,
-  Eye,
-  FileText,
-  FolderPlus,
-  History,
-  ImagePlus,
-  Mail,
-  MessageSquare,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Save,
-  Send,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ChevronLeft, FileText, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -51,18 +23,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { getMailboxAddress } from "@/features/webmail/mailbox-api";
-import { listTasks } from "@/features/workspace/tasks/api";
-import {
-  vellumNavItem,
-  vellumNavItemActive,
-  vellumTag,
-} from "@/features/workspace/components/vellum";
+import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { cn } from "@/lib/utils";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
-import { formatH23Date } from "@/lib/format-h23";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   createNote,
@@ -75,101 +39,35 @@ import {
   listNoteRevisions,
   listNoteSpaces,
   listNotes,
-  restoreNoteRevision,
-  updateNote,
   updateNoteSpace,
-  uploadNoteAttachment,
 } from "./api";
-import { MarkdownPreview } from "./markdown-preview";
+import { NoteEditor } from "./note-editor";
+import { NoteLinks } from "./note-links";
+import {
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  DIALOG_CONTENT,
+  DIALOG_DESC,
+  DIALOG_TITLE,
+  FIELD,
+  LABEL,
+  SELECT_CONTENT,
+  type EditorMode,
+  type SidePanel,
+} from "./notes-chrome";
+import { NotesSidePanel } from "./notes-side-panel";
+import { NotesSidebar } from "./notes-sidebar";
+import { NotesToolbar } from "./notes-toolbar";
 import type {
-  LinkedMessageRef,
   NoteComment,
   NoteRevision,
   NoteSpace,
   NoteSpaceVisibility,
   WorkspaceNote,
 } from "./types";
-
-const BTN_PRIMARY =
-  "h-8 gap-1.5 rounded-lg bg-[var(--um-cta)] px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]";
-const BTN_SECONDARY =
-  "h-8 gap-1.5 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]";
-const BTN_GHOST =
-  "h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
-const BTN_GHOST_ACTIVE = "bg-[var(--um-nav-active)] text-[var(--um-ink)]";
-const ICON_GHOST =
-  "h-8 w-8 rounded-lg text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
-const SEGMENT_BASE =
-  "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
-const SEGMENT_ACTIVE =
-  "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]";
-const FIELD =
-  "rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-[var(--brand-primary)]";
-const LABEL = "text-xs font-medium text-[var(--um-ink-secondary)]";
-const SELECT_CONTENT =
-  "border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)]";
-const DIALOG_CONTENT =
-  "rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--um-shadow-card)] sm:max-w-md sm:rounded-xl";
-const DIALOG_TITLE =
-  "text-[17px] font-semibold leading-snug tracking-[-0.015em] text-[var(--um-ink)]";
-const DIALOG_DESC = "text-[13px] text-[var(--um-ink-muted)]";
-
-const PREVIEW_DEFER_MIN_CHARS = 8000;
-/** 笔记数超过该值才对屏外条目启用 content-visibility。 */
-const NOTE_LIST_SKIP_OFFSCREEN_MIN = 60;
-
-type EditorMode = "split" | "edit" | "preview";
-type SidePanel = "none" | "revisions" | "comments";
-
-interface NoteListItemProps {
-  note: WorkspaceNote;
-  active: boolean;
-  untitledLabel: string;
-  onSelect: (note: WorkspaceNote) => void;
-  /** 长列表时屏外条目跳过样式 / 布局 / 绘制（小列表保持像素级不变）。 */
-  skipOffscreen: boolean;
-}
-
-/** 笔记列表项：memo 化，编辑正文 / 标题时不会重渲染几百个条目。 */
-const NoteListItem = memo(function NoteListItem({
-  note,
-  active,
-  untitledLabel,
-  onSelect,
-  skipOffscreen,
-}: NoteListItemProps) {
-  return (
-    <button
-      type="button"
-      data-testid={`note-item-${note.id}`}
-      aria-current={active ? "true" : undefined}
-      onClick={() => onSelect(note)}
-      className={cn(
-        "flex w-full flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-        active
-          ? "border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
-          : "border-transparent hover:bg-[var(--um-row-hover)]",
-        skipOffscreen &&
-          "[contain-intrinsic-size:auto_62px] [content-visibility:auto]",
-      )}
-    >
-      <span
-        className={cn(
-          "truncate text-[13.5px] text-[var(--um-ink)]",
-          active ? "font-semibold" : "font-medium",
-        )}
-      >
-        {note.title || untitledLabel}
-      </span>
-      <span className="truncate text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
-        {formatH23Date(note.updated_at)}
-      </span>
-    </button>
-  );
-});
+import { useNoteEditor } from "./use-note-editor";
 
 function NotesPageDefault() {
-  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
   const { toast } = useToast();
   const formatApiError = useApiErrorMessage();
@@ -227,37 +125,12 @@ function NotesPageDefault() {
   }, [notesQuery.isError, notesQuery.error]);
 
   const [creatingNote, setCreatingNote] = useState(false);
-  const [savingNote, setSavingNote] = useState(false);
-  const [uploadingImage, setUploadingImage] = useState(false);
-
-  // Draft state for selected note
-  const [draftTitle, setDraftTitle] = useState("");
-  const [draftContent, setDraftContent] = useState("");
-  // 预览解析可能很重（长笔记）：用低优先级值，保证打字时输入框先响应。
-  const deferredDraftContent = useDeferredValue(draftContent);
-  const deferredNoteId = useDeferredValue(selectedNoteId);
-  // 仅在同一篇长笔记里连续输入时才延后预览；切换笔记 / 短笔记始终同步。
-  const previewContent =
-    draftContent.length > PREVIEW_DEFER_MIN_CHARS &&
-    deferredNoteId === selectedNoteId
-      ? deferredDraftContent
-      : draftContent;
-  const [draftTaskIds, setDraftTaskIds] = useState<number[]>([]);
-  const [draftMessageRefs, setDraftMessageRefs] = useState<LinkedMessageRef[]>(
-    [],
-  );
   const [editorMode, setEditorMode] = useState<EditorMode>(() =>
     typeof window !== "undefined" && window.innerWidth < 768 ? "edit" : "split",
   );
   const [sidePanel, setSidePanel] = useState<SidePanel>("none");
   // Narrow screens (<768px): list column and editor column swap as one column.
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
-
-  // Link inputs
-  const [linkTaskInput, setLinkTaskInput] = useState("");
-  const [showLinkTaskInput, setShowLinkTaskInput] = useState(false);
-  const [linkEmailSubject, setLinkEmailSubject] = useState("");
-  const [showLinkEmailInput, setShowLinkEmailInput] = useState(false);
 
   // Revisions & Comments
   const [revisions, setRevisions] = useState<NoteRevision[]>([]);
@@ -290,62 +163,74 @@ function NotesPageDefault() {
     | null
   >(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const deepLinkSpaceConsumedRef = useRef(false);
   const deepLinkNoteConsumedRef = useRef(false);
   const newNoteParamConsumedRef = useRef(false);
+  const syncedNoteIdRef = useRef<number | null>(null);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selectedNoteId) ?? null,
     [notes, selectedNoteId],
   );
 
-  const isDirty = useMemo(() => {
-    if (!selectedNote) return false;
-    return (
-      draftTitle !== selectedNote.title ||
-      draftContent !== selectedNote.content_md ||
-      JSON.stringify(draftTaskIds) !==
-        JSON.stringify(selectedNote.linked_task_ids ?? []) ||
-      JSON.stringify(draftMessageRefs) !==
-        JSON.stringify(selectedNote.linked_message_refs ?? [])
-    );
-  }, [selectedNote, draftTitle, draftContent, draftTaskIds, draftMessageRefs]);
-
-  const tasksQuery = useQuery({
-    queryKey: workspaceKeys.tasks(mailboxScope),
-    queryFn: () => listTasks(),
-    enabled: builtinAccess.tasks && showLinkTaskInput,
-  });
-
-  const filteredAvailableTasks = useMemo(() => {
-    const all = tasksQuery.data ?? [];
-    const q = linkTaskInput.trim().toLowerCase();
-    return all
-      .filter((task) => !draftTaskIds.includes(task.id))
-      .filter((task) => {
-        if (!q) return true;
-        return (
-          String(task.id).includes(q) || task.title.toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 8);
-  }, [tasksQuery.data, draftTaskIds, linkTaskInput]);
-
-  const syncDraftFromNote = useCallback((note: WorkspaceNote | null) => {
-    if (!note) {
-      setDraftTitle("");
-      setDraftContent("");
-      setDraftTaskIds([]);
-      setDraftMessageRefs([]);
-      return;
+  const loadRevisions = useCallback(async (noteId: number) => {
+    setLoadingRevisions(true);
+    try {
+      const data = await listNoteRevisions(noteId);
+      setRevisions(data);
+    } catch (err) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(err),
+      });
+    } finally {
+      setLoadingRevisions(false);
     }
-    setDraftTitle(note.title);
-    setDraftContent(note.content_md);
-    setDraftTaskIds(note.linked_task_ids ?? []);
-    setDraftMessageRefs(note.linked_message_refs ?? []);
   }, []);
+
+  const loadComments = useCallback(async (noteId: number) => {
+    setLoadingComments(true);
+    try {
+      const data = await listNoteComments(noteId);
+      setComments(data);
+    } catch (err) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(err),
+      });
+    } finally {
+      setLoadingComments(false);
+    }
+  }, []);
+
+  const {
+    draftTitle,
+    setDraftTitle,
+    draftContent,
+    setDraftContent,
+    draftTaskIds,
+    setDraftTaskIds,
+    draftMessageRefs,
+    setDraftMessageRefs,
+    isDirty,
+    savingNote,
+    uploadingImage,
+    textareaRef,
+    syncDraftFromNote,
+    handleSaveNote,
+    handleUploadImage,
+    handleRestoreRevision,
+  } = useNoteEditor({
+    selectedNote,
+    notesQueryKey,
+    mailboxScope,
+    queryClient,
+    t,
+    toast,
+    formatApiError,
+    sidePanel,
+    loadRevisions,
+  });
 
   useEffect(() => {
     if (loadingSpaces) return;
@@ -383,17 +268,24 @@ function NotesPageDefault() {
         deepLinkNoteConsumedRef.current = true;
         setMobileDetailOpen(true);
         setSelectedNoteId(matched.id);
-        syncDraftFromNote(matched);
+        if (syncedNoteIdRef.current !== matched.id) {
+          syncedNoteIdRef.current = matched.id;
+          syncDraftFromNote(matched);
+        }
         return;
       }
     }
     const existing = notes.find((n) => n.id === selectedNoteId);
     if (existing) {
-      syncDraftFromNote(existing);
+      if (syncedNoteIdRef.current !== existing.id) {
+        syncedNoteIdRef.current = existing.id;
+        syncDraftFromNote(existing);
+      }
       return;
     }
     const first = notes[0] ?? null;
     setSelectedNoteId(first?.id ?? null);
+    syncedNoteIdRef.current = first?.id ?? null;
     syncDraftFromNote(first);
   }, [
     selectedSpaceId,
@@ -406,6 +298,7 @@ function NotesPageDefault() {
 
   const applySelectNote = useCallback(
     (note: WorkspaceNote) => {
+      syncedNoteIdRef.current = note.id;
       setSelectedNoteId(note.id);
       syncDraftFromNote(note);
       setMobileDetailOpen(true);
@@ -452,36 +345,6 @@ function NotesPageDefault() {
       setSelectedSpaceId(target.spaceId);
     }
   };
-
-  const loadRevisions = useCallback(async (noteId: number) => {
-    setLoadingRevisions(true);
-    try {
-      const data = await listNoteRevisions(noteId);
-      setRevisions(data);
-    } catch (err) {
-      toastRef.current({
-        variant: "destructive",
-        title: formatApiErrorRef.current(err),
-      });
-    } finally {
-      setLoadingRevisions(false);
-    }
-  }, []);
-
-  const loadComments = useCallback(async (noteId: number) => {
-    setLoadingComments(true);
-    try {
-      const data = await listNoteComments(noteId);
-      setComments(data);
-    } catch (err) {
-      toastRef.current({
-        variant: "destructive",
-        title: formatApiErrorRef.current(err),
-      });
-    } finally {
-      setLoadingComments(false);
-    }
-  }, []);
 
   useEffect(() => {
     if (!selectedNoteId) {
@@ -590,6 +453,7 @@ function NotesPageDefault() {
       void queryClient.invalidateQueries({
         queryKey: workspaceKeys.recentNotes(mailboxScope),
       });
+      syncedNoteIdRef.current = created.id;
       setSelectedNoteId(created.id);
       syncDraftFromNote(created);
       setMobileDetailOpen(true);
@@ -635,53 +499,15 @@ function NotesPageDefault() {
     handleCreateNote,
   ]);
 
-  const handleSaveNote = useCallback(async () => {
-    if (!selectedNote || savingNote) return;
-    setSavingNote(true);
-    try {
-      const updated = await updateNote(selectedNote.id, {
-        title: draftTitle.trim() || t("workspace.notes.untitled"),
-        content_md: draftContent,
-        linked_task_ids: draftTaskIds,
-        linked_message_refs: draftMessageRefs,
-      });
-      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, (prev = []) =>
-        prev.map((item) => (item.id === updated.id ? updated : item)),
-      );
-      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.recentNotes(mailboxScope),
-      });
-      syncDraftFromNote(updated);
-      if (sidePanel === "revisions") {
-        void loadRevisions(updated.id);
-      }
-      toast({
-        variant: "success",
-        title: t("workspace.notes.toast.note_saved"),
-      });
-    } catch (err) {
-      toast({ variant: "destructive", title: formatApiError(err) });
-    } finally {
-      setSavingNote(false);
-    }
-  }, [
-    selectedNote,
-    savingNote,
-    draftTitle,
-    draftContent,
-    draftTaskIds,
-    draftMessageRefs,
-    t,
-    queryClient,
-    notesQueryKey,
-    mailboxScope,
-    syncDraftFromNote,
-    sidePanel,
-    loadRevisions,
-    toast,
-    formatApiError,
-  ]);
+  useEffect(() => {
+    if (!isDirty) return;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [isDirty]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -708,60 +534,12 @@ function NotesPageDefault() {
       });
       setDeleteNoteTarget(null);
       const next = remaining[0] ?? null;
+      syncedNoteIdRef.current = next?.id ?? null;
       setSelectedNoteId(next?.id ?? null);
       syncDraftFromNote(next);
       toast({
         variant: "success",
         title: t("workspace.notes.toast.note_deleted"),
-      });
-    } catch (err) {
-      toast({ variant: "destructive", title: formatApiError(err) });
-    }
-  };
-
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || !selectedNote) return;
-    setUploadingImage(true);
-    try {
-      const { markdown } = await uploadNoteAttachment(selectedNote.id, file);
-      const el = textareaRef.current;
-      if (el && typeof el.selectionStart === "number") {
-        const start = el.selectionStart;
-        const end = el.selectionEnd;
-        const nextContent = `${draftContent.slice(0, start)}${markdown}${draftContent.slice(end)}`;
-        setDraftContent(nextContent);
-      } else {
-        setDraftContent((prev) => (prev ? `${prev}\n${markdown}` : markdown));
-      }
-      toast({
-        variant: "success",
-        title: t("workspace.notes.toast.image_uploaded"),
-      });
-    } catch (err) {
-      toast({ variant: "destructive", title: formatApiError(err) });
-    } finally {
-      setUploadingImage(false);
-    }
-  };
-
-  const handleRestoreRevision = async (revisionId: number) => {
-    if (!selectedNote) return;
-    try {
-      const restored = await restoreNoteRevision(selectedNote.id, revisionId);
-      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, (prev = []) =>
-        prev.map((item) => (item.id === restored.id ? restored : item)),
-      );
-      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.recentNotes(mailboxScope),
-      });
-      syncDraftFromNote(restored);
-      void loadRevisions(selectedNote.id);
-      toast({
-        variant: "success",
-        title: t("workspace.notes.toast.revision_restored"),
       });
     } catch (err) {
       toast({ variant: "destructive", title: formatApiError(err) });
@@ -793,161 +571,6 @@ function NotesPageDefault() {
       toast({ variant: "destructive", title: formatApiError(err) });
     }
   };
-
-  const handleAddLinkedTask = (taskIdOverride?: number) => {
-    const num = taskIdOverride ?? Number(linkTaskInput.trim());
-    if (!Number.isInteger(num) || num <= 0) return;
-    if (!draftTaskIds.includes(num)) {
-      setDraftTaskIds((prev) => [...prev, num]);
-    }
-    setLinkTaskInput("");
-    setShowLinkTaskInput(false);
-  };
-
-  const handleAddLinkedEmail = () => {
-    const subject = linkEmailSubject.trim();
-    if (!subject) return;
-    setDraftMessageRefs((prev) => [...prev, { subject }]);
-    setLinkEmailSubject("");
-    setShowLinkEmailInput(false);
-  };
-
-  const columnCls =
-    editorMode === "split"
-      ? "w-full px-6"
-      : "mx-auto w-full max-w-[68ch] px-5 md:px-6";
-
-  const sidebarBody = (
-    <>
-      <div className="flex items-center justify-between px-4 pb-1.5 pt-4">
-        <span className="text-xs font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
-          {t("workspace.notes.spaces_title")}
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          data-testid="notes-new-space-btn"
-          onClick={() => setSpaceDialogOpen(true)}
-          className={cn(BTN_GHOST, "h-7 px-2")}
-        >
-          <FolderPlus className="h-3.5 w-3.5" />
-          {t("workspace.notes.action.new_space")}
-        </Button>
-      </div>
-
-      <div
-        data-testid="notes-spaces-list"
-        className="max-h-48 space-y-0.5 overflow-auto border-b border-[var(--um-border)] px-2 pb-3"
-      >
-        {loadingSpaces ? (
-          <p className="px-2 py-1 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.loading_spaces")}
-          </p>
-        ) : spaces.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.empty_spaces")}
-          </p>
-        ) : (
-          spaces.map((space) => {
-            const active = space.id === selectedSpaceId;
-            return (
-              <div
-                key={space.id}
-                className={cn(
-                  vellumNavItem,
-                  "group gap-1 py-1 pr-1",
-                  active && vellumNavItemActive,
-                )}
-              >
-                <button
-                  type="button"
-                  data-testid={`note-space-item-${space.id}`}
-                  onClick={() => handleSelectSpace(space.id)}
-                  className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-                >
-                  <span className="truncate">{space.name}</span>
-                  <span className={cn(vellumTag, "shrink-0 text-[10px]")}>
-                    {t(`workspace.notes.visibility.${space.visibility}`)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid={`note-space-rename-${space.id}`}
-                  aria-label={t("workspace.notes.action.rename_space")}
-                  title={t("workspace.notes.action.rename_space")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRenameSpaceTarget(space);
-                    setRenameSpaceName(space.name);
-                  }}
-                  className="shrink-0 rounded-md p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100"
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  data-testid={`note-space-delete-${space.id}`}
-                  aria-label={t("workspace.notes.action.delete_space")}
-                  title={t("workspace.notes.action.delete_space")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeleteSpaceTarget(space);
-                  }}
-                  className="shrink-0 rounded-md p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      <div className="flex items-center justify-between px-4 pb-1.5 pt-3.5">
-        <span className="text-xs font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
-          {t("workspace.notes.notes_list_title")}
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          data-testid="notes-new-note-btn"
-          disabled={!selectedSpaceId || creatingNote}
-          onClick={() => void handleCreateNote()}
-          className={cn(BTN_PRIMARY, "h-7 px-2.5")}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {t("workspace.notes.action.new_note")}
-        </Button>
-      </div>
-
-      <div
-        data-testid="notes-list"
-        className="flex-1 space-y-1 overflow-auto px-2 pb-4 pt-1"
-      >
-        {loadingNotes ? (
-          <p className="px-2 py-2 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.loading_notes")}
-          </p>
-        ) : notes.length === 0 ? (
-          <p className="px-2 py-2 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.empty_notes")}
-          </p>
-        ) : (
-          notes.map((note) => (
-            <NoteListItem
-              key={note.id}
-              note={note}
-              active={note.id === selectedNoteId}
-              untitledLabel={untitledLabel}
-              onSelect={onSelectNoteFromList}
-              skipOffscreen={notes.length > NOTE_LIST_SKIP_OFFSCREEN_MIN}
-            />
-          ))
-        )}
-      </div>
-    </>
-  );
 
   return (
     <NotesAppDataProvider
@@ -990,16 +613,26 @@ function NotesPageDefault() {
         </header>
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {/* Notes column: spaces + note list (single column on mobile) */}
-          <aside
-            data-testid="notes-sidebar"
-            className={cn(
-              "min-h-0 w-full shrink-0 flex-col bg-[var(--um-ground)] md:flex md:w-72 md:border-r md:border-[var(--um-border)]",
-              mobileDetailOpen ? "hidden" : "flex",
-            )}
-          >
-            {sidebarBody}
-          </aside>
+          <NotesSidebar
+            spaces={spaces}
+            notes={notes}
+            selectedSpaceId={selectedSpaceId}
+            selectedNoteId={selectedNoteId}
+            loadingSpaces={loadingSpaces}
+            loadingNotes={loadingNotes}
+            creatingNote={creatingNote}
+            untitledLabel={untitledLabel}
+            mobileDetailOpen={mobileDetailOpen}
+            onSelectSpace={handleSelectSpace}
+            onSelectNote={onSelectNoteFromList}
+            onCreateNote={() => void handleCreateNote()}
+            onNewSpace={() => setSpaceDialogOpen(true)}
+            onRenameSpace={(space) => {
+              setRenameSpaceTarget(space);
+              setRenameSpaceName(space.name);
+            }}
+            onDeleteSpace={setDeleteSpaceTarget}
+          />
 
           {/* Paper editor pane (detail on mobile) */}
           <div
@@ -1047,631 +680,65 @@ function NotesPageDefault() {
               </div>
             ) : (
               <>
-                {/* Toolbar: single row, ghost */}
-                <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--um-border)] px-3 py-2 md:px-4">
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("workspace.notes.spaces_title")}
-                    onClick={() => setMobileDetailOpen(false)}
-                    className={cn(ICON_GHOST, "shrink-0 md:hidden")}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </Button>
-
-                  <div className="inline-flex shrink-0 rounded-full border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-0.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={editorMode === "edit"}
-                      data-testid="notes-mode-edit"
-                      onClick={() => setEditorMode("edit")}
-                      className={cn(
-                        SEGMENT_BASE,
-                        editorMode === "edit" && SEGMENT_ACTIVE,
-                      )}
-                    >
-                      <Pencil className="h-3 w-3" />
-                      <span className="hidden sm:inline">
-                        {t("workspace.notes.mode.edit")}
-                      </span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={editorMode === "split"}
-                      data-testid="notes-mode-split"
-                      onClick={() => setEditorMode("split")}
-                      className={cn(
-                        SEGMENT_BASE,
-                        editorMode === "split" && SEGMENT_ACTIVE,
-                      )}
-                    >
-                      <Columns className="h-3 w-3" />
-                      <span className="hidden sm:inline">
-                        {t("workspace.notes.mode.split")}
-                      </span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={editorMode === "preview"}
-                      data-testid="notes-mode-preview"
-                      onClick={() => setEditorMode("preview")}
-                      className={cn(
-                        SEGMENT_BASE,
-                        editorMode === "preview" && SEGMENT_ACTIVE,
-                      )}
-                    >
-                      <Eye className="h-3 w-3" />
-                      <span className="hidden sm:inline">
-                        {t("workspace.notes.mode.preview")}
-                      </span>
-                    </Button>
-                  </div>
-
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    data-testid="note-image-input"
-                    onChange={(e) => void handleUploadImage(e)}
-                    className="hidden"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    data-testid="note-upload-image-btn"
-                    disabled={uploadingImage}
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label={t("workspace.notes.action.upload_image")}
-                    title={t("workspace.notes.action.upload_image")}
-                    className={cn(BTN_GHOST, "shrink-0")}
-                  >
-                    <ImagePlus className="h-3.5 w-3.5" />
-                    <span className="hidden xl:inline">
-                      {t("workspace.notes.action.upload_image")}
-                    </span>
-                  </Button>
-
-                  <WorkspaceUIActions
-                    point="notes.editor.toolbar"
-                    context={{ note_id: selectedNote.id }}
-                  />
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    data-testid="note-revisions-btn"
-                    aria-pressed={sidePanel === "revisions"}
-                    aria-label={t("workspace.notes.action.revisions")}
-                    title={t("workspace.notes.action.revisions")}
-                    onClick={() =>
-                      setSidePanel((prev) =>
-                        prev === "revisions" ? "none" : "revisions",
-                      )
-                    }
-                    className={cn(
-                      BTN_GHOST,
-                      "shrink-0",
-                      sidePanel === "revisions" && BTN_GHOST_ACTIVE,
-                    )}
-                  >
-                    <History className="h-3.5 w-3.5" />
-                    <span className="hidden xl:inline">
-                      {t("workspace.notes.action.revisions")}
-                    </span>
-                  </Button>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    data-testid="note-comments-btn"
-                    aria-pressed={sidePanel === "comments"}
-                    aria-label={t("workspace.notes.action.comments")}
-                    title={t("workspace.notes.action.comments")}
-                    onClick={() =>
-                      setSidePanel((prev) =>
-                        prev === "comments" ? "none" : "comments",
-                      )
-                    }
-                    className={cn(
-                      BTN_GHOST,
-                      "shrink-0",
-                      sidePanel === "comments" && BTN_GHOST_ACTIVE,
-                    )}
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span className="hidden xl:inline">
-                      {t("workspace.notes.action.comments")}
-                    </span>
-                  </Button>
-
-                  <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
-                    <span
-                      className={cn(
-                        vellumTag,
-                        "hidden tabular-nums sm:inline-flex",
-                      )}
-                    >
-                      v{selectedNote.version}
-                    </span>
-                    {isDirty && !savingNote && (
-                      <span
-                        data-testid="note-unsaved-dot"
-                        role="img"
-                        aria-label={t("site_workbench.unsaved")}
-                        title={t("site_workbench.unsaved")}
-                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--um-ink-muted)]"
-                      />
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      data-testid="note-save-btn"
-                      aria-label={
-                        savingNote ? t("action.saving") : t("action.save")
-                      }
-                      disabled={savingNote}
-                      onClick={() => void handleSaveNote()}
-                      className={BTN_PRIMARY}
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">
-                        {savingNote ? t("action.saving") : t("action.save")}
-                      </span>
-                    </Button>
-
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      data-testid="note-delete-btn"
-                      aria-label={t("action.delete")}
-                      onClick={() => setDeleteNoteTarget(selectedNote)}
-                      className={cn(
-                        ICON_GHOST,
-                        "hover:text-[var(--um-danger-strong)]",
-                      )}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Linked Tasks & Linked Email Reference Chips */}
-                <div
-                  data-testid="note-links-bar"
-                  className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-[var(--um-border)] px-4 py-2 text-xs md:px-6"
-                >
-                  {builtinAccess.tasks &&
-                    draftTaskIds.map((taskId) => (
-                      <span
-                        key={`task-${taskId}`}
-                        data-testid={`note-linked-task-${taskId}`}
-                        className={cn(vellumTag, "gap-1")}
-                      >
-                        <Link
-                          to={`/workspace/tasks?task=${taskId}`}
-                          className="inline-flex items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
-                        >
-                          <CheckSquare className="h-3 w-3" />
-                          <span>
-                            {t("workspace.notes.linked_task_prefix")}#{taskId}
-                          </span>
-                        </Link>
-                        <button
-                          type="button"
-                          aria-label={t("action.remove")}
-                          onClick={() =>
-                            setDraftTaskIds((prev) =>
-                              prev.filter((id) => id !== taskId),
-                            )
-                          }
-                          className="ml-0.5 rounded-sm text-[var(--um-ink-muted)] hover:text-[var(--um-danger-strong)]"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
-
-                  {draftMessageRefs.map((ref, idx) => (
-                    <span
-                      key={`msg-${idx}`}
-                      data-testid={`note-linked-email-${idx}`}
-                      className={cn(vellumTag, "max-w-[260px] gap-1")}
-                    >
-                      {ref.folder && ref.uid ? (
-                        <Link
-                          to={`/workspace/mail/read?folder=${encodeURIComponent(ref.folder)}&uid=${ref.uid}`}
-                          className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
-                        >
-                          <Mail className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{ref.subject}</span>
-                        </Link>
-                      ) : (
-                        <>
-                          <Mail className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{ref.subject}</span>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={t("action.remove")}
-                        onClick={() =>
-                          setDraftMessageRefs((prev) =>
-                            prev.filter((_, i) => i !== idx),
-                          )
-                        }
-                        className="ml-0.5 shrink-0 rounded-sm text-[var(--um-ink-muted)] hover:text-[var(--um-danger-strong)]"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-
-                  {builtinAccess.tasks &&
-                    (showLinkTaskInput ? (
-                      <div className="relative inline-flex items-center gap-1">
-                        <Input
-                          data-testid="note-link-task-input"
-                          value={linkTaskInput}
-                          onChange={(e) => setLinkTaskInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddLinkedTask();
-                            } else if (e.key === "Escape") {
-                              setShowLinkTaskInput(false);
-                            }
-                          }}
-                          placeholder={t(
-                            "workspace.notes.link_task_placeholder",
-                          )}
-                          className={cn(FIELD, "h-7 w-40 px-2.5 text-xs")}
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleAddLinkedTask()}
-                          className={cn(BTN_SECONDARY, "h-7 px-2.5")}
-                        >
-                          {t("action.add")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={t("action.cancel")}
-                          onClick={() => setShowLinkTaskInput(false)}
-                          className={cn(ICON_GHOST, "h-7 w-7")}
-                        >
-                          <X className="h-3 w-3" />
-                        </Button>
-                        {filteredAvailableTasks.length > 0 && (
-                          <div
-                            data-testid="note-link-task-dropdown"
-                            className="absolute left-0 top-8 z-30 max-h-48 w-64 overflow-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 shadow-[var(--um-shadow-card)]"
-                          >
-                            {filteredAvailableTasks.map((task) => (
-                              <button
-                                key={task.id}
-                                type="button"
-                                data-testid={`note-link-task-option-${task.id}`}
-                                onClick={() => handleAddLinkedTask(task.id)}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--um-row-hover)]"
-                              >
-                                <span className="shrink-0 font-mono text-[var(--um-ink-muted)]">
-                                  #{task.id}
-                                </span>
-                                <span className="truncate">{task.title}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        data-testid="note-add-task-link-btn"
-                        onClick={() => setShowLinkTaskInput(true)}
-                        className={cn(BTN_GHOST, "h-6 px-2 text-[11px]")}
-                      >
-                        <CheckSquare className="h-3 w-3" />
-                        {t("workspace.notes.action.link_task")}
-                      </Button>
-                    ))}
-
-                  {showLinkEmailInput ? (
-                    <div className="inline-flex items-center gap-1">
-                      <Input
-                        data-testid="note-link-email-input"
-                        value={linkEmailSubject}
-                        onChange={(e) => setLinkEmailSubject(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleAddLinkedEmail();
-                          } else if (e.key === "Escape") {
-                            setLinkEmailSubject("");
-                            setShowLinkEmailInput(false);
-                          }
-                        }}
-                        placeholder={t(
-                          "workspace.notes.link_email_placeholder",
-                        )}
-                        className={cn(FIELD, "h-7 w-40 px-2.5 text-xs")}
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleAddLinkedEmail}
-                        className={cn(BTN_SECONDARY, "h-7 px-2.5")}
-                      >
-                        {t("action.add")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        data-testid="note-link-email-cancel-btn"
-                        aria-label={t("action.cancel")}
-                        onClick={() => {
-                          setLinkEmailSubject("");
-                          setShowLinkEmailInput(false);
-                        }}
-                        className={cn(ICON_GHOST, "h-7 w-7")}
-                      >
-                        <X className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      data-testid="note-add-email-link-btn"
-                      onClick={() => setShowLinkEmailInput(true)}
-                      className={cn(BTN_GHOST, "h-6 px-2 text-[11px]")}
-                    >
-                      <Mail className="h-3 w-3" />
-                      {t("workspace.notes.action.link_email")}
-                    </Button>
-                  )}
-                </div>
-
-                {/* Title + Editor & Split Preview */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <div className={cn(columnCls, "shrink-0 pt-6 md:pt-8")}>
-                    <Input
-                      data-testid="note-title-input"
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      placeholder={t("workspace.notes.title_placeholder")}
-                      className="h-auto w-full rounded-none border-0 bg-transparent p-0 text-[26px] font-semibold leading-[1.25] tracking-[-0.025em] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
-                    />
-                    <div className="mt-4 border-b border-[var(--um-border)]" />
-                  </div>
-
-                  <div className="flex min-h-0 flex-1 overflow-hidden">
-                    {(editorMode === "edit" || editorMode === "split") && (
-                      <div
-                        className={cn(
-                          "flex min-h-0 flex-1 flex-col overflow-auto pb-6 pt-4",
-                          editorMode === "split" &&
-                            "border-r border-[var(--um-border)]",
-                        )}
-                      >
-                        <div className={cn(columnCls, "flex min-h-0 flex-1")}>
-                          <Textarea
-                            ref={textareaRef}
-                            data-testid="note-markdown-editor"
-                            value={draftContent}
-                            onChange={(e) => setDraftContent(e.target.value)}
-                            placeholder={t(
-                              "workspace.notes.editor_placeholder",
-                            )}
-                            className="h-full min-h-[240px] w-full flex-1 resize-none rounded-none border-0 bg-transparent p-0 text-[15px] leading-[1.78] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {(editorMode === "preview" || editorMode === "split") && (
-                      <div
-                        data-testid="note-preview-pane"
-                        className={cn(
-                          "min-h-0 flex-1 overflow-auto pb-8 pt-3",
-                          editorMode === "split" &&
-                            "bg-[var(--um-surface-subtle)]",
-                        )}
-                      >
-                        <div className={columnCls}>
-                          <MarkdownPreview
-                            content={previewContent}
-                            emptyText={t("workspace.notes.preview_empty")}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div
-                    data-testid="notes-plugin-sidebar"
-                    className={cn(columnCls, "shrink-0 pb-3 empty:hidden")}
-                  >
-                    <WorkspaceUIActions
-                      point="notes.note.sidebar"
-                      display="panel"
-                      context={{
-                        note_id: selectedNote.id,
-                        space_id: selectedNote.space_id,
-                      }}
-                    />
-                  </div>
-                </div>
+                <NotesToolbar
+                  editorMode={editorMode}
+                  sidePanel={sidePanel}
+                  noteId={selectedNote.id}
+                  version={selectedNote.version}
+                  isDirty={isDirty}
+                  saving={savingNote}
+                  uploading={uploadingImage}
+                  onEditorMode={setEditorMode}
+                  onToggleRevisions={() =>
+                    setSidePanel((prev) =>
+                      prev === "revisions" ? "none" : "revisions",
+                    )
+                  }
+                  onToggleComments={() =>
+                    setSidePanel((prev) =>
+                      prev === "comments" ? "none" : "comments",
+                    )
+                  }
+                  onBack={() => setMobileDetailOpen(false)}
+                  onUploadImage={(event) => void handleUploadImage(event)}
+                  onSave={() => void handleSaveNote()}
+                  onDelete={() => setDeleteNoteTarget(selectedNote)}
+                />
+                <NoteLinks
+                  mailboxScope={mailboxScope}
+                  draftTaskIds={draftTaskIds}
+                  draftMessageRefs={draftMessageRefs}
+                  setDraftTaskIds={setDraftTaskIds}
+                  setDraftMessageRefs={setDraftMessageRefs}
+                />
+                <NoteEditor
+                  editorMode={editorMode}
+                  draftTitle={draftTitle}
+                  draftContent={draftContent}
+                  selectedNoteId={selectedNote.id}
+                  spaceId={selectedNote.space_id}
+                  textareaRef={textareaRef}
+                  onTitleChange={setDraftTitle}
+                  onContentChange={setDraftContent}
+                />
               </>
             )}
           </div>
 
-          {/* Right Panel: Revision History or Comments */}
           {selectedNote && sidePanel !== "none" && (
-            <>
-              <div
-                className="fixed inset-0 z-30 bg-black/20 xl:hidden"
-                onClick={() => setSidePanel("none")}
-              />
-              <aside
-                data-testid={`notes-panel-${sidePanel}`}
-                className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] shrink-0 flex-col border-l border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] xl:static xl:z-auto xl:shadow-none"
-              >
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] px-4 py-3">
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
-                    {sidePanel === "revisions"
-                      ? t("workspace.notes.revisions.title")
-                      : t("workspace.notes.comments.title")}
-                  </span>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("action.close")}
-                    onClick={() => setSidePanel("none")}
-                    className={cn(ICON_GHOST, "h-7 w-7")}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-
-                {sidePanel === "revisions" ? (
-                  <div className="flex-1 overflow-auto px-4 py-1">
-                    {loadingRevisions ? (
-                      <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                        {t("workspace.notes.revisions.loading")}
-                      </p>
-                    ) : revisions.length === 0 ? (
-                      <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                        {t("workspace.notes.revisions.empty")}
-                      </p>
-                    ) : (
-                      revisions.map((rev) => (
-                        <div
-                          key={rev.id}
-                          data-testid={`note-revision-${rev.id}`}
-                          className="space-y-1.5 border-b border-[var(--um-border)] py-3 last:border-b-0"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={cn(vellumTag, "tabular-nums")}>
-                              v{rev.version}
-                            </span>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              data-testid={`note-restore-revision-${rev.id}`}
-                              onClick={() => void handleRestoreRevision(rev.id)}
-                              className={cn(
-                                BTN_SECONDARY,
-                                "h-7 px-2.5 text-[11px]",
-                              )}
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              {t("workspace.notes.revisions.restore")}
-                            </Button>
-                          </div>
-                          <p className="truncate text-[13px] font-medium text-[var(--um-ink)]">
-                            {rev.title}
-                          </p>
-                          {rev.editor_email && (
-                            <p className="truncate text-[11.5px] text-[var(--um-ink-muted)]">
-                              {rev.editor_email}
-                            </p>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    <div className="flex-1 overflow-auto px-4 py-1">
-                      {loadingComments ? (
-                        <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                          {t("workspace.notes.comments.loading")}
-                        </p>
-                      ) : comments.length === 0 ? (
-                        <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                          {t("workspace.notes.comments.empty")}
-                        </p>
-                      ) : (
-                        comments.map((comment) => (
-                          <div
-                            key={comment.id}
-                            data-testid={`note-comment-${comment.id}`}
-                            className="space-y-1 border-b border-[var(--um-border)] py-3 last:border-b-0"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[11.5px] font-medium text-[var(--um-ink-muted)]">
-                                {comment.author_email ||
-                                  t("workspace.notes.comments.anonymous")}
-                              </span>
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                data-testid={`note-comment-delete-${comment.id}`}
-                                aria-label={t("action.delete")}
-                                onClick={() => setDeleteCommentTarget(comment)}
-                                className={cn(
-                                  ICON_GHOST,
-                                  "h-6 w-6 hover:text-[var(--um-danger-strong)]",
-                                )}
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </Button>
-                            </div>
-                            <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--um-ink)]">
-                              {comment.body}
-                            </p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    <form
-                      onSubmit={(e) => void handleAddComment(e)}
-                      className="flex items-center gap-1.5 border-t border-[var(--um-border)] p-3"
-                    >
-                      <Input
-                        data-testid="note-comment-input"
-                        value={commentBody}
-                        onChange={(e) => setCommentBody(e.target.value)}
-                        placeholder={t("workspace.notes.comments.placeholder")}
-                        className={cn(FIELD, "h-8 flex-1 text-xs")}
-                      />
-                      <Button
-                        type="submit"
-                        size="icon"
-                        data-testid="note-comment-submit"
-                        aria-label={t("workspace.notes.comments.send")}
-                        className="h-8 w-8 shrink-0 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                      </Button>
-                    </form>
-                  </div>
-                )}
-              </aside>
-            </>
+            <NotesSidePanel
+              sidePanel={sidePanel}
+              revisions={revisions}
+              loadingRevisions={loadingRevisions}
+              comments={comments}
+              loadingComments={loadingComments}
+              commentBody={commentBody}
+              onCommentBody={setCommentBody}
+              onClose={() => setSidePanel("none")}
+              onRestore={(revisionId) => void handleRestoreRevision(revisionId)}
+              onAddComment={(event) => void handleAddComment(event)}
+              onDeleteComment={setDeleteCommentTarget}
+            />
           )}
         </div>
 

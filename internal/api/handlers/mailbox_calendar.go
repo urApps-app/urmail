@@ -23,9 +23,9 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -58,8 +58,8 @@ type MailboxCalendarHandler struct {
 	InviteSender collab.InviteSender
 	// Submitter and Vault send real invitation mail on confirmed sends when
 	// InviteSender is not pre-wired.
-	Submitter      webmail.Submitter
-	Vault          webmail.CredentialVault
+	Submitter      mailbox.Submitter
+	Vault          mailbox.CredentialVault
 	EventPublisher WorkspaceEventPublisher
 	// Sched（M5 T2b）非空时，被可写链路覆盖的日历上的写入改走「调度确认 + 单一发送方」；nil 保持既有行为。
 	Sched *sched.Service
@@ -1664,12 +1664,12 @@ func (h MailboxCalendarHandler) RSVPEvent(c *gin.Context) {
 				if ics, icsErr := collab.ResponseICS(replyEvent, row.Organizer, addr, partstat, int(row.InvitationSequence), time.Now().UTC()); icsErr == nil {
 					sendCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 					defer cancel()
-					_, _ = h.Submitter.Send(sendCtx, session.Address, password, webmail.Outgoing{
+					_, _ = h.Submitter.Send(sendCtx, session.Address, password, mailbox.Outgoing{
 						From:    addr,
 						To:      []string{row.Organizer},
 						Subject: "Re: " + event.Summary,
 						Text:    fmt.Sprintf("%s: %s", partstat, event.Summary),
-						Attachments: []webmail.OutgoingAttachment{{
+						Attachments: []mailbox.OutgoingAttachment{{
 							Filename:    "response.ics",
 							ContentType: "text/calendar; charset=utf-8; method=REPLY",
 							Content:     []byte(ics),

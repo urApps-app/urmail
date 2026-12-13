@@ -26,8 +26,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const pageComposeMail = byte(21)
@@ -186,7 +186,7 @@ func (s *Server) handleSendMail(c *gin.Context, sess Session, deviceID string, r
 	submission, err := s.Submitter.Send(ctx, sess.Address, secret, outgoing)
 	if err != nil {
 		status := "failed"
-		if errors.Is(err, webmail.ErrSubmitUncertain) {
+		if errors.Is(err, mailbox.ErrSubmitUncertain) {
 			status = "uncertain"
 		}
 		_ = s.finishSend(sess, jobID, status, receipt)
@@ -234,8 +234,8 @@ func (s *Server) finishSend(sess Session, id int64, status string, receipt sendR
 
 // parseOutgoingMIME decodes the device's RFC 5322 MIME into the shared SMTP
 // model. Bcc is an envelope recipient only: NetSubmitter omits its header.
-func parseOutgoingMIME(raw []byte) (webmail.Outgoing, error) {
-	var out webmail.Outgoing
+func parseOutgoingMIME(raw []byte) (mailbox.Outgoing, error) {
+	var out mailbox.Outgoing
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		return out, err
@@ -278,7 +278,7 @@ func parseOutgoingMIME(raw []byte) (webmail.Outgoing, error) {
 	return out, err
 }
 
-func decodeMIMEPart(h mail.Header, r io.Reader, out *webmail.Outgoing, depth int, parts *int) error {
+func decodeMIMEPart(h mail.Header, r io.Reader, out *mailbox.Outgoing, depth int, parts *int) error {
 	*parts++
 	if depth > 12 || *parts > 100 {
 		return errors.New("MIME nesting limit")
@@ -337,7 +337,7 @@ func decodeMIMEPart(h mail.Header, r io.Reader, out *webmail.Outgoing, depth int
 		if filename == "" {
 			filename = "attachment"
 		}
-		out.Attachments = append(out.Attachments, webmail.OutgoingAttachment{Filename: filename, ContentType: media, Content: data, ContentID: strings.Trim(h.Get("Content-ID"), "<>"), Inline: disposition == "inline"})
+		out.Attachments = append(out.Attachments, mailbox.OutgoingAttachment{Filename: filename, ContentType: media, Content: data, ContentID: strings.Trim(h.Get("Content-ID"), "<>"), Inline: disposition == "inline"})
 		return nil
 	}
 	if label := params["charset"]; label != "" {
@@ -425,7 +425,7 @@ func composeCommandToken(cmd string) byte {
 	}
 }
 
-func (s *Server) prepareSmart(ctx context.Context, sess Session, deviceID, secret string, req *Node, out *webmail.Outgoing) string {
+func (s *Server) prepareSmart(ctx context.Context, sess Session, deviceID, secret string, req *Node, out *mailbox.Outgoing) string {
 	source := req.Child(0x0B)
 	if source == nil || source.Page != pageComposeMail || source.Child(0x0E) != nil || source.Child(0x0F) != nil {
 		return "106"
@@ -508,7 +508,7 @@ func (s *Server) prepareSmart(ctx context.Context, sess Session, deviceID, secre
 			if total > maxRequestBodySize {
 				return "113"
 			}
-			out.Attachments = append(out.Attachments, webmail.OutgoingAttachment{Filename: name, ContentType: ct, Content: data, ContentID: att.ContentID, Inline: att.ContentID != ""})
+			out.Attachments = append(out.Attachments, mailbox.OutgoingAttachment{Filename: name, ContentType: ct, Content: data, ContentID: att.ContentID, Inline: att.ContentID != ""})
 		}
 	}
 	return ""

@@ -20,9 +20,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type importIMAPFixture struct {
@@ -36,24 +36,24 @@ type importIMAPFixture struct {
 }
 
 func (c *importIMAPFixture) Close() error { return nil }
-func (c *importIMAPFixture) GetThreadMembers(context.Context, string, uint32, webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
-	return webmail.ThreadMembersResult{}, nil
+func (c *importIMAPFixture) GetThreadMembers(context.Context, string, uint32, mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
+	return mailbox.ThreadMembersResult{}, nil
 }
 func (c *importIMAPFixture) FolderUIDValidity(context.Context, string) (uint32, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.validity, nil
 }
-func (c *importIMAPFixture) FindImportCopies(_ context.Context, folder string, raw []byte, validity uint32) ([]webmail.DraftSaveResult, error) {
+func (c *importIMAPFixture) FindImportCopies(_ context.Context, folder string, raw []byte, validity uint32) ([]mailbox.DraftSaveResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.scanFailure || validity != c.validity {
 		return nil, errors.New("explicit incomplete inventory fixture")
 	}
-	results := []webmail.DraftSaveResult{}
+	results := []mailbox.DraftSaveResult{}
 	for uid, stored := range c.messages {
 		if bytes.Equal(raw, stored) {
-			results = append(results, webmail.DraftSaveResult{Folder: folder, UID: uid, UIDValidity: c.validity})
+			results = append(results, mailbox.DraftSaveResult{Folder: folder, UID: uid, UIDValidity: c.validity})
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].UID < results[j].UID })
@@ -64,40 +64,40 @@ func (c *importIMAPFixture) GetRawMessage(_ context.Context, _ string, uid uint3
 	defer c.mu.Unlock()
 	raw, ok := c.messages[uid]
 	if !ok {
-		return nil, c.validity, webmail.ErrMessageNotFound
+		return nil, c.validity, mailbox.ErrMessageNotFound
 	}
 	return append([]byte(nil), raw...), c.validity, nil
 }
-func (c *importIMAPFixture) ImportMessage(_ context.Context, folder string, raw []byte) (webmail.DraftSaveResult, error) {
+func (c *importIMAPFixture) ImportMessage(_ context.Context, folder string, raw []byte) (mailbox.DraftSaveResult, error) {
 	c.mu.Lock()
 	hook := c.hook
 	c.mu.Unlock()
 	if hook != nil {
 		if e := hook(); e != nil {
-			return webmail.DraftSaveResult{}, e
+			return mailbox.DraftSaveResult{}, e
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.appends++
 	if c.failBefore {
-		return webmail.DraftSaveResult{}, errors.New("injected disconnect before APPEND acceptance")
+		return mailbox.DraftSaveResult{}, errors.New("injected disconnect before APPEND acceptance")
 	}
 	c.next++
 	uid := c.next
 	c.messages[uid] = append([]byte(nil), raw...)
 	if c.failAfter {
-		return webmail.DraftSaveResult{}, errors.New("injected disconnect after durable APPEND")
+		return mailbox.DraftSaveResult{}, errors.New("injected disconnect after durable APPEND")
 	}
-	return webmail.DraftSaveResult{Folder: folder, UID: uid, UIDValidity: c.validity}, nil
+	return mailbox.DraftSaveResult{Folder: folder, UID: uid, UIDValidity: c.validity}, nil
 }
 
 type importFixtureDialer struct{ clients map[string]*importIMAPFixture }
 
-func (d importFixtureDialer) Dial(_ context.Context, address, _ string) (webmail.Client, error) {
+func (d importFixtureDialer) Dial(_ context.Context, address, _ string) (mailbox.Client, error) {
 	c, ok := d.clients[address]
 	if !ok {
-		return nil, webmail.ErrDialFailed
+		return nil, mailbox.ErrDialFailed
 	}
 	return c, nil
 }
@@ -145,7 +145,7 @@ func newImportHTTPFixture(t *testing.T) *importHTTPFixture {
 	}
 	f.client = clients["alice@mail-import.test"]
 	nativeStore := StoreMailboxNative{Q: store.New(platform)}
-	f.native = &MailboxNativeHandler{Enabled: true, Pool: platform, Auth: nativeStore, Sessions: nativeStore, Secrets: authFixtureSecrets(), Vault: webmail.NewMemoryVault(), Dialer: importFixtureDialer{clients}}
+	f.native = &MailboxNativeHandler{Enabled: true, Pool: platform, Auth: nativeStore, Sessions: nativeStore, Secrets: authFixtureSecrets(), Vault: mailbox.NewMemoryVault(), Dialer: importFixtureDialer{clients}}
 	router := gin.New()
 	router.Use(middleware.BrandHostBoundary(platform))
 	router.POST("/api/v1/mailbox/session", f.native.CreateSession)
@@ -197,7 +197,7 @@ func (f *importHTTPFixture) call(t *testing.T, method, path, token string, body 
 	return response.StatusCode, out
 }
 func (f *importHTTPFixture) preview(t *testing.T, raw []byte, format, key, policy string) (int, map[string]any) {
-	return f.call(t, "POST", "/imports/preview", f.token, map[string]any{"format": format, "filename": "source." + format, "content_base64": base64.StdEncoding.EncodeToString(raw), "folder_enc": webmail.EncodeFolderName("INBOX"), "uid_validity": 9, "duplicate_policy": policy}, key)
+	return f.call(t, "POST", "/imports/preview", f.token, map[string]any{"format": format, "filename": "source." + format, "content_base64": base64.StdEncoding.EncodeToString(raw), "folder_enc": mailbox.EncodeFolderName("INBOX"), "uid_validity": 9, "duplicate_policy": policy}, key)
 }
 func importFixtureMessage(id string) []byte {
 	return []byte("Message-ID: <" + id + "@fixture.test>\r\nFrom: sender@fixture.test\r\nTo: alice@mail-import.test\r\nSubject: Synthetic " + id + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nOriginal " + id + " payload.\r\n")

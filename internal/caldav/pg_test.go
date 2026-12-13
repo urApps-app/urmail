@@ -13,9 +13,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 /* pgFixture owns one migrated database, two mailboxes and a server. */
@@ -80,9 +80,9 @@ func newPGFixture(t *testing.T) *pgFixture {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	handler := handlers.MailboxCalendarHandler{Service: appcollab.Service{Q: queries}}
-	sessionFor := func(mailbox int64) gin.HandlerFunc {
+	sessionFor := func(mailboxID int64) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: tenant, MailboxID: mailbox})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: tenant, MailboxID: mailboxID})
 			c.Next()
 		}
 	}

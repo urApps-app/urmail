@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeSecrets struct {
@@ -91,7 +91,7 @@ type fakeIMAP struct {
 	appendCalls              int
 	appendErr, findErr       error
 
-	from        []webmail.Address
+	from        []mailbox.Address
 	validity    uint32
 	beforeFetch func(context.Context)
 	onDelete    func()
@@ -100,26 +100,26 @@ type fakeIMAP struct {
 	mu          sync.Mutex
 }
 
-func (*fakeIMAP) ListFolders(context.Context) ([]webmail.Folder, error) { return nil, nil }
-func (*fakeIMAP) ListMessages(context.Context, string, webmail.ListOpts) (webmail.ListResult, error) {
-	return webmail.ListResult{}, nil
+func (*fakeIMAP) ListFolders(context.Context) ([]mailbox.Folder, error) { return nil, nil }
+func (*fakeIMAP) ListMessages(context.Context, string, mailbox.ListOpts) (mailbox.ListResult, error) {
+	return mailbox.ListResult{}, nil
 }
 func (f *fakeIMAP) FolderUIDValidity(context.Context, string) (uint32, error) { return f.validity, nil }
-func (f *fakeIMAP) GetMessage(ctx context.Context, _ string, uid uint32) (*webmail.Message, error) {
+func (f *fakeIMAP) GetMessage(ctx context.Context, _ string, uid uint32) (*mailbox.Message, error) {
 	if f.beforeFetch != nil {
 		f.beforeFetch(ctx)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &webmail.Message{MessageSummary: webmail.MessageSummary{UID: uid, Subject: "scheduled", From: f.from}, To: []webmail.Address{{Email: "recipient@example.test"}}, Text: "body"}, nil
+	return &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: uid, Subject: "scheduled", From: f.from}, To: []mailbox.Address{{Email: "recipient@example.test"}}, Text: "body"}, nil
 }
 func (*fakeIMAP) GetAttachment(context.Context, string, uint32, string) (string, string, []byte, error) {
 	return "", "", nil, errors.New("no attachment")
 }
 func (*fakeIMAP) SetFlags(context.Context, string, []uint32, []string, []string) error { return nil }
-func (*fakeIMAP) MoveMessages(context.Context, string, []uint32, string) (webmail.MoveResult, error) {
-	return webmail.MoveResult{}, nil
+func (*fakeIMAP) MoveMessages(context.Context, string, []uint32, string) (mailbox.MoveResult, error) {
+	return mailbox.MoveResult{}, nil
 }
 func (f *fakeIMAP) DeleteMessages(context.Context, string, []uint32, bool) error {
 	f.mu.Lock()
@@ -131,27 +131,27 @@ func (f *fakeIMAP) DeleteMessages(context.Context, string, []uint32, bool) error
 	return f.deleteErr
 }
 func (*fakeIMAP) EnsureDraftsFolder(context.Context) (string, error) { return "Drafts", nil }
-func (*fakeIMAP) SaveDraft(context.Context, string, webmail.Outgoing, uint32, uint32) (webmail.DraftSaveResult, error) {
-	return webmail.DraftSaveResult{}, nil
+func (*fakeIMAP) SaveDraft(context.Context, string, mailbox.Outgoing, uint32, uint32) (mailbox.DraftSaveResult, error) {
+	return mailbox.DraftSaveResult{}, nil
 }
-func (f *fakeIMAP) SaveSentCopy(context.Context, []byte) (webmail.DraftSaveResult, error) {
+func (f *fakeIMAP) SaveSentCopy(context.Context, []byte) (mailbox.DraftSaveResult, error) {
 	f.appendCalls++
 	if f.appendErr == nil || f.appendStored {
 		f.copyStored = true
 	}
-	return webmail.DraftSaveResult{}, f.appendErr
+	return mailbox.DraftSaveResult{}, f.appendErr
 }
 func (*fakeIMAP) MoveToTrash(context.Context, string, []uint32) (string, error) {
 	return "Trash", nil
 }
 func (*fakeIMAP) Close() error { return nil }
-func (*fakeIMAP) GetThreadMembers(context.Context, string, uint32, webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
-	return webmail.ThreadMembersResult{}, nil
+func (*fakeIMAP) GetThreadMembers(context.Context, string, uint32, mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
+	return mailbox.ThreadMembersResult{}, nil
 }
 
-type fakeDialer struct{ client webmail.Client }
+type fakeDialer struct{ client mailbox.Client }
 
-func (d fakeDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (d fakeDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	return d.client, nil
 }
 
@@ -163,7 +163,7 @@ type fakeSubmitter struct {
 	before        func()
 }
 
-func (s *fakeSubmitter) Send(_ context.Context, _, _ string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (s *fakeSubmitter) Send(_ context.Context, _, _ string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -171,7 +171,7 @@ func (s *fakeSubmitter) Send(_ context.Context, _, _ string, msg webmail.Outgoin
 	if s.before != nil {
 		s.before()
 	}
-	return webmail.Submission{Raw: []byte("raw")}, s.err
+	return mailbox.Submission{Raw: []byte("raw")}, s.err
 }
 
 func workerFixture() (*Worker, *fakeStore, *fakeIMAP, *fakeSubmitter) {
@@ -188,8 +188,8 @@ func TestWorkerDeliveryOutcome(t *testing.T) {
 		status string
 		retry  bool
 	}{
-		{"accepted", nil, "sent", false}, {"known rejection", webmail.ErrSubmitFailed, "pending", true},
-		{"lost acknowledgement", webmail.ErrSubmitUncertain, "uncertain", false}, {"unclassified outcome", errors.New("unknown outcome"), "uncertain", false},
+		{"accepted", nil, "sent", false}, {"known rejection", mailbox.ErrSubmitFailed, "pending", true},
+		{"lost acknowledgement", mailbox.ErrSubmitUncertain, "uncertain", false}, {"unclassified outcome", errors.New("unknown outcome"), "uncertain", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, st, imap, submit := workerFixture()
@@ -333,7 +333,7 @@ func (s aliasGrantStore) PlatformMailboxSenderIdentityAllowed(context.Context, s
 func TestWorkerRechecksSavedAliasGrantBeforeSubmission(t *testing.T) {
 	for _, allowed := range []int64{0, 1} {
 		worker, st, imap, submit := workerFixture()
-		imap.from = []webmail.Address{{Name: "Team Desk", Email: "team@example.test"}}
+		imap.from = []mailbox.Address{{Name: "Team Desk", Email: "team@example.test"}}
 		worker.opts.Store = aliasGrantStore{fakeStore: st, allowed: allowed}
 		if _, err := worker.Step(t.Context()); err != nil {
 			t.Fatal(err)

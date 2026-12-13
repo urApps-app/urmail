@@ -15,11 +15,11 @@ interface InlineAlertProps {
 const variantStyles: Record<AlertVariant, string> = {
   info: "border-[var(--console-border,var(--border))] bg-muted/40 text-foreground",
   success:
-    "border-[var(--um-success-border)] bg-[var(--um-success-fill)] text-[var(--um-success-text)]",
+    "border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]",
   warning:
-    "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
+    "border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] text-[var(--console-status-warn-text)]",
   destructive:
-    "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
+    "border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] text-[var(--console-status-danger-text)]",
 };
 
 const variantIcons: Record<

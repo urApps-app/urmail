@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type groupCreateStore struct{ err error }
@@ -34,7 +34,7 @@ func TestCreateGroupMissingAddressBookIsNotFound(t *testing.T) {
 	r := gin.New()
 	h := MailboxContactsHandler{Groups: groupCreateStore{err: pgx.ErrNoRows}}
 	r.POST("/groups", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 2})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 2})
 		h.CreateGroup(c)
 	})
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/groups", strings.NewReader(`{"addressbook_id":4,"name":"A"}`))
@@ -52,7 +52,7 @@ func TestCreateGroupDuplicateReturnsConflict(t *testing.T) {
 	r := gin.New()
 	h := MailboxContactsHandler{Groups: groupCreateStore{err: &pgconn.PgError{Code: "23505"}}}
 	r.POST("/groups", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 2})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 2})
 		h.CreateGroup(c)
 	})
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/groups", strings.NewReader(`{"addressbook_id":4,"name":"A"}`))

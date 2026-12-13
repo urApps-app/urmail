@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, Settings, Stethoscope, X } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
@@ -30,7 +30,6 @@ import {
 import { toast } from "@/components/ui/toast";
 import { SettingsEditor } from "@/features/auth/settings-editor";
 import { SupportDiagnostics } from "@/features/support/support-diagnostics";
-import { PlatformDNSCredentialsDialog } from "@/features/domains/platform-dns-credentials-dialog";
 
 interface LocalizedText {
   "zh-CN"?: string;
@@ -58,11 +57,12 @@ const textAreaClass =
 export function SystemPage() {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { hasPermission } = useAuth();
+  const { hasPermission, domainScope } = useAuth();
   const errorMessage = useApiErrorMessage();
 
   const canManageSystem = hasPermission("system:manage");
-  const [dnsVaultOpen, setDnsVaultOpen] = useState(false);
+  const canOpenDNSVault =
+    hasPermission("domains:write") && domainScope !== "selected";
 
   const availableTabs: SettingsShellItem<SystemTab>[] = [
     {
@@ -146,26 +146,16 @@ export function SystemPage() {
           <div className="space-y-6">
             <SettingsEditor platform />
 
-            {canManageSystem && (
-              <Card className={CONSOLE_CARD_CLASS}>
-                <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
-                  <div className="space-y-1">
-                    <CardTitle className="text-[15px] font-semibold flex items-center gap-2">
-                      <KeyRound className="h-4 w-4 text-primary" />
-                      {t("dns.vault.title")}
-                    </CardTitle>
-                    <CardDescription>{t("dns.vault.desc")}</CardDescription>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setDnsVaultOpen(true)}
-                    className="shrink-0"
-                  >
-                    {t("dns.vault.title")}
-                  </Button>
-                </CardHeader>
-              </Card>
+            {canOpenDNSVault && (
+              <p className="text-sm">
+                <Link
+                  to="/console/domains?vault=1"
+                  className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {t("dns.vault.title")}
+                </Link>
+              </p>
             )}
 
             <Card className={CONSOLE_CARD_CLASS}>
@@ -430,11 +420,6 @@ export function SystemPage() {
           />
         )}
       </SettingsShell>
-
-      <PlatformDNSCredentialsDialog
-        open={dnsVaultOpen}
-        onOpenChange={setDnsVaultOpen}
-      />
     </div>
   );
 }

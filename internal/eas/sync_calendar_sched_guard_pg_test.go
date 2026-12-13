@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // TestSyncCalendarSchedulingGuardRejectionPG：设备（EAS）没有确认令牌通道。可写链路覆盖的日历上，
@@ -54,7 +54,7 @@ func TestSyncCalendarSchedulingGuardRejectionPG(t *testing.T) {
 	}
 	lockedVersion, lockedSummary, _ := state(locked)
 
-	r, _ := newEASRouter(t, f, webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
+	r, _ := newEASRouter(t, f, mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA})
 	collection := "cal:" + strconv.FormatInt(f.cal, 10)
 	key := "0"
 	round := func(commands ...*Node) *Node {

@@ -9,7 +9,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import { NotesPage } from "./notes-page";
 import type {
   NoteComment,
@@ -40,7 +40,7 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
     err instanceof Error ? err.message : "Error",
 }));
 
-vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
+vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
   const actual = await importOriginal<typeof mailboxApi>();
   return {
     ...actual,
@@ -138,7 +138,7 @@ describe("NotesPage", () => {
     const emailChip = screen.getByTestId("note-linked-email-0");
     expect(emailChip.textContent).toContain("Release Signoff");
     expect(emailChip.querySelector("a")?.getAttribute("href")).toBe(
-      "/workspace/mail/read?folder=INBOX&uid=7",
+      "/workspace/popout/read?folder=INBOX&uid=7",
     );
   });
 
@@ -468,6 +468,69 @@ describe("NotesPage", () => {
         expect.objectContaining({
           method: "PATCH",
           body: expect.objectContaining({ title: "Updated Checklist" }),
+        }),
+      );
+    });
+  });
+
+  it("keeps newer editor input when an older save response returns", async () => {
+    const note = SAMPLE_NOTES[0];
+    let releasePatch: (value: WorkspaceNote) => void = () => {};
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (path, opts) => {
+        const method = (opts as { method?: string } | undefined)?.method;
+        if (path === "/api/v1/mailbox/workspace/note-spaces") {
+          return { spaces: SAMPLE_SPACES };
+        }
+        if (String(path).startsWith("/api/v1/mailbox/workspace/notes?")) {
+          return { notes: [note] };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes/10" &&
+          method === "PATCH"
+        ) {
+          return new Promise((resolve) => {
+            releasePatch = resolve;
+          });
+        }
+        return { notes: [note] };
+      },
+    );
+
+    renderNotes();
+    const editor = (await screen.findByTestId(
+      "note-markdown-editor",
+    )) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByTestId("note-save-btn"));
+    const newer = `${note.content_md}\n\nnewer line`;
+    fireEvent.change(editor, { target: { value: newer } });
+    releasePatch({ ...note, version: 3, content_md: note.content_md });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("note-markdown-editor") as HTMLTextAreaElement)
+          .value,
+      ).toBe(newer);
+    });
+    await waitFor(() => {
+      const patches = vi
+        .mocked(mailboxApi.mailboxRequest)
+        .mock.calls.filter(
+          ([path, opts]) =>
+            path === "/api/v1/mailbox/workspace/notes/10" &&
+            (opts as { method?: string } | undefined)?.method === "PATCH",
+        );
+      expect(patches.length).toBeGreaterThanOrEqual(2);
+      expect(
+        (
+          patches[1][1] as {
+            body?: { content_md?: string; expected_version?: number };
+          }
+        ).body,
+      ).toEqual(
+        expect.objectContaining({
+          content_md: newer,
+          expected_version: 3,
         }),
       );
     });

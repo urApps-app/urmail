@@ -14,9 +14,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubWorkspacePluginCatalogStore struct {
@@ -377,7 +377,7 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 
 	rAuth := gin.New()
 	authGrp := rAuth.Group("", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{
 			TenantID:  1,
 			MailboxID: 7,
 			Address:   "alice@example.com",
@@ -583,7 +583,7 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
 		c.Next()
 	})
 	h.RegisterMailboxRoutes(r)
@@ -718,7 +718,7 @@ func TestWorkspaceAppsIconResolution(t *testing.T) {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
 		c.Next()
 	})
 	h.RegisterMailboxRoutes(r)

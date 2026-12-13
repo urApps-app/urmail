@@ -15,10 +15,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	dc "github.com/bushixiucai/urmail/internal/domain/collections"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type collectionsSearchAccess struct{ scopes map[string]bool }
@@ -74,9 +74,9 @@ func TestWorkspaceSearchIncludesVisibleCollectionRecordsPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	term := "zebra-needle-5521"
-	insert := func(mailbox int64, req string, vis dc.Visibility, title string) {
+	insert := func(mailboxID int64, req string, vis dc.Visibility, title string) {
 		t.Helper()
-		_, err := svc.Insert(ctx, collectionsvc.Caller{TenantID: tenant, AppID: "crm", MailboxID: mailbox}, collectionsvc.InsertInput{
+		_, err := svc.Insert(ctx, collectionsvc.Caller{TenantID: tenant, AppID: "crm", MailboxID: mailboxID}, collectionsvc.InsertInput{
 			RequestID: req, Collection: "deals", Visibility: vis, Data: json.RawMessage(`{"title":"` + title + `"}`),
 		})
 		if err != nil {
@@ -94,13 +94,13 @@ func TestWorkspaceSearchIncludesVisibleCollectionRecordsPG(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	search := func(mailbox int64) string {
+	search := func(mailboxID int64) string {
 		t.Helper()
 		gin.SetMode(gin.TestMode)
 		r := gin.New()
 		r.Use(gin.LoggerWithWriter(&accessLog))
 		r.Use(func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: tenant, MailboxID: mailbox, Address: "m@a.test"})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: tenant, MailboxID: mailboxID, Address: "m@a.test"})
 			c.Next()
 		})
 		h.RegisterMemberRoutes(r.Group("/api/v1"))

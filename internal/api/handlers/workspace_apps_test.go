@@ -18,8 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubBuiltinAccess bool
@@ -406,7 +406,7 @@ func newWorkspaceTestRouter(h *WorkspaceAppsHandler, mailboxID int64) *gin.Engin
 	grp := r.Group("/api/v1/mailbox")
 	grp.Use(func(c *gin.Context) {
 		if mailboxID > 0 {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{
 				TenantID:  1,
 				MailboxID: mailboxID,
 				Address:   fmt.Sprintf("user%d@example.com", mailboxID),
@@ -525,6 +525,15 @@ func TestWorkspaceAppsHandlerNotesAndAttachmentsFlow(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("UpdateNote status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Stale expected_version is rejected and does not overwrite the saved note.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPatch, fmt.Sprintf("/api/v1/mailbox/workspace/notes/%d", noteResp.Note.ID), bytes.NewBufferString(`{"content_md":"# stale","expected_version":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale UpdateNote status=%d body=%s", w.Code, w.Body.String())
 	}
 
 	// List revisions
@@ -723,7 +732,7 @@ func TestWorkspaceAppsNoteSpaceOwnershipAndNoteConflictHTTP(t *testing.T) {
 		gin.SetMode(gin.TestMode)
 		r := gin.New()
 		r.Use(func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: mailboxID})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: mailboxID})
 			if admin {
 				c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{UserID: 99, IsSuperAdmin: true})
 			}

@@ -18,9 +18,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeMailboxAuth struct {
@@ -40,14 +40,14 @@ func (f fakeMailboxAuth) Lookup(_ context.Context, address string) (int64, int64
 }
 
 type fakeMailboxSessions struct {
-	byHash map[string]webmail.Session
+	byHash map[string]mailbox.Session
 }
 
-func (f *fakeMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (webmail.Session, error) {
+func (f *fakeMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (mailbox.Session, error) {
 	if f.byHash == nil {
-		f.byHash = make(map[string]webmail.Session)
+		f.byHash = make(map[string]mailbox.Session)
 	}
-	session := webmail.Session{
+	session := mailbox.Session{
 		TokenHash: tokenHash,
 		TenantID:  7,
 		MailboxID: 9,
@@ -58,10 +58,10 @@ func (f *fakeMailboxSessions) Create(_ context.Context, tokenHash, address, _ st
 	return session, nil
 }
 
-func (f *fakeMailboxSessions) Get(_ context.Context, tokenHash string) (webmail.Session, error) {
+func (f *fakeMailboxSessions) Get(_ context.Context, tokenHash string) (mailbox.Session, error) {
 	session, ok := f.byHash[tokenHash]
 	if !ok {
-		return webmail.Session{}, pgx.ErrNoRows
+		return mailbox.Session{}, pgx.ErrNoRows
 	}
 	return session, nil
 }
@@ -71,22 +71,22 @@ func (f *fakeMailboxSessions) Revoke(_ context.Context, tokenHash string) error 
 	return nil
 }
 
-func (f *fakeMailboxSessions) GetMailboxSession(ctx context.Context, tokenHash string) (webmail.Session, error) {
+func (f *fakeMailboxSessions) GetMailboxSession(ctx context.Context, tokenHash string) (mailbox.Session, error) {
 	return f.Get(ctx, tokenHash)
 }
 
 type fakeIMAPClient struct {
-	folders        []webmail.Folder
-	listed         webmail.ListResult
-	message        *webmail.Message
+	folders        []mailbox.Folder
+	listed         mailbox.ListResult
+	message        *mailbox.Message
 	flagged        []uint32
 	moved          []uint32
 	deleted        []uint32
 	moveTo         string
 	expunged       bool
-	lastListOpts   webmail.ListOpts
+	lastListOpts   mailbox.ListOpts
 	draftFolder    string
-	savedDraft     webmail.Outgoing
+	savedDraft     mailbox.Outgoing
 	replaceUID     uint32
 	nextDraftUID   uint32
 	attachmentErr  error
@@ -94,14 +94,14 @@ type fakeIMAPClient struct {
 	cleanupPending bool
 }
 
-func (f *fakeIMAPClient) ListFolders(context.Context) ([]webmail.Folder, error) {
-	return webmail.WithEncodedNames(f.folders), nil
+func (f *fakeIMAPClient) ListFolders(context.Context) ([]mailbox.Folder, error) {
+	return mailbox.WithEncodedNames(f.folders), nil
 }
-func (f *fakeIMAPClient) ListMessages(_ context.Context, _ string, opts webmail.ListOpts) (webmail.ListResult, error) {
+func (f *fakeIMAPClient) ListMessages(_ context.Context, _ string, opts mailbox.ListOpts) (mailbox.ListResult, error) {
 	f.lastListOpts = opts
 	return f.listed, nil
 }
-func (f *fakeIMAPClient) GetMessage(_ context.Context, _ string, uid uint32) (*webmail.Message, error) {
+func (f *fakeIMAPClient) GetMessage(_ context.Context, _ string, uid uint32) (*mailbox.Message, error) {
 	if f.message == nil || f.message.UID != uid {
 		return nil, fmt.Errorf("message not found")
 	}
@@ -125,14 +125,14 @@ func (f *fakeIMAPClient) SetFlags(_ context.Context, _ string, uids []uint32, _,
 	f.flagged = append([]uint32{}, uids...)
 	return nil
 }
-func (f *fakeIMAPClient) MoveMessages(_ context.Context, _ string, uids []uint32, dest string) (webmail.MoveResult, error) {
+func (f *fakeIMAPClient) MoveMessages(_ context.Context, _ string, uids []uint32, dest string) (mailbox.MoveResult, error) {
 	f.moved = append([]uint32{}, uids...)
 	f.moveTo = dest
 	destinations := make([]uint32, 0, len(uids))
 	for _, uid := range uids {
 		destinations = append(destinations, uid+1000)
 	}
-	return webmail.MoveResult{DestinationUIDs: destinations, DestinationUIDValidity: 42}, nil
+	return mailbox.MoveResult{DestinationUIDs: destinations, DestinationUIDValidity: 42}, nil
 }
 func (f *fakeIMAPClient) DeleteMessages(_ context.Context, _ string, uids []uint32, expunge bool) error {
 	f.deleted = append([]uint32{}, uids...)
@@ -140,13 +140,13 @@ func (f *fakeIMAPClient) DeleteMessages(_ context.Context, _ string, uids []uint
 	return nil
 }
 func (f *fakeIMAPClient) EnsureDraftsFolder(context.Context) (string, error) {
-	if name := webmail.ResolveDraftsFolder(f.folders); name != "" {
+	if name := mailbox.ResolveDraftsFolder(f.folders); name != "" {
 		f.draftFolder = name
 		return name, nil
 	}
-	f.draftFolder = webmail.DraftsFolderName
-	f.folders = append(f.folders, webmail.Folder{
-		Name: webmail.DraftsFolderName, Delimiter: "/", Flags: []string{`\Drafts`},
+	f.draftFolder = mailbox.DraftsFolderName
+	f.folders = append(f.folders, mailbox.Folder{
+		Name: mailbox.DraftsFolderName, Delimiter: "/", Flags: []string{`\Drafts`},
 	})
 	return f.draftFolder, nil
 }
@@ -154,16 +154,16 @@ func (f *fakeIMAPClient) FolderUIDValidity(context.Context, string) (uint32, err
 	return 9, nil
 }
 
-func (f *fakeIMAPClient) SaveDraft(_ context.Context, _ string, msg webmail.Outgoing, replaceUID, replaceUIDValidity uint32) (webmail.DraftSaveResult, error) {
+func (f *fakeIMAPClient) SaveDraft(_ context.Context, _ string, msg mailbox.Outgoing, replaceUID, replaceUIDValidity uint32) (mailbox.DraftSaveResult, error) {
 	if f.draftErr != nil {
-		return webmail.DraftSaveResult{}, f.draftErr
+		return mailbox.DraftSaveResult{}, f.draftErr
 	}
 	if replaceUID != 0 && replaceUIDValidity != 9 {
-		return webmail.DraftSaveResult{}, webmail.ErrDraftChanged
+		return mailbox.DraftSaveResult{}, mailbox.ErrDraftChanged
 	}
 	folder, err := f.EnsureDraftsFolder(context.Background())
 	if err != nil {
-		return webmail.DraftSaveResult{}, err
+		return mailbox.DraftSaveResult{}, err
 	}
 	f.savedDraft = msg
 	f.replaceUID = replaceUID
@@ -176,16 +176,16 @@ func (f *fakeIMAPClient) SaveDraft(_ context.Context, _ string, msg webmail.Outg
 		uid = 101
 	}
 	f.nextDraftUID = uid + 1
-	return webmail.DraftSaveResult{
+	return mailbox.DraftSaveResult{
 		Folder:         folder,
-		NameEnc:        webmail.EncodeFolderName(folder),
+		NameEnc:        mailbox.EncodeFolderName(folder),
 		UID:            uid,
 		UIDValidity:    9,
 		CleanupPending: f.cleanupPending,
 	}, nil
 }
-func (f *fakeIMAPClient) SaveSentCopy(context.Context, []byte) (webmail.DraftSaveResult, error) {
-	return webmail.DraftSaveResult{Folder: "Sent", UID: 1, UIDValidity: 1}, nil
+func (f *fakeIMAPClient) SaveSentCopy(context.Context, []byte) (mailbox.DraftSaveResult, error) {
+	return mailbox.DraftSaveResult{Folder: "Sent", UID: 1, UIDValidity: 1}, nil
 }
 func (f *fakeIMAPClient) MoveToTrash(_ context.Context, _ string, uids []uint32) (string, error) {
 	f.moveTo = "Trash"
@@ -193,18 +193,18 @@ func (f *fakeIMAPClient) MoveToTrash(_ context.Context, _ string, uids []uint32)
 	return "Trash", nil
 }
 func (f *fakeIMAPClient) Close() error { return nil }
-func (f *fakeIMAPClient) GetThreadMembers(context.Context, string, uint32, webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
-	return webmail.ThreadMembersResult{}, nil
+func (f *fakeIMAPClient) GetThreadMembers(context.Context, string, uint32, mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
+	return mailbox.ThreadMembersResult{}, nil
 }
 
 type fakeDialer struct {
 	wantAddress string
-	client      webmail.Client
+	client      mailbox.Client
 	err         error
 	dialed      bool
 }
 
-func (d *fakeDialer) Dial(_ context.Context, address, password string) (webmail.Client, error) {
+func (d *fakeDialer) Dial(_ context.Context, address, password string) (mailbox.Client, error) {
 	d.dialed = true
 	if d.err != nil {
 		return nil, d.err
@@ -216,21 +216,21 @@ func (d *fakeDialer) Dial(_ context.Context, address, password string) (webmail.
 }
 
 type fakeSubmitter struct {
-	last  webmail.Outgoing
+	last  mailbox.Outgoing
 	err   error
 	calls int
 }
 
-func (s *fakeSubmitter) Send(_ context.Context, address, password string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (s *fakeSubmitter) Send(_ context.Context, address, password string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	s.calls++
 	if s.err != nil {
-		return webmail.Submission{}, s.err
+		return mailbox.Submission{}, s.err
 	}
 	if address == "" || password == "" {
-		return webmail.Submission{}, errors.New("missing auth")
+		return mailbox.Submission{}, errors.New("missing auth")
 	}
 	s.last = msg
-	return webmail.Submission{Raw: []byte("From: test\r\n\r\nbody")}, nil
+	return mailbox.Submission{Raw: []byte("From: test\r\n\r\nbody")}, nil
 }
 
 func newNativeTestRouter(t *testing.T, h *MailboxNativeHandler, sessions middleware.MailboxSessionLookup) *gin.Engine {
@@ -287,10 +287,10 @@ func TestMailboxNativeCreateSessionAndListFolders(t *testing.T) {
 		t.Fatalf("hash: %v", err)
 	}
 	sessions := &fakeMailboxSessions{}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	dialer := &fakeDialer{
 		wantAddress: "alice@example.test",
-		client: &fakeIMAPClient{folders: []webmail.Folder{
+		client: &fakeIMAPClient{folders: []mailbox.Folder{
 			{Name: "INBOX", Delimiter: "/", Flags: []string{`\HasNoChildren`}},
 		}},
 	}
@@ -315,7 +315,7 @@ func TestMailboxNativeCreateSessionAndListFolders(t *testing.T) {
 		t.Fatal("expected IMAP dial")
 	}
 	var listed struct {
-		Folders []webmail.Folder `json:"folders"`
+		Folders []mailbox.Folder `json:"folders"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
 		t.Fatalf("decode folders: %v", err)
@@ -345,18 +345,18 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	imap := &fakeIMAPClient{
-		listed: webmail.ListResult{
+		listed: mailbox.ListResult{
 			Total: 1,
-			Messages: []webmail.MessageSummary{{
-				UID: 7, Subject: "Hello", From: []webmail.Address{{Email: "bob@example.test"}}, Size: 12,
+			Messages: []mailbox.MessageSummary{{
+				UID: 7, Subject: "Hello", From: []mailbox.Address{{Email: "bob@example.test"}}, Size: 12,
 			}},
 		},
-		message: &webmail.Message{
-			MessageSummary: webmail.MessageSummary{UID: 7, Subject: "Hello"},
+		message: &mailbox.Message{
+			MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "Hello"},
 			UIDValidity:    9,
 			Text:           "plain",
 			HTML:           "<p>plain</p>",
-			Attachments:    []webmail.AttachmentMeta{{PartID: "3", Filename: "a.txt", ContentType: "text/plain", Size: 1}},
+			Attachments:    []mailbox.AttachmentMeta{{PartID: "3", Filename: "a.txt", ContentType: "text/plain", Size: 1}},
 		},
 	}
 	submit := &fakeSubmitter{}
@@ -364,14 +364,14 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 		Enabled:     true,
 		Auth:        fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions:    sessions,
-		Vault:       webmail.NewMemoryVault(),
+		Vault:       mailbox.NewMemoryVault(),
 		Dialer:      &fakeDialer{wantAddress: "alice@example.test", client: imap},
 		Submitter:   submit,
 		RenderCache: rendercache.New(),
 	}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", password)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	auth := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		var reader *bytes.Reader
@@ -452,7 +452,7 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 	}
 
 	w = auth(http.MethodPost, "/api/v1/mailbox/folders/"+folder+"/messages/move", map[string]any{
-		"uid_validity": 9, "uids": []int{7}, "to": webmail.EncodeFolderName("Archive"),
+		"uid_validity": 9, "uids": []int{7}, "to": mailbox.EncodeFolderName("Archive"),
 	})
 	if w.Code != http.StatusOK || imap.moveTo != "Archive" {
 		t.Fatalf("move %d to=%q", w.Code, imap.moveTo)
@@ -497,8 +497,8 @@ func TestMailboxNativeMessagesFlagsMoveDeleteSend(t *testing.T) {
 		status int
 		code   string
 	}{
-		{webmail.ErrAttachmentTooLarge, http.StatusRequestEntityTooLarge, "ATTACHMENT_TOO_LARGE"},
-		{webmail.ErrInvalidMIME, http.StatusUnprocessableEntity, "ATTACHMENT_INVALID"},
+		{mailbox.ErrAttachmentTooLarge, http.StatusRequestEntityTooLarge, "ATTACHMENT_TOO_LARGE"},
+		{mailbox.ErrInvalidMIME, http.StatusUnprocessableEntity, "ATTACHMENT_INVALID"},
 	} {
 		imap.attachmentErr = failure.err
 		w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7/attachments/3", nil)
@@ -517,10 +517,10 @@ func TestMailboxNativeDraftsRequireDurableJournal(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	imap := &fakeIMAPClient{
-		folders: []webmail.Folder{{Name: "INBOX", Delimiter: "/"}},
-		listed: webmail.ListResult{
+		folders: []mailbox.Folder{{Name: "INBOX", Delimiter: "/"}},
+		listed: mailbox.ListResult{
 			Total: 1,
-			Messages: []webmail.MessageSummary{{
+			Messages: []mailbox.MessageSummary{{
 				UID: 101, Subject: "Draft hi", Flags: []string{`\Draft`},
 			}},
 		},
@@ -529,7 +529,7 @@ func TestMailboxNativeDraftsRequireDurableJournal(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: imap},
 	}
 	r := newNativeTestRouter(t, h, sessions)
@@ -576,9 +576,9 @@ func TestMailboxNativeListMessagesSearchQuery(t *testing.T) {
 	}
 	sessions := &fakeMailboxSessions{}
 	imap := &fakeIMAPClient{
-		folders: []webmail.Folder{{Name: "INBOX", Delimiter: "/"}},
-		listed: webmail.ListResult{
-			Messages: []webmail.MessageSummary{{UID: 3, Subject: "hit"}},
+		folders: []mailbox.Folder{{Name: "INBOX", Delimiter: "/"}},
+		listed: mailbox.ListResult{
+			Messages: []mailbox.MessageSummary{{UID: 3, Subject: "hit"}},
 			Total:    1,
 		},
 	}
@@ -586,12 +586,12 @@ func TestMailboxNativeListMessagesSearchQuery(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: imap},
 	}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", password)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages?q=from:bob+is:unseen&limit=10", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -627,7 +627,7 @@ func TestMailboxNativeRejectsBadPassword(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 1, mailboxID: 2, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{},
 	}
 	r := newNativeTestRouter(t, h, sessions)
@@ -664,7 +664,7 @@ func TestMailboxNativeFoldersRequireBearer(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{},
 	}
 	r := newNativeTestRouter(t, h, sessions)
@@ -687,7 +687,7 @@ func TestMailboxNativePasswordRequiresPool(t *testing.T) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: &fakeIMAPClient{}},
 	}
 	r := newNativeTestRouter(t, h, sessions)
@@ -716,17 +716,17 @@ func (c *rawCapableClient) GetRawMessage(_ context.Context, _ string, uid uint32
 		return nil, 0, c.rawErr
 	}
 	if uid == 0 {
-		return nil, 0, webmail.ErrMessageNotFound
+		return nil, 0, mailbox.ErrMessageNotFound
 	}
 	return c.raw, 9, nil
 }
 
-func (c *rawCapableClient) ImportMessage(_ context.Context, _ string, raw []byte) (webmail.DraftSaveResult, error) {
+func (c *rawCapableClient) ImportMessage(_ context.Context, _ string, raw []byte) (mailbox.DraftSaveResult, error) {
 	if c.importErr != nil {
-		return webmail.DraftSaveResult{}, c.importErr
+		return mailbox.DraftSaveResult{}, c.importErr
 	}
 	c.imported = append(c.imported, raw)
-	return webmail.DraftSaveResult{Folder: "INBOX", UID: 77, UIDValidity: 9}, nil
+	return mailbox.DraftSaveResult{Folder: "INBOX", UID: 77, UIDValidity: 9}, nil
 }
 
 func TestGetRawMessageStreamsExactPayload(t *testing.T) {
@@ -737,7 +737,7 @@ func TestGetRawMessageStreamsExactPayload(t *testing.T) {
 	if hashErr != nil {
 		t.Fatal(hashErr)
 	}
-	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: webmail.NewMemoryVault(), Submitter: &fakeSubmitter{}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: mailbox.NewMemoryVault(), Submitter: &fakeSubmitter{}}
 	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: client}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", "correct-horse-battery")
@@ -769,13 +769,13 @@ func TestGetRawMessageStreamsExactPayload(t *testing.T) {
 }
 
 func TestGetRawMessageNotFound(t *testing.T) {
-	client := &rawCapableClient{rawErr: webmail.ErrMessageNotFound}
+	client := &rawCapableClient{rawErr: mailbox.ErrMessageNotFound}
 	sessions := &fakeMailboxSessions{}
 	authHash, hashErr := domainMail.HashPassword("correct-horse-battery")
 	if hashErr != nil {
 		t.Fatal(hashErr)
 	}
-	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: webmail.NewMemoryVault(), Submitter: &fakeSubmitter{}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: mailbox.NewMemoryVault(), Submitter: &fakeSubmitter{}}
 	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: client}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", "correct-horse-battery")
@@ -795,7 +795,7 @@ func TestImportMessageRequiresReviewedReceipt(t *testing.T) {
 	if hashErr != nil {
 		t.Fatal(hashErr)
 	}
-	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: webmail.NewMemoryVault(), Submitter: &fakeSubmitter{}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: mailbox.NewMemoryVault(), Submitter: &fakeSubmitter{}}
 	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: client}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", "correct-horse-battery")
@@ -816,7 +816,7 @@ func TestLegacyImportCannotBypassReviewWithDifferentMediaType(t *testing.T) {
 	if hashErr != nil {
 		t.Fatal(hashErr)
 	}
-	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: webmail.NewMemoryVault(), Submitter: &fakeSubmitter{}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: mailbox.NewMemoryVault(), Submitter: &fakeSubmitter{}}
 	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: client}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", "correct-horse-battery")
@@ -836,8 +836,8 @@ func TestGetRawMessageNonCapableClientReturns501(t *testing.T) {
 	if hashErr != nil {
 		t.Fatal(hashErr)
 	}
-	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: webmail.NewMemoryVault(), Submitter: &fakeSubmitter{}}
-	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: &fakeIMAPClient{message: &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 5}}}}
+	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: authHash}, Sessions: sessions, Vault: mailbox.NewMemoryVault(), Submitter: &fakeSubmitter{}}
+	h.Dialer = &fakeDialer{wantAddress: "alice@example.test", client: &fakeIMAPClient{message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 5}}}}
 	r := newNativeTestRouter(t, h, sessions)
 	token := loginNative(t, r, "alice@example.test", "correct-horse-battery")
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/folders/INBOX/messages/5/raw", nil)

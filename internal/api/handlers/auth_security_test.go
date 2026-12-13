@@ -14,8 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestOversizedPublicLoginIsRejectedBeforeStoreOrHash(t *testing.T) {
@@ -131,7 +131,7 @@ func TestLogoutDoesNotAcknowledgeFailedRevocation(t *testing.T) {
 		c.Set(middleware.ContextSession, store.Sessions{ID: "session", UserID: 1})
 		panel.Logout(c)
 	})
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put( //nolint:staticcheck // test adapter: Put is the interface under test
 		"mailbox-session", "password")
 	native := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: failingMailboxLogout{&fakeMailboxSessions{}}, Vault: vault}

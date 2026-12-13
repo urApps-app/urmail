@@ -14,8 +14,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ErrConflict rejects reuse of a request key with different content.
@@ -41,8 +41,8 @@ type Service struct {
 	ValidateDraft func(context.Context, DraftRef) error
 	Pool          *db.Pool
 	Secrets       SecretBox
-	Dialer        webmail.Dialer
-	Submitter     webmail.Submitter
+	Dialer        mailbox.Dialer
+	Submitter     mailbox.Submitter
 }
 
 // Seal refuses nil or plaintext-fallback boxes. Recovery material must be encrypted.
@@ -63,7 +63,7 @@ func LockDraft(ctx context.Context, q *store.Queries, tenant, mailbox int64, ref
 }
 
 // Prepare commits immutable bytes before SMTP. Only a newly created row may submit.
-func (s Service) Prepare(ctx context.Context, tenant, mailbox int64, key, digest, password string, out webmail.Outgoing, ref DraftRef, ack int64) (store.MailboxSendReceipts, bool, error) {
+func (s Service) Prepare(ctx context.Context, tenant, mailbox int64, key, digest, password string, out mailbox.Outgoing, ref DraftRef, ack int64) (store.MailboxSendReceipts, bool, error) {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if s.Pool == nil || s.Secrets == nil {
 		return store.MailboxSendReceipts{}, false, errors.New("send storage unavailable")
@@ -133,7 +133,7 @@ func (s Service) Prepare(ctx context.Context, tenant, mailbox int64, key, digest
 }
 
 // Submit crosses the SMTP boundary exactly once; failed persistence is never a retry.
-func (s Service) Submit(ctx context.Context, row store.MailboxSendReceipts, address, password string, out webmail.Outgoing) (store.MailboxSendReceipts, error) {
+func (s Service) Submit(ctx context.Context, row store.MailboxSendReceipts, address, password string, out mailbox.Outgoing) (store.MailboxSendReceipts, error) {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	q := db.Queries(s.Pool.Pool)
 	claim, err := q.PlatformBeginSendReceipt(ctx, store.PlatformBeginSendReceiptParams{TenantID: row.TenantID, MailboxID: row.MailboxID, ID: row.ID})
@@ -148,7 +148,7 @@ func (s Service) Submit(ctx context.Context, row store.MailboxSendReceipts, addr
 	if sendErr != nil {
 		status = "uncertain"
 		code = "MAILBOX_SEND_UNCERTAIN"
-		if errors.Is(sendErr, webmail.ErrSubmitFailed) {
+		if errors.Is(sendErr, mailbox.ErrSubmitFailed) {
 			status = "rejected"
 			code = "SMTP_UNAVAILABLE"
 		}
@@ -166,14 +166,14 @@ func (s Service) Submit(ctx context.Context, row store.MailboxSendReceipts, addr
 }
 
 // Repair is strictly IMAP-only, always reconciling exact bytes before APPEND.
-func (s Service) Repair(ctx context.Context, row store.MailboxSendReceipts, client webmail.Client, guards ...func(context.Context) error) error {
+func (s Service) Repair(ctx context.Context, row store.MailboxSendReceipts, client mailbox.Client, guards ...func(context.Context) error) error {
 	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	q := db.Queries(s.Pool.Pool)
 	deferCopy := func(cause error) error {
 		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_, e := q.PlatformDeferSendCopy(final, store.PlatformDeferSendCopyParams{TenantID: row.TenantID, MailboxID: row.MailboxID, ID: row.ID, ClaimToken: row.ClaimToken})
-		return errors.Join(webmail.ErrSentCopyPending, cause, e)
+		return errors.Join(mailbox.ErrSentCopyPending, cause, e)
 	}
 	if s.Secrets == nil || !strings.HasPrefix(row.RawSecret, "enc:v1:") {
 		return deferCopy(errors.New("copy recovery unavailable"))
@@ -182,7 +182,7 @@ func (s Service) Repair(ctx context.Context, row store.MailboxSendReceipts, clie
 	if err != nil {
 		return deferCopy(err)
 	}
-	finder, ok := client.(webmail.SentCopyFinder)
+	finder, ok := client.(mailbox.SentCopyFinder)
 	if !ok {
 		return deferCopy(errors.New("copy reconciliation unavailable"))
 	}

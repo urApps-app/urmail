@@ -1,5 +1,5 @@
 import { getCSRFToken } from "@/lib/api/client";
-import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import { getMailboxToken } from "@/features/mailbox/mailbox-api";
 
 export type SidebarMode = "rail" | "expanded";
 

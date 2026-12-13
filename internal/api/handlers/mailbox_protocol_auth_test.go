@@ -10,7 +10,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestMailboxProtocolBasicAuthUsesVerifiedMailboxAndForgetsCredential(t *testing.T) {
@@ -19,7 +19,7 @@ func TestMailboxProtocolBasicAuthUsesVerifiedMailboxAndForgetsCredential(t *test
 		t.Fatal(err)
 	}
 	sessions := &fakeMailboxSessions{}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	h := &MailboxNativeHandler{Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "protocol@example.com", hash: hash}, Sessions: sessions, Vault: vault}
 	r := gin.New()
 	var usedHash string
@@ -64,7 +64,7 @@ func TestMailboxProtocolRejectsWrongPasswordAndDirectCleartext(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessions := &fakeMailboxSessions{}
-			h := &MailboxNativeHandler{Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "reject-protocol@example.com", hash: hash}, Sessions: sessions, Vault: webmail.NewMemoryVault()}
+			h := &MailboxNativeHandler{Auth: fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "reject-protocol@example.com", hash: hash}, Sessions: sessions, Vault: mailbox.NewMemoryVault()}
 			r := gin.New()
 			r.POST("/eas", h.ProtocolAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/eas", nil)
@@ -110,7 +110,7 @@ func TestMailboxProtocolRejectsWebSessionCookiesAndWebBearer(t *testing.T) {
 	h := &MailboxNativeHandler{
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "user@example.com", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 	}
 
 	r := gin.New()

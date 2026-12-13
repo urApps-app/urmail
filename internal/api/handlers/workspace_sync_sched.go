@@ -17,9 +17,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // M5 T2b：日程调度确认与单一发送方的 HTTP 层（设计 §15.2 / §17 / 附录 C.0.4·B）。
@@ -108,7 +108,7 @@ func writeSchedError(c *gin.Context, err error) {
 }
 
 // schedReauth 核验邮箱密码（O-2：复用 MailboxImports.fresh 的口令核验与登录限流）；失败时已写响应。
-func (h MailboxCalendarHandler) schedReauth(c *gin.Context, sess webmail.Session, password string) bool {
+func (h MailboxCalendarHandler) schedReauth(c *gin.Context, sess mailbox.Session, password string) bool {
 	if h.Native == nil {
 		authError(c, http.StatusForbidden, "FORBIDDEN")
 		return false

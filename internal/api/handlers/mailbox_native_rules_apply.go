@@ -9,8 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/sieve"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const applyExistingMaxMessages = 500
@@ -24,7 +24,7 @@ type existingRuleResult struct {
 	Remaining   int `json:"remaining"`
 }
 
-func matchConditionAgainstSummary(cond sieve.RuleCondition, msg webmail.MessageSummary, body []string) bool {
+func matchConditionAgainstSummary(cond sieve.RuleCondition, msg mailbox.MessageSummary, body []string) bool {
 	val := strings.ToLower(strings.TrimSpace(cond.Value))
 	header := strings.ToLower(strings.TrimSpace(cond.Header))
 	match := strings.ToLower(strings.TrimSpace(cond.Match))
@@ -125,7 +125,7 @@ func sieveWildcardMatch(value, pattern string) bool {
 	return matched
 }
 
-func matchRuleAgainstSummary(rule sieve.Rule, msg webmail.MessageSummary, body []string) bool {
+func matchRuleAgainstSummary(rule sieve.Rule, msg mailbox.MessageSummary, body []string) bool {
 	if rule.Disabled {
 		return false
 	}
@@ -199,8 +199,8 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
-	listRes, err := client.ListMessages(c.Request.Context(), "INBOX", webmail.ListOpts{
-		Limit:    webmail.MaxPageSize,
+	listRes, err := client.ListMessages(c.Request.Context(), "INBOX", mailbox.ListOpts{
+		Limit:    mailbox.MaxPageSize,
 		SortBy:   "date",
 		SortDesc: true,
 	})
@@ -212,10 +212,10 @@ func (h *MailboxNativeHandler) ApplyExistingRules(c *gin.Context) {
 	if !mailboxExpectedValidity(c, client, "INBOX", uidValidity, true) {
 		return
 	}
-	all := append([]webmail.MessageSummary{}, listRes.Messages...)
+	all := append([]mailbox.MessageSummary{}, listRes.Messages...)
 	for len(all) < applyExistingMaxMessages && listRes.NextCursor > 0 {
-		nextRes, nextErr := client.ListMessages(c.Request.Context(), "INBOX", webmail.ListOpts{
-			Limit:     webmail.MaxPageSize,
+		nextRes, nextErr := client.ListMessages(c.Request.Context(), "INBOX", mailbox.ListOpts{
+			Limit:     mailbox.MaxPageSize,
 			CursorUID: listRes.NextCursor,
 			SortBy:    "date",
 			SortDesc:  true,

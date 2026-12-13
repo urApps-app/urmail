@@ -5,14 +5,14 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // EmailFoldersFrom builds an EmailFolderLister over the native webmail IMAP
 // dialer and credential vault, mirroring how other mailbox endpoints resolve
 // the IMAP secret. A vault miss yields no email folders (the bearer is valid
 // but IMAP cannot be dialed), which surfaces as a collab-only hierarchy.
-func EmailFoldersFrom(dialer webmail.Dialer, vault webmail.CredentialVault) EmailFolderLister {
+func EmailFoldersFrom(dialer mailbox.Dialer, vault mailbox.CredentialVault) EmailFolderLister {
 	return func(ctx context.Context, sess Session, tokenHash string) ([]Folder, error) {
 		if dialer == nil || vault == nil || tokenHash == "" {
 			return nil, errors.New("eas: mailbox credentials unavailable")

@@ -7,7 +7,7 @@
 //     addressbook-multiget、sync-collection）/ GET / PUT（If-Match、If-None-Match）/ DELETE，
 //     三档游标（sync-token / ctag / none）、强 / 弱 / 变化 ETag、服务器规范化改写、只读集合 / 条目、
 //     RFC 6638 调度四模式（auto / none / liar / silent）以及可注入的各类故障。
-//   - IMIPSink：实现 webmail.Submitter 的 iMIP 汇点，记录 urMail 自己发出的邀请，
+//   - IMIPSink：实现 mailbox.Submitter 的 iMIP 汇点，记录 urMail 自己发出的邀请，
 //     并配合 ConsistencyCheck 断言「同一变更每位收件人 iTIP + iMIP 总数 ∈ {0,1}」。
 //   - ProviderFixture：实现 synctypes.SpokeAdapter 的进程内「假 provider」，与 Server 共用
 //     同一套存储 / 调度 / 故障引擎。

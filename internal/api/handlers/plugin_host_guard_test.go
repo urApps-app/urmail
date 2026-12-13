@@ -18,9 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // hostGuardClock is a controllable clock shared by the breaker and policy cache.
@@ -220,12 +220,12 @@ func TestAuthPolicyLearnsFailClosedButStaysFailOpen(t *testing.T) {
 
 func TestComposeHookFailureSemantics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	session := webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}
+	session := mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}
 	run := func(h *MailboxNativeHandler) (bool, *httptest.ResponseRecorder) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
-		out := webmail.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
+		out := mailbox.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
 		return h.evaluateComposeBeforeSend(c, session, &out), rec
 	}
 

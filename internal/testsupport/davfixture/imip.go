@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
-// IMIPSink 实现 webmail.Submitter，把 urMail 自己经邮件管线发出的邀请 / 更新 / 取消 / 答复记录下来
+// IMIPSink 实现 mailbox.Submitter，把 urMail 自己经邮件管线发出的邀请 / 更新 / 取消 / 答复记录下来
 // （不真正投递）。它与 Server 的 iTIP 日志配合，验证「单一发送方」不变量。并发安全。
 type IMIPSink struct {
 	mu        sync.Mutex
@@ -23,10 +23,10 @@ type IMIPSink struct {
 	lateLeft  int // 记录后返回错误（模拟 DATA 已被接收但结果不确定）
 	lateErr   error
 	attempts  int
-	submitted []webmail.Outgoing
+	submitted []mailbox.Outgoing
 }
 
-var _ webmail.Submitter = (*IMIPSink)(nil)
+var _ mailbox.Submitter = (*IMIPSink)(nil)
 
 // NewIMIPSink 创建汇点。
 func NewIMIPSink() *IMIPSink { return &IMIPSink{} }
@@ -46,10 +46,10 @@ func (s *IMIPSink) FailNext(n int, err error) {
 }
 
 // UncertainNext 让接下来的 n 次发送「记录后返回 err」：邮件其实已发出，但调用方拿到的是不确定错误
-// （默认 webmail.ErrSubmitUncertain）。
+// （默认 mailbox.ErrSubmitUncertain）。
 func (s *IMIPSink) UncertainNext(n int, err error) {
 	if err == nil {
-		err = webmail.ErrSubmitUncertain
+		err = mailbox.ErrSubmitUncertain
 	}
 	s.mu.Lock()
 	s.lateLeft, s.lateErr = n, err
@@ -71,10 +71,10 @@ func (s *IMIPSink) Sent() []IMIPMessage {
 }
 
 // Outgoing 返回原始 Outgoing 副本（便于断言正文 / 头部）。
-func (s *IMIPSink) Outgoing() []webmail.Outgoing {
+func (s *IMIPSink) Outgoing() []mailbox.Outgoing {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]webmail.Outgoing(nil), s.submitted...)
+	return append([]mailbox.Outgoing(nil), s.submitted...)
 }
 
 // Reset 清空记录与注入的失败。
@@ -85,14 +85,14 @@ func (s *IMIPSink) Reset() {
 	s.mu.Unlock()
 }
 
-// Send 实现 webmail.Submitter。
-func (s *IMIPSink) Send(_ context.Context, address, _ string, msg webmail.Outgoing) (webmail.Submission, error) {
+// Send 实现 mailbox.Submitter。
+func (s *IMIPSink) Send(_ context.Context, address, _ string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attempts++
 	if s.failLeft > 0 {
 		s.failLeft--
-		return webmail.Submission{}, s.failErr
+		return mailbox.Submission{}, s.failErr
 	}
 	method, uid, seq, rid := extractITIP(msg)
 	from := normalizeAddress(msg.From)
@@ -120,14 +120,14 @@ func (s *IMIPSink) Send(_ context.Context, address, _ string, msg webmail.Outgoi
 	}
 	if s.lateLeft > 0 {
 		s.lateLeft--
-		return webmail.Submission{}, s.lateErr
+		return mailbox.Submission{}, s.lateErr
 	}
-	return webmail.Submission{Raw: raw}, nil
+	return mailbox.Submission{Raw: raw}, nil
 }
 
 // extractITIP 从 Outgoing 里取出 METHOD / UID / SEQUENCE / RECURRENCE-ID：先看 text/calendar 附件，
 // 再看 Raw / Text 里内嵌的 VCALENDAR，最后回退到 Content-Type 的 method= 参数。
-func extractITIP(msg webmail.Outgoing) (method, uid string, seq int, rid string) {
+func extractITIP(msg mailbox.Outgoing) (method, uid string, seq int, rid string) {
 	var candidates []string
 	for _, a := range msg.Attachments {
 		ct := strings.ToLower(a.ContentType)

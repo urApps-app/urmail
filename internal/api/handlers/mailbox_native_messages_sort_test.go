@@ -12,21 +12,21 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // sortCursorClient records ListMessages opts for parameter assertions.
 type sortCursorClient struct {
 	fakeIMAPClient
-	gotOpts webmail.ListOpts
-	page    []webmail.MessageSummary
+	gotOpts mailbox.ListOpts
+	page    []mailbox.MessageSummary
 	nextUID uint32
 }
 
-func (f *sortCursorClient) ListMessages(_ context.Context, _ string, opts webmail.ListOpts) (webmail.ListResult, error) {
+func (f *sortCursorClient) ListMessages(_ context.Context, _ string, opts mailbox.ListOpts) (mailbox.ListResult, error) {
 	f.gotOpts = opts
 	// Echo what a real conn reports so the handler passthrough is observable.
-	return webmail.ListResult{
+	return mailbox.ListResult{
 		Messages:     f.page,
 		Total:        len(f.page),
 		NextCursor:   f.nextUID,
@@ -36,7 +36,7 @@ func (f *sortCursorClient) ListMessages(_ context.Context, _ string, opts webmai
 	}, nil
 }
 
-func newSortTestEnv(t *testing.T, client webmail.Client) (*gin.Engine, string) {
+func newSortTestEnv(t *testing.T, client mailbox.Client) (*gin.Engine, string) {
 	t.Helper()
 	loginAttempts = newLoginLimiter()
 	password := "correct-horse-battery"
@@ -49,7 +49,7 @@ func newSortTestEnv(t *testing.T, client webmail.Client) (*gin.Engine, string) {
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: client},
 	}
 	gin.SetMode(gin.ReleaseMode)
@@ -72,11 +72,11 @@ func authedGet(r *gin.Engine, token, path string) *httptest.ResponseRecorder {
 
 func TestListMessagesSortCursorThreadParams(t *testing.T) {
 	client := &sortCursorClient{
-		page:    []webmail.MessageSummary{{UID: 5, Subject: "s", From: []webmail.Address{{Email: "b@x"}}}},
+		page:    []mailbox.MessageSummary{{UID: 5, Subject: "s", From: []mailbox.Address{{Email: "b@x"}}}},
 		nextUID: 5,
 	}
 	r, token := newSortTestEnv(t, client)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	w := authedGet(r, token,
 		"/api/v1/mailbox/folders/"+folder+"/messages?limit=10&offset=20&sort=size&order=asc&cursor=7&thread=1")
 	if w.Code != http.StatusOK {
@@ -105,7 +105,7 @@ func TestListMessagesSortCursorThreadParams(t *testing.T) {
 
 func TestListMessagesInvalidSortRejected(t *testing.T) {
 	r, token := newSortTestEnv(t, &sortCursorClient{})
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 	// Note: raw ";" in a query is dropped by Go's URL parser, so use a plain
 	// unknown key to exercise rejection.
 	w := authedGet(r, token, "/api/v1/mailbox/folders/"+folder+"/messages?sort=uid")
@@ -114,26 +114,26 @@ func TestListMessagesInvalidSortRejected(t *testing.T) {
 	}
 }
 
-// searchAllClient implements webmail.FolderLister for the fan-out endpoint.
+// searchAllClient implements mailbox.FolderLister for the fan-out endpoint.
 type searchAllClient struct {
 	fakeIMAPClient
-	byFolder map[string]webmail.ListResult
+	byFolder map[string]mailbox.ListResult
 	errs     map[string]error
 	visited  []string
 }
 
-func (f *searchAllClient) ListFolders(context.Context) ([]webmail.Folder, error) {
-	return webmail.WithEncodedNames([]webmail.Folder{
+func (f *searchAllClient) ListFolders(context.Context) ([]mailbox.Folder, error) {
+	return mailbox.WithEncodedNames([]mailbox.Folder{
 		{Name: "INBOX", Delimiter: "/"},
 		{Name: "Sent", Delimiter: "/"},
 		{Name: "INBOX/Sub", Delimiter: "/"},
 	}), nil
 }
 
-func (f *searchAllClient) ListMessages(_ context.Context, folder string, _ webmail.ListOpts) (webmail.ListResult, error) {
+func (f *searchAllClient) ListMessages(_ context.Context, folder string, _ mailbox.ListOpts) (mailbox.ListResult, error) {
 	f.visited = append(f.visited, folder)
 	if err, ok := f.errs[folder]; ok {
-		return webmail.ListResult{}, err
+		return mailbox.ListResult{}, err
 	}
 	return f.byFolder[folder], nil
 }
@@ -142,19 +142,19 @@ func TestCrossFolderSearchFanoutMerge(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	sentDate := base.Add(time.Hour)
 	client := &searchAllClient{
-		byFolder: map[string]webmail.ListResult{
-			"INBOX": {Messages: []webmail.MessageSummary{{UID: 1, Subject: "match", Date: &base}}},
-			"Sent":  {Messages: []webmail.MessageSummary{{UID: 2, Subject: "match sent", Date: &sentDate}}},
+		byFolder: map[string]mailbox.ListResult{
+			"INBOX": {Messages: []mailbox.MessageSummary{{UID: 1, Subject: "match", Date: &base}}},
+			"Sent":  {Messages: []mailbox.MessageSummary{{UID: 2, Subject: "match sent", Date: &sentDate}}},
 		},
 		errs: map[string]error{"Broken": context.DeadlineExceeded},
 	}
 	r, token := newSortTestEnv(t, client)
-	w := authedGet(r, token, "/api/v1/mailbox/search?q=match&folders=INBOX,Sent,"+webmail.EncodeFolderName("Broken"))
+	w := authedGet(r, token, "/api/v1/mailbox/search?q=match&folders=INBOX,Sent,"+mailbox.EncodeFolderName("Broken"))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
 	var body struct {
-		Messages []webmail.MessageSummary `json:"messages"`
+		Messages []mailbox.MessageSummary `json:"messages"`
 		Total    int                      `json:"total"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -175,7 +175,7 @@ func TestCrossFolderSearchFanoutMerge(t *testing.T) {
 }
 
 func TestCrossFolderSearchDefaultsAndValidation(t *testing.T) {
-	client := &searchAllClient{byFolder: map[string]webmail.ListResult{}}
+	client := &searchAllClient{byFolder: map[string]mailbox.ListResult{}}
 	r, token := newSortTestEnv(t, client)
 	w := authedGet(r, token, "/api/v1/mailbox/search")
 	if w.Code != http.StatusBadRequest {

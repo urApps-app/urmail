@@ -51,7 +51,7 @@ export function FilterBar({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-2",
+        "flex min-h-10 flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3",
         className,
       )}
     >
@@ -66,7 +66,7 @@ export function FilterBar({
                 searchPlaceholder ??
                 t("action.search", { defaultValue: "搜索..." })
               }
-              className="h-9 pl-8 pr-8 text-sm bg-background/60"
+              className="h-10 pl-8 pr-8 text-sm bg-background/60"
             />
             {draft && (
               <button
@@ -89,7 +89,7 @@ export function FilterBar({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-9 text-xs text-muted-foreground hover:text-foreground"
+            className="h-10 text-xs text-muted-foreground hover:text-foreground"
             onClick={onReset}
           >
             <RotateCcw className="h-3.5 w-3.5 mr-1" />
@@ -106,7 +106,7 @@ export function FilterBar({
               type="button"
               variant="outline"
               size="sm"
-              className="h-9 shrink-0"
+              className="h-10 shrink-0"
               disabled={refreshing}
               onClick={onRefresh}
             >

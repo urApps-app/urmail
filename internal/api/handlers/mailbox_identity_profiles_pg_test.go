@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type identityFakeSieve struct{}
@@ -39,13 +39,13 @@ func newIdentityHTTPFixture(t *testing.T) nativeAIHTTPFixture {
 
 type identityFixtureSubmitter struct {
 	auth     []string
-	messages []webmail.Outgoing
+	messages []mailbox.Outgoing
 }
 
-func (s *identityFixtureSubmitter) Send(_ context.Context, address, _ string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (s *identityFixtureSubmitter) Send(_ context.Context, address, _ string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	s.auth = append(s.auth, address)
 	s.messages = append(s.messages, msg)
-	return webmail.Submission{}, nil
+	return mailbox.Submission{}, nil
 }
 func seedIdentityFixture(t *testing.T, f nativeAIHTTPFixture) (string, *identityFixtureSubmitter) {
 	t.Helper()

@@ -14,8 +14,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeCorpDirStore struct {
@@ -52,7 +52,7 @@ func TestCorporateDirectoryMissingSettingsReturnsEmptyDisabledNot503(t *testing.
 			h := &MailboxCorporateDirectoryHandler{Store: fakeCorpDirStore{settingsErr: tc.err}}
 			r := gin.New()
 			r.Use(func(c *gin.Context) {
-				c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 2})
+				c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 2})
 				c.Next()
 			})
 			RegisterMailboxCorporateDirectoryRoutes(r.Group("/api/v1/mailbox"), h)

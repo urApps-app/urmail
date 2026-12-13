@@ -11,10 +11,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func fixtureNow() *time.Time {
@@ -30,37 +30,37 @@ type nativeFixturePrincipal struct {
 
 type nativeAIFixtureMail struct {
 	*fakeIMAPClient
-	messages map[string]map[uint32]*webmail.Message
+	messages map[string]map[uint32]*mailbox.Message
 	next     uint32
 }
 
-func (f *nativeAIFixtureMail) GetMessage(_ context.Context, folder string, uid uint32) (*webmail.Message, error) {
+func (f *nativeAIFixtureMail) GetMessage(_ context.Context, folder string, uid uint32) (*mailbox.Message, error) {
 	if m := f.messages[folder][uid]; m != nil {
 		cp := *m
 		return &cp, nil
 	}
-	return nil, webmail.ErrMessageNotFound
+	return nil, mailbox.ErrMessageNotFound
 }
 
-func (f *nativeAIFixtureMail) SaveDraft(_ context.Context, _ string, msg webmail.Outgoing, _ uint32, _ uint32) (webmail.DraftSaveResult, error) {
+func (f *nativeAIFixtureMail) SaveDraft(_ context.Context, _ string, msg mailbox.Outgoing, _ uint32, _ uint32) (mailbox.DraftSaveResult, error) {
 	f.next++
 	if f.messages == nil {
-		f.messages = map[string]map[uint32]*webmail.Message{}
+		f.messages = map[string]map[uint32]*mailbox.Message{}
 	}
 	if f.messages["Drafts"] == nil {
-		f.messages["Drafts"] = map[uint32]*webmail.Message{}
+		f.messages["Drafts"] = map[uint32]*mailbox.Message{}
 	}
 	parsedFrom, _ := mail.ParseAddress(msg.From)
-	var from []webmail.Address
+	var from []mailbox.Address
 	if parsedFrom != nil {
-		from = []webmail.Address{{Name: parsedFrom.Name, Email: parsedFrom.Address}}
+		from = []mailbox.Address{{Name: parsedFrom.Name, Email: parsedFrom.Address}}
 	}
-	f.messages["Drafts"][f.next] = &webmail.Message{
-		MessageSummary: webmail.MessageSummary{UID: f.next, Subject: msg.Subject, From: from, Date: fixtureNow()},
+	f.messages["Drafts"][f.next] = &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: f.next, Subject: msg.Subject, From: from, Date: fixtureNow()},
 		UIDValidity:    9,
 		Text:           msg.Text,
 	}
-	return webmail.DraftSaveResult{Folder: "Drafts", UID: f.next, UIDValidity: 9}, nil
+	return mailbox.DraftSaveResult{Folder: "Drafts", UID: f.next, UIDValidity: 9}, nil
 }
 
 type nativeAIHTTPFixture struct {
@@ -93,14 +93,14 @@ func newNativeAIHTTPFixture(t *testing.T) nativeAIHTTPFixture {
 		t.Fatal(err)
 	}
 	sessions := StoreMailboxNative{Q: store.New(p)}
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mailClient := &nativeAIFixtureMail{
 		fakeIMAPClient: &fakeIMAPClient{},
-		messages: map[string]map[uint32]*webmail.Message{
+		messages: map[string]map[uint32]*mailbox.Message{
 			"INBOX":  {},
 			"Drafts": {},
 		},

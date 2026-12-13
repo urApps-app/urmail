@@ -3,8 +3,8 @@ import type {
   ThemeBootstrapIdentity,
   ThemeBootstrapOptions,
   ThemeUserChoice,
-} from "@/features/webmail-next/theme-tokens";
-import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
+} from "@/features/mail/theme-tokens";
+import type { UserAppearanceSyncPayload } from "@/features/mail/use-webmail-preferences";
 
 export interface ThemeBootstrapRecord {
   tokens?: unknown;

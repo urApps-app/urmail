@@ -1,5 +1,5 @@
 import { request } from "@/lib/api/client";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { stepUpHeaders } from "@/features/plugins/api";
 import type {
   DeclarativeActionRequest,

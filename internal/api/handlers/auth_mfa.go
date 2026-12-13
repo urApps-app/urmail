@@ -23,10 +23,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -1251,7 +1251,7 @@ func (h *AuthHandler) issueMasterWorkspaceSession(c *gin.Context, tenantID, mail
 		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
 		return "", "", false
 	}
-	var session webmail.Session
+	var session mailbox.Session
 	if sealedStore, canSeal := h.Mailbox.Sessions.(MailboxNativeSealedSessions); canSeal {
 		session, err = sealedStore.CreateWithSecret(c.Request.Context(), tokenHash, canonical, hash, false, "")
 	} else {

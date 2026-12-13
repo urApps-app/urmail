@@ -93,7 +93,7 @@ export function OpenPlatformPage() {
         tabs={tabs}
         value={activeTab}
         onChange={handleTabChange}
-        ariaLabel="Open Platform Tabs"
+        ariaLabel={t("page.open_platform.title")}
       />
 
       {activeTab === "overview" && canOverview && <OverviewSection />}

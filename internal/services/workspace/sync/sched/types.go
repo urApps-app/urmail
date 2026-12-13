@@ -176,7 +176,7 @@ type Session struct {
 	TenantID  int64
 	MailboxID int64
 	Address   string // 邮箱主地址
-	TokenHash string // 会话令牌哈希（来自 webmail.Session.TokenHash 之类，仅作绑定）
+	TokenHash string // 会话令牌哈希（来自 mailbox.Session.TokenHash 之类，仅作绑定）
 }
 
 func (s Session) hash() []byte {

@@ -9,15 +9,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // guardDraftMutation holds the submission lock through a generic IMAP mutation.
 // A submitted draft cannot escape its receipt by being copied, moved or removed
 // through the inbox endpoints instead of the dedicated draft API.
-func (h *MailboxNativeHandler) guardDraftMutation(c *gin.Context, client webmail.Client, session webmail.Session, folder string, validity uint32, uids []uint32, deleting bool, folders []webmail.Folder) (func(), bool) {
+func (h *MailboxNativeHandler) guardDraftMutation(c *gin.Context, client mailbox.Client, session mailbox.Session, folder string, validity uint32, uids []uint32, deleting bool, folders []mailbox.Folder) (func(), bool) {
 	release := func() {}
 	if folders == nil {
 		var err error
@@ -28,7 +28,7 @@ func (h *MailboxNativeHandler) guardDraftMutation(c *gin.Context, client webmail
 		}
 	}
 	source, found := folderInList(folders, folder)
-	if !found || !webmail.IsDraftsFolder(source) {
+	if !found || !mailbox.IsDraftsFolder(source) {
 		return release, true
 	}
 	if h.Pool == nil {

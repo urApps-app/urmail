@@ -474,7 +474,7 @@ export function SiteDetailPage() {
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <CheckCircle2 className="h-4 w-4 text-[var(--console-status-ok-text)]" />
               {t("caddy_sites.preview_ok", {
                 defaultValue: "Caddy 配置渲染与语法校验",
               })}

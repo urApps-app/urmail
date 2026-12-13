@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type mailboxFolderRequest struct {
@@ -16,16 +16,16 @@ type mailboxFolderRequest struct {
 	UIDValidity uint32 `json:"uid_validity"`
 }
 
-func folderInList(folders []webmail.Folder, name string) (webmail.Folder, bool) {
+func folderInList(folders []mailbox.Folder, name string) (mailbox.Folder, bool) {
 	for _, folder := range folders {
 		if folder.Name == name || strings.EqualFold(folder.Name, "INBOX") && strings.EqualFold(name, "INBOX") {
 			return folder, true
 		}
 	}
-	return webmail.Folder{}, false
+	return mailbox.Folder{}, false
 }
 
-func mailboxExpectedValidity(c *gin.Context, client webmail.Client, folder string, expected uint32, required bool) bool {
+func mailboxExpectedValidity(c *gin.Context, client mailbox.Client, folder string, expected uint32, required bool) bool {
 	if expected == 0 {
 		if required {
 			authError(c, 400, "INVALID_PARAMS")
@@ -48,7 +48,7 @@ func mailboxExpectedValidity(c *gin.Context, client webmail.Client, folder strin
 // CreateFolder creates a custom mailbox for the authenticated IMAP identity.
 func (h *MailboxNativeHandler) CreateFolder(c *gin.Context) {
 	var req mailboxFolderRequest
-	if !bindMailboxMessage(c, &req) || !webmail.ValidManagedFolder(req.Name) || webmail.ProtectedFolder(webmail.Folder{Name: req.Name}) {
+	if !bindMailboxMessage(c, &req) || !mailbox.ValidManagedFolder(req.Name) || mailbox.ProtectedFolder(mailbox.Folder{Name: req.Name}) {
 		if !c.IsAborted() {
 			authError(c, 400, "INVALID_PARAMS")
 		}
@@ -59,7 +59,7 @@ func (h *MailboxNativeHandler) CreateFolder(c *gin.Context) {
 		return
 	}
 	defer func() { _ = client.Close() }()
-	manager, ok := client.(webmail.FolderManager)
+	manager, ok := client.(mailbox.FolderManager)
 	if !ok {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
@@ -82,7 +82,7 @@ func (h *MailboxNativeHandler) CreateFolder(c *gin.Context) {
 		authError(c, 502, "IMAP_UNAVAILABLE")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"name": req.Name, "name_enc": webmail.EncodeFolderName(req.Name), "uid_validity": validity})
+	c.JSON(http.StatusCreated, gin.H{"name": req.Name, "name_enc": mailbox.EncodeFolderName(req.Name), "uid_validity": validity})
 }
 
 // RenameFolder changes only a custom mailbox, with a generation precondition.
@@ -107,7 +107,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 	} else if !bindMailboxMessage(c, &req) {
 		return
 	}
-	if !webmail.ValidManagedFolder(name) || !remove && (!webmail.ValidManagedFolder(req.Name) || webmail.ProtectedFolder(webmail.Folder{Name: req.Name})) {
+	if !mailbox.ValidManagedFolder(name) || !remove && (!mailbox.ValidManagedFolder(req.Name) || mailbox.ProtectedFolder(mailbox.Folder{Name: req.Name})) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
@@ -116,7 +116,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 		return
 	}
 	defer func() { _ = client.Close() }()
-	manager, ok := client.(webmail.FolderManager)
+	manager, ok := client.(mailbox.FolderManager)
 	if !ok {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
@@ -131,7 +131,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 		authError(c, 404, "MESSAGE_NOT_FOUND")
 		return
 	}
-	if webmail.ProtectedFolder(source) {
+	if mailbox.ProtectedFolder(source) {
 		authError(c, 403, "FOLDER_PROTECTED")
 		return
 	}
@@ -150,7 +150,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 				return
 			}
 		}
-		contents, e := client.ListMessages(c.Request.Context(), name, webmail.ListOpts{Limit: 1})
+		contents, e := client.ListMessages(c.Request.Context(), name, mailbox.ListOpts{Limit: 1})
 		if e != nil {
 			authError(c, 502, "IMAP_UNAVAILABLE")
 			return
@@ -161,9 +161,9 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 		}
 		// IMAP has no atomic empty-and-DELETE. Rename into a recoverable
 		// namespace so a concurrent late APPEND is retained with the folder.
-		trash := webmail.ResolveTrashFolder(folders)
+		trash := mailbox.ResolveTrashFolder(folders)
 		if trash == "" {
-			trash = webmail.TrashFolderName
+			trash = mailbox.TrashFolderName
 			if err = manager.CreateFolder(c.Request.Context(), trash); err != nil {
 				authError(c, 502, "IMAP_UNAVAILABLE")
 				return
@@ -188,7 +188,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 		authError(c, 502, "IMAP_UNAVAILABLE")
 		return
 	}
-	c.JSON(200, gin.H{"name": destination, "name_enc": webmail.EncodeFolderName(destination), "destination": destination, "deleted": remove, "recoverable": remove})
+	c.JSON(200, gin.H{"name": destination, "name_enc": mailbox.EncodeFolderName(destination), "destination": destination, "deleted": remove, "recoverable": remove})
 }
 
 type mailboxTransferRequest struct {
@@ -218,7 +218,7 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 	if !bindMailboxMessage(c, &req) {
 		return
 	}
-	if len(req.UIDs) == 0 || len(req.UIDs) > webmail.MaxPageSize || req.UIDValidity == 0 || !webmail.ValidManagedFolder(folder) {
+	if len(req.UIDs) == 0 || len(req.UIDs) > mailbox.MaxPageSize || req.UIDValidity == 0 || !mailbox.ValidManagedFolder(folder) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
@@ -244,7 +244,7 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 		return
 	}
 	defer func() { _ = client.Close() }()
-	manager, ok := client.(webmail.FolderManager)
+	manager, ok := client.(mailbox.FolderManager)
 	if !ok {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
@@ -260,16 +260,16 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 	destination := req.To
 	switch operation {
 	case "trash":
-		destination = webmail.ResolveTrashFolder(folders)
+		destination = mailbox.ResolveTrashFolder(folders)
 		if destination == "" {
-			destination = webmail.TrashFolderName
+			destination = mailbox.TrashFolderName
 			if err = manager.CreateFolder(c.Request.Context(), destination); err != nil {
 				authError(c, 502, "IMAP_UNAVAILABLE")
 				return
 			}
 		}
 	case "restore":
-		if folder != webmail.ResolveTrashFolder(folders) {
+		if folder != mailbox.ResolveTrashFolder(folders) {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
@@ -278,13 +278,13 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 		}
 	}
 	if strings.HasPrefix(destination, "b64.") {
-		destination, err = webmail.DecodeFolderName(destination)
+		destination, err = mailbox.DecodeFolderName(destination)
 		if err != nil {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
 	}
-	if !webmail.ValidManagedFolder(destination) || destination == folder {
+	if !mailbox.ValidManagedFolder(destination) || destination == folder {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
@@ -309,9 +309,9 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 	}
 	release, guarded := h.guardDraftMutation(c, client, session, folder, req.UIDValidity, req.UIDs, operation == "trash", folders)
 	if !guarded {
-		failed := webmail.TransferResult{Destination: destination, Results: make([]webmail.TransferItem, 0, len(req.UIDs))}
+		failed := mailbox.TransferResult{Destination: destination, Results: make([]mailbox.TransferItem, 0, len(req.UIDs))}
 		for _, uid := range req.UIDs {
-			failed.Results = append(failed.Results, webmail.TransferItem{UID: uid, Status: "failed", Code: "DRAFT_MUTATION_REJECTED"})
+			failed.Results = append(failed.Results, mailbox.TransferItem{UID: uid, Status: "failed", Code: "DRAFT_MUTATION_REJECTED"})
 		}
 		_ = h.finishTransferJournal(c, key, digest, failed, true)
 		return

@@ -14,7 +14,7 @@ identifying data:
 
 Usage:
     python3 scripts/corpus-redact.py path/to/real.eml \
-        > internal/webmail/testdata/corpus/name.eml
+        > internal/mailbox/testdata/corpus/name.eml
 
 The output is deterministic for a given input.
 """

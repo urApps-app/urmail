@@ -15,9 +15,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // WorkspaceAppsHandler serves W4 workspace tasks, note spaces, notes,
@@ -113,11 +113,11 @@ func (h *WorkspaceAppsHandler) requireBuiltinApp(id string) gin.HandlerFunc {
 	}
 }
 
-func requireWorkspaceMailboxSession(c *gin.Context) (webmail.Session, bool) {
+func requireWorkspaceMailboxSession(c *gin.Context) (mailbox.Session, bool) {
 	sess, ok := middleware.GetMailboxSession(c)
 	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
 	return sess, true
 }
@@ -515,6 +515,7 @@ type updateNoteRequest struct {
 	ContentMD         *string                `json:"content_md"`
 	LinkedTaskIDs     []int64                `json:"linked_task_ids"`
 	LinkedMessageRefs []workspace.MessageRef `json:"linked_message_refs"`
+	ExpectedVersion   *int                   `json:"expected_version"`
 }
 
 type recentNoteItem struct {
@@ -667,6 +668,7 @@ func (h *WorkspaceAppsHandler) UpdateNote(c *gin.Context) {
 		SetLinkedTaskIDs:  req.LinkedTaskIDs != nil,
 		LinkedMessageRefs: req.LinkedMessageRefs,
 		SetMessageRefs:    req.LinkedMessageRefs != nil,
+		ExpectedVersion:   req.ExpectedVersion,
 	})
 	if err != nil {
 		writeWorkspaceError(c, err)

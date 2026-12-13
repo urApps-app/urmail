@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
-func newSanitizeTestHandler(t *testing.T, msg *webmail.Message) (*MailboxNativeHandler, *fakeIMAPClient, func(method, path string) *httptest.ResponseRecorder) {
+func newSanitizeTestHandler(t *testing.T, msg *mailbox.Message) (*MailboxNativeHandler, *fakeIMAPClient, func(method, path string) *httptest.ResponseRecorder) {
 	t.Helper()
 	loginAttempts = newLoginLimiter()
 	password := "correct-horse-battery"
@@ -26,7 +26,7 @@ func newSanitizeTestHandler(t *testing.T, msg *webmail.Message) (*MailboxNativeH
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   &fakeDialer{wantAddress: "alice@example.test", client: imap},
 	}
 	r := newNativeTestRouter(t, h, sessions)
@@ -41,21 +41,21 @@ func newSanitizeTestHandler(t *testing.T, msg *webmail.Message) (*MailboxNativeH
 }
 
 func TestGetMessageSanitizesHTMLRenderTime(t *testing.T) {
-	msg := &webmail.Message{
-		MessageSummary: webmail.MessageSummary{UID: 7, Subject: "Hi"},
+	msg := &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "Hi"},
 		UIDValidity:    42,
 		HTML: "<p>hi</p><script>alert(1)</script><img src=" + "\"" +
 			"https://track.example/pixel.gif" + "\"" + "><img src=" + "\"" +
 			"cid:logo@x" + "\"" + "><a href=" + "\"" +
 			"javascript:alert(1)" + "\"" + ">x</a>",
-		Attachments: []webmail.AttachmentMeta{
+		Attachments: []mailbox.AttachmentMeta{
 			{PartID: "3", Filename: "logo.png", ContentType: "image/png", Size: 3, ContentID: "logo@x"},
 		},
 	}
 	msg2 := *msg
 	msg2.HTML = "<p>hi</p><img src=\"https://track.example/pixel.gif\">"
 	_, imap, auth := newSanitizeTestHandler(t, msg)
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 
 	w := auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7")
 	if w.Code != http.StatusOK {
@@ -80,7 +80,7 @@ func TestGetMessageSanitizesHTMLRenderTime(t *testing.T) {
 	}
 	blocked := false
 	for _, n := range got.Notes {
-		if n == webmail.NoteRemoteImagesBlocked {
+		if n == mailbox.NoteRemoteImagesBlocked {
 			blocked = true
 		}
 	}
@@ -112,14 +112,14 @@ func TestGetMessageSanitizesHTMLRenderTime(t *testing.T) {
 // With a render key the opt-in request routes the remote image through
 // the server-side proxy: the browser never contacts the third party.
 func TestGetMessageProxiesRemoteImagesWhenAllowed(t *testing.T) {
-	msg := &webmail.Message{
-		MessageSummary: webmail.MessageSummary{UID: 7, Subject: "Hi"},
+	msg := &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: 7, Subject: "Hi"},
 		UIDValidity:    42,
 		HTML:           "<p>hi</p><img src=\"https://track.example/pixel.gif\" alt=\"pixel\">",
 	}
 	handler, imap, auth := newSanitizeTestHandler(t, msg)
 	handler.RenderKey = []byte("render-key")
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 
 	w := auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7?load_images=1")
 	if w.Code != http.StatusOK {
@@ -153,12 +153,12 @@ func TestGetMessageProxiesRemoteImagesWhenAllowed(t *testing.T) {
 }
 
 func TestGetMessageLoadImagesAuto(t *testing.T) {
-	makeMsg := func(fromEmail string) *webmail.Message {
-		return &webmail.Message{
-			MessageSummary: webmail.MessageSummary{
+	makeMsg := func(fromEmail string) *mailbox.Message {
+		return &mailbox.Message{
+			MessageSummary: mailbox.MessageSummary{
 				UID:     7,
 				Subject: "Hi",
-				From:    []webmail.Address{{Email: fromEmail}},
+				From:    []mailbox.Address{{Email: fromEmail}},
 			},
 			UIDValidity: 42,
 			HTML:        "<p>hi</p><img src=\"https://track.example/pixel.gif\" alt=\"pixel\">",
@@ -174,7 +174,7 @@ func TestGetMessageLoadImagesAuto(t *testing.T) {
 		},
 	}
 	handler.SelfSettings = settingsStore
-	folder := webmail.EncodeFolderName("INBOX")
+	folder := mailbox.EncodeFolderName("INBOX")
 
 	// 1. load_images=auto honors allow_all_remote_images=true.
 	w := auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7?load_images=auto")
@@ -192,7 +192,7 @@ func TestGetMessageLoadImagesAuto(t *testing.T) {
 		t.Fatalf("expected proxied remote image with allow_all_remote_images=true, got %s", got.HTML)
 	}
 	for _, n := range got.Notes {
-		if n == webmail.NoteRemoteImagesBlocked {
+		if n == mailbox.NoteRemoteImagesBlocked {
 			t.Fatalf("unexpected remote_images_blocked note: %v", got.Notes)
 		}
 	}
@@ -250,7 +250,7 @@ func TestGetMessageLoadImagesAuto(t *testing.T) {
 	}
 	blocked := false
 	for _, n := range got.Notes {
-		if n == webmail.NoteRemoteImagesBlocked {
+		if n == mailbox.NoteRemoteImagesBlocked {
 			blocked = true
 		}
 	}
@@ -285,13 +285,13 @@ func TestAttachmentContentDispositionSanitized(t *testing.T) {
 }
 
 func TestCIDAttachmentURLMapping(t *testing.T) {
-	atts := []webmail.AttachmentMeta{
+	atts := []mailbox.AttachmentMeta{
 		{PartID: "1.2", ContentID: "logo@x"},
 		{PartID: "2"},
 	}
 	fn := cidAttachmentURL("收件/工作", 9, atts, 42)
 	url, ok := fn("logo@x")
-	if !ok || url != "/api/v1/mailbox/folders/"+webmail.EncodeFolderName("收件/工作")+"/messages/9/attachments/1.2?uid_validity=42" {
+	if !ok || url != "/api/v1/mailbox/folders/"+mailbox.EncodeFolderName("收件/工作")+"/messages/9/attachments/1.2?uid_validity=42" {
 		t.Fatalf("map: %q %v", url, ok)
 	}
 	if _, ok := fn("missing@x"); ok {

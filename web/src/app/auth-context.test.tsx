@@ -6,7 +6,7 @@ import {
   clearMailboxSession,
   getMailboxAddress,
   hasMailboxSession,
-} from "@/features/webmail/mailbox-session";
+} from "@/features/mailbox/mailbox-session";
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),

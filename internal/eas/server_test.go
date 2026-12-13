@@ -9,12 +9,12 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // newTestRouter builds a gin engine with the session pre-seeded, mirroring
 // the middleware context the real router provides.
-func newTestRouter(sess *webmail.Session) *gin.Engine {
+func newTestRouter(sess *mailbox.Session) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.OPTIONS("/api/v1/mailbox/eas", func(c *gin.Context) {
@@ -44,7 +44,7 @@ func do(r *gin.Engine, method, target string, hdr map[string]string) *httptest.R
 
 // TestOptionsAdvertisesImplementedSubset pins the negotiation headers.
 func TestOptionsAdvertisesImplementedSubset(t *testing.T) {
-	w := do(newTestRouter(&webmail.Session{TenantID: 1, MailboxID: 1}),
+	w := do(newTestRouter(&mailbox.Session{TenantID: 1, MailboxID: 1}),
 		http.MethodOptions, "/api/v1/mailbox/eas", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
@@ -67,7 +67,7 @@ func TestOptionsRejectsAnonymous(t *testing.T) {
 // TestCommandValidations covers version, device id and command gates that
 // run before any database access.
 func TestCommandValidations(t *testing.T) {
-	sess := &webmail.Session{TenantID: 1, MailboxID: 1}
+	sess := &mailbox.Session{TenantID: 1, MailboxID: 1}
 	r := newTestRouter(sess)
 	cases := []struct {
 		name string

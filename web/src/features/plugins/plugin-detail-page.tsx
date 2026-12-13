@@ -12,22 +12,18 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
-  ArrowUpCircle,
   Blocks,
   ChevronRight,
   Eye,
   History,
   Info,
-  Play,
   RefreshCw,
   RotateCcw,
-  Save,
   Settings2,
   ShieldCheck,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import {
-  DataTable,
   InlineAlert,
   PageHeader,
   SettingsShell,
@@ -48,10 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
-import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   isStepUpCancelled,
@@ -74,13 +67,12 @@ import {
   setPluginDomainScope,
   upgradePluginFromCatalog,
 } from "./api";
-import { PluginCapabilityBindingsPanel } from "./plugin-capability-bindings-panel";
-import { PluginCollectionsPanel } from "./plugin-collections-panel";
-import { PluginRemotePanel } from "./plugin-remote-panel";
-import { PluginPipelinePanel } from "./plugin-pipeline-panel";
-import { PluginSyncPanel } from "./plugin-sync-panel";
-import { PluginRuntimeStatusPanel } from "./plugin-runtime-status-panel";
-import { PluginServiceGrantPanel } from "./plugin-service-grant-panel";
+import { PluginAccessPanel } from "./plugin-detail/access-panel";
+import { PluginIntegrationPanel } from "./plugin-detail/integration-panel";
+import { PluginOverviewPanel } from "./plugin-detail/overview-panel";
+import { PluginPermissionsPanel } from "./plugin-detail/permissions-panel";
+import { PluginSettingsPanel } from "./plugin-detail/settings-panel";
+import { PluginVersionsPanel } from "./plugin-detail/versions-panel";
 import {
   isReapprovalRequiredError,
   ReapprovalDialog,
@@ -89,7 +81,6 @@ import {
   usePluginSuperAdmin,
 } from "./plugin-lifecycle";
 import {
-  getActionButtonVariant,
   getHighRiskScopes,
   getInstallSourceI18nKey,
   getPluginId,
@@ -99,7 +90,6 @@ import {
   type CatalogUpdateRecord,
   type DomainItem,
   type ExtendedPluginRecord,
-  type PluginActionManifest,
   type PluginPackageVersion,
 } from "./types";
 
@@ -775,534 +765,78 @@ export function PluginDetailPage() {
         })}
       >
         {activeTab === "overview" && (
-          <div className="space-y-6">
-            {plugin.last_error && (
-              <InlineAlert
-                variant="destructive"
-                title={t("page.plugins.runtime_error", {
-                  defaultValue: "Runtime Error",
-                })}
-                message={plugin.last_error}
-              />
-            )}
-
-            {plugin.incompatible_reason && (
-              <InlineAlert
-                variant="warning"
-                title={t("page.plugins.incompatible_inline", {
-                  defaultValue: "Incompatible with current core version.",
-                })}
-                message={
-                  plugin.incompatible_reason.failed_contracts
-                    ?.map(
-                      (fc) =>
-                        `${fc.kind} ${fc.id}: required ${fc.required}, actual ${fc.actual}`,
-                    )
-                    .join("; ") ?? ""
-                }
-                action={
-                  plugin.was_enabled_before_incompat && canWritePlugins ? (
-                    <SuperAdminHint allowed={canManageLifecycle}>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={restoring || !canManageLifecycle}
-                        onClick={() => void handleRestore()}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                        {t("page.plugins.restore", { defaultValue: "Restore" })}
-                      </Button>
-                    </SuperAdminHint>
-                  ) : undefined
-                }
-              />
-            )}
-
-            <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-              <h3 className="text-[15px] font-semibold">
-                {t("page.plugins.metadata_title", {
-                  defaultValue: "Package Details",
-                })}
-              </h3>
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs">
-                <div>
-                  <dt className="text-muted-foreground">
-                    {t("page.plugins.plugin_id", { defaultValue: "Plugin ID" })}
-                  </dt>
-                  <dd className="font-mono mt-0.5">{pid}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">
-                    {t("page.open_platform.plugins.active_version")}
-                  </dt>
-                  <dd className="font-mono mt-0.5">v{version}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">
-                    {t("page.plugins.publisher", { defaultValue: "Publisher" })}
-                  </dt>
-                  <dd className="mt-0.5 flex items-center gap-1.5">
-                    <span>
-                      {plugin.publisher ?? plugin.manifest?.publisher ?? "-"}
-                    </span>
-                    {plugin.approved_by_operator && (
-                      <Badge variant="success" className="text-[10px]">
-                        {t("page.plugins.approved", {
-                          defaultValue: "Approved",
-                        })}
-                      </Badge>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">
-                    {t("page.plugins.digest", { defaultValue: "Image Digest" })}
-                  </dt>
-                  <dd className="font-mono truncate mt-0.5">
-                    {plugin.image_digest ?? "-"}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            {pluginMeta?.readme && (
-              <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-                <h3 className="text-[15px] font-semibold">
-                  {t("page.plugins.readme", { defaultValue: "README" })}
-                </h3>
-                <div className="text-xs text-foreground whitespace-pre-wrap leading-relaxed">
-                  {pluginMeta.readme}
-                </div>
-              </section>
-            )}
-
-            <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-              <h3 className="text-[15px] font-semibold">
-                {t("page.plugins.controls_title", {
-                  defaultValue: "Runtime Controls",
-                })}
-              </h3>
-              <div className="flex items-center justify-between gap-4 py-1">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-medium">
-                    {t("page.plugins.enabled_label", {
-                      defaultValue: "Enable Plugin",
-                    })}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {t("page.plugins.enabled_desc", {
-                      defaultValue:
-                        "Run this plugin in the WASM host and expose its slots and hooks.",
-                    })}
-                  </p>
-                </div>
-                {/* Disabling stays a plain plugins:write action. */}
-                <SuperAdminHint allowed={canManageLifecycle || plugin.enabled}>
-                  <Switch
-                    checked={Boolean(plugin.enabled)}
-                    disabled={
-                      !canWritePlugins ||
-                      (!canManageLifecycle && !plugin.enabled)
-                    }
-                    onCheckedChange={() => void handleToggleEnable()}
-                  />
-                </SuperAdminHint>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-medium">
-                    {t("page.open_platform.plugins.auto_update")}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {t("page.plugins.auto_update_desc", {
-                      defaultValue:
-                        "Automatically install compatible updates from trusted catalog sources.",
-                    })}
-                  </p>
-                </div>
-                <SuperAdminHint allowed={canManageLifecycle}>
-                  <Switch
-                    checked={Boolean(plugin.auto_update)}
-                    disabled={!canWritePlugins || !canManageLifecycle}
-                    onCheckedChange={(c) => void handleToggleAutoUpdate(c)}
-                  />
-                </SuperAdminHint>
-              </div>
-
-              {(plugin.manifest?.actions?.length ?? 0) > 0 &&
-                canWritePlugins && (
-                  <div className="border-t border-border pt-3 space-y-2">
-                    <div className="text-xs font-medium">
-                      {t("page.plugins.quick_actions", {
-                        defaultValue: "Quick Actions",
-                      })}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {plugin.manifest?.actions?.map(
-                        (action: PluginActionManifest) => (
-                          <Button
-                            key={action.id}
-                            size="sm"
-                            variant={getActionButtonVariant(action.kind)}
-                            disabled={
-                              !plugin.enabled || runningActionId === action.id
-                            }
-                            onClick={() => void handleRunAction(action.id)}
-                          >
-                            <Play className="h-3.5 w-3.5 mr-1.5" />
-                            {t(action.label_key, { defaultValue: action.id })}
-                          </Button>
-                        ),
-                      )}
-                    </div>
-                  </div>
-                )}
-            </section>
-          </div>
+          <PluginOverviewPanel
+            plugin={plugin}
+            pluginMeta={pluginMeta}
+            pid={pid}
+            version={version}
+            canWritePlugins={canWritePlugins}
+            canManageLifecycle={canManageLifecycle}
+            restoring={restoring}
+            runningActionId={runningActionId}
+            handleRestore={handleRestore}
+            handleToggleEnable={handleToggleEnable}
+            handleToggleAutoUpdate={handleToggleAutoUpdate}
+            handleRunAction={handleRunAction}
+          />
         )}
 
         {activeTab === "settings" && (
-          <div className="space-y-6">
-            {configLoadError && (
-              <InlineAlert
-                variant="destructive"
-                title={t("page.open_platform.plugins.config_load_error")}
-                message={configLoadError}
-              />
-            )}
-            {configDecryptionReset && (
-              <InlineAlert
-                variant="warning"
-                title={t("page.plugins.decryption_reset_title", {
-                  defaultValue: "Secrets need re-entry",
-                })}
-                message={t("page.plugins.decryption_reset_desc", {
-                  defaultValue:
-                    "Existing encrypted secret fields could not be decrypted and must be re-entered.",
-                })}
-              />
-            )}
-
-            <form onSubmit={handleSaveConfig} className="space-y-4">
-              <JsonSchemaForm
-                schema={plugin.manifest?.config_schema}
-                value={configDraft}
-                configuredFields={configSecrets}
-                i18nPrefix={`plugin.${pid}.config`}
-                onChange={setConfigDraft}
-                onAction={(actionId) => void handleRunAction(actionId)}
-                runningActionId={runningActionId}
-              />
-
-              {canWritePlugins && (
-                <div className="sticky bottom-0 z-10 flex items-center justify-end gap-2 rounded-lg border border-border bg-background/95 px-4 py-3 backdrop-blur">
-                  <Button type="submit" disabled={savingConfig}>
-                    <Save className="h-4 w-4 mr-1.5" />
-                    {savingConfig
-                      ? t("common.saving", { defaultValue: "Saving…" })
-                      : t("action.save", { defaultValue: "Save Settings" })}
-                  </Button>
-                </div>
-              )}
-            </form>
-          </div>
+          <PluginSettingsPanel
+            plugin={plugin}
+            pid={pid}
+            configDraft={configDraft}
+            configSecrets={configSecrets}
+            configLoadError={configLoadError}
+            configDecryptionReset={configDecryptionReset}
+            savingConfig={savingConfig}
+            runningActionId={runningActionId}
+            canWritePlugins={canWritePlugins}
+            setConfigDraft={setConfigDraft}
+            handleSaveConfig={handleSaveConfig}
+            handleRunAction={handleRunAction}
+          />
         )}
 
         {activeTab === "access" && (
-          <div className="space-y-6">
-            <PluginVisibilityPanel
-              pluginId={pid}
-              pluginName={displayName}
-              canWrite={canWritePlugins}
-            />
-
-            <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-              <div className="space-y-1">
-                <h3 className="text-[15px] font-semibold">
-                  {t("page.plugins.domain_scope_title", {
-                    defaultValue: "Domain Scope",
-                  })}
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  {t("page.plugins.domain_scope_desc", {
-                    defaultValue:
-                      "Restrict which mail domains this plugin can operate on.",
-                  })}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-3">
-                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                  <input
-                    type="radio"
-                    name="domain-scope-mode"
-                    checked={domainScope === "all"}
-                    onChange={() => setDomainScope("all")}
-                    disabled={!canWritePlugins}
-                  />
-                  <span>
-                    {t("page.plugins.domain_scope_all", {
-                      defaultValue: "All domains",
-                    })}
-                  </span>
-                </label>
-                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                  <input
-                    type="radio"
-                    name="domain-scope-mode"
-                    checked={domainScope === "selected"}
-                    onChange={() => setDomainScope("selected")}
-                    disabled={!canWritePlugins}
-                  />
-                  <span>
-                    {t("page.plugins.domain_scope_selected", {
-                      defaultValue: "Selected domains only",
-                    })}
-                  </span>
-                </label>
-              </div>
-
-              {domainScope === "selected" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-border p-3 max-h-60 overflow-y-auto">
-                  {domains.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      {t("page.plugins.no_domains", {
-                        defaultValue: "No domains available.",
-                      })}
-                    </p>
-                  ) : (
-                    domains.map((d) => {
-                      const label = d.name || d.domain || `#${d.id}`;
-                      const checked = selectedDomainIds.includes(d.id);
-                      return (
-                        <label
-                          key={d.id}
-                          className="flex items-center gap-2 text-xs cursor-pointer"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            disabled={!canWritePlugins}
-                            onCheckedChange={(next) => {
-                              setSelectedDomainIds((prev) =>
-                                next
-                                  ? [...prev, d.id]
-                                  : prev.filter((x) => x !== d.id),
-                              );
-                            }}
-                          />
-                          <span className="truncate">{label}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-
-              {canWritePlugins && (
-                <div className="flex justify-end">
-                  <SuperAdminHint allowed={canManageLifecycle}>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={savingDomainScope || !canManageLifecycle}
-                      onClick={() => void handleSaveDomainScope()}
-                    >
-                      <Save className="h-3.5 w-3.5 mr-1.5" />
-                      {savingDomainScope
-                        ? t("common.saving", { defaultValue: "Saving…" })
-                        : t("page.plugins.save_domain_scope", {
-                            defaultValue: "Save Domain Scope",
-                          })}
-                    </Button>
-                  </SuperAdminHint>
-                </div>
-              )}
-            </section>
-          </div>
+          <PluginAccessPanel
+            pid={pid}
+            displayName={displayName}
+            canWritePlugins={canWritePlugins}
+            canManageLifecycle={canManageLifecycle}
+            domains={domains}
+            domainScope={domainScope}
+            selectedDomainIds={selectedDomainIds}
+            savingDomainScope={savingDomainScope}
+            setDomainScope={setDomainScope}
+            setSelectedDomainIds={setSelectedDomainIds}
+            handleSaveDomainScope={handleSaveDomainScope}
+          />
         )}
 
         {activeTab === "permissions" && (
-          <div className="space-y-4">
-            <PermissionTagGroup
-              title={t("page.plugins.approved_scopes", {
-                defaultValue: "Approved Platform Scopes",
-              })}
-              items={plugin.approved_scopes ?? plugin.manifest?.scopes ?? []}
-              mono
-            />
-            <PermissionTagGroup
-              title={t("page.plugins.delegated_scopes", {
-                defaultValue: "Delegated Mailbox Scopes",
-              })}
-              items={plugin.manifest?.delegated_scopes ?? []}
-              mono
-            />
-            <PermissionTagGroup
-              title={t("page.open_platform.plugins.allowed_hosts")}
-              items={
-                plugin.approved_hosts ?? plugin.manifest?.allowed_hosts ?? []
-              }
-              mono
-            />
-            <PermissionTagGroup
-              title={t("page.plugins.host_capabilities", {
-                defaultValue: "Host Capabilities",
-              })}
-              items={
-                plugin.approved_host_capabilities ??
-                plugin.manifest?.host_capabilities ??
-                []
-              }
-              mono
-            />
-            <PermissionTagGroup
-              title={t("page.plugins.declared_hooks", {
-                defaultValue: "Declared Hooks",
-              })}
-              items={(plugin.manifest?.hooks ?? []).map((h) =>
-                typeof h === "string" ? h : `${h.stage ?? ""}:${h.name ?? ""}`,
-              )}
-              mono
-            />
-            <PermissionTagGroup
-              title={t("page.plugins.provided_capabilities", {
-                defaultValue: "Capabilities Provided",
-              })}
-              items={
-                plugin.manifest?.provides_capabilities ??
-                plugin.manifest?.capabilities ??
-                []
-              }
-              mono
-            />
-          </div>
+          <PluginPermissionsPanel plugin={plugin} />
         )}
 
         {activeTab === "integration" && (
-          <div className="space-y-6" data-testid="plugin-integration-tab">
-            <PluginCollectionsPanel plugin={plugin} />
-            <PluginServiceGrantPanel plugin={plugin} />
-            <PluginRemotePanel plugin={plugin} />
-            <PluginCapabilityBindingsPanel plugin={plugin} />
-            <PluginPipelinePanel plugin={plugin} />
-            <PluginRuntimeStatusPanel plugin={plugin} />
-            <PluginSyncPanel plugin={plugin} />
-          </div>
+          <PluginIntegrationPanel plugin={plugin} />
         )}
 
         {activeTab === "versions" && (
-          <div className="space-y-6">
-            {catalogUpdate && (
-              <InlineAlert
-                variant={
-                  catalogUpdate.action === "compat_downgrade"
-                    ? "warning"
-                    : "info"
-                }
-                title={
-                  catalogUpdate.action === "compat_downgrade"
-                    ? t("page.plugins.compat_downgrade_available_inline", {
-                        defaultValue:
-                          "Compatible version {{version}} is available (downgrade to restore compatibility).",
-                        version: catalogUpdate.release.version,
-                      })
-                    : t("page.plugins.update_available_inline", {
-                        defaultValue: "Version {{version}} is available.",
-                        version: catalogUpdate.release.version,
-                      })
-                }
-                message={`${t("page.plugins.source", { defaultValue: "Source" })}: ${catalogUpdate.source_name}`}
-                action={
-                  canWritePlugins ? (
-                    <Button
-                      size="sm"
-                      disabled={upgrading}
-                      onClick={() => void handleUpgrade()}
-                    >
-                      <ArrowUpCircle className="h-3.5 w-3.5 mr-1.5" />
-                      {upgrading
-                        ? t("page.plugins.updating", {
-                            defaultValue: "Updating…",
-                          })
-                        : catalogUpdate.action === "compat_downgrade"
-                          ? t("page.plugins.compat_downgrade_now", {
-                              defaultValue: "Downgrade to restore",
-                            })
-                          : t("page.plugins.upgrade", {
-                              defaultValue: "Upgrade",
-                            })}
-                    </Button>
-                  ) : undefined
-                }
-              />
-            )}
-
-            {(plugin.permission_diff ||
-              plugin.status === "pending_reapproval") && (
-              <InlineAlert
-                variant="warning"
-                title={t("page.plugins.permission_diff_title", {
-                  defaultValue: "Expanded permissions require re-approval",
-                })}
-                message={[
-                  ...(plugin.permission_diff?.added_scopes ?? []),
-                  ...(plugin.permission_diff?.added_delegated_scopes ?? []),
-                  ...(plugin.permission_diff?.added_host_capabilities ?? []),
-                  ...(plugin.permission_diff?.added_allowed_hosts ?? []),
-                  ...(plugin.permission_diff?.added_provider_access ?? []),
-                  ...(plugin.permission_diff?.elevated_hooks ?? []),
-                ].join(", ")}
-                action={
-                  canWritePlugins ? (
-                    <SuperAdminHint allowed={canManageLifecycle}>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={restoring || !canManageLifecycle}
-                        onClick={() => void handleRestore()}
-                      >
-                        {t("page.plugins.reapprove_restore", {
-                          defaultValue: "Approve & Restore",
-                        })}
-                      </Button>
-                    </SuperAdminHint>
-                  ) : undefined
-                }
-              />
-            )}
-
-            <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[15px] font-semibold">
-                  {t("page.plugins.version_history", {
-                    defaultValue: "Version History",
-                  })}
-                </h3>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void loadPackages()}
-                  disabled={loadingPackages}
-                >
-                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
-                  {t("action.refresh", { defaultValue: "Refresh" })}
-                </Button>
-              </div>
-              <DataTable
-                columns={versionColumns}
-                data={packages}
-                getRowId={(pkg) => `${pkg.version}-${pkg.digest}`}
-                loading={loadingPackages}
-                skeletonRows={3}
-                emptyIcon={<History className="h-5 w-5" />}
-                emptyTitle={t("page.plugins.no_versions", {
-                  defaultValue: "No archived package versions found.",
-                })}
-              />
-            </section>
-          </div>
+          <PluginVersionsPanel
+            plugin={plugin}
+            catalogUpdate={catalogUpdate}
+            packages={packages}
+            loadingPackages={loadingPackages}
+            upgrading={upgrading}
+            restoring={restoring}
+            canWritePlugins={canWritePlugins}
+            canManageLifecycle={canManageLifecycle}
+            versionColumns={versionColumns}
+            handleUpgrade={handleUpgrade}
+            handleRestore={handleRestore}
+            loadPackages={loadPackages}
+          />
         )}
       </SettingsShell>
 
@@ -1387,39 +921,5 @@ export function PluginDetailPage() {
         }}
       />
     </div>
-  );
-}
-
-function PermissionTagGroup({
-  title,
-  items,
-  mono,
-}: {
-  title: string;
-  items: string[];
-  mono?: boolean;
-}) {
-  const { t } = useTranslation();
-  return (
-    <section className="rounded-lg border border-border bg-card p-4 space-y-2.5">
-      <h4 className="text-[15px] font-semibold text-foreground">{title}</h4>
-      {items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {t("common.none", { defaultValue: "None" })}
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {items.map((item) => (
-            <Badge
-              key={item}
-              variant="secondary"
-              className={mono ? "font-mono text-[11px]" : "text-[11px]"}
-            >
-              {item}
-            </Badge>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }

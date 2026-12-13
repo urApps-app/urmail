@@ -171,7 +171,7 @@ export function ScopeSelector({
         })}
       </div>
       {kind === "api_key" && (
-        <p className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+        <p className="flex items-center gap-1.5 text-[11px] text-[var(--console-status-warn-text)]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>
             {t("page.open_platform.api_keys.body_read_forbidden_hint")}

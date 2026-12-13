@@ -9,7 +9,7 @@ import {
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell, useWorkspaceTheme } from "./workspace-shell";
 

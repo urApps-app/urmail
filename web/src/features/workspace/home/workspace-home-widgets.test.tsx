@@ -9,7 +9,7 @@ import {
 
 const mockMailboxRequest = vi.fn();
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: (...args: unknown[]) => mockMailboxRequest(...args),
   getMailboxAddress: () => "alice@example.com",
 }));

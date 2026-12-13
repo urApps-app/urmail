@@ -13,8 +13,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // TestSelfSettingsStayBoundToTheSessionTenant exercises the real session
@@ -57,7 +57,7 @@ func TestSelfSettingsStayBoundToTheSessionTenant(t *testing.T) {
 	}
 
 	auth := StoreMailboxNative{Q: db.Queries(p)}
-	native := &MailboxNativeHandler{Enabled: true, Auth: auth, Sessions: auth, Vault: webmail.NewMemoryVault(), Pool: p, SelfSettings: self}
+	native := &MailboxNativeHandler{Enabled: true, Auth: auth, Sessions: auth, Vault: mailbox.NewMemoryVault(), Pool: p, SelfSettings: self}
 	router := gin.New()
 	router.POST("/api/v1/mailbox/session", native.CreateSession)
 	group := router.Group("/api/v1/mailbox", middleware.RequireMailboxAuth(auth, native.Vault))

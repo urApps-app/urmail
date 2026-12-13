@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type mockIMAPClient struct {
 	mu           sync.Mutex
-	folders      []webmail.Folder
-	messages     map[string]map[uint32]*webmail.Message
+	folders      []mailbox.Folder
+	messages     map[string]map[uint32]*mailbox.Message
 	attachments  map[string][]byte
 	uidValidity  map[string]uint32
 	setFlagsLog  []string
@@ -33,7 +33,7 @@ func newMockIMAPClient() *mockIMAPClient {
 	msgs := uint32(1)
 	unseen := uint32(1)
 	return &mockIMAPClient{
-		folders: []webmail.Folder{
+		folders: []mailbox.Folder{
 			{Name: "INBOX", Delimiter: "/", Flags: []string{`\HasNoChildren`}, Messages: &msgs, Unseen: &unseen},
 			{Name: "Sent", Delimiter: "/", Flags: []string{`\Sent`}},
 			{Name: "Archive", Delimiter: "/", Flags: []string{`\Archive`}},
@@ -43,15 +43,15 @@ func newMockIMAPClient() *mockIMAPClient {
 			"Sent":    1002,
 			"Archive": 1003,
 		},
-		messages: map[string]map[uint32]*webmail.Message{
+		messages: map[string]map[uint32]*mailbox.Message{
 			"INBOX": {
 				10: {
-					MessageSummary: webmail.MessageSummary{
+					MessageSummary: mailbox.MessageSummary{
 						UIDValidity:    1001,
 						UID:            10,
 						Subject:        "Hello Dovecot",
-						From:           []webmail.Address{{Name: "Alice", Email: "alice@example.com"}},
-						To:             []webmail.Address{{Name: "Bob", Email: "bob@example.com"}},
+						From:           []mailbox.Address{{Name: "Alice", Email: "alice@example.com"}},
+						To:             []mailbox.Address{{Name: "Bob", Email: "bob@example.com"}},
 						Flags:          []string{`\Recent`},
 						Size:           512,
 						Date:           &now,
@@ -61,10 +61,10 @@ func newMockIMAPClient() *mockIMAPClient {
 						Preview:        "Hello preview",
 					},
 					UIDValidity: 1001,
-					To:          []webmail.Address{{Name: "Bob", Email: "bob@example.com"}},
+					To:          []mailbox.Address{{Name: "Bob", Email: "bob@example.com"}},
 					Text:        "Hello plain body",
 					HTML:        "<p>Hello html body</p>",
-					Attachments: []webmail.AttachmentMeta{
+					Attachments: []mailbox.AttachmentMeta{
 						{PartID: "2", Filename: "report.pdf", ContentType: "application/pdf", Size: 9},
 					},
 				},
@@ -77,31 +77,31 @@ func newMockIMAPClient() *mockIMAPClient {
 	}
 }
 
-func (m *mockIMAPClient) ListFolders(_ context.Context) ([]webmail.Folder, error) {
+func (m *mockIMAPClient) ListFolders(_ context.Context) ([]mailbox.Folder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]webmail.Folder(nil), m.folders...), nil
+	return append([]mailbox.Folder(nil), m.folders...), nil
 }
 
-func (m *mockIMAPClient) ListMessages(_ context.Context, folder string, opts webmail.ListOpts) (webmail.ListResult, error) {
+func (m *mockIMAPClient) ListMessages(_ context.Context, folder string, opts mailbox.ListOpts) (mailbox.ListResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	folderMsgs := m.messages[folder]
-	var out []webmail.MessageSummary
+	var out []mailbox.MessageSummary
 	for _, msg := range folderMsgs {
 		if opts.CursorUID > 0 && msg.UID <= opts.CursorUID {
 			continue
 		}
 		out = append(out, msg.MessageSummary)
 	}
-	return webmail.ListResult{
+	return mailbox.ListResult{
 		UIDValidity: m.uidValidity[folder],
 		Messages:    out,
 		Total:       len(out),
 	}, nil
 }
 
-func (m *mockIMAPClient) GetMessage(_ context.Context, folder string, uid uint32) (*webmail.Message, error) {
+func (m *mockIMAPClient) GetMessage(_ context.Context, folder string, uid uint32) (*mailbox.Message, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if folderMsgs, ok := m.messages[folder]; ok {
@@ -149,12 +149,12 @@ func (m *mockIMAPClient) SetFlags(_ context.Context, folder string, uids []uint3
 	return nil
 }
 
-func (m *mockIMAPClient) MoveMessages(_ context.Context, folder string, uids []uint32, dest string) (webmail.MoveResult, error) {
+func (m *mockIMAPClient) MoveMessages(_ context.Context, folder string, uids []uint32, dest string) (mailbox.MoveResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.movedLog = append(m.movedLog, fmt.Sprintf("%s->%s:%v", folder, dest, uids))
 	if m.messages[dest] == nil {
-		m.messages[dest] = make(map[uint32]*webmail.Message)
+		m.messages[dest] = make(map[uint32]*mailbox.Message)
 	}
 	var destUIDs []uint32
 	for _, uid := range uids {
@@ -168,7 +168,7 @@ func (m *mockIMAPClient) MoveMessages(_ context.Context, folder string, uids []u
 			destUIDs = append(destUIDs, newUID)
 		}
 	}
-	return webmail.MoveResult{
+	return mailbox.MoveResult{
 		DestinationUIDs:        destUIDs,
 		DestinationUIDValidity: m.uidValidity[dest],
 	}, nil
@@ -185,25 +185,25 @@ func (m *mockIMAPClient) DeleteMessages(_ context.Context, folder string, uids [
 }
 
 func (m *mockIMAPClient) EnsureDraftsFolder(context.Context) (string, error) { return "Drafts", nil }
-func (m *mockIMAPClient) SaveDraft(context.Context, string, webmail.Outgoing, uint32, uint32) (webmail.DraftSaveResult, error) {
-	return webmail.DraftSaveResult{}, nil
+func (m *mockIMAPClient) SaveDraft(context.Context, string, mailbox.Outgoing, uint32, uint32) (mailbox.DraftSaveResult, error) {
+	return mailbox.DraftSaveResult{}, nil
 }
 func (m *mockIMAPClient) FolderUIDValidity(_ context.Context, folder string) (uint32, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.uidValidity[folder], nil
 }
-func (m *mockIMAPClient) SaveSentCopy(_ context.Context, raw []byte) (webmail.DraftSaveResult, error) {
+func (m *mockIMAPClient) SaveSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.savedSentRaw = append(m.savedSentRaw, append([]byte(nil), raw...))
-	return webmail.DraftSaveResult{UID: 77, UIDValidity: 1002}, nil
+	return mailbox.DraftSaveResult{UID: 77, UIDValidity: 1002}, nil
 }
 func (m *mockIMAPClient) MoveToTrash(context.Context, string, []uint32) (string, error) {
 	return "Trash", nil
 }
-func (m *mockIMAPClient) GetThreadMembers(context.Context, string, uint32, webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
-	return webmail.ThreadMembersResult{}, nil
+func (m *mockIMAPClient) GetThreadMembers(context.Context, string, uint32, mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
+	return mailbox.ThreadMembersResult{}, nil
 }
 func (m *mockIMAPClient) Close() error {
 	m.mu.Lock()
@@ -219,7 +219,7 @@ type mockDialer struct {
 	lastAdr string
 }
 
-func (d *mockDialer) DialForPrincipal(_ context.Context, _ principal.Principal, targetAddress string) (webmail.Client, error) {
+func (d *mockDialer) DialForPrincipal(_ context.Context, _ principal.Principal, targetAddress string) (mailbox.Client, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dialed++
@@ -232,17 +232,17 @@ type mockSubmitter struct {
 	sent       int
 	lastUser   string
 	lastSecret string
-	lastMsg    webmail.Outgoing
+	lastMsg    mailbox.Outgoing
 }
 
-func (s *mockSubmitter) Send(_ context.Context, address, password string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (s *mockSubmitter) Send(_ context.Context, address, password string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sent++
 	s.lastUser = address
 	s.lastSecret = password
 	s.lastMsg = msg
-	return webmail.Submission{Raw: []byte("Subject: " + msg.Subject + "\r\n\r\n" + msg.Text)}, nil
+	return mailbox.Submission{Raw: []byte("Subject: " + msg.Subject + "\r\n\r\n" + msg.Text)}, nil
 }
 
 func TestLocalDovecotProvider_CRUDAndSend(t *testing.T) {
@@ -416,7 +416,7 @@ func TestLocalDovecotProvider_AuthorizationAndCrossMailboxDenied(t *testing.T) {
 }
 
 func TestLocalDovecotProvider_MasterUserDialerWithSubTypeMailbox(t *testing.T) {
-	dialer := webmail.MasterUserDialer{
+	dialer := mailbox.MasterUserDialer{
 		Addr:         "127.0.0.1:143",
 		MasterUser:   "urmail-master",
 		MasterSecret: "secret",
@@ -476,7 +476,7 @@ func TestLocalDovecotProvider_MasterUserDialerWithSubTypeMailbox(t *testing.T) {
 		MailboxID: 7,
 		SubType:   principal.SubTypeAdmin,
 	}, "user@example.com")
-	if !errors.Is(err, webmail.ErrMasterDialDenied) {
+	if !errors.Is(err, mailbox.ErrMasterDialDenied) {
 		t.Fatalf("expected ErrMasterDialDenied for SubTypeAdmin, got %v", err)
 	}
 }

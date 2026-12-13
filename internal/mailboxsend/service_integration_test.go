@@ -17,14 +17,14 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type receiptMail struct {
-	webmail.Client
+	mailbox.Client
 	stored               bool
 	onFind               func()
 	appends              int
@@ -33,17 +33,17 @@ type receiptMail struct {
 	raw                  []byte
 }
 
-func (f *receiptMail) FindSentCopy(_ context.Context, raw []byte) (webmail.DraftSaveResult, bool, error) {
+func (f *receiptMail) FindSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, bool, error) {
 	if f.onFind != nil {
 		f.onFind()
 	}
-	return webmail.DraftSaveResult{}, f.stored && bytes.Equal(f.raw, raw), f.errorFind
+	return mailbox.DraftSaveResult{}, f.stored && bytes.Equal(f.raw, raw), f.errorFind
 }
-func (f *receiptMail) SaveSentCopy(_ context.Context, raw []byte) (webmail.DraftSaveResult, error) {
+func (f *receiptMail) SaveSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, error) {
 	f.appends++
 	f.stored = true
 	f.raw = append([]byte{}, raw...)
-	return webmail.DraftSaveResult{UID: 1, UIDValidity: 9}, f.appendErr
+	return mailbox.DraftSaveResult{UID: 1, UIDValidity: 9}, f.appendErr
 }
 func (f *receiptMail) FolderUIDValidity(context.Context, string) (uint32, error) { return 9, nil }
 func (f *receiptMail) DeleteMessages(context.Context, string, []uint32, bool) error {
@@ -53,12 +53,12 @@ func (f *receiptMail) DeleteMessages(context.Context, string, []uint32, bool) er
 func (f *receiptMail) Close() error { return nil }
 
 type receiptDialer struct {
-	client webmail.Client
+	client mailbox.Client
 	err    error
 	calls  int
 }
 
-func (f *receiptDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (f *receiptDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	f.calls++
 	return f.client, f.err
 }
@@ -66,15 +66,15 @@ func (f *receiptDialer) Dial(context.Context, string, string) (webmail.Client, e
 type receiptSubmitter struct {
 	calls  atomic.Int32
 	err    error
-	before func(webmail.Outgoing)
+	before func(mailbox.Outgoing)
 }
 
-func (f *receiptSubmitter) Send(_ context.Context, _, _ string, out webmail.Outgoing) (webmail.Submission, error) {
+func (f *receiptSubmitter) Send(_ context.Context, _, _ string, out mailbox.Outgoing) (mailbox.Submission, error) {
 	f.calls.Add(1)
 	if f.before != nil {
 		f.before(out)
 	}
-	return webmail.Submission{Raw: out.Raw}, f.err
+	return mailbox.Submission{Raw: out.Raw}, f.err
 }
 
 func receiptFixture(t *testing.T) (Service, *store.Queries, *db.Pool, *db.Pool, int64, int64, *receiptMail, *receiptSubmitter) {
@@ -100,22 +100,22 @@ func receiptFixture(t *testing.T) (Service, *store.Queries, *db.Pool, *db.Pool, 
 	submit := &receiptSubmitter{}
 	return Service{Pool: platform, Secrets: box, Dialer: &receiptDialer{client: client}, Submitter: submit}, store.New(platform.Pool), platform, app, tenant, mailbox, client, submit
 }
-func frozenMessage() webmail.Outgoing {
-	out := webmail.FreezeOutgoing(webmail.Outgoing{From: "alice@receipt.example.test", To: []string{"recipient@example.test"}, Bcc: []string{"hidden@example.test"}, Subject: "Receipt fixture", Text: "confidential fixture body"})
-	out.Raw = []byte(webmail.BuildMIME(out.From, out))
+func frozenMessage() mailbox.Outgoing {
+	out := mailbox.FreezeOutgoing(mailbox.Outgoing{From: "alice@receipt.example.test", To: []string{"recipient@example.test"}, Bcc: []string{"hidden@example.test"}, Subject: "Receipt fixture", Text: "confidential fixture body"})
+	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
 	return out
 }
 
 func TestImmediateReceiptConcurrentReplayAndFrozenSubmission(t *testing.T) {
-	s, q, p, app, tenant, mailbox, _, submit := receiptFixture(t)
+	s, q, p, app, tenant, mailboxID, _, submit := receiptFixture(t)
 	ctx := t.Context()
 	out := frozenMessage()
 	ref := DraftRef{Folder: "Drafts", UID: 42, Validity: 9}
 	var created atomic.Int32
 	var wg sync.WaitGroup
 	errs := make(chan error, 12)
-	submit.before = func(sent webmail.Outgoing) {
-		row, e := q.PlatformGetSendReceiptByKey(ctx, store.PlatformGetSendReceiptByKeyParams{TenantID: tenant, MailboxID: mailbox, RequestKey: "concurrent-send-0001"})
+	submit.before = func(sent mailbox.Outgoing) {
+		row, e := q.PlatformGetSendReceiptByKey(ctx, store.PlatformGetSendReceiptByKeyParams{TenantID: tenant, MailboxID: mailboxID, RequestKey: "concurrent-send-0001"})
 		if e != nil || row.Status != "submitting" {
 			t.Error("SMTP entered without durable submitting")
 		}
@@ -128,7 +128,7 @@ func TestImmediateReceiptConcurrentReplayAndFrozenSubmission(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			row, newRow, e := s.Prepare(ctx, tenant, mailbox, "concurrent-send-0001", strings.Repeat("a", 64), "secret-password", out, ref, 0)
+			row, newRow, e := s.Prepare(ctx, tenant, mailboxID, "concurrent-send-0001", strings.Repeat("a", 64), "secret-password", out, ref, 0)
 			if e != nil {
 				errs <- e
 				return
@@ -150,23 +150,23 @@ func TestImmediateReceiptConcurrentReplayAndFrozenSubmission(t *testing.T) {
 	if created.Load() != 1 || submit.calls.Load() != 1 {
 		t.Fatalf("created=%d SMTP=%d", created.Load(), submit.calls.Load())
 	}
-	row, err := q.PlatformGetSendReceiptByKey(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptByKeyParams{TenantID: tenant, MailboxID: mailbox, RequestKey: "concurrent-send-0001"})
+	row, err := q.PlatformGetSendReceiptByKey(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptByKeyParams{TenantID: tenant, MailboxID: mailboxID, RequestKey: "concurrent-send-0001"})
 	if err != nil || row.Status != "accepted" {
 		t.Fatalf("receipt %s %v", row.Status, err)
 	}
 	if strings.Contains(row.RawSecret, "confidential") || strings.Contains(row.SmtpSecret, "secret-password") || !strings.HasPrefix(row.RawSecret, "enc:v1:") {
 		t.Fatal("recovery material stored in plaintext")
 	}
-	if _, _, err = s.Prepare(ctx, tenant, mailbox, "concurrent-send-0001", strings.Repeat("b", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrConflict) {
+	if _, _, err = s.Prepare(ctx, tenant, mailboxID, "concurrent-send-0001", strings.Repeat("b", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("different body accepted: %v", err)
 	}
-	if _, _, err = s.Prepare(ctx, tenant, mailbox, "different-send-0001", strings.Repeat("c", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrDraftLocked) {
+	if _, _, err = s.Prepare(ctx, tenant, mailboxID, "different-send-0001", strings.Repeat("c", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrDraftLocked) {
 		t.Fatalf("accepted draft resubmitted: %v", err)
 	}
-	if _, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant + 1, MailboxID: mailbox, ID: row.ID}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant + 1, MailboxID: mailboxID, ID: row.ID}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("cross-tenant receipt exposed")
 	}
-	tx, err := app.MailboxTx(ctx, tenant, mailbox+1)
+	tx, err := app.MailboxTx(ctx, tenant, mailboxID+1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestImmediateReceiptConcurrentReplayAndFrozenSubmission(t *testing.T) {
 		t.Fatal("receipt app privileges are not metadata-read-only", err)
 	}
 	for _, mutation := range []string{`UPDATE mailbox_send_receipts SET status='rejected' WHERE id=$1`, `DELETE FROM mailbox_send_receipts WHERE id=$1`, `INSERT INTO mailbox_send_receipts(tenant_id,mailbox_id,request_key,request_hash,message_id,raw_secret) SELECT tenant_id,mailbox_id,'forged-receipt-0001',request_hash,message_id,raw_secret FROM mailbox_send_receipts WHERE id=$1`} {
-		ownerTx, e := app.MailboxTx(ctx, tenant, mailbox)
+		ownerTx, e := app.MailboxTx(ctx, tenant, mailboxID)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -199,10 +199,10 @@ func TestImmediateReceiptConcurrentReplayAndFrozenSubmission(t *testing.T) {
 }
 
 func TestImmediateCopyLostAppendAckSevenDaysAndManualRepair(t *testing.T) {
-	s, q, p, _, tenant, mailbox, client, submit := receiptFixture(t)
+	s, q, p, _, tenant, mailboxID, client, submit := receiptFixture(t)
 	ctx := t.Context()
 	out := frozenMessage()
-	row, _, err := s.Prepare(ctx, tenant, mailbox, "copy-repair-send-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{Folder: "Drafts", UID: 42, Validity: 9}, 0)
+	row, _, err := s.Prepare(ctx, tenant, mailboxID, "copy-repair-send-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{Folder: "Drafts", UID: 42, Validity: 9}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,12 +210,12 @@ func TestImmediateCopyLostAppendAckSevenDaysAndManualRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := s.ClaimOwner(ctx, tenant, mailbox, row.ID)
+	claim, err := s.ClaimOwner(ctx, tenant, mailboxID, row.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.appendErr = webmail.ErrSentCopyPending
-	if err = s.Repair(ctx, claim, client); !errors.Is(err, webmail.ErrSentCopyPending) {
+	client.appendErr = mailbox.ErrSentCopyPending
+	if err = s.Repair(ctx, claim, client); !errors.Is(err, mailbox.ErrSentCopyPending) {
 		t.Fatalf("lost append ack=%v", err)
 	}
 	if client.deleted {
@@ -228,20 +228,20 @@ func TestImmediateCopyLostAppendAckSevenDaysAndManualRepair(t *testing.T) {
 	if _, err = s.StepCopy(ctx); err != nil {
 		t.Fatal(err)
 	}
-	row, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	row, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || row.SentCopyState != "held" || row.RawSecret == "" || row.SmtpSecret != "" {
 		t.Fatalf("expiry lost payload/credential: %+v %v", row, err)
 	}
 	originalSince := row.CopyPendingSince
 	client.appendErr = nil
-	claim, err = s.ClaimOwner(ctx, tenant, mailbox, row.ID)
+	claim, err = s.ClaimOwner(ctx, tenant, mailboxID, row.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Repair(ctx, claim, client); err != nil {
 		t.Fatal(err)
 	}
-	row, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	row, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || row.SentCopyState != "complete" || row.RawSecret != "" || row.SmtpSecret != "" || row.CopyPendingSince != originalSince {
 		t.Fatal("manual copy repair did not preserve deadline/clean secrets")
 	}
@@ -338,23 +338,23 @@ func TestSevenDayBoundaryDoesNotResetOnDefer(t *testing.T) {
 }
 
 func TestExplicitNewAttemptCanReleaseOnlyMatchingUncertainDraft(t *testing.T) {
-	s, q, _, _, tenant, mailbox, _, submit := receiptFixture(t)
+	s, q, _, _, tenant, mailboxID, _, submit := receiptFixture(t)
 	ctx := t.Context()
 	out := frozenMessage()
 	ref := DraftRef{Folder: "Drafts", UID: 42, Validity: 9}
-	original, _, err := s.Prepare(ctx, tenant, mailbox, "uncertain-original-0001", strings.Repeat("a", 64), "secret-password", out, ref, 0)
+	original, _, err := s.Prepare(ctx, tenant, mailboxID, "uncertain-original-0001", strings.Repeat("a", 64), "secret-password", out, ref, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	submit.err = webmail.ErrSubmitUncertain
+	submit.err = mailbox.ErrSubmitUncertain
 	original, err = s.Submit(ctx, original, "alice@receipt.example.test", "secret-password", out)
 	if err != nil || original.Status != "uncertain" {
 		t.Fatal("fixture not uncertain")
 	}
-	if _, _, err = s.Prepare(ctx, tenant, mailbox, "explicit-attempt-0001", strings.Repeat("b", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrDraftLocked) {
+	if _, _, err = s.Prepare(ctx, tenant, mailboxID, "explicit-attempt-0001", strings.Repeat("b", 64), "secret-password", out, ref, 0); !errors.Is(err, ErrDraftLocked) {
 		t.Fatal("uncertain source unlocked without acknowledgement")
 	}
-	next, created, err := s.Prepare(ctx, tenant, mailbox, "explicit-attempt-0001", strings.Repeat("b", 64), "secret-password", out, ref, original.ID)
+	next, created, err := s.Prepare(ctx, tenant, mailboxID, "explicit-attempt-0001", strings.Repeat("b", 64), "secret-password", out, ref, original.ID)
 	if err != nil || !created {
 		t.Fatal("explicit matching acknowledgement refused", err)
 	}
@@ -363,44 +363,44 @@ func TestExplicitNewAttemptCanReleaseOnlyMatchingUncertainDraft(t *testing.T) {
 	if err != nil || next.Status != "accepted" || submit.calls.Load() != 2 {
 		t.Fatal("explicit independent attempt not submitted once")
 	}
-	original, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: original.ID})
+	original, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: original.ID})
 	if err != nil || !original.DraftReleased || original.RawSecret != "" || original.SmtpSecret != "" {
 		t.Fatal("acknowledged attempt retained source lock or unnecessary recovery secrets")
 	}
-	if _, _, err = s.Prepare(ctx, tenant, mailbox, "third-attempt-0001", strings.Repeat("c", 64), "secret-password", out, ref, next.ID); !errors.Is(err, ErrDraftLocked) {
+	if _, _, err = s.Prepare(ctx, tenant, mailboxID, "third-attempt-0001", strings.Repeat("c", 64), "secret-password", out, ref, next.ID); !errors.Is(err, ErrDraftLocked) {
 		t.Fatal("accepted source released by uncertain acknowledgement")
 	}
 }
 
 func TestImmediateAcceptedStateWriteOutlivesClientCancellation(t *testing.T) {
-	s, q, _, _, tenant, mailbox, _, submit := receiptFixture(t)
+	s, q, _, _, tenant, mailboxID, _, submit := receiptFixture(t)
 	out := frozenMessage()
-	row, _, err := s.Prepare(t.Context(), tenant, mailbox, "client-disconnect-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
+	row, _, err := s.Prepare(t.Context(), tenant, mailboxID, "client-disconnect-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clientCtx, disconnect := context.WithCancel(t.Context())
-	submit.before = func(webmail.Outgoing) { disconnect() }
+	submit.before = func(mailbox.Outgoing) { disconnect() }
 	row, err = s.Submit(clientCtx, row, "alice@receipt.example.test", "secret-password", out)
 	if err != nil || row.Status != "accepted" {
 		t.Fatalf("client disconnect lost accepted state %s %v", row.Status, err)
 	}
-	stored, err := q.PlatformGetSendReceipt(t.Context(), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	stored, err := q.PlatformGetSendReceipt(t.Context(), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || stored.Status != "accepted" {
 		t.Fatal("accepted state not durable after disconnect")
 	}
 }
 
 func TestImmediateSMTPAcceptanceBeforeDatabaseLossRecoversUncertainWithoutRetry(t *testing.T) {
-	s, _, p, _, tenant, mailbox, _, submit := receiptFixture(t)
+	s, _, p, _, tenant, mailboxID, _, submit := receiptFixture(t)
 	ctx := t.Context()
 	out := frozenMessage()
 	dsn := p.Config().ConnConfig.ConnString()
-	row, _, err := s.Prepare(ctx, tenant, mailbox, "acceptance-db-loss-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
+	row, _, err := s.Prepare(ctx, tenant, mailboxID, "acceptance-db-loss-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	submit.before = func(webmail.Outgoing) { p.Close() }
+	submit.before = func(mailbox.Outgoing) { p.Close() }
 	row, err = s.Submit(ctx, row, "alice@receipt.example.test", "secret-password", out)
 	if err != nil || row.Status != "uncertain" || submit.calls.Load() != 1 {
 		t.Fatal("database loss after SMTP did not remain uncertain")
@@ -412,7 +412,7 @@ func TestImmediateSMTPAcceptanceBeforeDatabaseLossRecoversUncertainWithoutRetry(
 	t.Cleanup(fresh.Close)
 	s.Pool = fresh
 	q := store.New(fresh.Pool)
-	stored, err := q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	stored, err := q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || stored.Status != "submitting" || stored.RawSecret == "" {
 		t.Fatal("pre-SMTP recovery intention lost")
 	}
@@ -422,17 +422,17 @@ func TestImmediateSMTPAcceptanceBeforeDatabaseLossRecoversUncertainWithoutRetry(
 	if _, err = s.StepCopy(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	stored, err = q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || stored.Status != "uncertain" || submit.calls.Load() != 1 {
 		t.Fatal("recovery blindly repeated accepted SMTP submission")
 	}
 }
 
 func TestAutomaticCopyRevocationDuringFindCannotAppend(t *testing.T) {
-	s, q, p, _, tenant, mailbox, client, _ := receiptFixture(t)
+	s, q, p, _, tenant, mailboxID, client, _ := receiptFixture(t)
 	ctx := t.Context()
 	out := frozenMessage()
-	row, _, err := s.Prepare(ctx, tenant, mailbox, "copy-revocation-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
+	row, _, err := s.Prepare(ctx, tenant, mailboxID, "copy-revocation-0001", strings.Repeat("a", 64), "secret-password", out, DraftRef{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,14 +441,14 @@ func TestAutomaticCopyRevocationDuringFindCannotAppend(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.onFind = func() {
-		if _, e := p.Exec(ctx, `UPDATE mailboxes SET password_hash='changed-during-copy-find' WHERE tenant_id=$1 AND id=$2`, tenant, mailbox); e != nil {
+		if _, e := p.Exec(ctx, `UPDATE mailboxes SET password_hash='changed-during-copy-find' WHERE tenant_id=$1 AND id=$2`, tenant, mailboxID); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if _, err = s.StepCopy(ctx); !errors.Is(err, webmail.ErrSentCopyPending) {
+	if _, err = s.StepCopy(ctx); !errors.Is(err, mailbox.ErrSentCopyPending) {
 		t.Fatalf("revoked copy repair error=%v", err)
 	}
-	current, err := q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	current, err := q.PlatformGetSendReceipt(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformGetSendReceiptParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || current.SentCopyState != "held" || current.SmtpSecret != "" || current.RawSecret == "" || client.appends != 0 {
 		t.Fatal("revoked automatic copy reached APPEND or lost recovery material")
 	}

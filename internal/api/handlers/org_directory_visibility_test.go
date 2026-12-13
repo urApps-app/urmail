@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func TestOrgDirectoryTree_VisibilityDepartmentAndMemberCount(t *testing.T) {
@@ -36,7 +36,7 @@ func TestOrgDirectoryTree_VisibilityDepartmentAndMemberCount(t *testing.T) {
 	h := &OrgDirectoryHandler{Service: svc}
 	r := gin.New()
 	r.GET("/directory/tree", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 1, Address: "alice@one.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 1, Address: "alice@one.test"})
 		h.DirectoryTree(c)
 	})
 

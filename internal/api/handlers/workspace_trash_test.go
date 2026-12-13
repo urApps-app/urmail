@@ -15,9 +15,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type trashHTTPEnv struct {
@@ -72,9 +72,9 @@ func newTrashHTTPEnv(t *testing.T) *trashHTTPEnv {
 		// 模拟 RequireMailboxAuth：X-Test-Mailbox 选择会话邮箱（缺省即未登录）；X-Test-Role 选择管理员类型。
 		switch c.GetHeader("X-Test-Mailbox") {
 		case "a":
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: e.tenant, MailboxID: e.boxA})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: e.tenant, MailboxID: e.boxA})
 		case "b":
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: e.tenant, MailboxID: e.boxB})
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: e.tenant, MailboxID: e.boxB})
 		}
 		switch c.GetHeader("X-Test-Role") {
 		case "super":

@@ -78,15 +78,20 @@ const perFile = fileOut
   })
   .sort((a, b) => b.count - a.count);
 
-// R4: dark: 前缀类必须为 0（v1 light-only，决策①b；辖域＝webmail-next，
+// R4: dark: 前缀类必须为 0（v1 light-only，决策①b；辖域＝邮件/日历/通讯录，
 // 与原 R4 一致——legacy/platform 面 dark: 不在决策①b 范围，随重写线吸收）
-const darkTotal = grepCount([
-  "-rE",
-  "dark:",
-  path.join(TARGET, "features/webmail-next"),
-  "--include=*.tsx",
-  "--exclude=*.test.*",
-]);
+const darkTotal = ["mail", "calendar", "contacts"].reduce(
+  (sum, feature) =>
+    sum +
+    grepCount([
+      "-rE",
+      "dark:",
+      path.join(TARGET, "features", feature),
+      "--include=*.tsx",
+      "--exclude=*.test.*",
+    ]),
+  0,
+);
 
 // R6 (BR-013): 蓝系 Tailwind 类（blue/indigo/sky）ratchet，只许下降
 const blueTotal = grepCount([

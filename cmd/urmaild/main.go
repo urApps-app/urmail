@@ -39,6 +39,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mail/policy"
 	"github.com/bushixiucai/urmail/internal/mail/postfix"
 	"github.com/bushixiucai/urmail/internal/mailauth"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailspam"
 	"github.com/bushixiucai/urmail/internal/notify"
@@ -59,7 +60,6 @@ import (
 	syncsched "github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/telemetry"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".
@@ -478,15 +478,15 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	dnsPlans := startDomainOnboarding(ctx, cfg, platformPool, secretBox, reconcilePipeline, logger)
 	startMailTelemetry(ctx, cfg, backgroundPool, logger)
 	startMailObservability(ctx, cfg, backgroundPool, logger)
-	webmailVault := webmail.NewMemoryVault()
+	webmailVault := mailbox.NewMemoryVault()
 	go webmailVault.Run(ctx, handlers.StoreMailboxNative{Q: db.Queries(backgroundPool)}.Get)
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() && secretBox != nil {
 		schedWorker := mailboxschedule.NewWorker(mailboxschedule.Options{
 			Pool:      backgroundPool,
 			Secrets:   secretBox,
 			Vault:     webmailVault,
-			Dialer:    webmail.NetDialer{Addr: cfg.IMAPAddr},
-			Submitter: webmail.NetSubmitter{Addr: smtpAddr},
+			Dialer:    mailbox.NetDialer{Addr: cfg.IMAPAddr},
+			Submitter: mailbox.NetSubmitter{Addr: smtpAddr},
 			MaySend:   handlers.MailAllowed(db.Queries(backgroundPool)),
 			Logger:    logger,
 		})
@@ -505,7 +505,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		inboundWatcher := &watcher.Watcher{
 			AppPool:      appPool,
 			PlatformPool: backgroundPool,
-			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr, AuthenticationSecrets: secretBox, LoopbackPolicy: watcherLoopback},
+			Dialer:       mailbox.NetDialer{Addr: cfg.IMAPAddr, AuthenticationSecrets: secretBox, LoopbackPolicy: watcherLoopback},
 			Secrets:      secretBox,
 			MasterUser:   strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")),
 			MasterSecret: deriveDovecotMasterSecret(secretBox),

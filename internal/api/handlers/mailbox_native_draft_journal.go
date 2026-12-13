@@ -16,9 +16,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type draftSaveReceipt struct {
@@ -27,12 +27,12 @@ type draftSaveReceipt struct {
 	RawDigest        string                  `json:"raw_digest"`
 	PreviousUID      uint32                  `json:"previous_uid"`
 	PreviousValidity uint32                  `json:"previous_validity"`
-	Result           webmail.DraftSaveResult `json:"result"`
+	Result           mailbox.DraftSaveResult `json:"result"`
 }
 
 // lockDraftEdit uses the same PostgreSQL lock as submission. It spans the IMAP
 // mutation; the uncertain journal is committed independently before APPEND.
-func (h *MailboxNativeHandler) lockDraftEdit(c *gin.Context, session webmail.Session, folder string, uid, validity uint32) (pgx.Tx, bool) {
+func (h *MailboxNativeHandler) lockDraftEdit(c *gin.Context, session mailbox.Session, folder string, uid, validity uint32) (pgx.Tx, bool) {
 	if h.Pool == nil {
 		authError(c, 503, "DB_ERROR")
 		return nil, false
@@ -52,7 +52,7 @@ func (h *MailboxNativeHandler) lockDraftEdit(c *gin.Context, session webmail.Ses
 
 // A session lock spans two committed transactions on one acquired connection.
 // It shares its key with send's transaction lock and is always explicitly released.
-func (h *MailboxNativeHandler) acquireDraftJournal(c *gin.Context, session webmail.Session, folder string, uid, validity uint32) (*db.Lease, func(), bool) {
+func (h *MailboxNativeHandler) acquireDraftJournal(c *gin.Context, session mailbox.Session, folder string, uid, validity uint32) (*db.Lease, func(), bool) {
 	if h.Pool == nil {
 		authError(c, 503, "DB_ERROR")
 		return nil, nil, false
@@ -81,7 +81,7 @@ func (h *MailboxNativeHandler) acquireDraftJournal(c *gin.Context, session webma
 
 func beginDraftJournal(ctx context.Context, conn interface {
 	Begin(context.Context) (pgx.Tx, error)
-}, session webmail.Session) (pgx.Tx, error) {
+}, session mailbox.Session) (pgx.Tx, error) {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -94,35 +94,35 @@ func beginDraftJournal(ctx context.Context, conn interface {
 	return tx, nil
 }
 
-func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client webmail.Client, session webmail.Session, req mailboxDraftRequest, out webmail.Outgoing) (webmail.DraftSaveResult, bool) {
+func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client mailbox.Client, session mailbox.Session, req mailboxDraftRequest, out mailbox.Outgoing) (mailbox.DraftSaveResult, bool) {
 	key := c.GetHeader("Idempotency-Key")
 	if !validScheduleKey(key) {
 		authError(c, 400, "INVALID_PARAMS")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
-	appender, ok := client.(webmail.DraftAppender)
+	appender, ok := client.(mailbox.DraftAppender)
 	if !ok {
 		authError(c, 503, "IMAP_UNAVAILABLE")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	folder, err := client.EnsureDraftsFolder(c.Request.Context())
 	if err != nil {
 		authError(c, 502, "IMAP_UNAVAILABLE")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	if h.Pool == nil && h.SendLedger != nil {
 		return h.saveDraftJournalSlice(c, appender, client, session, req, out, folder)
 	}
 	conn, release, ok := h.acquireDraftJournal(c, session, folder, req.UID, req.UIDValidity)
 	if !ok {
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	defer release()
 	c.Request = c.Request.WithContext(conn.Context())
 	tx, err := beginDraftJournal(platformCtx(c), conn, session)
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	defer func() {
 		if tx != nil {
@@ -131,7 +131,7 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client webmail.C
 	}()
 	q := db.Queries(tx)
 	if req.UID != 0 && h.draftSubmissionLocked(c, folder, req.UID, req.UIDValidity, q) {
-		return webmail.DraftSaveResult{}, false
+		return mailbox.DraftSaveResult{}, false
 	}
 	ctx := platformCtx(c)
 	body, _ := json.Marshal(req)
@@ -142,11 +142,11 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client webmail.C
 	if err == nil {
 		if json.Unmarshal(row.Payload, &receipt) != nil {
 			authError(c, 503, "DB_ERROR")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		if receipt.Digest != digest {
 			authError(c, 409, "IDEMPOTENCY_CONFLICT")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		if row.Status == "done" && !receipt.Result.CleanupPending {
 			return receipt.Result, true
@@ -160,36 +160,36 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client webmail.C
 	} else {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			authError(c, 503, "DB_ERROR")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		if req.UID != 0 {
 			pending, pendingErr := q.PlatformDraftReplacementPending(ctx, store.PlatformDraftReplacementPendingParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PreviousUid: strconv.FormatUint(uint64(req.UID), 10), PreviousValidity: strconv.FormatUint(uint64(req.UIDValidity), 10)})
 			if pendingErr != nil {
 				authError(c, 503, "DB_ERROR")
-				return webmail.DraftSaveResult{}, false
+				return mailbox.DraftSaveResult{}, false
 			}
 			if pending {
 				authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
-				return webmail.DraftSaveResult{}, false
+				return mailbox.DraftSaveResult{}, false
 			}
-			accessor, hasRaw := client.(webmail.RawMessageAccessor)
+			accessor, hasRaw := client.(mailbox.RawMessageAccessor)
 			if !hasRaw {
 				authError(c, 503, "IMAP_UNAVAILABLE")
-				return webmail.DraftSaveResult{}, false
+				return mailbox.DraftSaveResult{}, false
 			}
 			_, validity, readErr := accessor.GetRawMessage(ctx, folder, req.UID)
 			if readErr != nil || validity != req.UIDValidity {
 				authError(c, 409, "DRAFT_CHANGED")
-				return webmail.DraftSaveResult{}, false
+				return mailbox.DraftSaveResult{}, false
 			}
 		}
 		random := make([]byte, 16)
 		if _, err = rand.Read(random); err != nil {
 			authError(c, 503, "INTERNAL_ERROR")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		out.MessageID = fmt.Sprintf("<draft.%x@urmail.invalid>", random)
-		raw := []byte(webmail.BuildDraftMIME(out.From, out))
+		raw := []byte(mailbox.BuildDraftMIME(out.From, out))
 		rawSum := sha256.Sum256(raw)
 		receipt = draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
 		data, _ := json.Marshal(receipt)
@@ -201,12 +201,12 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client webmail.C
 		}
 		if err != nil {
 			authError(c, 503, "DB_ERROR")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		tx, err = beginDraftJournal(ctx, conn, session)
 		if err != nil {
 			authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
-			return webmail.DraftSaveResult{}, false
+			return mailbox.DraftSaveResult{}, false
 		}
 		q = db.Queries(tx)
 

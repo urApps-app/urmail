@@ -12,8 +12,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type workspaceActionProvider struct {
@@ -47,7 +47,7 @@ func TestWorkspaceWidgetAndActionReauthorizePG(t *testing.T) {
 	h := WorkspacePlatformHandler{PlatformPool: pool, Access: access, Provider: provider}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
 		c.Next()
 	})
 	h.RegisterMemberRoutes(r)

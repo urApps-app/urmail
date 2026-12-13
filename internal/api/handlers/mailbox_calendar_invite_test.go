@@ -16,30 +16,30 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type fakeInvitationSubmitter struct {
 	mu    sync.Mutex
-	calls []webmail.Outgoing
+	calls []mailbox.Outgoing
 	err   error
 }
 
-func (f *fakeInvitationSubmitter) Send(_ context.Context, address, _ string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (f *fakeInvitationSubmitter) Send(_ context.Context, address, _ string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return webmail.Submission{}, f.err
+		return mailbox.Submission{}, f.err
 	}
 	if msg.From != address {
-		return webmail.Submission{}, webmail.ErrSubmitFailed
+		return mailbox.Submission{}, mailbox.ErrSubmitFailed
 	}
 	f.calls = append(f.calls, msg)
-	return webmail.Submission{Raw: []byte("raw")}, nil
+	return mailbox.Submission{Raw: []byte("raw")}, nil
 }
 
-func invitationHandler(t *testing.T, st *fakeCalendarStore, submitter webmail.Submitter) (*gin.Engine, MailboxCalendarHandler, string) {
+func invitationHandler(t *testing.T, st *fakeCalendarStore, submitter mailbox.Submitter) (*gin.Engine, MailboxCalendarHandler, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	sender := collab.InviteSender(nil)
@@ -61,22 +61,22 @@ func invitationHandler(t *testing.T, st *fakeCalendarStore, submitter webmail.Su
 
 	r := gin.New()
 	r.POST("/api/v1/mailbox/calendars/events/:id/invitations", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 		h.SendInvitations(c)
 	})
 	r.PUT("/api/v1/mailbox/calendars/events/:id", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 		h.UpdateEvent(c)
 	})
 	r.DELETE("/api/v1/mailbox/calendars/events/:id", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
 		c.Set(middleware.ContextMailboxTokenHash, "token")
 		h.DeleteEvent(c)
 	})
 	r.POST("/api/v1/mailbox/calendars/events/:id/reply", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 7, MailboxID: 9, Address: "organizer@example.test"})
 		h.IngestReply(c)
 	})
 	return r, h, "organizer@example.test"

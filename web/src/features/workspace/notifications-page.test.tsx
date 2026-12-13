@@ -10,9 +10,9 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotificationsPage } from "./notifications-page";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   getMailboxAddress: () => "member@example.test",
   mailboxRequest: vi.fn(),
 }));

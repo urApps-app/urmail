@@ -15,10 +15,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // --- B2: the core learns the fail-closed stages out-of-band ------------------
@@ -54,8 +54,8 @@ func composeRun(h *MailboxNativeHandler) (bool, *httptest.ResponseRecorder) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
-	out := webmail.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
-	session := webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}
+	out := mailbox.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
+	session := mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}
 	return h.evaluateComposeBeforeSend(c, session, &out), rec
 }
 

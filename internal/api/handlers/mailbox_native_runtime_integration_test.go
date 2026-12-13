@@ -19,12 +19,12 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // TestMailboxNativeRuntime runs only in the disposable, network-isolated Linux
@@ -60,9 +60,9 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialer := webmail.NetDialer{Addr: "127.0.0.1:993", Timeout: 5 * time.Second}
-	submitter := webmail.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 5 * time.Second}
-	h := &MailboxNativeHandler{Enabled: true, SelfSettings: StoreMailboxSelfSettings{Pool: p}, Auth: principal, Sessions: principal, Vault: webmail.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Secrets: box, Pool: p}
+	dialer := mailbox.NetDialer{Addr: "127.0.0.1:993", Timeout: 5 * time.Second}
+	submitter := mailbox.NetSubmitter{Addr: "127.0.0.1:587", Timeout: 5 * time.Second}
+	h := &MailboxNativeHandler{Enabled: true, SelfSettings: StoreMailboxSelfSettings{Pool: p}, Auth: principal, Sessions: principal, Vault: mailbox.NewMemoryVault(), Dialer: dialer, Submitter: submitter, Secrets: box, Pool: p}
 	router := newNativeTestRouter(t, h, principal)
 	authRoutes := router.Group("/api/v1/mailbox")
 	authRoutes.Use(middleware.RequireMailboxAuth(principal))
@@ -121,7 +121,7 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	attachment := bytes.Repeat([]byte("native-attachment-"), 512)
 	compose := map[string]any{"to": []string{"bob@example.test"}, "subject": subject, "text": "plain draft", "html": "<p>HTML draft</p>", "attachments": []map[string]string{{"filename": "runtime.bin", "content_type": "application/octet-stream", "content_base64": base64.StdEncoding.EncodeToString(attachment)}}}
 	status, raw = request(http.MethodPut, "/drafts", compose, "native-runtime-draft-first")
-	var draft webmail.DraftSaveResult
+	var draft mailbox.DraftSaveResult
 	if status != http.StatusOK || json.Unmarshal(raw, &draft) != nil || draft.UID == 0 || draft.UIDValidity == 0 {
 		t.Fatalf("save status=%d body=%s", status, raw)
 	}
@@ -201,10 +201,10 @@ func TestMailboxNativeRuntime(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		var found webmail.ListResult
+		var found mailbox.ListResult
 		deadline := time.Now().Add(15 * time.Second)
 		for {
-			found, e = client.ListMessages(ctx, "INBOX", webmail.ListOpts{Query: "subject:" + subject})
+			found, e = client.ListMessages(ctx, "INBOX", mailbox.ListOpts{Query: "subject:" + subject})
 			if e != nil {
 				_ = client.Close()
 				t.Fatal(e)
@@ -306,12 +306,12 @@ func TestMailboxNativeRuntime(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				folder = webmail.ResolveSentFolder(folders)
+				folder = mailbox.ResolveSentFolder(folders)
 			}
-			var listed webmail.ListResult
+			var listed mailbox.ListResult
 			until := time.Now().Add(15 * time.Second)
 			for {
-				listed, e = client.ListMessages(ctx, folder, webmail.ListOpts{Query: "subject:" + attemptSubject})
+				listed, e = client.ListMessages(ctx, folder, mailbox.ListOpts{Query: "subject:" + attemptSubject})
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -339,11 +339,11 @@ func TestMailboxNativeRuntime(t *testing.T) {
 
 // runtimeCopyFaultDialer exercises real SMTP/IMAP with an injected lost copy acknowledgement.
 type runtimeCopyFaultDialer struct {
-	base                 webmail.Dialer
+	base                 mailbox.Dialer
 	failConnect, dropAck bool
 }
 
-func (d *runtimeCopyFaultDialer) Dial(ctx context.Context, address, password string) (webmail.Client, error) {
+func (d *runtimeCopyFaultDialer) Dial(ctx context.Context, address, password string) (mailbox.Client, error) {
 	if d.failConnect {
 		d.failConnect = false
 		return nil, errors.New("isolated fixture IMAP outage")
@@ -359,15 +359,15 @@ func (d *runtimeCopyFaultDialer) Dial(ctx context.Context, address, password str
 	return client, nil
 }
 
-type runtimeLostCopyAckClient struct{ webmail.Client }
+type runtimeLostCopyAckClient struct{ mailbox.Client }
 
-func (c *runtimeLostCopyAckClient) FindSentCopy(ctx context.Context, raw []byte) (webmail.DraftSaveResult, bool, error) {
-	return c.Client.(webmail.SentCopyFinder).FindSentCopy(ctx, raw)
+func (c *runtimeLostCopyAckClient) FindSentCopy(ctx context.Context, raw []byte) (mailbox.DraftSaveResult, bool, error) {
+	return c.Client.(mailbox.SentCopyFinder).FindSentCopy(ctx, raw)
 }
-func (c *runtimeLostCopyAckClient) SaveSentCopy(ctx context.Context, raw []byte) (webmail.DraftSaveResult, error) {
+func (c *runtimeLostCopyAckClient) SaveSentCopy(ctx context.Context, raw []byte) (mailbox.DraftSaveResult, error) {
 	result, err := c.Client.SaveSentCopy(ctx, raw)
 	if err == nil {
-		err = webmail.ErrSentCopyPending
+		err = mailbox.ErrSentCopyPending
 	}
 	return result, err
 }

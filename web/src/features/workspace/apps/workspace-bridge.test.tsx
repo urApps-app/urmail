@@ -22,6 +22,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   mailboxRequest: vi.fn(),
+  saveDraft: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -32,8 +33,9 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("@/features/webmail/mailbox-api", () => ({
+vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
+  saveDraft: mocks.saveDraft,
   getMailboxAddress: () => "alice@acme.test",
 }));
 
@@ -371,7 +373,7 @@ describe("Host Bridge openMessage / openComposer / navigate", () => {
     );
     expect(navigate).toHaveBeenCalledTimes(1);
     const url = new URL(navigate.mock.calls[0][0], "https://x.test");
-    expect(url.pathname).toBe("/workspace/mail/read");
+    expect(url.pathname).toBe("/workspace/popout/read");
     expect(url.searchParams.get("folder")).toBe("INBOX/Sub folder");
     expect(url.searchParams.get("uid")).toBe("42");
   });
@@ -392,7 +394,29 @@ describe("Host Bridge openMessage / openComposer / navigate", () => {
     ).toBeNull();
   });
 
-  it("prefills the composer (to/cc/bcc/subject/body) and never sends", () => {
+  it("opens a composer without a body from startup fields only", () => {
+    const navigate = vi.fn();
+    executeWorkspaceFrameAction(
+      "openComposer",
+      { to: "a@x.test", subject: "Hi" },
+      navigate,
+    );
+    const url = new URL(navigate.mock.calls[0][0], "https://x.test");
+    expect(url.pathname).toBe("/workspace/popout/compose");
+    expect(url.searchParams.get("to")).toBe("a@x.test");
+    expect(url.searchParams.get("subject")).toBe("Hi");
+    expect(url.searchParams.has("body")).toBe(false);
+    expect(mocks.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it("saves a composer body as a draft and keeps it out of the URL", async () => {
+    mocks.saveDraft.mockResolvedValue({
+      saved: true,
+      uid: 15,
+      uid_validity: 4,
+      name_enc: "Drafts",
+      folder: "Drafts",
+    });
     const navigate = vi.fn();
     executeWorkspaceFrameAction(
       "openComposer",
@@ -407,18 +431,41 @@ describe("Host Bridge openMessage / openComposer / navigate", () => {
       },
       navigate,
     );
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(mocks.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["a@x.test"],
+        cc: ["b@x.test"],
+        bcc: ["c@x.test"],
+        subject: "S",
+        text: "B",
+      }),
+    );
     const url = new URL(navigate.mock.calls[0][0], "https://x.test");
-    expect(url.pathname).toBe("/workspace/mail/compose");
+    expect(url.pathname).toBe("/workspace/popout/compose");
     expect([...url.searchParams.keys()].sort()).toEqual([
-      "bcc",
-      "body",
-      "cc",
-      "subject",
-      "to",
+      "folder",
+      "uid",
+      "uid_validity",
     ]);
+    expect(url.searchParams.get("uid")).toBe("15");
+    expect(url.search).not.toContain("body");
+    expect(url.search).not.toContain("token");
   });
 
-  it("caps composer field lengths", () => {
+  it("stays on the app when the composer draft save fails", async () => {
+    mocks.saveDraft.mockRejectedValueOnce(new Error("unavailable"));
+    const navigate = vi.fn();
+    executeWorkspaceFrameAction(
+      "openComposer",
+      { to: "a@x.test", subject: "S", body: "keep me" },
+      navigate,
+    );
+    await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalled());
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("caps composer field lengths and does not put body in the query", () => {
     const params = composerQueryFromParams({
       to: "a".repeat(5000),
       subject: "s".repeat(5000),
@@ -426,7 +473,7 @@ describe("Host Bridge openMessage / openComposer / navigate", () => {
     });
     expect(params.get("to")!.length).toBe(2048);
     expect(params.get("subject")!.length).toBe(998);
-    expect(params.get("body")!.length).toBe(16_000);
+    expect(params.has("body")).toBe(false);
   });
 
   it("only navigates inside /workspace", () => {

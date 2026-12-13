@@ -134,3 +134,76 @@ func TestAuditAndDNSMatchZoneDomainScopeSelectedRejected(t *testing.T) {
 		}
 	}
 }
+
+type auditPermissionStore struct {
+	rows []store.AuditLogs
+}
+
+func (s auditPermissionStore) ListAuditLogsByTenant(context.Context, store.ListAuditLogsByTenantParams) ([]store.AuditLogs, error) {
+	return s.rows, nil
+}
+
+func (s auditPermissionStore) GetAuditCursorAnchor(context.Context, store.GetAuditCursorAnchorParams) (int64, error) {
+	return 0, nil
+}
+
+func (s auditPermissionStore) ExportAuditLogsByTenant(context.Context, store.ExportAuditLogsByTenantParams) ([]store.AuditLogs, error) {
+	return s.rows, nil
+}
+
+func (s auditPermissionStore) RecordTenantAudit(context.Context, store.RecordTenantAuditParams) error {
+	return nil
+}
+
+func TestAuditExportImpliesListAndCannotWidenScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	storeStub := auditPermissionStore{rows: []store.AuditLogs{{ID: 4, Action: "domain.updated"}}}
+	auditH := NewAuditHandler(storeStub)
+	access := func(perms []string, scope string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			c.Set(middleware.ContextTenantID, int64(1))
+			c.Set(middleware.ContextUserID, int64(5))
+			c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+				UserID:       5,
+				Permissions:  perms,
+				DomainScope:  scope,
+				IsSuperAdmin: false,
+			})
+			c.Next()
+		}
+	}
+
+	exportOnly := gin.New()
+	exportOnly.Use(access([]string{rbac.PermAuditExport}, rbac.DomainScopeAll))
+	exportOnly.GET("/audit", middleware.RequirePermission(rbac.PermAuditRead, rbac.PermAuditExport), auditH.List)
+	exportOnly.GET("/audit/export", middleware.RequirePermission(rbac.PermAuditExport), auditH.Export)
+	listRes := httptest.NewRecorder()
+	exportOnly.ServeHTTP(listRes, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit", nil))
+	if listRes.Code != http.StatusOK || !strings.Contains(listRes.Body.String(), "domain.updated") {
+		t.Fatalf("export-only list: %d %s", listRes.Code, listRes.Body.String())
+	}
+	exportRes := httptest.NewRecorder()
+	exportOnly.ServeHTTP(exportRes, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit/export", nil))
+	if exportRes.Code != http.StatusOK || !strings.Contains(exportRes.Body.String(), "domain.updated") || strings.Contains(exportRes.Body.String(), "hidden.action") {
+		t.Fatalf("export body exceeded the store range: %d %s", exportRes.Code, exportRes.Body.String())
+	}
+
+	readOnly := gin.New()
+	readOnly.Use(access([]string{rbac.PermAuditRead}, rbac.DomainScopeAll))
+	readOnly.GET("/audit/export", middleware.RequirePermission(rbac.PermAuditExport), auditH.Export)
+	denied := httptest.NewRecorder()
+	readOnly.ServeHTTP(denied, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit/export", nil))
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("read-only export: %d %s", denied.Code, denied.Body.String())
+	}
+
+	direct := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(direct)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit/export", nil)
+	c.Set(middleware.ContextTenantID, int64(1))
+	c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{Permissions: []string{rbac.PermAuditRead}, DomainScope: rbac.DomainScopeAll})
+	auditH.Export(c)
+	if direct.Code != http.StatusForbidden {
+		t.Fatalf("direct export without audit:export: %d %s", direct.Code, direct.Body.String())
+	}
+}

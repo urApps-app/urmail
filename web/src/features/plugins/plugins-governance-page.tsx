@@ -10,7 +10,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Layers, RefreshCw, ShieldAlert } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { DataTable, InlineAlert, PageHeader } from "@/components/console";
+import { DataTable, InlineAlert } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ import type {
   UpgradePreflightItem,
   UpgradePreflightReport,
 } from "./types";
-import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
+import { AppCenterFrame } from "./app-center-frame";
 import { SyncPolicyPanel } from "@/features/system/sync-policy-panel";
 import { TrashBackfillPanel } from "@/features/system/trash-backfill-panel";
 
@@ -199,19 +199,16 @@ export function PluginsGovernancePage() {
   );
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("page.plugins.governance_title", {
-          defaultValue: "Capabilities & Upgrade Governance",
-        })}
-        description={t("page.plugins.governance_desc", {
-          defaultValue:
-            "Manage default capability providers and run core upgrade pre-flight compatibility checks across plugins and themes.",
-        })}
-      />
-
-      <PluginsGovernanceTabs active="governance" />
-
+    <AppCenterFrame
+      active="governance"
+      title={t("page.plugins.governance_title", {
+        defaultValue: "Capabilities & Upgrade Governance",
+      })}
+      description={t("page.plugins.governance_desc", {
+        defaultValue:
+          "Manage default capability providers and run core upgrade pre-flight compatibility checks across plugins and themes.",
+      })}
+    >
       {/* Capability Providers */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
@@ -361,7 +358,7 @@ export function PluginsGovernancePage() {
       {/* M5：可写来源同步策略 / 存量墓碑清理（仅超级管理员可见） */}
       <SyncPolicyPanel />
       <TrashBackfillPanel />
-    </div>
+    </AppCenterFrame>
   );
 }
 

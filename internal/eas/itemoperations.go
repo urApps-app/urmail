@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 const pageItemOperations = byte(20)
@@ -43,7 +43,7 @@ func encodeFileReference(ref fileReference) string {
 	raw, _ := json.Marshal(ref)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
-func attachmentElements(sess Session, device, folder string, uidv uint32, epoch int64, msg *webmail.Message) *Node {
+func attachmentElements(sess Session, device, folder string, uidv uint32, epoch int64, msg *mailbox.Message) *Node {
 	all := Element(pageAirSyncBase, 0x0E)
 	for _, att := range msg.Attachments {
 		ref := encodeFileReference(fileReference{Tenant: sess.TenantID, Mailbox: sess.MailboxID, Device: device, Folder: folder, UID: msg.UID, UIDValidity: uidv, Epoch: epoch, Part: att.PartID})
@@ -108,7 +108,7 @@ func (s *Server) handleItemOperations(ctx context.Context, sess Session, device 
 	return root.Add(response), nil
 }
 
-func (s *Server) fetchMailItem(ctx context.Context, sess Session, device string, client webmail.Client, fetch *Node, budget int) *Node {
+func (s *Server) fetchMailItem(ctx context.Context, sess Session, device string, client mailbox.Client, fetch *Node, budget int) *Node {
 	resp := Element(pageItemOperations, tokIOFetch)
 	fail := func(status string) *Node {
 		resp.Children = append([]*Node{Text(pageItemOperations, tokIOStatus, status)}, resp.Children...)
@@ -162,14 +162,14 @@ func (s *Server) fetchMailItem(ctx context.Context, sess Session, device string,
 	props := Element(pageItemOperations, tokIOProperties)
 	if encodedRef != "" {
 		_, ct, data, e := client.GetAttachment(ctx, folder, uid, ref.Part)
-		if errors.Is(e, webmail.ErrAttachmentTooLarge) {
+		if errors.Is(e, mailbox.ErrAttachmentTooLarge) {
 			return fail("11")
 		}
 		if e != nil {
 			return fail("15")
 		}
 		total := len(data)
-		if total > webmail.MaxAttachmentBytes {
+		if total > mailbox.MaxAttachmentBytes {
 			return fail("11")
 		}
 		if value := pageText(options, pageItemOperations, tokIORange); value != "" {
@@ -212,7 +212,7 @@ func (s *Server) fetchMailItem(ctx context.Context, sess Session, device string,
 			if pageText(options, pageAirSync, 0x22) != "2" {
 				return fail("2")
 			}
-			reader, ok := client.(webmail.RawMessageAccessor)
+			reader, ok := client.(mailbox.RawMessageAccessor)
 			if !ok {
 				return fail("14")
 			}

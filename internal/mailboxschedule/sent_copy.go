@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // SentCopyStore fences repair independently of SMTP submission.
@@ -21,12 +21,12 @@ func deferSentCopy(ctx context.Context, q SentCopyStore, row store.MailboxSchedu
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	err := q.PlatformDeferScheduledSentCopy(final, store.PlatformDeferScheduledSentCopyParams{TenantID: row.TenantID, MailboxID: row.MailboxID, ID: row.ID, ClaimToken: row.ClaimToken})
-	return errors.Join(webmail.ErrSentCopyPending, cause, err)
+	return errors.Join(mailbox.ErrSentCopyPending, cause, err)
 }
 
 // RepairSentCopy only reconciles/APPENDs Sent, and can never submit SMTP.
 // Callers must own the bounded copy lease and close their IMAP connection.
-func RepairSentCopy(ctx context.Context, q SentCopyStore, row store.MailboxScheduledSends, client webmail.Client, boxes ...SecretBox) error {
+func RepairSentCopy(ctx context.Context, q SentCopyStore, row store.MailboxScheduledSends, client mailbox.Client, boxes ...SecretBox) error {
 	var box SecretBox
 	if len(boxes) > 0 {
 		box = boxes[0]
@@ -35,7 +35,7 @@ func RepairSentCopy(ctx context.Context, q SentCopyStore, row store.MailboxSched
 }
 
 // RepairSentCopyWithAuthority rechecks live authorization around IMAP side effects.
-func RepairSentCopyWithAuthority(ctx context.Context, q SentCopyStore, row store.MailboxScheduledSends, client webmail.Client, box SecretBox, authorize func(context.Context) error) error {
+func RepairSentCopyWithAuthority(ctx context.Context, q SentCopyStore, row store.MailboxScheduledSends, client mailbox.Client, box SecretBox, authorize func(context.Context) error) error {
 	raw := row.SentRaw
 	if row.SentRawSecret != "" {
 		if box == nil {
@@ -47,7 +47,7 @@ func RepairSentCopyWithAuthority(ctx context.Context, q SentCopyStore, row store
 		}
 		raw = []byte(plain)
 	}
-	finder, ok := client.(webmail.SentCopyFinder)
+	finder, ok := client.(mailbox.SentCopyFinder)
 	if !ok || len(raw) == 0 {
 		return deferSentCopy(ctx, q, row, errors.New("sent reconciliation unavailable"))
 	}

@@ -11,7 +11,7 @@ import {
   clearMailboxSession,
   hasMailboxSession,
   setMailboxSession,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { WorkspaceGuard } from "./App";
 
 const guardMocks = vi.hoisted(() => ({
@@ -76,19 +76,14 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-// Test the routing logic as defined in App.tsx
+// Mirrors MailAliasRoute in App.tsx. Page routes under /webmail/* are gone;
+// /webmail/oauth/authorize is the only remaining webmail path.
 function MailAliasRoute() {
+  const search = window.location.search || "";
   if (hasMailboxSession()) {
-    return <Navigate to="/webmail/inbox" replace />;
+    return <Navigate to={`/workspace/mail${search}`} replace />;
   }
-  return <Navigate to="/webmail/login" replace />;
-}
-
-function WebmailRoute() {
-  if (hasMailboxSession()) {
-    return <Navigate to="/webmail/inbox" replace />;
-  }
-  return <div data-testid="mailbox-login-view">Mailbox Login Page</div>;
+  return <Navigate to={`/login${search}`} replace />;
 }
 
 describe("App Route Shunting", () => {
@@ -102,29 +97,26 @@ describe("App Route Shunting", () => {
     cleanup();
   });
 
-  it("/mail redirects to /webmail/login when no mailbox session", async () => {
+  it("/mail redirects to /login when no mailbox session", async () => {
     render(
       <MemoryRouter initialEntries={["/mail"]}>
         <Routes>
           <Route path="/mail" element={<MailAliasRoute />} />
+          <Route path="/login" element={<div>Login Destination</div>} />
           <Route
-            path="/webmail/login"
-            element={<div>Webmail Login Destination</div>}
-          />
-          <Route
-            path="/webmail/inbox"
-            element={<div>Webmail Inbox Destination</div>}
+            path="/workspace/mail"
+            element={<div>Workspace Mail Destination</div>}
           />
         </Routes>
       </MemoryRouter>,
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Webmail Login Destination")).toBeTruthy();
+      expect(screen.getByText("Login Destination")).toBeTruthy();
     });
   });
 
-  it("/mail redirects to /webmail/inbox when mailbox session exists", async () => {
+  it("/mail redirects to /workspace/mail when mailbox session exists", async () => {
     setMailboxSession({
       token: "mb-session-token",
       address: "employee@domain.test",
@@ -135,60 +127,17 @@ describe("App Route Shunting", () => {
       <MemoryRouter initialEntries={["/mail"]}>
         <Routes>
           <Route path="/mail" element={<MailAliasRoute />} />
+          <Route path="/login" element={<div>Login Destination</div>} />
           <Route
-            path="/webmail/login"
-            element={<div>Webmail Login Destination</div>}
-          />
-          <Route
-            path="/webmail/inbox"
-            element={<div>Webmail Inbox Destination</div>}
+            path="/workspace/mail"
+            element={<div>Workspace Mail Destination</div>}
           />
         </Routes>
       </MemoryRouter>,
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Webmail Inbox Destination")).toBeTruthy();
-    });
-  });
-
-  it("/webmail renders MailboxLoginPage directly without admin ProtectedRoute", async () => {
-    render(
-      <MemoryRouter initialEntries={["/webmail"]}>
-        <Routes>
-          <Route path="/webmail" element={<WebmailRoute />} />
-          <Route
-            path="/webmail/inbox"
-            element={<div>Webmail Inbox Destination</div>}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByTestId("mailbox-login-view")).toBeTruthy();
-  });
-
-  it("/webmail redirects to /webmail/inbox when mailbox session is present", async () => {
-    setMailboxSession({
-      token: "mb-session-token",
-      address: "employee@domain.test",
-      expires_at: "2099-01-01T00:00:00Z",
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/webmail"]}>
-        <Routes>
-          <Route path="/webmail" element={<WebmailRoute />} />
-          <Route
-            path="/webmail/inbox"
-            element={<div>Webmail Inbox Destination</div>}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("Webmail Inbox Destination")).toBeTruthy();
+      expect(screen.getByText("Workspace Mail Destination")).toBeTruthy();
     });
   });
 });

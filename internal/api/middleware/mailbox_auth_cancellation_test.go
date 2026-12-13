@@ -9,19 +9,19 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type cancelMailboxLookup struct{ err error }
 
-func (s cancelMailboxLookup) GetMailboxSession(context.Context, string) (webmail.Session, error) {
-	return webmail.Session{}, s.err
+func (s cancelMailboxLookup) GetMailboxSession(context.Context, string) (mailbox.Session, error) {
+	return mailbox.Session{}, s.err
 }
 func TestCanceledMailboxLookupDoesNotEraseCredential(t *testing.T) {
 	for _, lookupErr := range []error{context.Canceled, context.DeadlineExceeded, errors.New("database temporarily unavailable"), pgx.ErrNoRows} {
 		t.Run(lookupErr.Error(), func(t *testing.T) {
-			vault := webmail.NewMemoryVault()
+			vault := mailbox.NewMemoryVault()
 			hash := mailboxprincipal.HashToken("test-native-bearer")
 			vault.Put(hash, "test-vault-secret") //nolint:staticcheck // test adapter seeding, Put exists for this
 			router := gin.New()

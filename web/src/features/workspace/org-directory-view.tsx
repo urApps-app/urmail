@@ -23,7 +23,7 @@ import {
   vellumTag,
 } from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { cn } from "@/lib/utils";
 
@@ -498,7 +498,7 @@ export function OrgDirectoryView({
               {filteredMembers.map((member) => {
                 const email = (member.email || member.address || "").trim();
                 const displayName = member.display_name || email;
-                const composeHref = `/workspace/mail/compose?to=${encodeURIComponent(email)}`;
+                const composeHref = `/workspace/popout/compose?to=${encodeURIComponent(email)}`;
                 const taskHref = `/workspace/tasks?new=1&assignee=${encodeURIComponent(email)}`;
                 return (
                   <li

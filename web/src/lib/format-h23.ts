@@ -5,7 +5,7 @@
  * of these — bare `toLocaleTimeString()`/`toLocaleDateString()`/
  * `toLocaleString()` follow the visitor's locale and can render 12-hour
  * ("2:42:28 PM") side by side with the list pane's 24-hour clock. The h23
- * options here mirror `webmail-next/lib/format-list-date.ts`; the date
+ * options here mirror `mail/lib/format-list-date.ts`; the date
  * parts are composed manually so the shape is fully deterministic
  * (Intl numeric dates keep the locale's separator order).
  */

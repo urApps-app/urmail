@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { DataTable, InlineAlert, PageHeader } from "@/components/console";
+import { DataTable, InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,7 +31,7 @@ import {
   isStepUpCancelled,
   useStepUpRetry,
 } from "@/features/openplatform/use-step-up-retry";
-import { PluginsGovernanceTabs } from "@/features/plugins/plugins-governance-tabs";
+import { AppCenterFrame } from "@/features/plugins/app-center-frame";
 import {
   SuperAdminHint,
   usePluginLifecycleErrorMessage,
@@ -263,7 +263,7 @@ export function DeclarativeAppsPage() {
               v{app.active_version || app.version}
             </div>
             {app.staged_version && (
-              <div className="text-[var(--um-warning-text)]">
+              <div className="text-[var(--console-status-warn-text)]">
                 {t("declarative_app.list.staged", {
                   version: app.staged_version,
                 })}
@@ -426,14 +426,11 @@ export function DeclarativeAppsPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("declarative_app.title")}
-        description={t("declarative_app.description")}
-      />
-
-      <PluginsGovernanceTabs active="declarative" />
-
+    <AppCenterFrame
+      active="declarative"
+      title={t("declarative_app.title")}
+      description={t("declarative_app.description")}
+    >
       <ImportPanel
         canImport={canManage}
         withStepUp={withStepUp}
@@ -512,6 +509,6 @@ export function DeclarativeAppsPage() {
         }}
       />
       {stepUpDialog}
-    </div>
+    </AppCenterFrame>
   );
 }

@@ -10,9 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/domain/mailboxsettings"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/secrets"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // remoteImagesSettingsHarness builds one authenticated webmail settings route
@@ -22,7 +22,7 @@ func remoteImagesSettingsHarness(t *testing.T, storedPreferences string) (*gin.E
 	loginAttempts = newLoginLimiter()
 	token := "remote-images-token-0001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	store := &fakeSelfSettings{settings: MailboxSettings{Version: 5, Preferences: json.RawMessage(storedPreferences)}}
 	h := &MailboxNativeHandler{Enabled: true, Auth: fakeMailboxAuth{}, Sessions: sessions, SelfSettings: store}
 	r := newSettingsTestRouter(h, sessions)
@@ -147,7 +147,7 @@ func TestMailboxSettingsPutKeepsUnknownKeysAndAI(t *testing.T) {
 	loginAttempts = newLoginLimiter()
 	token := "remote-images-ai-token-001"
 	hash := mailboxprincipal.HashToken(token)
-	sessions := &fakeMailboxSessions{byHash: map[string]webmail.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
+	sessions := &fakeMailboxSessions{byHash: map[string]mailbox.Session{hash: {TokenHash: hash, TenantID: 7, MailboxID: 9, Address: "alice@example.test", ExpiresAt: time.Now().Add(time.Hour)}}}
 	stored, err := mailboxsettings.Preferences(json.RawMessage(`{"allow_all_remote_images":true,"weird":"ok"}`))
 	if err != nil {
 		t.Fatal(err)

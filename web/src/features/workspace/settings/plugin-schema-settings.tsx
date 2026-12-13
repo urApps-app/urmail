@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 import { vellumCard } from "../components/vellum";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import {
   extractPluginConsentRequired,
   PluginConsentDialog,

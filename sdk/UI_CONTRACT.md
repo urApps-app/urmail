@@ -55,7 +55,7 @@ UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 
 
 清单中每个变量都带 `scopes` 与 `definedIn`。变量只在**定义它的文档**里存在，两类文档互不继承：
 
-- `workspace`：主工作台文档（核心 UI 与内置主题样式）。定义于 `web/src/features/webmail-next/theme-default.css`。
+- `workspace`：主工作台文档（核心 UI 与内置主题样式）。定义于 `web/src/features/mail/theme-default.css`。
 - `plugin-page`：以 iframe 加载的插件页面。基础样式由 `internal/api/handlers/plugin_sdk_assets.go`（`/_plugin-sdk` 注入）提供；工作台只会把固定的一组 token 经 `web/src/features/workspace/apps/workspace-app-frame.tsx` 桥接成其中的 `--um-radius-*`、`--um-font-family` 等，**不会**把 `--um-ground`、`--um-ink` 等主文档变量带进去。
 
 服务端 token 白名单 `internal/services/integration/theme/tokens.go` 只约束名字（`^--(um|brand)-[a-z0-9-]+$`）。

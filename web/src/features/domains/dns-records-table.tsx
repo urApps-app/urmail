@@ -182,7 +182,7 @@ export function DNSRecordsTable({
                                 onClick={() => handleCopy(rec.expected, rowKey)}
                               >
                                 {copiedKey === rowKey ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                  <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)]" />
                                 ) : (
                                   <Copy className="h-3.5 w-3.5" />
                                 )}
@@ -274,7 +274,7 @@ export function DNSRecordsTable({
               <span
                 className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
                   autoPoll
-                    ? "bg-emerald-500 animate-pulse"
+                    ? "bg-[var(--console-status-ok)] animate-pulse"
                     : "bg-muted-foreground/40"
                 }`}
               />
@@ -310,9 +310,9 @@ export function DNSRecordsTable({
         {hasAdvisoryBanner && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+            className="flex items-start gap-2.5 rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] p-3 text-xs text-[var(--console-status-warn-text)]"
           >
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--console-status-warn-text)]" />
             <div className="space-y-1 min-w-0">
               <p className="font-medium">{t("dns.check.advisory_banner")}</p>
               {check?.summary && (

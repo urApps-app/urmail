@@ -9,7 +9,7 @@ import {
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell } from "./workspace-shell";
 
@@ -96,6 +96,29 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell", () => {
+  it("renders popout routes as the outlet only", () => {
+    renderWithQuery(
+      <MemoryRouter
+        initialEntries={["/workspace/popout/read?folder=INBOX&uid=1"]}
+      >
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="popout/read" element={<div>Popout read</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("Popout read")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-nav-mail")).toBeNull();
+    expect(screen.queryByTestId("workspace-sidebar-footer")).toBeNull();
+    expect(screen.queryByTestId("workspace-mobile-header")).toBeNull();
+    expect(screen.queryByTestId("workspace-mobile-bar")).toBeNull();
+    expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+  });
+
   it("renders single-shell rail without outer top bar and hides Admin Console for regular members", async () => {
     renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
@@ -629,6 +652,167 @@ describe("WorkspaceShell", () => {
     }
   });
 
+  function renderShellRoutes(initial: string) {
+    renderWithQuery(
+      <MemoryRouter initialEntries={[initial]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+            <Route path="mail" element={<div>Mail View</div>} />
+            <Route path="calendar" element={<div>Calendar View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("forces the rail on mail without writing the saved preference", async () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ options: { layout: { sidebar: "full" } } }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderShellRoutes("/workspace/mail");
+      const aside = screen.getByTestId("workspace-app-rail");
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            String(url).includes("/api/v1/mailbox/theme/bootstrap"),
+          ),
+        ).toBe(true);
+      });
+      expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+        "expanded",
+      );
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            String(url).includes("/api/v1/mailbox/preferences/appearance") &&
+            (init as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a mail rail expansion for the session and restores the saved mode on home", () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "rail");
+    renderShellRoutes("/workspace/mail");
+    const aside = screen.getByTestId("workspace-app-rail");
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+
+    fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+      "rail",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-nav-calendar"));
+    expect(screen.getByText("Calendar View")).toBeTruthy();
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+      "rail",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-nav-home"));
+    expect(screen.getByText("Home View")).toBeTruthy();
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+    expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+      "rail",
+    );
+  });
+
+  it("persists a home collapse and keeps that mode on mail and home", async () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ options: { layout: {} } }), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderShellRoutes("/workspace");
+      const aside = screen.getByTestId("workspace-app-rail");
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+      fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+      expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+        "rail",
+      );
+      await waitFor(() => {
+        const patchCall = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            String(url) === "/api/v1/mailbox/preferences/appearance" &&
+            (init as RequestInit | undefined)?.method === "PATCH",
+        );
+        expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual(
+          { sidebar_mode: "rail" },
+        );
+      });
+
+      fireEvent.click(screen.getByTestId("workspace-nav-mail"));
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+      fireEvent.click(screen.getByTestId("workspace-nav-home"));
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores a later bootstrap when this session already wrote the preference", async () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "rail");
+    let releaseBootstrap: (response: Response) => void = () => {};
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/mailbox/theme/bootstrap")) {
+        return new Promise<Response>((resolve) => {
+          releaseBootstrap = resolve;
+        });
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderShellRoutes("/workspace");
+      const aside = screen.getByTestId("workspace-app-rail");
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+      fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+
+      releaseBootstrap(
+        new Response(
+          JSON.stringify({
+            user_preferences: { sidebar_mode: "rail" },
+            options: { layout: { sidebar: "rail" } },
+          }),
+          { status: 200 },
+        ),
+      );
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            String(url).includes("/api/v1/mailbox/theme/bootstrap"),
+          ),
+        ).toBe(true);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+      expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+        "expanded",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("manages pinned apps in expanded mode and deduplicates sidebar slots", async () => {
     window.localStorage.setItem(
       "urmail.workspace.pinned_apps",
@@ -1005,10 +1189,10 @@ describe("WorkspaceShell", () => {
     themeState.resolvedTheme = "dark";
 
     renderWithQuery(
-      <MemoryRouter initialEntries={["/workspace/mail"]}>
+      <MemoryRouter initialEntries={["/workspace"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
-            <Route path="mail" element={<div>Mail App View</div>} />
+            <Route index element={<div>Home View</div>} />
           </Route>
         </Routes>
       </MemoryRouter>,

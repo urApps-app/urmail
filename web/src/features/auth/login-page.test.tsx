@@ -13,7 +13,7 @@ import {
   getMailboxAddress,
   getMailboxToken,
   hasMailboxSession,
-} from "@/features/webmail/mailbox-session";
+} from "@/features/mailbox/mailbox-session";
 
 const mockLogin = vi.fn();
 

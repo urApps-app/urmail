@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Wire bytes are assembled from the published MS-ASWBXML page 21 table,
@@ -78,27 +78,27 @@ func TestSendMailMIME(t *testing.T) {
 
 type sendFake struct {
 	calls int
-	last  webmail.Outgoing
+	last  mailbox.Outgoing
 	err   error
 }
 
-func (f *sendFake) Send(_ context.Context, _, _ string, msg webmail.Outgoing) (webmail.Submission, error) {
+func (f *sendFake) Send(_ context.Context, _, _ string, msg mailbox.Outgoing) (mailbox.Submission, error) {
 	f.calls++
 	f.last = msg
-	return webmail.Submission{Raw: []byte("From: a@eas.test\r\n\r\nsent")}, f.err
+	return mailbox.Submission{Raw: []byte("From: a@eas.test\r\n\r\nsent")}, f.err
 }
 
 type sentFake struct {
-	webmail.Client
-	original *webmail.Message
+	mailbox.Client
+	original *mailbox.Message
 	uidv     uint32
 	calls    int
 	err      error
 }
 
-func (f *sentFake) SaveSentCopy(context.Context, []byte) (webmail.DraftSaveResult, error) {
+func (f *sentFake) SaveSentCopy(context.Context, []byte) (mailbox.DraftSaveResult, error) {
 	f.calls++
-	return webmail.DraftSaveResult{}, f.err
+	return mailbox.DraftSaveResult{}, f.err
 }
 func (f *sentFake) Close() error { return nil }
 
@@ -107,15 +107,15 @@ type sentDialer struct {
 	err    error
 }
 
-func (d *sentDialer) Dial(context.Context, string, string) (webmail.Client, error) {
+func (d *sentDialer) Dial(context.Context, string, string) (mailbox.Client, error) {
 	return d.client, d.err
 }
 
 func TestSendMailDurableLifecycle(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "send-vault"}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "send-vault"}
 	r, s := newEASRouter(t, f, sess)
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put(sess.TokenHash, "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	s.Vault = vault
 	submit := &sendFake{}
@@ -158,7 +158,7 @@ func TestSendMailDurableLifecycle(t *testing.T) {
 	if status(post("forged", strings.Replace(deviceMIME, "From: a@eas.test", "From: other@eas.test", 1))) != "112" {
 		t.Fatal("forged From")
 	}
-	submit.err = webmail.ErrSubmitUncertain
+	submit.err = mailbox.ErrSubmitUncertain
 	if status(post("uncertain", deviceMIME)) != "118" {
 		t.Fatal("uncertain result")
 	}
@@ -167,7 +167,7 @@ func TestSendMailDurableLifecycle(t *testing.T) {
 	if status(post("uncertain", deviceMIME)) != "118" || submit.calls != before {
 		t.Fatal("uncertain replay delivered")
 	}
-	dial.err = webmail.ErrDialFailed
+	dial.err = mailbox.ErrDialFailed
 	w = post("sent-pending", deviceMIME)
 	if w.Body.Len() != 0 {
 		t.Fatal("SMTP accepted not success")
@@ -193,9 +193,9 @@ func TestSendMailDurableLifecycle(t *testing.T) {
 
 func TestSendMailSharedSMTPWire(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "smtp"}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "smtp"}
 	r, s := newEASRouter(t, f, sess)
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put(sess.TokenHash, "secret") //nolint:staticcheck // test adapter seeding, Put exists for this
 	s.Vault = vault
 	s.MaySend = func(context.Context, int64, int64) (bool, error) { return true, nil }
@@ -263,7 +263,7 @@ func TestSendMailSharedSMTPWire(t *testing.T) {
 			}
 		}
 	}()
-	s.Submitter = webmail.NetSubmitter{Addr: ln.Addr().String(), Timeout: 5 * time.Second}
+	s.Submitter = mailbox.NetSubmitter{Addr: ln.Addr().String(), Timeout: 5 * time.Second}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/eas?Cmd=SendMail&DeviceId=wire", bytes.NewReader(composeWire("wire-1", []byte(deviceMIME))))
 	req.Header.Set(headerVersion, "14.1")
 	w := httptest.NewRecorder()
@@ -286,7 +286,7 @@ func TestSendMailSharedSMTPWire(t *testing.T) {
 }
 
 func (f *sentFake) FolderUIDValidity(context.Context, string) (uint32, error) { return f.uidv, nil }
-func (f *sentFake) GetMessage(context.Context, string, uint32) (*webmail.Message, error) {
+func (f *sentFake) GetMessage(context.Context, string, uint32) (*mailbox.Message, error) {
 	return f.original, nil
 }
 func (f *sentFake) GetAttachment(context.Context, string, uint32, string) (string, string, []byte, error) {
@@ -295,15 +295,15 @@ func (f *sentFake) GetAttachment(context.Context, string, uint32, string) (strin
 
 func TestSmartReplyForwardSourceAndComposition(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "smart"}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA, Address: "a@eas.test", TokenHash: "smart"}
 	r, s := newEASRouter(t, f, sess)
-	vault := webmail.NewMemoryVault()
+	vault := mailbox.NewMemoryVault()
 	vault.Put(sess.TokenHash, "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	s.Vault = vault
 	submit := &sendFake{}
 	s.Submitter = submit
 	s.MaySend = func(context.Context, int64, int64) (bool, error) { return true, nil }
-	original := &webmail.Message{MessageSummary: webmail.MessageSummary{UID: 42, MessageID: "<original@eas.test>"}, UIDValidity: 99, Text: "original plain", HTML: "<p>original html</p>", Attachments: []webmail.AttachmentMeta{{PartID: "2", Filename: "original.bin"}}}
+	original := &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 42, MessageID: "<original@eas.test>"}, UIDValidity: 99, Text: "original plain", HTML: "<p>original html</p>", Attachments: []mailbox.AttachmentMeta{{PartID: "2", Filename: "original.bin"}}}
 	client := &sentFake{original: original, uidv: 99}
 	s.Dialer = &sentDialer{client: client}
 	if err := UpsertDevice(t.Context(), f.platform, sess, Device{DeviceID: "phone", ProtocolVersion: "14.1"}); err != nil {

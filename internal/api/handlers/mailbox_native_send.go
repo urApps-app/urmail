@@ -21,9 +21,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type mailboxSendAttachment struct {
@@ -132,7 +132,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	}
 	ref := mailboxsend.DraftRef{}
 	if req.DraftSource != nil {
-		folder, e := webmail.DecodeFolderName(req.DraftSource.Folder)
+		folder, e := mailbox.DecodeFolderName(req.DraftSource.Folder)
 		if e != nil || req.DraftSource.UID == 0 || req.DraftSource.UIDValidity == 0 {
 			authError(c, 400, "INVALID_PARAMS")
 			return
@@ -152,7 +152,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		if e == nil && validity == ref.Validity {
 			_, e = client.GetMessage(c.Request.Context(), folder, ref.UID)
 		} else if e == nil {
-			e = webmail.ErrDraftChanged
+			e = mailbox.ErrDraftChanged
 		}
 		_ = client.Close()
 		if e != nil {
@@ -160,13 +160,13 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return
 		}
 	}
-	out := webmail.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
+	out := mailbox.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
 	identity.Apply(&out)
 	if !h.evaluateComposeBeforeSend(c, session, &out) {
 		return
 	}
-	out = webmail.FreezeOutgoing(out)
-	out.Raw = []byte(webmail.BuildMIME(out.From, out))
+	out = mailbox.FreezeOutgoing(out)
+	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
 	service := h.sendReceiptService()
 	service.ValidateDraft = func(ctx context.Context, ref mailboxsend.DraftRef) error {
 		client, e := h.Dialer.Dial(ctx, session.Address, password)
@@ -179,18 +179,18 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return e
 		}
 		if drafts != ref.Folder {
-			return webmail.ErrDraftChanged
+			return mailbox.ErrDraftChanged
 		}
 		validity, e := client.FolderUIDValidity(ctx, ref.Folder)
 		if e != nil {
 			return e
 		}
 		if validity != ref.Validity {
-			return webmail.ErrDraftChanged
+			return mailbox.ErrDraftChanged
 		}
 		_, e = client.GetMessage(ctx, ref.Folder, ref.UID)
-		if e != nil && (errors.Is(e, webmail.ErrMessageNotFound) || strings.Contains(e.Error(), "not found")) {
-			return webmail.ErrDraftChanged
+		if e != nil && (errors.Is(e, mailbox.ErrMessageNotFound) || strings.Contains(e.Error(), "not found")) {
+			return mailbox.ErrDraftChanged
 		}
 		return e
 	}
@@ -199,7 +199,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		authError(c, 409, "IDEMPOTENCY_CONFLICT")
 		return
 	}
-	if errors.Is(err, webmail.ErrDraftChanged) {
+	if errors.Is(err, mailbox.ErrDraftChanged) {
 		authError(c, 409, "DRAFT_CHANGED")
 		return
 	}
@@ -386,7 +386,7 @@ type mailboxReplySource struct {
 func validReplyHeader(value string) bool {
 	return len(value) <= 998 && !strings.ContainsAny(value, "\r\n\x00")
 }
-func resolveReplySource(c *gin.Context, client webmail.Client, source *mailboxReplySource, header string) (string, bool) {
+func resolveReplySource(c *gin.Context, client mailbox.Client, source *mailboxReplySource, header string) (string, bool) {
 	if !validReplyHeader(header) {
 		authError(c, 400, "INVALID_PARAMS")
 		return "", false
@@ -394,7 +394,7 @@ func resolveReplySource(c *gin.Context, client webmail.Client, source *mailboxRe
 	if source == nil {
 		return header, true
 	}
-	folder, err := webmail.DecodeFolderName(source.Folder)
+	folder, err := mailbox.DecodeFolderName(source.Folder)
 	if err != nil || source.UID == 0 || source.UIDValidity == 0 {
 		authError(c, 400, "INVALID_PARAMS")
 		return "", false

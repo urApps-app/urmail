@@ -17,9 +17,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/sieve"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type mailboxLegacyTakeoverStore interface {
@@ -103,7 +103,7 @@ func (s StoreMailboxRules) queries() *store.Queries {
 	return db.Queries(s.Pool)
 }
 
-func (h *MailboxNativeHandler) lockMailboxRuleWrites(c *gin.Context, session webmail.Session) (MailboxRulesStore, pgx.Tx, bool) {
+func (h *MailboxNativeHandler) lockMailboxRuleWrites(c *gin.Context, session mailbox.Session) (MailboxRulesStore, pgx.Tx, bool) {
 	rules, usePostgres := h.Rules.(StoreMailboxRules)
 	if !usePostgres || h.Pool == nil {
 		return h.Rules, nil, true
@@ -164,15 +164,15 @@ type mailboxRulesRequest struct {
 	ExpectedVersion string      `json:"expected_version"`
 }
 
-func (h *MailboxNativeHandler) rulesReady(c *gin.Context) (webmail.Session, bool) {
+func (h *MailboxNativeHandler) rulesReady(c *gin.Context) (mailbox.Session, bool) {
 	if !h.requireEnabled(c) || h.Rules == nil {
 		authError(c, http.StatusServiceUnavailable, "SIEVE_DISABLED")
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return webmail.Session{}, false
+		return mailbox.Session{}, false
 	}
 	return session, true
 }

@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type originPanelLookup struct{ session store.Sessions }
@@ -21,9 +21,9 @@ func (s originPanelLookup) GetSessionByID(context.Context, string) (store.Sessio
 	return s.session, nil
 }
 
-type originMailboxLookup struct{ session webmail.Session }
+type originMailboxLookup struct{ session mailbox.Session }
 
-func (s originMailboxLookup) GetMailboxSession(context.Context, string) (webmail.Session, error) {
+func (s originMailboxLookup) GetMailboxSession(context.Context, string) (mailbox.Session, error) {
 	return s.session, nil
 }
 
@@ -54,7 +54,7 @@ func TestLegacyAndBoundSessionsUseActualCanonicalHost(t *testing.T) {
 				if kind == "panel" {
 					auth = RequireAuth(originPanelLookup{store.Sessions{UserID: 7, ExpiresAt: timeutil.Micro(time.Now().Add(time.Hour)), OriginHost: tc.origin}})
 				} else {
-					auth = RequireMailboxAuth(originMailboxLookup{webmail.Session{TokenHash: "synthetic-review-hash", Address: "owned@example.test", ExpiresAt: time.Now().Add(time.Hour), OriginHost: tc.origin}})
+					auth = RequireMailboxAuth(originMailboxLookup{mailbox.Session{TokenHash: "synthetic-review-hash", Address: "owned@example.test", ExpiresAt: time.Now().Add(time.Hour), OriginHost: tc.origin}})
 				}
 				router.GET("/private", auth, func(c *gin.Context) { c.Status(204) })
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+tc.host+"/private", nil)

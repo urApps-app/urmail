@@ -44,13 +44,13 @@ export function OneTimeSecretDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+            <AlertTriangle className="h-5 w-5 text-[var(--console-status-warn-text)] shrink-0" />
             <span>{title}</span>
           </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+          <div className="rounded-md border border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] p-3 text-xs text-[var(--console-status-warn-text)]">
             {t("page.open_platform.secret_dialog.warning")}
           </div>
           <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-3">
@@ -66,7 +66,7 @@ export function OneTimeSecretDialog({
             >
               {copied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)]" />
                   {t("page.open_platform.common.copied")}
                 </>
               ) : (

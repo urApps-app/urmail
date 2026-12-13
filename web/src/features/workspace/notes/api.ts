@@ -1,7 +1,7 @@
 import {
   getMailboxToken,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import {
   ApiRequestError,
   getCSRFToken,
@@ -77,6 +77,13 @@ export async function createNote(
   const res = await mailboxRequest<WorkspaceNote | { note: WorkspaceNote }>(
     NOTES_PATH,
     { method: "POST", body: input },
+  );
+  return "note" in res && res.note ? res.note : (res as WorkspaceNote);
+}
+
+export async function getNote(id: number): Promise<WorkspaceNote> {
+  const res = await mailboxRequest<WorkspaceNote | { note: WorkspaceNote }>(
+    `${NOTES_PATH}/${id}`,
   );
   return "note" in res && res.note ? res.note : (res as WorkspaceNote);
 }

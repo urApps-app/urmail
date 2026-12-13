@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
@@ -75,11 +75,6 @@ export function AliasListPage() {
   const errorMessage = useApiErrorMessage();
 
   const [search, setSearch] = useState("");
-  const [domainFilter, setDomainFilter] = useState<string>(() =>
-    consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "all",
-  );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [batchMode, setBatchMode] = useState(false);
@@ -97,24 +92,20 @@ export function AliasListPage() {
   // Drawer state (create or edit)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AliasItem | null>(null);
-  const [selectedDomainId, setSelectedDomainId] = useState<string>(() =>
-    consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "",
+  const [draftDomainId, setDraftDomainId] = useState("");
+  const [draftLockedDomainId, setDraftLockedDomainId] = useState<number | null>(
+    null,
   );
+  const [draftDomains, setDraftDomains] = useState<DomainItem[]>([]);
 
-  useEffect(() => {
-    const nextFilter = consoleDomain?.selectedDomainId
-      ? String(consoleDomain.selectedDomainId)
-      : "all";
-    setDomainFilter(nextFilter);
+  const selectedDomainId = consoleDomain?.selectedDomainId ?? null;
+  const [pageDomainId, setPageDomainId] = useState(selectedDomainId);
+  const domainChanged = pageDomainId !== selectedDomainId;
+  const listPage = domainChanged ? 1 : page;
+  if (domainChanged) {
+    setPageDomainId(selectedDomainId);
     setPage(1);
-    setSelectedDomainId(
-      consoleDomain?.selectedDomainId
-        ? String(consoleDomain.selectedDomainId)
-        : "",
-    );
-  }, [consoleDomain?.selectedDomainId]);
+  }
   const [localPart, setLocalPart] = useState("");
   const [target, setTarget] = useState("");
   const [senderLoginsInput, setSenderLoginsInput] = useState("");
@@ -124,31 +115,28 @@ export function AliasListPage() {
   const [deleteTarget, setDeleteTarget] = useState<AliasItem | null>(null);
   const [batchDeleteIds, setBatchDeleteIds] = useState<number[] | null>(null);
 
+  const domains = consoleDomain?.domains ?? [];
+  const domainsLoading = consoleDomain?.domainsLoading ?? false;
+  const noDomains = !domainsLoading && domains.length === 0;
+  const listDomainId =
+    selectedDomainId != null ? String(selectedDomainId) : undefined;
+
   const queryParams = {
     q: search || undefined,
-    domain_id: domainFilter !== "all" ? domainFilter : undefined,
+    domain_id: listDomainId,
     status: statusFilter !== "all" ? statusFilter : undefined,
-    page,
+    page: listPage,
     page_size: PAGE_SIZE,
   };
-
-  const { data: domainsData } = useQuery({
-    queryKey: consoleQueryKeys.domains({ page_size: 100 }),
-    queryFn: ({ signal }) =>
-      request<{ domains: DomainItem[] }>("/api/v1/domains?page_size=100", {
-        signal,
-      }),
-  });
-  const domains = domainsData?.domains ?? [];
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: consoleQueryKeys.aliases(queryParams),
     queryFn: ({ signal }) => {
       const qs = new URLSearchParams();
       if (search) qs.set("q", search);
-      if (domainFilter !== "all") qs.set("domain_id", domainFilter);
+      if (listDomainId) qs.set("domain_id", listDomainId);
       if (statusFilter !== "all") qs.set("status", statusFilter);
-      qs.set("page", String(page));
+      qs.set("page", String(listPage));
       qs.set("page_size", String(PAGE_SIZE));
       return request<AliasListResponse>(`/api/v1/aliases?${qs.toString()}`, {
         signal,
@@ -245,9 +233,10 @@ export function AliasListPage() {
 
   const openCreateDrawer = () => {
     setEditing(null);
-    setSelectedDomainId(
-      (prev) => prev || (domains.length > 0 ? String(domains[0].id) : ""),
-    );
+    const locked = consoleDomain?.selectedDomainId ?? null;
+    setDraftLockedDomainId(locked);
+    setDraftDomains(domains);
+    setDraftDomainId(locked != null ? String(locked) : "");
     setLocalPart("");
     setTarget("");
     setSenderLoginsInput("");
@@ -258,7 +247,8 @@ export function AliasListPage() {
 
   const openEditDrawer = (a: AliasItem) => {
     setEditing(a);
-    setSelectedDomainId(String(a.domain_id));
+    setDraftLockedDomainId(null);
+    setDraftDomainId("");
     setLocalPart(a.local_part);
     setTarget(a.target);
     setSenderLoginsInput((a.sender_logins || []).join(", "));
@@ -286,7 +276,7 @@ export function AliasListPage() {
       });
       return;
     }
-    const domId = Number(selectedDomainId || domains[0]?.id);
+    const domId = Number(draftDomainId);
     if (!domId) return;
     if (!isCatchall && !localPart.trim()) return;
     createMutation.mutate({
@@ -395,11 +385,7 @@ export function AliasListPage() {
         description={t("page.aliases.subtitle")}
         actions={
           canWrite ? (
-            <Button
-              size="sm"
-              disabled={domains.length === 0}
-              onClick={openCreateDrawer}
-            >
+            <Button size="sm" disabled={noDomains} onClick={openCreateDrawer}>
               <Plus className="h-4 w-4 mr-1.5" />
               {t("page.aliases.add")}
             </Button>
@@ -416,12 +402,9 @@ export function AliasListPage() {
         searchPlaceholder={t("action.search", {
           defaultValue: "搜索别名或目标...",
         })}
-        hasActiveFilters={Boolean(
-          search || domainFilter !== "all" || statusFilter !== "all",
-        )}
+        hasActiveFilters={Boolean(search || statusFilter !== "all")}
         onReset={() => {
           setSearch("");
-          setDomainFilter("all");
           setStatusFilter("all");
           setPage(1);
         }}
@@ -445,29 +428,6 @@ export function AliasListPage() {
         }
         filters={
           <>
-            {domains.length > 1 && (
-              <Select
-                value={domainFilter}
-                onValueChange={(v) => {
-                  setDomainFilter(v);
-                  setPage(1);
-                }}
-              >
-                <SelectTrigger className="h-9 w-40 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {t("filter.all_domains", { defaultValue: "全部域名" })}
-                  </SelectItem>
-                  {domains.map((d) => (
-                    <SelectItem key={d.id} value={String(d.id)}>
-                      @{d.fqdn}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
             <Select
               value={statusFilter}
               onValueChange={(v) => {
@@ -489,6 +449,13 @@ export function AliasListPage() {
           </>
         }
       />
+
+      {noDomains && !isLoading && (
+        <InlineAlert
+          variant="info"
+          message={t("page.aliases.create_desc_no_domain")}
+        />
+      )}
 
       {error && (
         <InlineAlert
@@ -544,7 +511,7 @@ export function AliasListPage() {
           );
         }}
         pagination={{
-          page,
+          page: listPage,
           pageSize: PAGE_SIZE,
           total,
           onPageChange: setPage,
@@ -582,7 +549,11 @@ export function AliasListPage() {
             <Button
               type="submit"
               form="alias-drawer-form"
-              disabled={createMutation.isPending || updateMutation.isPending}
+              disabled={
+                createMutation.isPending ||
+                updateMutation.isPending ||
+                (!editing && (draftDomains.length === 0 || !draftDomainId))
+              }
             >
               {editing ? t("action.save") : t("page.aliases.add")}
             </Button>
@@ -600,21 +571,37 @@ export function AliasListPage() {
                 <label className="text-xs font-medium text-muted-foreground">
                   {t("page.aliases.field_domain")}
                 </label>
-                <Select
-                  value={selectedDomainId || String(domains[0]?.id ?? "")}
-                  onValueChange={setSelectedDomainId}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {domains.map((d) => (
-                      <SelectItem key={d.id} value={String(d.id)}>
-                        @{d.fqdn}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {draftDomains.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("page.aliases.create_desc_no_domain")}
+                  </p>
+                ) : (
+                  <Select
+                    value={draftDomainId || undefined}
+                    onValueChange={setDraftDomainId}
+                    disabled={draftLockedDomainId != null}
+                  >
+                    <SelectTrigger>
+                      <SelectValue
+                        placeholder={t("page.aliases.domain_required")}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {draftDomains.map((d) => (
+                        <SelectItem key={d.id} value={String(d.id)}>
+                          @{d.fqdn}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {draftDomains.length > 0 &&
+                  draftLockedDomainId == null &&
+                  !draftDomainId && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("page.aliases.domain_required")}
+                    </p>
+                  )}
               </div>
 
               <div className="flex items-center gap-2">

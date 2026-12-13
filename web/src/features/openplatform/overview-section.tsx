@@ -286,7 +286,7 @@ export function OverviewSection() {
             >
               {copied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)]" />
                   {t("page.open_platform.common.copied")}
                 </>
               ) : (

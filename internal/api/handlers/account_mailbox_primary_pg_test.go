@@ -16,7 +16,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/migrations"
 )
 
@@ -229,7 +229,7 @@ func TestUnifiedLoginUsesTheMailboxPasswordAndClosesTheUsersOnlyPath(t *testing.
 	_, _, orphan := f.admin(t, "unifiedorphan", false, false)
 
 	principal := StoreMailboxNative{Q: db.Queries(f.pool)}
-	native := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: webmail.NewMemoryVault(), Pool: f.pool}
+	native := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: mailbox.NewMemoryVault(), Pool: f.pool}
 	adminStore := middleware.NewPGAdminAccessStore(f.pool)
 	f.handler.AdminStore = adminStore
 	unified := &UnifiedAuthHandler{PlatformPool: f.pool, Auth: f.handler, Mailbox: native, AdminStore: adminStore}

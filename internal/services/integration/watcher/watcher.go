@@ -15,10 +15,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/pipeline"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -28,7 +28,7 @@ const (
 )
 
 // DialMailboxFunc opens an IMAP session for the given mailbox.
-type DialMailboxFunc func(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error)
+type DialMailboxFunc func(ctx context.Context, tenantID, mailboxID int64, email string) (mailbox.Client, error)
 
 // ArrivalSink 在水位线推进的事务里接收新到达的邮件。实现只能入队，不得调用外部系统；
 // 它的失败由保存点隔离，既不会回滚邮件到达事件，也不会卡住水位线。
@@ -40,7 +40,7 @@ type ArrivalSink interface {
 type Watcher struct {
 	AppPool      *db.Pool
 	PlatformPool *db.Pool
-	Dialer       webmail.Dialer
+	Dialer       mailbox.Dialer
 	Secrets      interface{ DecryptString(string) (string, error) }
 	MasterUser   string
 	MasterSecret string
@@ -142,11 +142,11 @@ func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, e
 
 // DialMailboxClient 以 master 身份打开邮箱的 IMAP 会话，供 M4 邮件管线读取 / 整理单封邮件。
 // 邮箱密码不落地：与到达监视共用同一套 master 登录。
-func (w *Watcher) DialMailboxClient(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error) {
+func (w *Watcher) DialMailboxClient(ctx context.Context, tenantID, mailboxID int64, email string) (mailbox.Client, error) {
 	return w.dial(ctx, watchedMailbox{TenantID: tenantID, MailboxID: mailboxID, Email: email})
 }
 
-func (w *Watcher) dial(ctx context.Context, mb watchedMailbox) (webmail.Client, error) {
+func (w *Watcher) dial(ctx context.Context, mb watchedMailbox) (mailbox.Client, error) {
 	if w.DialMailbox != nil {
 		return w.DialMailbox(ctx, mb.TenantID, mb.MailboxID, mb.Email)
 	}
@@ -191,7 +191,7 @@ type inboundCursor struct {
 	uid, validity uint32
 }
 
-func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client webmail.Client) error {
+func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client mailbox.Client) error {
 	var before inboundCursor
 	err := w.PlatformPool.QueryRow(ctx, `SELECT last_uid,uid_validity FROM mailbox.inbound_watermarks
 		WHERE tenant_id=$1 AND mailbox_id=$2 AND folder=$3`, mb.TenantID, mb.MailboxID, defaultFolder).Scan(&before.uid, &before.validity)
@@ -199,16 +199,16 @@ func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client
 	if exists && err != nil {
 		return err
 	}
-	opts := webmail.ListOpts{Limit: webmail.MaxPageSize, ArrivalsAfterUID: &before.uid}
+	opts := mailbox.ListOpts{Limit: mailbox.MaxPageSize, ArrivalsAfterUID: &before.uid}
 	if before.validity == 0 {
-		opts = webmail.ListOpts{Limit: 1}
+		opts = mailbox.ListOpts{Limit: 1}
 	}
 	res, err := client.ListMessages(ctx, defaultFolder, opts)
 	if err != nil {
 		return err
 	}
 	if before.validity != 0 && before.validity != res.UIDValidity {
-		res, err = client.ListMessages(ctx, defaultFolder, webmail.ListOpts{Limit: 1})
+		res, err = client.ListMessages(ctx, defaultFolder, mailbox.ListOpts{Limit: 1})
 		if err != nil {
 			return err
 		}
@@ -217,7 +217,7 @@ func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client
 		return errors.New("watcher: mailbox generation unavailable")
 	}
 	after := inboundCursor{validity: res.UIDValidity}
-	var messages []webmail.MessageSummary
+	var messages []mailbox.MessageSummary
 	if before.validity == 0 || before.validity != res.UIDValidity {
 		// Seed a new generation without replaying historical mail. For a pre-upgrade
 		// cursor within the current UID range, keep its position and tag its generation.
@@ -282,7 +282,7 @@ func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client
 	return tx.Commit(ctx)
 }
 
-func arrivalPayload(mb watchedMailbox, m webmail.MessageSummary, validity uint32) ([]byte, error) {
+func arrivalPayload(mb watchedMailbox, m mailbox.MessageSummary, validity uint32) ([]byte, error) {
 	fromStr := ""
 	if len(m.From) > 0 {
 		if strings.TrimSpace(m.From[0].Name) != "" {
@@ -322,7 +322,7 @@ func arrivalPayload(mb watchedMailbox, m webmail.MessageSummary, validity uint32
 }
 
 // enqueuePipeline 在保存点里为邮件管线入队：入队失败只记录日志，邮件到达与通知照常提交（M4：不阻塞投递）。
-func (w *Watcher) enqueuePipeline(ctx context.Context, tx pgx.Tx, mb watchedMailbox, m webmail.MessageSummary, validity uint32) {
+func (w *Watcher) enqueuePipeline(ctx context.Context, tx pgx.Tx, mb watchedMailbox, m mailbox.MessageSummary, validity uint32) {
 	if w.Pipeline == nil {
 		return
 	}

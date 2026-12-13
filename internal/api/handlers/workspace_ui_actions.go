@@ -10,10 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/declarative"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 func (h *WorkspacePlatformHandler) externalRecovery(c *gin.Context) bool {
@@ -33,7 +33,7 @@ type memberUIAction struct {
 
 // declarativeSlotActions 把「声明了 slot 的声明式视图」投影为插槽动作。授权判定与 memberUIActions 一致
 // （已批准、应用对该邮箱启用、委托 scope 已授予），并要求应用仍是可对外服务的声明式自建应用。
-func (h *WorkspacePlatformHandler) declarativeSlotActions(ctx context.Context, sess webmail.Session) ([]memberUIAction, error) {
+func (h *WorkspacePlatformHandler) declarativeSlotActions(ctx context.Context, sess mailbox.Session) ([]memberUIAction, error) {
 	records, err := h.installed(ctx)
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func (h *WorkspacePlatformHandler) declarativeSlotActions(ctx context.Context, s
 	return out, nil
 }
 
-func (h *WorkspacePlatformHandler) memberProviderAllowed(ctx context.Context, sess webmail.Session, rec plugin.PluginRecord) (bool, error) {
+func (h *WorkspacePlatformHandler) memberProviderAllowed(ctx context.Context, sess mailbox.Session, rec plugin.PluginRecord) (bool, error) {
 	if !rec.ApprovedByOperator || !hasAllApprovedScopes(rec.ApprovedScopes, rec.Manifest.DelegatedScopes) {
 		return false, nil
 	}
@@ -79,7 +79,7 @@ func (h *WorkspacePlatformHandler) memberProviderAllowed(ctx context.Context, se
 	return access.HasDelegatedScopes(ctx, sess.TenantID, sess.MailboxID, rec.ID, rec.Manifest.DelegatedScopes)
 }
 
-func (h *WorkspacePlatformHandler) memberUIActions(ctx context.Context, sess webmail.Session, filterPlugin string) ([]memberUIAction, error) {
+func (h *WorkspacePlatformHandler) memberUIActions(ctx context.Context, sess mailbox.Session, filterPlugin string) ([]memberUIAction, error) {
 	records, err := h.installed(ctx)
 	if err != nil {
 		return nil, err

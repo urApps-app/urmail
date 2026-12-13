@@ -70,7 +70,9 @@ describe("Console Primitives", () => {
         />,
       );
 
-      expect(screen.getByRole("heading", { name: "域名管理" })).toBeTruthy();
+      const heading = screen.getByRole("heading", { name: "域名管理" });
+      expect(heading.className).toContain("text-[20px]");
+      expect(heading.className).not.toContain("text-[22px]");
       expect(screen.getByText("管理所有绑定域名与 DNS 记录")).toBeTruthy();
       expect(screen.getByText("3 个域名")).toBeTruthy();
       expect(screen.getByRole("button", { name: "添加域名" })).toBeTruthy();
@@ -115,7 +117,7 @@ describe("Console Primitives", () => {
       );
 
       const tablist = screen.getByRole("tablist", { name: "系统设置导航" });
-      expect(tablist.className).toContain("md:w-52");
+      expect(tablist.className).toContain("md:w-44");
 
       const generalTab = screen.getByRole("tab", { name: /基本设置/ });
       const securityTab = screen.getByRole("tab", { name: /安全策略/ });
@@ -146,7 +148,10 @@ describe("Console Primitives", () => {
         </SettingsShell>,
       );
 
-      expect(screen.getByRole("tabpanel").className).toContain("max-w-5xl");
+      const widePanel = screen.getByRole("tabpanel");
+      expect(widePanel.className).toContain("max-w-5xl");
+      expect(widePanel.className).not.toContain("max-w-3xl");
+      expect(screen.getByRole("tablist").className).toContain("md:w-44");
     });
   });
 
@@ -362,6 +367,8 @@ describe("Console Primitives", () => {
       );
 
       const input = screen.getByPlaceholderText("搜索关键词...");
+      expect(input.className).toContain("h-10");
+      expect(input.closest("div.rounded-lg")?.className).toContain("min-h-10");
       fireEvent.change(input, { target: { value: "mail" } });
       expect(onSearchChange).not.toHaveBeenCalled();
 

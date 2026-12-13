@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 // maxDetailBytes bounds which messages justify a full-body fetch for the
@@ -115,7 +115,7 @@ func (b *SyncBackend) syncEmailCollection(ctx context.Context, req *SyncRequest,
 					}
 					var preview string
 					var to, cc []string
-					var detailed *webmail.Message
+					var detailed *mailbox.Message
 					if previewBudget > 0 {
 						if full, ok := req.Mail.(MailContentSource); ok {
 							detailed, err = full.FullMessage(ctx, folder, m.UID)

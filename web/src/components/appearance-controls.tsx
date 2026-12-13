@@ -6,7 +6,7 @@ import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context"
 import {
   getMailboxToken,
   hasMailboxSession,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { getCSRFToken } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 

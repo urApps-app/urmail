@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 func TestEASRestoreRejectsOldSyncAndFolderSnapshots(t *testing.T) {
 	f := newPGFixture(t)
-	sess := webmail.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
+	sess := mailbox.Session{TenantID: f.tenant, MailboxID: f.mailboxA}
 	router, _ := newEASRouterWithMail(t, f, sess, newFakeMail(11, msg(1, "persistent message", false)))
 	request := func(key string) *Node {
 		return Element(pageAirSync, tokCollection, Text(pageAirSync, tokSyncKey, key), Text(pageAirSync, tokCollectionID, "e:INBOX"))

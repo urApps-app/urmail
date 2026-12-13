@@ -16,9 +16,9 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type stubComposeHookInvoker struct {
@@ -47,13 +47,13 @@ func TestComposeBeforeSendHook(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
 
-		out := webmail.Outgoing{
+		out := mailbox.Outgoing{
 			From:    "alice@example.com",
 			To:      []string{"bob@external.test"},
 			Subject: "Confidential",
 			Text:    "secret payload",
 		}
-		ok := h.evaluateComposeBeforeSend(c, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out)
+		ok := h.evaluateComposeBeforeSend(c, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out)
 		if ok {
 			t.Fatalf("expected evaluateComposeBeforeSend to abort send")
 		}
@@ -77,8 +77,8 @@ func TestComposeBeforeSendHook(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
 
-		out := webmail.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
-		if h.evaluateComposeBeforeSend(c, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
+		out := mailbox.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hi"}
+		if h.evaluateComposeBeforeSend(c, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
 			t.Fatalf("expected defer to abort send")
 		}
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "COMPOSE_HOOK_REJECTED") {
@@ -99,11 +99,11 @@ func TestComposeBeforeSendHook(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
 
-		out := webmail.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hello", Text: "Body"}
-		if !h.evaluateComposeBeforeSend(c, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
+		out := mailbox.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hello", Text: "Body"}
+		if !h.evaluateComposeBeforeSend(c, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
 			t.Fatalf("expected allow to proceed")
 		}
-		mime := webmail.BuildMIME(out.From, out)
+		mime := mailbox.BuildMIME(out.From, out)
 		if !strings.Contains(mime, "X-Plugin-Tag: verified\r\n") {
 			t.Fatalf("expected X-Plugin-Tag: verified in MIME, got:\n%s", mime)
 		}
@@ -127,8 +127,8 @@ func TestComposeBeforeSendHook(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/mailbox/send", nil)
 
-		out := webmail.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hello"}
-		if !h.evaluateComposeBeforeSend(c, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
+		out := mailbox.Outgoing{From: "alice@example.com", To: []string{"bob@example.com"}, Subject: "Hello"}
+		if !h.evaluateComposeBeforeSend(c, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"}, &out) {
 			t.Fatalf("expected fail-open on transport error")
 		}
 	})
@@ -169,7 +169,7 @@ func TestWorkspaceOutboxEventsBestEffort(t *testing.T) {
 
 	r := gin.New()
 	auth := r.Group("/api/v1/mailbox", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
 		c.Next()
 	})
 	h.RegisterMailboxRoutes(auth)
@@ -330,7 +330,7 @@ func TestMailboxAppearancePrefsWorkspaceShellFields(t *testing.T) {
 
 	r := gin.New()
 	auth := r.Group("/api/v1/mailbox", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
+		c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
 		c.Next()
 	})
 	auth.GET("/preferences/appearance", h.Get)

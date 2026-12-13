@@ -10,7 +10,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MonitoringAccessPage } from "./monitoring-access";
 import { grafanaEntry, monitoringTarget } from "./monitoring-target";
 import { setSessionToken } from "@/lib/api/client";
-import { setMailboxSession } from "@/features/webmail/mailbox-api";
+import { setMailboxSession } from "@/features/mailbox/mailbox-api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),

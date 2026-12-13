@@ -15,8 +15,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/store"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 type mailboxNativePasswordRequest struct {
@@ -127,7 +127,7 @@ func (h *MailboxNativeHandler) ChangePassword(c *gin.Context) {
 	if mirrorErr := mirrorMailboxPasswordToAdmins(c.Request.Context(), h.Pool, changed.MailboxID, req.NewPassword); mirrorErr != nil {
 		zap.L().Warn("mirror mailbox password to administrator failed; it self-heals on next login", zap.Int64("mailbox_id", changed.MailboxID), zap.Error(mirrorErr))
 	}
-	if bounded, ok := h.Vault.(webmail.SessionVault); ok {
+	if bounded, ok := h.Vault.(mailbox.SessionVault); ok {
 		bounded.DeleteMailbox(changed.TenantID, changed.MailboxID)
 	}
 	tokenHash, _ := c.Get(middleware.ContextMailboxTokenHash)

@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/toast";
 import { DslView, type DslComposerDraft } from "@/features/dsl-renderer";
 import { executeWorkspaceFrameAction } from "@/features/workspace/apps/workspace-app-frame";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
-import { getMailboxAddress } from "@/features/webmail/mailbox-api";
+import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { getDeclarativeViews } from "./api";
@@ -124,7 +124,7 @@ export function DeclarativeViewError({
     <div
       role="alert"
       data-testid="declarative-view-error"
-      className="flex items-center justify-between gap-3 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] px-3 py-2 text-sm text-[var(--um-danger-text)]"
+      className="flex items-center justify-between gap-3 rounded-md border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-3 py-2 text-sm text-[var(--console-status-danger-text)]"
     >
       <span>{message(error)}</span>
       <Button type="button" variant="outline" size="sm" onClick={onRetry}>

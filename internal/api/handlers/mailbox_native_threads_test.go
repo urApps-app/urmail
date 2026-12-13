@@ -11,13 +11,13 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type threadMembersCall struct {
 	folder string
 	uid    uint32
-	opts   webmail.ThreadMembersOpts
+	opts   mailbox.ThreadMembersOpts
 }
 
 // threadRecordingClient records the decoded folder/uid/opts every ThreadMembers
@@ -26,14 +26,14 @@ type threadMembersCall struct {
 type threadRecordingClient struct {
 	fakeIMAPClient
 	calls  []threadMembersCall
-	result webmail.ThreadMembersResult
+	result mailbox.ThreadMembersResult
 	err    error
 }
 
-func (c *threadRecordingClient) GetThreadMembers(_ context.Context, folder string, uid uint32, opts webmail.ThreadMembersOpts) (webmail.ThreadMembersResult, error) {
+func (c *threadRecordingClient) GetThreadMembers(_ context.Context, folder string, uid uint32, opts mailbox.ThreadMembersOpts) (mailbox.ThreadMembersResult, error) {
 	c.calls = append(c.calls, threadMembersCall{folder: folder, uid: uid, opts: opts})
 	if c.err != nil {
-		return webmail.ThreadMembersResult{}, c.err
+		return mailbox.ThreadMembersResult{}, c.err
 	}
 	return c.result, nil
 }
@@ -65,7 +65,7 @@ func threadMembersTestHandler(t *testing.T, client *threadRecordingClient) (*gin
 		Enabled:  true,
 		Auth:     fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
 		Sessions: sessions,
-		Vault:    webmail.NewMemoryVault(),
+		Vault:    mailbox.NewMemoryVault(),
 		Dialer:   dialer,
 	}
 	r := newThreadMembersTestRouter(t, h, sessions)
@@ -86,11 +86,11 @@ func getThreadMembers(t *testing.T, r *gin.Engine, token, path string) *httptest
 // 502: the web client always sends folders as b64.<base64url(name)>, and the
 // handler must decode before calling IMAP. b64.U2VudA decodes to "Sent".
 func TestThreadMembersDecodesEncodedFolder(t *testing.T) {
-	client := &threadRecordingClient{result: webmail.ThreadMembersResult{
+	client := &threadRecordingClient{result: mailbox.ThreadMembersResult{
 		ThreadID: 4, Total: 2, Scope: "folder",
-		Messages: []webmail.MessageSummary{
-			{UID: 4, Folder: "Sent", FolderEnc: webmail.EncodeFolderName("Sent")},
-			{UID: 9, Folder: "INBOX", FolderEnc: webmail.EncodeFolderName("INBOX")},
+		Messages: []mailbox.MessageSummary{
+			{UID: 4, Folder: "Sent", FolderEnc: mailbox.EncodeFolderName("Sent")},
+			{UID: 9, Folder: "INBOX", FolderEnc: mailbox.EncodeFolderName("INBOX")},
 		},
 	}}
 	r, token := threadMembersTestHandler(t, client)
@@ -126,7 +126,7 @@ func TestThreadMembersDecodesEncodedFolder(t *testing.T) {
 // TestThreadMembersDecodesInboxEncodedFolder covers the Inbox half of the same
 // bug: b64.SU5CT1g is the encoded INBOX name the client also sends.
 func TestThreadMembersDecodesInboxEncodedFolder(t *testing.T) {
-	client := &threadRecordingClient{result: webmail.ThreadMembersResult{ThreadID: 2651, Total: 1}}
+	client := &threadRecordingClient{result: mailbox.ThreadMembersResult{ThreadID: 2651, Total: 1}}
 	r, token := threadMembersTestHandler(t, client)
 
 	w := getThreadMembers(t, r, token, "/api/v1/mailbox/folders/b64.SU5CT1g/messages/2651/thread?limit=20&anchor_uid=2651")
@@ -140,7 +140,7 @@ func TestThreadMembersDecodesInboxEncodedFolder(t *testing.T) {
 
 // TestThreadMembersRawNamePassThrough keeps the unencoded compatibility path.
 func TestThreadMembersRawNamePassThrough(t *testing.T) {
-	client := &threadRecordingClient{result: webmail.ThreadMembersResult{ThreadID: 4, Total: 1}}
+	client := &threadRecordingClient{result: mailbox.ThreadMembersResult{ThreadID: 4, Total: 1}}
 	r, token := threadMembersTestHandler(t, client)
 
 	w := getThreadMembers(t, r, token, "/api/v1/mailbox/folders/Sent/messages/4/thread?limit=20&anchor_uid=4")
@@ -154,7 +154,7 @@ func TestThreadMembersRawNamePassThrough(t *testing.T) {
 
 // TestThreadMembersBeforeCursorForwarded covers the paging cursor path.
 func TestThreadMembersBeforeCursorForwarded(t *testing.T) {
-	client := &threadRecordingClient{result: webmail.ThreadMembersResult{ThreadID: 4, Total: 3}}
+	client := &threadRecordingClient{result: mailbox.ThreadMembersResult{ThreadID: 4, Total: 3}}
 	r, token := threadMembersTestHandler(t, client)
 
 	w := getThreadMembers(t, r, token, "/api/v1/mailbox/folders/b64.U2VudA/messages/4/thread?limit=20&before=INBOX%3A2")

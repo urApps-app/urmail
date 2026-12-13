@@ -10,7 +10,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
 type protocolBrandAuth struct{ fakeMailboxAuth }
@@ -21,9 +21,9 @@ func (protocolBrandAuth) BrandTenantMatches(_ context.Context, tenant, brand int
 
 type protocolOriginSessions struct{ fakeMailboxSessions }
 
-func (s *protocolOriginSessions) Create(ctx context.Context, hash, address, expected string, remember bool) (webmail.Session, error) {
+func (s *protocolOriginSessions) Create(ctx context.Context, hash, address, expected string, remember bool) (mailbox.Session, error) {
 	session, err := s.fakeMailboxSessions.Create(ctx, hash, address, expected, remember)
-	session.OriginHost = webmail.OriginHost(ctx)
+	session.OriginHost = mailbox.OriginHost(ctx)
 	s.byHash[hash] = session
 	return session, err
 }
@@ -37,13 +37,13 @@ func TestBasicProtocolPreservesBrandBoundaryAndCleansEphemeralSession(t *testing
 		for _, brand := range []int64{5, 6} {
 			t.Run(method+string(rune('0'+brand)), func(t *testing.T) {
 				sessions := &protocolOriginSessions{}
-				vault := webmail.NewMemoryVault()
+				vault := mailbox.NewMemoryVault()
 				auth := protocolBrandAuth{fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "protocol@example.test", hash: hash}}
 				h := &MailboxNativeHandler{Auth: auth, Sessions: sessions, Vault: vault}
 				router := gin.New()
 				router.Use(func(c *gin.Context) {
 					c.Set(middleware.ContextBrandID, brand)
-					c.Request = c.Request.WithContext(webmail.WithOriginHost(c.Request.Context(), middleware.OriginHost(c.Request.Host)))
+					c.Request = c.Request.WithContext(mailbox.WithOriginHost(c.Request.Context(), middleware.OriginHost(c.Request.Host)))
 				})
 				router.Handle(method, "/protocol", h.ProtocolAuth(), func(c *gin.Context) { c.Status(http.StatusMultiStatus) })
 				req := httptest.NewRequestWithContext(t.Context(), method, "https://brand.example.test/protocol", nil)

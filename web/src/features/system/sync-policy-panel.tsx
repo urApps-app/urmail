@@ -245,7 +245,7 @@ export function SyncPolicyPanel() {
           id={`${inputId}-range`}
           className={
             invalid
-              ? "text-[11px] text-[var(--um-danger-text)]"
+              ? "text-[11px] text-[var(--console-status-danger-text)]"
               : "text-[11px] text-muted-foreground"
           }
         >

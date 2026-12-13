@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/jackc/pgx/v5"
@@ -17,7 +18,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const canceledStatus = "cancelled" //nolint:misspell // Keep the persisted API status.
@@ -357,21 +357,21 @@ func TestScheduledSevenDayCopyDeadlineAndEncryptedLegacyUpgrade(t *testing.T) {
 }
 
 func TestScheduledCopyRevocationDuringFindCannotAppend(t *testing.T) {
-	p, q, tenant, mailbox := scheduleDatabase(t)
+	p, q, tenant, mailboxID := scheduleDatabase(t)
 	ctx := t.Context()
-	row := createDueSchedule(t, q, tenant, mailbox, 94)
+	row := createDueSchedule(t, q, tenant, mailboxID, 94)
 	imap := &fakeIMAP{validity: 9}
 	submit := &fakeSubmitter{}
 	imap.onFind = func() {
-		if _, err := p.Exec(ctx, `UPDATE mailboxes SET password_hash='changed-during-scheduled-copy' WHERE tenant_id=$1 AND id=$2`, tenant, mailbox); err != nil {
+		if _, err := p.Exec(ctx, `UPDATE mailboxes SET password_hash='changed-during-scheduled-copy' WHERE tenant_id=$1 AND id=$2`, tenant, mailboxID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	worker := NewWorker(Options{Store: q, Secrets: fakeSecrets{plain: "password"}, Dialer: fakeDialer{imap}, Submitter: submit})
-	if _, err := worker.Step(ctx); !errors.Is(err, webmail.ErrSentCopyPending) {
+	if _, err := worker.Step(ctx); !errors.Is(err, mailbox.ErrSentCopyPending) {
 		t.Fatalf("revoked scheduled copy error=%v", err)
 	}
-	current, err := q.PlatformGetMailboxScheduledSend(ctx, store.PlatformGetMailboxScheduledSendParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID})
+	current, err := q.PlatformGetMailboxScheduledSend(ctx, store.PlatformGetMailboxScheduledSendParams{TenantID: tenant, MailboxID: mailboxID, ID: row.ID})
 	if err != nil || current.Status != "sent" || current.SentCopyState != "held" || current.SmtpSecret != "" || current.SentRawSecret == "" || imap.appendCalls != 0 || imap.deleted || submit.calls != 1 {
 		t.Fatal("revoked scheduled copy appended, resent or lost recovery material")
 	}

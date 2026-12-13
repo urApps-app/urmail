@@ -19,25 +19,25 @@ import (
 	ci "github.com/bushixiucai/urmail/internal/conversationindex"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/mailauth"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/store/conversationpg"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // ListMessages returns a cursor-anchored page of UID summaries for a folder.
 //
 // Query params:
-//   - limit, offset — pagination (clamped by webmail.ClampListOpts)
+//   - limit, offset — pagination (clamped by mailbox.ClampListOpts)
 //   - q — optional search string; when set, IMAP UID SEARCH replaces ALL.
-//     See webmail.BuildSearchCriteria for supported forms (subject:/from:/
+//     See mailbox.BuildSearchCriteria for supported forms (subject:/from:/
 //     text:/is:unseen and bare text → OR SUBJECT/FROM). Invalid q → 400.
 //   - sort — date|subject|from|size ("" = arrival order). Invalid → 400.
 //     Sorts map to IMAP SORT when advertised; otherwise the summaries are
 //     sorted server-side as a fallback (response flag server_sorted=false).
 //   - order — "asc"|"desc" (default desc for every sort key).
 //   - cursor — UID anchor from next_cursor; takes precedence over offset and
-//     keeps pagination stable while new mail arrives (webmail.ListOpts
+//     keeps pagination stable while new mail arrives (mailbox.ListOpts
 //     documents the contract). Expunged cursors resync from the head.
 //   - thread — "1"/"true" to stamp thread_id/thread_count (server path with
 //     THREAD=REFERENCES, client grouping otherwise; response thread_mode and
@@ -56,7 +56,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 			folder = "INBOX"
 		} else {
 			var decErr error
-			folder, decErr = webmail.DecodeFolderName(rawFolder)
+			folder, decErr = mailbox.DecodeFolderName(rawFolder)
 			if decErr != nil {
 				authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 				return
@@ -71,7 +71,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	q := strings.TrimSpace(c.Query("q"))
-	sortBy, err := webmail.NormalizeSortKey(c.Query("sort"))
+	sortBy, err := mailbox.NormalizeSortKey(c.Query("sort"))
 	if err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -81,11 +81,11 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 	cursor64, _ := strconv.ParseUint(c.Query("cursor"), 10, 32)
 	thread := isTruthyParam(c.Query("thread"))
 	// Validate before dialing so bad q fails closed without an IMAP round-trip.
-	if _, err := webmail.BuildSearchCriteria(q); err != nil {
+	if _, err := mailbox.BuildSearchCriteria(q); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
 		return
 	}
-	opts := webmail.ClampListOpts(webmail.ListOpts{
+	opts := mailbox.ClampListOpts(mailbox.ListOpts{
 		Limit:     limit,
 		Offset:    offset,
 		Query:     q,
@@ -100,7 +100,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		opts.Thread = false
 		opts.Limit = min(opts.Limit, 50)
 	}
-	var result webmail.ListResult
+	var result mailbox.ListResult
 	if h.ReadOnlyStore != nil {
 		if !h.requireEnabled(c) {
 			return
@@ -113,7 +113,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		result, err = h.ReadOnlyStore.ListMessages(c.Request.Context(), session.TenantID, session.MailboxID, folder, opts)
 		if err != nil {
 			switch {
-			case errors.Is(err, webmail.ErrInvalidSearchQuery):
+			case errors.Is(err, mailbox.ErrInvalidSearchQuery):
 				authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
 			case errors.Is(err, ErrFolderNotFound), errors.Is(err, sql.ErrNoRows), errors.Is(err, ErrMailboxNotFound):
 				authError(c, http.StatusNotFound, "MESSAGE_NOT_FOUND")
@@ -138,7 +138,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		}
 		result, err = client.ListMessages(c.Request.Context(), folder, opts)
 		if err != nil {
-			if errors.Is(err, webmail.ErrInvalidSearchQuery) {
+			if errors.Is(err, mailbox.ErrInvalidSearchQuery) {
 				authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
 				return
 			}
@@ -147,7 +147,7 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		}
 	}
 	if result.Messages == nil {
-		result.Messages = []webmail.MessageSummary{}
+		result.Messages = []mailbox.MessageSummary{}
 	}
 	for i := range result.Messages {
 		result.Messages[i].UIDValidity = result.UIDValidity
@@ -225,7 +225,7 @@ func attachmentContentDisposition(filename, partID string) string {
 
 // cidAttachmentURL maps a Content-ID to the same-origin attachment endpoint
 // for this message; ok is false when no surfaced part carries that cid.
-func cidAttachmentURL(folder string, uid uint32, atts []webmail.AttachmentMeta, validity ...uint32) func(cid string) (string, bool) {
+func cidAttachmentURL(folder string, uid uint32, atts []mailbox.AttachmentMeta, validity ...uint32) func(cid string) (string, bool) {
 	byID := make(map[string]string, len(atts))
 	for _, a := range atts {
 		if a.ContentID != "" {
@@ -237,7 +237,7 @@ func cidAttachmentURL(folder string, uid uint32, atts []webmail.AttachmentMeta, 
 		if !ok {
 			return "", false
 		}
-		url := "/api/v1/mailbox/folders/" + webmail.EncodeFolderName(folder) +
+		url := "/api/v1/mailbox/folders/" + mailbox.EncodeFolderName(folder) +
 			"/messages/" + strconv.FormatUint(uint64(uid), 10) +
 			"/attachments/" + partID
 		if len(validity) > 0 && validity[0] != 0 {
@@ -273,8 +273,8 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 			}
 		}
 	}
-	colorScheme := webmail.ParseColorScheme(c.GetHeader("X-Color-Scheme"))
-	textScale := webmail.ParseTextScale(c.GetHeader("X-Text-Scale"))
+	colorScheme := mailbox.ParseColorScheme(c.GetHeader("X-Color-Scheme"))
+	textScale := mailbox.ParseTextScale(c.GetHeader("X-Text-Scale"))
 	var expectedValidity uint32
 	if value := c.Query("uid_validity"); value != "" {
 		v, parseErr := strconv.ParseUint(value, 10, 32)
@@ -300,7 +300,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 				UID:            uint32(uid),
 				UIDValidity:    expectedValidity,
 				LoadImages:     loadImages && len(h.RenderKey) > 0,
-				UAClass:        webmail.UAClassDesktop,
+				UAClass:        mailbox.UAClassDesktop,
 				ViewportBucket: "responsive",
 				ColorScheme:    string(colorScheme),
 				TextScale:      string(textScale),
@@ -359,7 +359,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		msg.Authentication = mailauth.Result{Status: "unknown", Reason: "receive_proof_missing"}
 	}
 	if msg.Attachments == nil {
-		msg.Attachments = []webmail.AttachmentMeta{}
+		msg.Attachments = []mailbox.AttachmentMeta{}
 	}
 	if msg.HTML != "" {
 		// Render-time sanitization (WEBMAIL-007): the IMAP original stays
@@ -373,7 +373,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		// images stay blocked (fail closed) instead of being fetched by
 		// the browser directly.
 		allowRemote := loadImages && len(h.RenderKey) > 0
-		sanitizeOpts := webmail.SanitizeOptions{
+		sanitizeOpts := mailbox.SanitizeOptions{
 			AllowRemoteImages: allowRemote,
 			CIDRewriter:       cidAttachmentURL(folder, uint32(uid), msg.Attachments, msg.UIDValidity),
 		}
@@ -397,11 +397,11 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		// evaluated server-side against the reading bucket and the
 		// requested color scheme, so the rendercache key's buckets fully
 		// determine the output.
-		inlined := webmail.InlineCSS(msg.HTML, webmail.UAClassDesktop, colorScheme)
-		safe, notes := webmail.SanitizeHTMLOpts(inlined, sanitizeOpts)
-		vp := webmail.Viewport{UAClass: webmail.UAClassDesktop, Width: 0, ColorScheme: colorScheme, TextScale: textScale}
-		adapted := webmail.AdaptHTMLForViewport(safe, vp)
-		msg.HTML = webmail.WrapHTMLDocument(adapted)
+		inlined := mailbox.InlineCSS(msg.HTML, mailbox.UAClassDesktop, colorScheme)
+		safe, notes := mailbox.SanitizeHTMLOpts(inlined, sanitizeOpts)
+		vp := mailbox.Viewport{UAClass: mailbox.UAClassDesktop, Width: 0, ColorScheme: colorScheme, TextScale: textScale}
+		adapted := mailbox.AdaptHTMLForViewport(safe, vp)
+		msg.HTML = mailbox.WrapHTMLDocument(adapted)
 		msg.Notes = notes
 	}
 	payload, err := json.Marshal(msg)
@@ -417,7 +417,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 			UID:            uint32(uid),
 			UIDValidity:    msg.UIDValidity,
 			LoadImages:     loadImages && len(h.RenderKey) > 0,
-			UAClass:        webmail.UAClassDesktop,
+			UAClass:        mailbox.UAClassDesktop,
 			ViewportBucket: "responsive",
 			ColorScheme:    string(colorScheme),
 			TextScale:      string(textScale),
@@ -524,11 +524,11 @@ func (h *MailboxNativeHandler) GetAttachment(c *gin.Context) {
 	}
 	filename, _, data, err := client.GetAttachment(c.Request.Context(), folder, uint32(uid), partID)
 	if err != nil {
-		if errors.Is(err, webmail.ErrAttachmentTooLarge) {
+		if errors.Is(err, mailbox.ErrAttachmentTooLarge) {
 			authError(c, http.StatusRequestEntityTooLarge, "ATTACHMENT_TOO_LARGE")
 			return
 		}
-		if errors.Is(err, webmail.ErrInvalidMIME) {
+		if errors.Is(err, mailbox.ErrInvalidMIME) {
 			authError(c, http.StatusUnprocessableEntity, "ATTACHMENT_INVALID")
 			return
 		}
@@ -574,7 +574,7 @@ func (h *MailboxNativeHandler) FlagMessages(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if len(req.UIDs) > webmail.MaxPageSize {
+	if len(req.UIDs) > mailbox.MaxPageSize {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
@@ -621,16 +621,16 @@ func (h *MailboxNativeHandler) FlagMessages(c *gin.Context) {
 type flagDeltaSyncContext struct {
 	folder string
 	old    conversationpg.Scope
-	before webmail.ConversationStamp
-	source webmail.ConversationSource
-	flags  webmail.ConversationFlagReader
+	before mailbox.ConversationStamp
+	source mailbox.ConversationSource
+	flags  mailbox.ConversationFlagReader
 }
 
-func (h *MailboxNativeHandler) prepareFlagDeltaSync(c *gin.Context, client webmail.Client, session webmail.Session, folder string) *flagDeltaSyncContext {
+func (h *MailboxNativeHandler) prepareFlagDeltaSync(c *gin.Context, client mailbox.Client, session mailbox.Session, folder string) *flagDeltaSyncContext {
 	if h.Pool == nil || !h.Pool.IsPlatform() {
 		return nil
 	}
-	flagReader, ok := client.(webmail.ConversationFlagReader)
+	flagReader, ok := client.(mailbox.ConversationFlagReader)
 	if !ok {
 		return nil
 	}
@@ -659,7 +659,7 @@ func (h *MailboxNativeHandler) prepareFlagDeltaSync(c *gin.Context, client webma
 	}
 }
 
-func (s *flagDeltaSyncContext) commit(ctx context.Context, pool *db.Pool, session webmail.Session, uids []uint32) {
+func (s *flagDeltaSyncContext) commit(ctx context.Context, pool *db.Pool, session mailbox.Session, uids []uint32) {
 	afterStamp, err := s.source.ConversationStamp(ctx, s.folder)
 	if err != nil ||
 		afterStamp.Validity != s.before.Validity ||
@@ -731,17 +731,17 @@ func (h *MailboxNativeHandler) MoveMessages(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if len(req.UIDs) > webmail.MaxPageSize {
+	if len(req.UIDs) > mailbox.MaxPageSize {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
 	dest := strings.TrimSpace(req.To)
-	if decoded, err := webmail.DecodeFolderName(dest); err == nil {
+	if decoded, err := mailbox.DecodeFolderName(dest); err == nil {
 		dest = decoded
 	}
 	// Same guard as transferMessages: move targets must be managed folders and
 	// different from the source, so IMAP-internal or protected names are rejected.
-	if !webmail.ValidManagedFolder(dest) || dest == folder {
+	if !mailbox.ValidManagedFolder(dest) || dest == folder {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
@@ -793,7 +793,7 @@ func (h *MailboxNativeHandler) DeleteMessages(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if len(req.UIDs) > webmail.MaxPageSize {
+	if len(req.UIDs) > mailbox.MaxPageSize {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
@@ -889,14 +889,14 @@ func (h *MailboxNativeHandler) GetRawMessage(c *gin.Context) {
 			return
 		}
 	}
-	accessor, capable := client.(webmail.RawMessageAccessor)
+	accessor, capable := client.(mailbox.RawMessageAccessor)
 	if !capable {
 		authError(c, http.StatusNotImplemented, "MAIL_RAW_EXPORT_UNSUPPORTED")
 		return
 	}
 	raw, validity, err := accessor.GetRawMessage(c.Request.Context(), folder, uint32(uid))
 	if err != nil {
-		if errors.Is(err, webmail.ErrMessageNotFound) || strings.Contains(err.Error(), "not found") {
+		if errors.Is(err, mailbox.ErrMessageNotFound) || strings.Contains(err.Error(), "not found") {
 			authError(c, http.StatusNotFound, "MESSAGE_NOT_FOUND")
 			return
 		}

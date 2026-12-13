@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
-	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // Keep generated display metadata below the notification envelope limit even
@@ -115,9 +115,9 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 		}
 		n.SourceApp, n.TypeID = "core:mail", "mail.received"
 		n.SuppressInApp = true
-		folder := webmail.EncodeFolderName(m.Folder)
+		folder := mailbox.EncodeFolderName(m.Folder)
 		n.EventKey = fmt.Sprintf("%s/%d/%d", folder, m.UIDValidity, m.UID)
-		n.Link = "/workspace/mail/read?" + url.Values{"folder": {folder}, "uid": {fmt.Sprint(m.UID)}, "uid_validity": {fmt.Sprint(m.UIDValidity)}}.Encode()
+		n.Link = "/workspace/popout/read?" + url.Values{"folder": {folder}, "uid": {fmt.Sprint(m.UID)}, "uid_validity": {fmt.Sprint(m.UIDValidity)}}.Encode()
 		n.Params, _ = json.Marshal(map[string]any{"folder": m.Folder, "uid": m.UID, "uid_validity": m.UIDValidity, "from": notificationHeader(m.From), "subject": notificationHeader(m.Subject)})
 	case "workspace.notification.task_assigned", "workspace.notification.task_due", "workspace.notification.note_comment":
 		n.SourceApp, n.TypeID = "core:tasks", "task.assigned"

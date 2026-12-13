@@ -6,7 +6,7 @@ import {
   getMailboxAddress,
   hasMailboxSession,
   mailboxRequest,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/mailbox/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   Badge,
@@ -121,7 +121,7 @@ export function WebmailOAuthAuthorizePage() {
 
   if (!hasSession) {
     const next = encodeURIComponent(`${location.pathname}${location.search}`);
-    return <Navigate to={`/webmail/login?next=${next}`} replace />;
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
 
   const activeScopes = requestedScopes.filter((s) => selectedScopes[s]);

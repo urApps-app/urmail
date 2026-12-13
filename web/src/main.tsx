@@ -5,7 +5,7 @@ import { App } from "@/App";
 import { loadWorkspaceShell } from "@/app/surface-prefetch";
 import { warmInitialRoute } from "@/app/workspace-route-prefetch";
 import "@/index.css";
-import "@/features/webmail-next/theme-default.css";
+import "@/features/mail/theme-default.css";
 
 installPreloadErrorRecovery();
 

@@ -7,15 +7,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bushixiucai/urmail/internal/webmail"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 )
 
-func invitation(method, uid string, seq int, to ...string) webmail.Outgoing {
+func invitation(method, uid string, seq int, to ...string) mailbox.Outgoing {
 	cal := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urmail//EN\r\nMETHOD:" + method + "\r\nBEGIN:VEVENT\r\nUID:" + uid +
 		"\r\nSEQUENCE:" + itoa(seq) + "\r\nDTSTAMP:20261201T100000Z\r\nDTSTART:20261215T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
-	return webmail.Outgoing{
+	return mailbox.Outgoing{
 		From: "Alice <" + me + ">", To: to, Subject: "Invitation",
-		Attachments: []webmail.OutgoingAttachment{{Filename: "invite.ics", ContentType: `text/calendar; method=` + method + `; charset=UTF-8`, Content: []byte(cal)}},
+		Attachments: []mailbox.OutgoingAttachment{{Filename: "invite.ics", ContentType: `text/calendar; method=` + method + `; charset=UTF-8`, Content: []byte(cal)}},
 	}
 }
 
@@ -52,8 +52,8 @@ func TestIMIPSinkRecordsInvitations(t *testing.T) {
 func TestIMIPSinkExtractsFromRawAndText(t *testing.T) {
 	sink := NewIMIPSink()
 	cal := "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:r1\r\nSEQUENCE:4\r\nRECURRENCE-ID:20261216T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
-	_, _ = sink.Send(context.Background(), me, "", webmail.Outgoing{To: []string{bob}, Raw: []byte("Subject: x\r\n\r\n" + cal)})
-	_, _ = sink.Send(context.Background(), me, "", webmail.Outgoing{To: []string{bob}, Text: cal})
+	_, _ = sink.Send(context.Background(), me, "", mailbox.Outgoing{To: []string{bob}, Raw: []byte("Subject: x\r\n\r\n" + cal)})
+	_, _ = sink.Send(context.Background(), me, "", mailbox.Outgoing{To: []string{bob}, Text: cal})
 	for _, m := range sink.Sent() {
 		if m.Method != "REPLY" || m.UID != "r1" || m.Sequence != 4 || m.RecurrenceID != "20261216T090000Z" {
 			t.Fatalf("extraction: %+v", m)
@@ -61,7 +61,7 @@ func TestIMIPSinkExtractsFromRawAndText(t *testing.T) {
 	}
 	// 普通邮件：方法为空，不被当作 iTIP。
 	sink.Reset()
-	_, _ = sink.Send(context.Background(), me, "", webmail.Outgoing{To: []string{bob}, Subject: "hi", Text: "hello"})
+	_, _ = sink.Send(context.Background(), me, "", mailbox.Outgoing{To: []string{bob}, Subject: "hi", Text: "hello"})
 	if m := sink.Sent(); len(m) != 1 || m[0].Method != "" || m[0].UID != "" {
 		t.Fatalf("plain mail: %+v", m)
 	}
@@ -81,7 +81,7 @@ func TestIMIPSinkFailureInjection(t *testing.T) {
 	}
 	sink.UncertainNext(1, nil)
 	_, err := sink.Send(context.Background(), me, "", invitation("REQUEST", "u", 0, bob))
-	if !errors.Is(err, webmail.ErrSubmitUncertain) {
+	if !errors.Is(err, mailbox.ErrSubmitUncertain) {
 		t.Fatalf("uncertain: %v", err)
 	}
 	if len(sink.Sent()) != 1 {
