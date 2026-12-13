@@ -96,10 +96,10 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell", () => {
-  it("renders popout routes as the outlet only", () => {
+  it("renders window-mode popout routes as the outlet only", () => {
     renderWithQuery(
       <MemoryRouter
-        initialEntries={["/workspace/popout/read?folder=INBOX&uid=1"]}
+        initialEntries={["/workspace/popout/read?folder=INBOX&uid=1&window=1"]}
       >
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -703,7 +703,7 @@ describe("WorkspaceShell", () => {
     }
   });
 
-  it("keeps a mail rail expansion for the session and restores the saved mode on home", () => {
+  it("keeps a mail rail expansion only for that page section and restores the saved mode on home", () => {
     window.localStorage.setItem("urmail.workspace.sidebar_mode", "rail");
     renderShellRoutes("/workspace/mail");
     const aside = screen.getByTestId("workspace-app-rail");
@@ -711,13 +711,17 @@ describe("WorkspaceShell", () => {
 
     fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
     expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    expect(screen.getByTestId("workspace-sidebar-temporary-hint")).toBeTruthy();
     expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
       "rail",
     );
 
     fireEvent.click(screen.getByTestId("workspace-nav-calendar"));
     expect(screen.getByText("Calendar View")).toBeTruthy();
-    expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    // F16: the expansion belongs to the mail page section only; every other
+    // forced-rail route starts collapsed again.
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+    expect(screen.queryByTestId("workspace-sidebar-temporary-hint")).toBeNull();
     expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
       "rail",
     );
@@ -728,6 +732,55 @@ describe("WorkspaceShell", () => {
     expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
       "rail",
     );
+  });
+
+  it("forces the icon rail on every non-home workspace route and labels a page expansion as temporary", () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/tasks"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+            <Route path="tasks" element={<div>Tasks View</div>} />
+            <Route path="apps" element={<div>Apps View</div>} />
+            <Route path="settings" element={<div>Settings View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const aside = screen.getByTestId("workspace-app-rail");
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+    expect(aside.getAttribute("data-sidebar-rail-forced")).toBe("true");
+    expect(
+      screen.getByTestId("workspace-sidebar-toggle").getAttribute("aria-label"),
+    ).toBe("workspace.nav.expand_sidebar_temporary");
+    expect(screen.queryByTestId("workspace-sidebar-temporary-hint")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    expect(
+      screen.getByTestId("workspace-sidebar-temporary-hint").textContent,
+    ).toContain("workspace.nav.temporary_expand_hint");
+    // The temporary expansion never writes the saved preference.
+    expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+      "expanded",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-nav-apps"));
+    expect(screen.getByText("Apps View")).toBeTruthy();
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+    expect(screen.queryByTestId("workspace-sidebar-temporary-hint")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("workspace-nav-settings"));
+    expect(screen.getByText("Settings View")).toBeTruthy();
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+
+    fireEvent.click(screen.getByTestId("workspace-nav-home"));
+    expect(screen.getByText("Home View")).toBeTruthy();
+    expect(aside.getAttribute("data-sidebar-rail-forced")).toBe("false");
+    // Home is not forced: the saved "expanded" preference applies again.
+    expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
   });
 
   it("persists a home collapse and keeps that mode on mail and home", async () => {

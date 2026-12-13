@@ -534,7 +534,7 @@ describe("CustomizerPage", () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByTestId("location").textContent).toBe("/console");
   });
 });

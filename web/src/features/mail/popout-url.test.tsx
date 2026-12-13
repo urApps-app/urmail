@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { LegacyMailPopoutRedirect } from "./mail-popout-redirect";
 import {
+  isWorkspacePopoutWindowMode,
   legacyPopoutTarget,
   popoutComposePath,
   popoutReadPath,
+  withPopoutWindowMode,
 } from "./popout-url";
 
 afterEach(() => {
@@ -55,6 +57,41 @@ describe("mail popout URLs", () => {
     expect(redirected).not.toContain("secret");
     expect(redirected).not.toContain("token");
     expect(redirected).not.toContain("attachments");
+  });
+
+  it("marks window-mode paths without losing startup fields (Q3 A)", () => {
+    expect(popoutReadPath("INBOX", 42, { windowMode: true })).toBe(
+      "/workspace/popout/read?folder=INBOX&uid=42&window=1",
+    );
+    expect(popoutReadPath("INBOX", 42)).toBe(
+      "/workspace/popout/read?folder=INBOX&uid=42",
+    );
+    expect(
+      popoutComposePath({
+        to: "a@x.test",
+        folder: "Drafts",
+        uid: 3,
+        uidValidity: 9,
+        windowMode: true,
+      }),
+    ).toBe(
+      "/workspace/popout/compose?to=a%40x.test&folder=Drafts&uid=3&uid_validity=9&window=1",
+    );
+    expect(withPopoutWindowMode("/workspace/popout/compose")).toBe(
+      "/workspace/popout/compose?window=1",
+    );
+    // Idempotent: an already-marked path is not duplicated.
+    expect(
+      withPopoutWindowMode("/workspace/popout/read?folder=INBOX&window=1"),
+    ).toBe("/workspace/popout/read?folder=INBOX&window=1");
+  });
+
+  it("detects window mode from the search string", () => {
+    expect(isWorkspacePopoutWindowMode("?folder=INBOX&window=1")).toBe(true);
+    expect(isWorkspacePopoutWindowMode("?window=1")).toBe(true);
+    expect(isWorkspacePopoutWindowMode("?folder=INBOX")).toBe(false);
+    expect(isWorkspacePopoutWindowMode("")).toBe(false);
+    expect(isWorkspacePopoutWindowMode("?window=0")).toBe(false);
   });
 
   it("redirects the old mail routes immediately and preserves compatible params", () => {

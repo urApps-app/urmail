@@ -66,16 +66,6 @@ export const WORKSPACE_NAV_ITEMS: NavItem[] = [
   },
 ];
 
-/** Routes that force the icon rail without writing the saved preference. */
-export const RAIL_PREFIXES = [
-  "/workspace/mail",
-  "/workspace/calendar",
-  "/workspace/notes",
-  "/workspace/contacts",
-  "/workspace/directory",
-  "/workspace/settings",
-] as const;
-
 export function isNavItemActive(item: NavItem, pathname: string): boolean {
   if (item.exact) {
     return pathname === item.to || pathname === `${item.to}/`;

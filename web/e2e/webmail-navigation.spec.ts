@@ -142,7 +142,7 @@ async function localFixture(page: Page, locale: string) {
       body: JSON.stringify(payload),
     });
   });
-  for (const key of ["webmail_next.app_mail", "page.webmail.message_actions"])
+  for (const key of ["page.webmail.message_actions"])
     expect(catalogue[key], `Missing ${locale} translation ${key}`).toBeTruthy();
   return catalogue;
 }

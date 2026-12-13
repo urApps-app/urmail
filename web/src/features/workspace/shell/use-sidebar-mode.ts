@@ -7,16 +7,32 @@ import {
   writeStorageValue,
   type SidebarMode,
 } from "../workspace-storage";
-import { RAIL_PREFIXES } from "./nav-items";
+
+const WORKSPACE_ROOT = "/workspace";
+
+/** `/workspace` and `/workspace/` are the home page and keep the saved preference. */
+export function isWorkspaceHomePath(pathname: string): boolean {
+  return pathname === WORKSPACE_ROOT || pathname === `${WORKSPACE_ROOT}/`;
+}
 
 /**
- * Mail, calendar, notes, contacts, directory, and settings force the rail.
- * A manual toggle there is a session override and never writes preferences.
+ * F16: every workspace route except the home page forces the 68px rail.
+ * `/console` (and any other non-workspace path) is unaffected and keeps the
+ * saved preference.
  */
 export function routeWantsRail(pathname: string): boolean {
-  return RAIL_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  return (
+    pathname.startsWith(`${WORKSPACE_ROOT}/`) && !isWorkspaceHomePath(pathname)
   );
+}
+
+/**
+ * Page-section key of a forced-rail route (`/workspace/mail/u/1` -> `mail`).
+ * A temporary expansion belongs to one section and resets when it changes.
+ */
+export function routeRailSection(pathname: string): string | null {
+  if (!routeWantsRail(pathname)) return null;
+  return pathname.slice(WORKSPACE_ROOT.length + 1).split("/")[0] || "root";
 }
 
 function initialStoredMode(): SidebarMode {
@@ -29,8 +45,11 @@ function initialStoredMode(): SidebarMode {
 }
 
 /**
- * Stored preference vs route rail vs this-session override.
- * Write-group toggles (home, tasks, apps, MCP, notifications, trash) persist.
+ * Stored preference vs route rail vs per-page override.
+ *
+ * The home page writes the preference. On a forced-rail route the toggle is
+ * a temporary expansion: it lives only for that page section, never writes
+ * preferences, and is dropped as soon as the section changes (F16/Q6+Q11).
  * Bootstrap does not overwrite a preference written earlier in this session.
  */
 export function useSidebarMode(input: {
@@ -57,10 +76,12 @@ export function useSidebarMode(input: {
   const persistedThisSessionRef = useRef(false);
 
   const rail = routeWantsRail(pathname);
-  const [trackedRail, setTrackedRail] = useState(rail);
-  if (rail !== trackedRail) {
-    setTrackedRail(rail);
-    if (!rail) setSessionOverride(null);
+  const railSection = routeRailSection(pathname);
+  const [trackedSection, setTrackedSection] = useState(railSection);
+  if (railSection !== trackedSection) {
+    // Leaving the page section drops a "this page only" expansion.
+    setTrackedSection(railSection);
+    setSessionOverride(null);
   }
 
   useEffect(() => {

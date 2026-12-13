@@ -2,6 +2,8 @@ import { lazy, Suspense, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Building2, Users } from "lucide-react";
+import { toast } from "@/components/ui/toast";
+import { POPOUT_BLOCKED_COMPOSE_KEY, useMailEntry } from "./popout-entry";
 import {
   ContactsAppDataProvider,
   type AddressBookSourceItem,
@@ -26,7 +28,23 @@ function WorkspaceContactsPageDefault({
   const { t } = useTranslation();
   // Re-derive filter results when a hook is (un)registered after mount.
   const navigate = useNavigate();
+  const { composeTo } = useMailEntry();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Compose entries follow decision Q2 A: a real window on desktop, the in-app
+  // composer on narrow screens, and a same-tab fallback when the popup is
+  // blocked. The contacts pane only hands us addresses, not the click event.
+  const openCompose = (fields: Parameters<typeof composeTo>[0]) => {
+    if (composeTo(fields) === "blocked") {
+      toast({
+        title: t(POPOUT_BLOCKED_COMPOSE_KEY, {
+          defaultValue:
+            "Allow pop-up windows to open the composer in a new window",
+        }),
+        variant: "warning",
+      });
+    }
+  };
 
   const activeTab: ContactsPageTab = useMemo(() => {
     const param = searchParams.get("tab");
@@ -156,15 +174,9 @@ function WorkspaceContactsPageDefault({
                 hideBackToMail
                 embedded
                 onBackToMail={() => navigate("/workspace/mail")}
-                onComposeTo={(address) =>
-                  navigate(
-                    `/workspace/popout/compose?to=${encodeURIComponent(address)}`,
-                  )
-                }
+                onComposeTo={(address) => openCompose({ to: address })}
                 onComposeMany={(addresses) =>
-                  navigate(
-                    `/workspace/popout/compose?to=${encodeURIComponent(addresses.join(","))}`,
-                  )
+                  openCompose({ to: addresses.join(",") })
                 }
                 onViewCorrespondence={(email) =>
                   navigate(`/workspace/mail?q=${encodeURIComponent(email)}`)

@@ -75,11 +75,7 @@ export function CustomizerToolbar({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>
-            {t("common.back", {
-              defaultValue: "返回",
-            })}
-          </span>
+          <span>{t("action.back", { defaultValue: "Back" })}</span>
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -183,10 +179,7 @@ export function CustomizerToolbar({
             </SelectContent>
           </Select>
         ) : (
-          <div
-            data-testid="appearance-domain-select-na"
-            className="space-y-1"
-          >
+          <div data-testid="appearance-domain-select-na" className="space-y-1">
             <div
               aria-disabled="true"
               aria-label={t("appearance.customizer.select_domain", {

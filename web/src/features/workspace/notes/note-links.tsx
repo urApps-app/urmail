@@ -6,12 +6,12 @@ import { CheckSquare, Mail, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { popoutReadPath } from "@/features/mail/popout-url";
-import {
-  MAIL_POPOUT_READ_TARGET,
-  tryOpenMailPopoutFromClick,
-} from "@/features/mail/popout-window";
 import { useBuiltinAccess } from "@/features/workspace/builtin-access";
+import {
+  mailReadEntryPath,
+  POPOUT_BLOCKED_READ_KEY,
+  useMailEntry,
+} from "@/features/workspace/popout-entry";
 import { listTasks } from "@/features/workspace/tasks/api";
 import { vellumTag } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,7 @@ export function NoteLinks({
 }: NoteLinksProps) {
   const { t } = useTranslation();
   const builtinAccess = useBuiltinAccess();
+  const { openRead } = useMailEntry();
   const [linkTaskInput, setLinkTaskInput] = useState("");
   const [showLinkTaskInput, setShowLinkTaskInput] = useState(false);
   const [linkEmailSubject, setLinkEmailSubject] = useState("");
@@ -123,18 +124,15 @@ export function NoteLinks({
         >
           {ref.folder && ref.uid ? (
             <a
-              href={popoutReadPath(ref.folder, ref.uid)}
+              href={mailReadEntryPath(ref.folder, ref.uid)}
               className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
               onClick={(event) => {
-                if (
-                  tryOpenMailPopoutFromClick(
-                    event,
-                    popoutReadPath(ref.folder!, ref.uid!),
-                    MAIL_POPOUT_READ_TARGET,
-                  ) === "blocked"
-                ) {
+                if (openRead(event, ref.folder!, ref.uid!) === "blocked") {
                   toast({
-                    title: t("webmail_next.popout_blocked"),
+                    title: t(POPOUT_BLOCKED_READ_KEY, {
+                      defaultValue:
+                        "Allow pop-up windows to open mail in a new window",
+                    }),
                     variant: "warning",
                   });
                 }

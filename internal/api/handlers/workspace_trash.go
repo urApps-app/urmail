@@ -66,7 +66,11 @@ func parseTrashKind(raw string) (trash.Kind, bool) {
 	return kind, err == nil
 }
 
-// List 返回当前邮箱的回收站条目：GET /workspace/trash?kind=event|contact&cursor=&limit=
+// List 返回当前邮箱的回收站条目：
+// GET /workspace/trash?kind=event|contact&cursor=&limit=&q=
+//
+// q 在标题、集合名与外部来源名上做大小写不敏感的包含匹配；先 trim，再按
+// trash.MaxSearchQueryLen（rune 计）截断，因此超长输入（含粘贴整段文本）不会变成错误。
 func (h *WorkspaceTrashHandler) List(c *gin.Context) {
 	owner, ok := trashOwner(c)
 	if !ok {
@@ -91,7 +95,11 @@ func (h *WorkspaceTrashHandler) List(c *gin.Context) {
 		}
 		limit = n
 	}
-	page, err := svc.List(platformRequestContext(c), owner, kind, strings.TrimSpace(c.Query("cursor")), limit)
+	q := strings.TrimSpace(c.Query("q"))
+	if runes := []rune(q); len(runes) > trash.MaxSearchQueryLen {
+		q = string(runes[:trash.MaxSearchQueryLen])
+	}
+	page, err := svc.ListSearch(platformRequestContext(c), owner, kind, strings.TrimSpace(c.Query("cursor")), q, limit)
 	if err != nil {
 		writeTrashError(c, err)
 		return

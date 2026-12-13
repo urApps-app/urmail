@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   ChevronsUpDown,
   HelpCircle,
+  Info,
   LogOut,
   Search,
   Settings,
@@ -30,6 +31,7 @@ import type { SidebarMode } from "../workspace-storage";
 import { formatBadgeCount, isNavItemActive, type NavItem } from "./nav-items";
 import { PinnedAppsSection, userInitials } from "./pinned-apps";
 import { ShellConsoleLink, ShellQuickControls } from "./shell-quick-controls";
+import { routeWantsRail } from "./use-sidebar-mode";
 
 export interface WorkspaceSidebarProps {
   mode: SidebarMode;
@@ -85,11 +87,23 @@ export function WorkspaceSidebar({
   const { t } = useTranslation();
   const isExpanded = mode === "expanded";
   const isSettingsActive = pathname.startsWith("/workspace/settings");
+  // F16: on a forced-rail route an expansion is "this page only" — leaving the
+  // route section collapses it again, so the control says so explicitly.
+  const forcedRail = routeWantsRail(pathname);
+  const temporaryExpansion = forcedRail && isExpanded;
+  const expandLabel = forcedRail
+    ? t("workspace.nav.expand_sidebar_temporary", {
+        defaultValue: "Expand for this page only",
+      })
+    : t("workspace.nav.expand_sidebar", {
+        defaultValue: "Expand sidebar",
+      });
 
   return (
     <aside
       data-testid="workspace-app-rail"
       data-sidebar-mode={mode}
+      data-sidebar-rail-forced={forcedRail ? "true" : "false"}
       className={[
         "hidden md:flex shrink-0 border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex-col justify-between pt-4 pb-3.5 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-200 ease-out",
         isExpanded
@@ -114,12 +128,25 @@ export function WorkspaceSidebar({
             collapseLabel={t("workspace.nav.collapse_sidebar", {
               defaultValue: "Collapse sidebar",
             })}
-            expandLabel={t("workspace.nav.expand_sidebar", {
-              defaultValue: "Expand sidebar",
-            })}
+            expandLabel={expandLabel}
             toggleTestId="workspace-sidebar-toggle"
           />
         </div>
+
+        {temporaryExpansion && (
+          <div
+            data-testid="workspace-sidebar-temporary-hint"
+            className="mb-2 flex items-start gap-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2 py-1.5 text-[11px] leading-snug text-[var(--um-ink-muted)]"
+          >
+            <Info className="mt-[1px] h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>
+              {t("workspace.nav.temporary_expand_hint", {
+                defaultValue:
+                  "Expanded for this page only — leaving it restores the rail.",
+              })}
+            </span>
+          </div>
+        )}
 
         {isExpanded ? (
           <div className="mb-3 flex items-center gap-1">

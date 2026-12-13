@@ -178,7 +178,7 @@ function clearUserScopedStorage(): void {
       if (
         k &&
         (isExtensionScopedStorageKey(k) ||
-          k === "urmail.webmail.active_draft" ||
+          k.startsWith("urmail.webmail.active_draft") ||
           k.startsWith("urmail.webmail.draft") ||
           k.startsWith("urmail.contacts.dismissed"))
       ) {

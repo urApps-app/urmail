@@ -444,4 +444,92 @@ describe("TasksPage", () => {
       expect(router.state.location.search).not.toContain("task=");
     });
   });
+
+  it("only the newest status response wins when toggles race (F11)", async () => {
+    const pending: {
+      status?: string;
+      resolve: (value: unknown) => void;
+      reject: (reason: unknown) => void;
+    }[] = [];
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (_path, opts) => {
+        if (opts?.method === "PATCH") {
+          return new Promise((resolve, reject) => {
+            pending.push({
+              status: (opts.body as { status?: string } | undefined)?.status,
+              resolve,
+              reject,
+            });
+          });
+        }
+        return { tasks: SAMPLE_TASKS };
+      },
+    );
+
+    renderTasks(["/workspace/tasks"]);
+    await waitFor(() => {
+      expect(screen.getByTestId("task-toggle-1")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("task-toggle-1"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("task-toggle-1").getAttribute("aria-checked"),
+      ).toBe("true");
+    });
+    fireEvent.click(screen.getByTestId("task-toggle-1"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[0].status).toBe("done");
+    expect(pending[1].status).toBe("todo");
+
+    // The newest request answers first; the stale one lands afterwards.
+    pending[1].resolve({ task: { ...SAMPLE_TASKS[0], status: "todo" } });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("task-toggle-1").getAttribute("aria-checked"),
+      ).toBe("false");
+    });
+
+    pending[0].resolve({ task: { ...SAMPLE_TASKS[0], status: "done" } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(
+      screen.getByTestId("task-toggle-1").getAttribute("aria-checked"),
+    ).toBe("false");
+  });
+
+  it("rolls the optimistic status back and toasts when the update fails (F11)", async () => {
+    let rejectPatch: (reason: unknown) => void = () => {};
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (_path, opts) => {
+        if (opts?.method === "PATCH") {
+          return new Promise((_resolve, reject) => {
+            rejectPatch = reject;
+          });
+        }
+        return { tasks: SAMPLE_TASKS };
+      },
+    );
+
+    renderTasks(["/workspace/tasks"]);
+    await waitFor(() => {
+      expect(screen.getByTestId("task-toggle-1")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("task-toggle-1"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("task-toggle-1").getAttribute("aria-checked"),
+      ).toBe("true");
+    });
+
+    rejectPatch(new Error("boom"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("task-toggle-1").getAttribute("aria-checked"),
+      ).toBe("false");
+    });
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive", title: "boom" }),
+    );
+  });
 });

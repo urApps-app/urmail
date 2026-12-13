@@ -5,8 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	urmail "github.com/bushixiucai/urmail"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail"
 )
 
 // Current core platform contract versions.
@@ -197,6 +198,8 @@ func RunningCoreContracts() CoreContracts {
 // or historical SemVer string (for upgrade preflight, rollback evaluation, and tests).
 // Unlike NormalizeCoreVersion, invalid or non-SemVer inputs return an error instead
 // of silently falling back.
+//
+//nolint:revive // contracts.ContractsForVersion is the established public name; renaming would break callers.
 func ContractsForVersion(urmailVersion string) (CoreContracts, error) {
 	trimmed := strings.TrimSpace(urmailVersion)
 	if trimmed == "" || !strings.Contains(trimmed, ".") {

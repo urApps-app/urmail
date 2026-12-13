@@ -199,9 +199,7 @@ describe("WorkspaceAppsPage", () => {
     renderAppsPage("/workspace/apps", client);
 
     await waitFor(() => {
-      expect(
-        screen.getByTestId("workspace-app-more-crm-bridge"),
-      ).toBeTruthy();
+      expect(screen.getByTestId("workspace-app-more-crm-bridge")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByTestId("workspace-app-more-crm-bridge"));
@@ -868,5 +866,33 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
       fireEvent.click(screen.getByTestId(`workspace-app-more-${id}`));
       expect(screen.getByTestId(`workspace-builtin-pin-${id}`)).toBeTruthy();
     }
+  });
+
+  it("keeps only one app card menu open and closes it on Escape with focus restored (F10)", async () => {
+    mocks.mailboxRequest.mockResolvedValue({ apps: [] });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace/apps"]}>
+          <WorkspaceAppsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-app-more-mail"));
+    expect(screen.getByTestId("workspace-builtin-pin-mail")).toBeTruthy();
+
+    // Opening a second card menu closes the first one (no stacking).
+    const secondTrigger = screen.getByTestId("workspace-app-more-calendar");
+    fireEvent.click(secondTrigger);
+    expect(screen.getByTestId("workspace-builtin-pin-calendar")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-builtin-pin-mail")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("workspace-builtin-pin-calendar")).toBeNull();
+    expect(document.activeElement).toBe(secondTrigger);
   });
 });

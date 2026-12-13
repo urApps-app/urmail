@@ -24,13 +24,13 @@ import { Button } from "@/components/ui/button";
 import { popoutComposePath } from "../popout-url";
 import {
   navigateMailPopout,
+  newMailPopoutComposeTarget,
   openMailPopoutPlaceholder,
 } from "../popout-window";
+import { defaultComposeFrom, loadComposeIdentity } from "../identity";
 import {
   hasMailboxSession,
-  listMailboxIdentities,
   listMailboxSnippets,
-  getMailboxSettings,
   MAX_SEND_ATTACHMENT_BYTES,
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   type MessageRef,
@@ -130,22 +130,25 @@ export function WebmailInlineReply({
 
   useEffect(() => {
     if (!hasMailboxSession()) return;
+    let active = true;
+    // One identity resolution shared with the composer and popouts (F3/Q5).
     void Promise.all([
-      listMailboxIdentities().catch(() => ({ identities: [] })),
-      getMailboxSettings().catch(() => null),
+      loadComposeIdentity(),
       listMailboxSnippets().catch(() => ({ snippets: [] })),
-    ]).then(([idRes, setRes, snipRes]) => {
-      setIdentities(idRes.identities ?? []);
-      setSettings(setRes);
+    ]).then(([identity, snipRes]) => {
+      if (!active) return;
+      setIdentities(identity.identities);
+      setSettings(identity.settings);
       setSnippets(snipRes.snippets ?? []);
-      const primary =
-        (idRes.identities ?? []).find((i) => i.primary)?.address ||
-        setRes?.address ||
-        "";
-      const preferred =
-        (setRes?.preferences?.default_from as string | undefined) || primary;
+      const preferred = defaultComposeFrom(
+        identity.settings,
+        identity.identities,
+      );
       if (!initialFrom && preferred) setFrom(preferred);
     });
+    return () => {
+      active = false;
+    };
   }, [initialFrom]);
 
   useEffect(() => {
@@ -401,34 +404,58 @@ export function WebmailInlineReply({
     setCountdown(0);
   };
 
+  // N5: guard the pop-out click so a double click cannot save/navigate twice.
+  const popoutPendingRef = useRef(false);
   const handlePopOutWindow = () => {
-    // Reserve the window on the click gesture before any await.
-    const popup = openMailPopoutPlaceholder();
+    if (popoutPendingRef.current) return;
+    // Reserve the window on the click gesture before any await (F17).
+    const popup = openMailPopoutPlaceholder(
+      newMailPopoutComposeTarget(),
+      t("webmail_next.popout_loading", {
+        defaultValue: "Opening compose window…",
+      }),
+    );
     if (!popup) {
       setError(
-        t("webmail_next.popout_blocked", {
-          defaultValue: "Allow pop-up windows to open compose in a new window",
+        t("webmail_next.popout_blocked_compose", {
+          defaultValue:
+            "Allow pop-up windows to open the composer in a new window",
         }),
       );
       return;
     }
+    popoutPendingRef.current = true;
     void (async () => {
       try {
         // Double persist covers edits typed while the first save was in flight.
         await persistDraft();
         const saved = await persistDraft();
-        navigateMailPopout(
+        const navigated = navigateMailPopout(
           popup,
           popoutComposePath({
             folder: saved.folder_enc,
             uid: saved.uid,
             uidValidity: saved.uid_validity,
+            windowMode: true,
           }),
         );
+        if (!navigated) {
+          // Keep the inline reply (and its draft) instead of dropping it.
+          popup.close();
+          setError(
+            t("webmail_next.popout_blocked_compose", {
+              defaultValue:
+                "Allow pop-up windows to open the composer in a new window",
+            }),
+          );
+          return;
+        }
         onDiscard();
       } catch {
         popup.close();
         setError(t("webmail_next.draft_save_failed"));
+      } finally {
+        popoutPendingRef.current = false;
       }
     })();
   };

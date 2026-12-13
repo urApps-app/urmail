@@ -1,5 +1,12 @@
 import { canOpenBuiltin, useBuiltinAccess } from "../builtin-access";
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
@@ -49,6 +56,7 @@ import {
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";
+import { useDismissable } from "@/hooks/use-dismissable";
 import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,
@@ -201,6 +209,13 @@ function AppsSectionHeading({ title }: { title: string }) {
   );
 }
 
+/**
+ * F10: card menus must not stack. Outside mousedown already dismisses the
+ * previous menu, but keyboard activation on another card would not, so the
+ * most recently opened menu closes its predecessor through this module slot.
+ */
+let closeActiveAppCardMenu: (() => void) | null = null;
+
 /** Unmounts menu contents when closed so secondary actions stay off the a11y tree. */
 function AppCardMoreMenu({
   testId,
@@ -211,20 +226,42 @@ function AppCardMoreMenu({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismissable(open, containerRef, close, triggerRef);
+
+  useEffect(() => {
+    if (!open) return;
+    if (closeActiveAppCardMenu && closeActiveAppCardMenu !== close) {
+      closeActiveAppCardMenu();
+    }
+    closeActiveAppCardMenu = close;
+    return () => {
+      if (closeActiveAppCardMenu === close) closeActiveAppCardMenu = null;
+    };
+  }, [close, open]);
+
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
+      {/* Native trigger keeps a DOM ref for the dismiss/focus-return contract. */}
       <Button
-        type="button"
+        asChild
         size="icon"
         variant="ghost"
         className={cn(btnGhost, "w-8 px-0")}
-        data-testid={testId}
-        aria-label={t("workspace.nav.more")}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((value) => !value)}
       >
-        <MoreHorizontal className="h-4 w-4" />
+        <button
+          ref={triggerRef}
+          type="button"
+          data-testid={testId}
+          aria-label={t("workspace.nav.more")}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          onClick={() => setOpen((value) => !value)}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
       </Button>
       {open ? (
         <div
@@ -694,9 +731,7 @@ export function WorkspaceAppsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--um-border)] px-4 py-3">
-                    <AppCardMoreMenu
-                      testId={`workspace-app-more-${app.id}`}
-                    >
+                    <AppCardMoreMenu testId={`workspace-app-more-${app.id}`}>
                       {(close) => (
                         <AppMoreMenuItem
                           testId={`workspace-builtin-pin-${app.id}`}

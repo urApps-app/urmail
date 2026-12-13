@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useDismissable } from "@/hooks/use-dismissable";
 import type { CalendarViewMode, WeekStartDay } from "./calendar-utils";
 import {
   calGhostBtn,
@@ -83,6 +84,11 @@ export function CalendarToolbar({
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+
+  // F10: outside click / Escape closes the More menu and returns focus.
+  useDismissable(moreOpen, moreRef, () => setMoreOpen(false), moreButtonRef);
 
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
@@ -240,19 +246,25 @@ export function CalendarToolbar({
           })}
         </div>
 
-        <div className="relative">
+        <div className="relative" ref={moreRef}>
+          {/* Native trigger keeps a DOM ref for the dismiss/focus-return contract. */}
           <Button
-            type="button"
+            asChild
             size="icon"
             variant="outline"
-            data-testid="btn-calendar-more"
-            aria-label={t("workspace.nav.more")}
-            aria-expanded={moreOpen}
-            aria-haspopup="menu"
-            onClick={() => setMoreOpen((open) => !open)}
             className={`${calSecondaryBtn} w-8 px-0`}
           >
-            <MoreHorizontal className="h-4 w-4" />
+            <button
+              ref={moreButtonRef}
+              type="button"
+              data-testid="btn-calendar-more"
+              aria-label={t("workspace.nav.more")}
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
           </Button>
           {moreOpen && (
             <div

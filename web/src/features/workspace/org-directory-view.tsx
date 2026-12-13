@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import {
   vellumCard,
   vellumInput,
@@ -25,6 +26,11 @@ import {
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
+import {
+  mailComposeEntryPath,
+  POPOUT_BLOCKED_COMPOSE_KEY,
+  useMailEntry,
+} from "@/features/workspace/popout-entry";
 import { cn } from "@/lib/utils";
 
 export interface DirectoryDepartmentNode {
@@ -133,6 +139,7 @@ export function OrgDirectoryView({
 } = {}) {
   const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
+  const { openCompose } = useMailEntry();
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -498,7 +505,7 @@ export function OrgDirectoryView({
               {filteredMembers.map((member) => {
                 const email = (member.email || member.address || "").trim();
                 const displayName = member.display_name || email;
-                const composeHref = `/workspace/popout/compose?to=${encodeURIComponent(email)}`;
+                const composeHref = mailComposeEntryPath({ to: email });
                 const taskHref = `/workspace/tasks?new=1&assignee=${encodeURIComponent(email)}`;
                 return (
                   <li
@@ -539,7 +546,21 @@ export function OrgDirectoryView({
                         size="sm"
                         className={secondaryAction}
                       >
-                        <Link to={composeHref}>
+                        <Link
+                          to={composeHref}
+                          onClick={(event) => {
+                            const result = openCompose(event, { to: email });
+                            if (result === "blocked") {
+                              toast({
+                                title: t(POPOUT_BLOCKED_COMPOSE_KEY, {
+                                  defaultValue:
+                                    "Allow pop-up windows to open the composer in a new window",
+                                }),
+                                variant: "warning",
+                              });
+                            }
+                          }}
+                        >
                           <Mail className="mr-1.5 h-3.5 w-3.5" />
                           {t("workspace.directory.send_mail", {
                             defaultValue: "发邮件",

@@ -768,13 +768,15 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
       );
       fireEvent.click(screen.getByTestId("compose-popout-button"));
       await waitFor(() => expect(navigated).toHaveLength(1));
+      // Q1 A / N1: compose windows get a unique target, never a shared name.
       expect(window.open).toHaveBeenCalledWith(
         "about:blank",
-        "urmail-mail-popout-compose",
+        expect.stringMatching(/^urmail-compose-/),
         expect.stringContaining("width=1024"),
       );
+      // Q3 A: a real window marks itself so the shell can stay out.
       expect(navigated[0]).toContain(
-        "/workspace/popout/compose?folder=Drafts&uid=15&uid_validity=4",
+        "/workspace/popout/compose?folder=Drafts&uid=15&uid_validity=4&window=1",
       );
       expect(navigated[0]).not.toContain("secret");
       expect(navigated[0]).not.toContain("token");

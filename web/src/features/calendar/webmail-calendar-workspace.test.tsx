@@ -640,4 +640,24 @@ describe("WebmailCalendarWorkspace", () => {
     await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
     expect(mocks.savePeopleEvent.mock.calls[0][0].reminders).toEqual([45]);
   });
+
+  it("closes the More menu on Escape and on outside press, returning focus (F10)", async () => {
+    const view = mount("month");
+    await view.findByTestId("calendar-month-view");
+
+    const trigger = view.getByTestId("btn-calendar-more");
+    fireEvent.click(trigger);
+    expect(view.getByTestId("calendar-more-menu")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(view.queryByTestId("calendar-more-menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(view.getByTestId("calendar-more-menu")).toBeTruthy();
+    fireEvent.mouseDown(view.getByTestId("calendar-heading"), {
+      bubbles: true,
+    });
+    expect(view.queryByTestId("calendar-more-menu")).toBeNull();
+  });
 });

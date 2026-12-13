@@ -1,11 +1,11 @@
 import { Mail } from "lucide-react";
 import { hasFlag, type MessageSummary } from "@/features/mailbox/mailbox-api";
-import { popoutReadPath } from "@/features/mail/popout-url";
-import {
-  MAIL_POPOUT_READ_TARGET,
-  tryOpenMailPopoutFromClick,
-} from "@/features/mail/popout-window";
 import { toast } from "@/components/ui/toast";
+import {
+  mailReadEntryPath,
+  POPOUT_BLOCKED_READ_KEY,
+  useMailEntry,
+} from "@/features/workspace/popout-entry";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import { cn } from "@/lib/utils";
 import {
@@ -83,66 +83,13 @@ export function makeRecentMailWidget(input: {
           ) : (
             <ul>
               {filteredMsgs.map((msg) => {
-                const isUnread = !hasFlag(msg.flags, "\\Seen");
-                const sender = formatSenderName(msg.from) || "—";
-                const subject =
-                  msg.subject?.trim() || t("workspace.home.no_subject");
                 const folderEnc = msg.folder_enc || inboxFolderEnc;
-                const readUrl = popoutReadPath(folderEnc, msg.uid);
                 return (
                   <li
                     key={`${folderEnc}-${msg.uid}`}
                     className="border-b border-[var(--um-border)] last:border-b-0"
                   >
-                    <a
-                      href={readUrl}
-                      data-testid={`recent-mail-item-${msg.uid}`}
-                      className={cn(rowLinkClass, "items-baseline gap-3.5")}
-                      onClick={(event) => {
-                        if (
-                          tryOpenMailPopoutFromClick(
-                            event,
-                            readUrl,
-                            MAIL_POPOUT_READ_TARGET,
-                          ) === "blocked"
-                        ) {
-                          toast({
-                            title: t("webmail_next.popout_blocked", {
-                              defaultValue:
-                                "Allow pop-up windows to open mail in a new window",
-                            }),
-                            variant: "warning",
-                          });
-                        }
-                      }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={cn(
-                            "flex items-center gap-[7px] text-[13px]",
-                            isUnread
-                              ? "font-semibold text-[var(--um-ink)]"
-                              : "font-normal text-[var(--um-ink-secondary)]",
-                          )}
-                        >
-                          {isUnread && (
-                            <span
-                              aria-hidden="true"
-                              className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--brand-primary)]"
-                            />
-                          )}
-                          <span className="truncate">{sender}</span>
-                        </div>
-                        <p className="mt-0.5 truncate text-[13.5px] text-[var(--um-ink-secondary)]">
-                          {subject}
-                        </p>
-                      </div>
-                      <span className="shrink-0 whitespace-nowrap text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
-                        {formatMessageTime(
-                          msg.date || msg.received_date || msg.internal_date,
-                        )}
-                      </span>
-                    </a>
+                    <RecentMailRow msg={msg} folderEnc={folderEnc} t={t} />
                   </li>
                 );
               })}
@@ -152,4 +99,68 @@ export function makeRecentMailWidget(input: {
       );
     },
   };
+}
+
+/**
+ * One recent-mail row. It is a component (not a plain closure) so the shared
+ * mail entry helper can read the router for the narrow-screen and blocked-popup
+ * same-tab fallback (decision Q2 A). Keep the anchor `href` on the in-app route
+ * (no `window=1`), so modifier clicks and a blocked window still land correctly.
+ */
+function RecentMailRow({
+  msg,
+  folderEnc,
+  t,
+}: {
+  msg: MessageSummary;
+  folderEnc: string;
+  t: HomeTFn;
+}) {
+  const { openRead } = useMailEntry();
+  const isUnread = !hasFlag(msg.flags, "\\Seen");
+  const sender = formatSenderName(msg.from) || "—";
+  const subject = msg.subject?.trim() || t("workspace.home.no_subject");
+  const readUrl = mailReadEntryPath(folderEnc, msg.uid);
+  return (
+    <a
+      href={readUrl}
+      data-testid={`recent-mail-item-${msg.uid}`}
+      className={cn(rowLinkClass, "items-baseline gap-3.5")}
+      onClick={(event) => {
+        if (openRead(event, folderEnc, msg.uid) === "blocked") {
+          toast({
+            title: t(POPOUT_BLOCKED_READ_KEY, {
+              defaultValue: "Allow pop-up windows to open mail in a new window",
+            }),
+            variant: "warning",
+          });
+        }
+      }}
+    >
+      <div className="min-w-0 flex-1">
+        <div
+          className={cn(
+            "flex items-center gap-[7px] text-[13px]",
+            isUnread
+              ? "font-semibold text-[var(--um-ink)]"
+              : "font-normal text-[var(--um-ink-secondary)]",
+          )}
+        >
+          {isUnread && (
+            <span
+              aria-hidden="true"
+              className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--brand-primary)]"
+            />
+          )}
+          <span className="truncate">{sender}</span>
+        </div>
+        <p className="mt-0.5 truncate text-[13.5px] text-[var(--um-ink-secondary)]">
+          {subject}
+        </p>
+      </div>
+      <span className="shrink-0 whitespace-nowrap text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
+        {formatMessageTime(msg.date || msg.received_date || msg.internal_date)}
+      </span>
+    </a>
+  );
 }

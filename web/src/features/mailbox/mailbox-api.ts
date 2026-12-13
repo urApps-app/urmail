@@ -165,6 +165,12 @@ export interface MessageDetail extends MessageSummary {
   text?: string;
   html?: string;
   attachments: AttachmentMeta[];
+  /**
+   * Reply source (folder/uid/uid_validity) when the server echoes it back for
+   * a saved draft. Popout resume forwards it so the AI panel keeps its
+   * reference instead of losing it on re-save (review F21).
+   */
+  reply_source?: MailboxAISource;
   list_unsubscribe?: {
     url?: string;
     mailto?: string;

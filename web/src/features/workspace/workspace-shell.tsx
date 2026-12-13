@@ -3,10 +3,20 @@ import {
   canOpenBuiltin,
   useBuiltinAccess,
 } from "./builtin-access";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { isWorkspacePopoutPath } from "@/features/mail/popout-url";
+import {
+  isWorkspacePopoutPath,
+  isWorkspacePopoutWindowMode,
+} from "@/features/mail/popout-url";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
@@ -485,7 +495,15 @@ function WorkspaceShellDefault() {
   );
 }
 
-function WorkspaceShellAccess() {
+/**
+ * Loads which builtin apps (tasks/notes) the mailbox may open and provides the
+ * access context to everything inside the shell.
+ *
+ * Review N3: window-mode popouts used to render without this provider and fell
+ * back to the permissive default, so actions for disabled apps stayed visible.
+ * Both branches are wrapped now.
+ */
+function WorkspaceAccessProvider({ children }: { children: ReactNode }) {
   const auth = useOptionalAuth();
   const mailbox = (
     getMailboxAddress() ||
@@ -511,23 +529,50 @@ function WorkspaceShellAccess() {
   }, [builtinQuery.data, builtinQuery.isError]);
   return (
     <BuiltinAccessContext.Provider value={access}>
-      <WorkspaceShellDefault />
+      {children}
     </BuiltinAccessContext.Provider>
   );
 }
 
-export function WorkspaceShell() {
-  const { pathname } = useLocation();
-  if (isWorkspacePopoutPath(pathname)) {
-    return (
-      <WorkspaceRuntimeProvider>
-        <Outlet />
-      </WorkspaceRuntimeProvider>
-    );
+/**
+ * Window mode (decision Q3 A): a real browser window drops the shell chrome
+ * (sidebar, mobile navigation, command palette) but keeps the theme root
+ * anchors and the access context. The page itself fills the viewport.
+ */
+function WorkspacePopoutWindow() {
+  useWorkspaceDocumentMarker();
+  const workspace = useWorkspaceTheme();
+  if (!workspace) {
+    throw new Error("WorkspacePopoutWindow requires WorkspaceRuntimeProvider");
   }
+  const radius = workspace.themeOptions?.radius ?? "standard";
+  const fontStack = workspace.themeOptions?.font_stack ?? "system";
+  return (
+    <div
+      data-radius={radius}
+      data-font-stack={fontStack}
+      data-um-workspace=""
+      className="um-shell flex h-dvh w-full min-h-0 flex-col overflow-hidden bg-background text-foreground"
+    >
+      <Outlet />
+    </div>
+  );
+}
+
+/**
+ * Decision Q3 A: only a `window=1` popout URL hides the shell. An in-app popout
+ * keeps the sidebar, mobile navigation and command palette so the user can
+ * navigate back instead of relying on `history.back()` alone.
+ */
+export function WorkspaceShell() {
+  const { pathname, search } = useLocation();
+  const windowMode =
+    isWorkspacePopoutPath(pathname) && isWorkspacePopoutWindowMode(search);
   return (
     <WorkspaceRuntimeProvider>
-      <WorkspaceShellAccess />
+      <WorkspaceAccessProvider>
+        {windowMode ? <WorkspacePopoutWindow /> : <WorkspaceShellDefault />}
+      </WorkspaceAccessProvider>
     </WorkspaceRuntimeProvider>
   );
 }

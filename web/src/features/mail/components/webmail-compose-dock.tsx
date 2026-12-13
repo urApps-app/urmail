@@ -54,19 +54,21 @@ import {
 import { popoutComposePath } from "../popout-url";
 import {
   navigateMailPopout,
+  newMailPopoutComposeTarget,
   openMailPopoutPlaceholder,
 } from "../popout-window";
+import { defaultComposeFrom } from "../identity";
 
 function formatLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-interface WebmailComposeDockProps {
+export interface WebmailComposeDockProps {
   isOpen: boolean;
   onClose: () => void;
   /** Dock floats over the workbench. Popout fills the window and has no shell. */
-  presentation?: "dock" | "popout";
+  presentation?: "dock" | "popout" | "page";
   initialFrom?: string;
   initialTo?: string[];
   initialCc?: string[];
@@ -78,6 +80,19 @@ interface WebmailComposeDockProps {
   initialUid?: number;
   initialUidValidity?: number;
   draftFolderEnc?: string;
+  /**
+   * Local draft slot identity (review F13). The workbench omits it and keeps
+   * the single `:new` slot; every popout passes its own id so two composers
+   * in one mailbox never restore or overwrite each other.
+   */
+  composerId?: string;
+  /**
+   * Connection data supplied by ConnectedComposeDock. When absent the dock
+   * loads identities/settings/snippets itself, so it stays usable standalone.
+   */
+  identities?: MailboxIdentity[];
+  mailboxSettings?: MailboxSettingsView | null;
+  snippets?: MailboxSnippet[];
   onMailChanged?: () => void;
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
@@ -135,6 +150,10 @@ export function WebmailComposeDock({
   initialUid,
   initialUidValidity,
   draftFolderEnc,
+  composerId,
+  identities: identitiesProp,
+  mailboxSettings: mailboxSettingsProp,
+  snippets: snippetsProp,
   onMailChanged,
   inReplyTo,
   aiSource,
@@ -162,9 +181,16 @@ export function WebmailComposeDock({
   );
   const [readingAttachments, setReadingAttachments] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
-  const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
-  const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
+  const [loadedIdentities, setLoadedIdentities] = useState<MailboxIdentity[]>(
+    [],
+  );
+  const [loadedSettings, setLoadedSettings] =
+    useState<MailboxSettingsView | null>(null);
+  const [loadedSnippets, setLoadedSnippets] = useState<MailboxSnippet[]>([]);
+  const identities = identitiesProp ?? loadedIdentities;
+  const settings =
+    mailboxSettingsProp !== undefined ? mailboxSettingsProp : loadedSettings;
+  const snippets = snippetsProp ?? loadedSnippets;
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [customScheduleAt, setCustomScheduleAt] = useState("");
@@ -208,27 +234,38 @@ export function WebmailComposeDock({
     scheduledId?: number;
   }>({ visible: false, countdown: undoDelaySeconds, phase: "sending" });
 
+  // ConnectedComposeDock already resolved settings/identities/snippets for
+  // this mailbox; only a standalone dock (tests, legacy callers) fetches them.
   useEffect(() => {
     if (!isOpen || !hasMailboxSession()) return;
+    if (
+      identitiesProp !== undefined &&
+      mailboxSettingsProp !== undefined &&
+      snippetsProp !== undefined
+    ) {
+      return;
+    }
+    let active = true;
     void Promise.all([
       listMailboxIdentities().catch(() => ({ identities: [] })),
       getMailboxSettings().catch(() => null),
       listMailboxSnippets().catch(() => ({ snippets: [] })),
     ]).then(([idRes, setRes, snipRes]) => {
-      setIdentities(idRes.identities ?? []);
-      setSettings(setRes);
-      setSnippets(snipRes.snippets ?? []);
-      if (!initialFrom && !defaultExternalAccountKey) {
-        const primary =
-          (idRes.identities ?? []).find((i) => i.primary)?.address ||
-          setRes?.address ||
-          "";
-        const preferred =
-          (setRes?.preferences?.default_from as string | undefined) || primary;
-        if (preferred) setDefaultFrom(preferred);
-      }
+      if (!active) return;
+      setLoadedIdentities(idRes.identities ?? []);
+      setLoadedSettings(setRes);
+      setLoadedSnippets(snipRes.snippets ?? []);
     });
-  }, [isOpen, initialFrom, defaultExternalAccountKey]);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, identitiesProp, mailboxSettingsProp, snippetsProp]);
+
+  useEffect(() => {
+    if (!isOpen || initialFrom || defaultExternalAccountKey) return;
+    const preferred = defaultComposeFrom(settings, identities);
+    if (preferred) setDefaultFrom(preferred);
+  }, [isOpen, initialFrom, defaultExternalAccountKey, settings, identities]);
 
   const undoTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -274,6 +311,7 @@ export function WebmailComposeDock({
     discardDraft,
     discardError,
     isSaving,
+    isDirty,
     lastSavedAt,
     lastSaveFailed,
     saveErrorCode,
@@ -286,6 +324,7 @@ export function WebmailComposeDock({
     defaultFrom,
     onTrashDraft,
     onMailChanged,
+    { composerId },
   );
   const from = draft.from || defaultFrom;
   const selectedExternalAccount = externalAccounts.find(
@@ -335,6 +374,9 @@ export function WebmailComposeDock({
   const sendAction = useRef<() => void>(() => {});
   const seenSend = useRef(0);
   const seenMinimize = useRef(0);
+  // N5: a double click on "open in a new window" must not reserve two windows
+  // and save the same draft twice.
+  const popoutPendingRef = useRef(false);
 
   // REVIEW-UX-002: a composer restored from the local stash represents the
   // user's only copy — push one save attempt up immediately so the draft
@@ -349,6 +391,24 @@ export function WebmailComposeDock({
     // Runs once per dock instance (remounted per open via composeKey).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  // Review F4 / decision Q4 A: an unsaved draft survives closing the tab only
+  // through the local stash; the browser must still ask before unloading.
+  useEffect(() => {
+    if (!isOpen || !isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      try {
+        // Legacy browsers/WebViews still read `returnValue`.
+        event.returnValue = "";
+      } catch {
+        // Read-only in strict environments; preventDefault already warns.
+      }
+      return "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty, isOpen]);
 
   useEffect(() => {
     if (!isOpen || !sendNonce || sendNonce === seenSend.current) return;
@@ -763,15 +823,27 @@ export function WebmailComposeDock({
   };
 
   const popout = presentation === "popout";
+  // In-app popouts keep the workspace shell, so the composer fills the content
+  // area instead of the whole viewport (decision Q3 A).
+  const page = presentation === "page";
+  const chromeLess = popout || page;
   const openPopoutWindow = () => {
+    if (popoutPendingRef.current) return;
     if (readingAttachments || discarding || preparing) return;
     // Open synchronously so the browser keeps the click gesture; async
     // window.open after draft flush would navigate the current tab or get blocked.
-    const popup = openMailPopoutPlaceholder();
+    // Compose windows get a unique target (N1) and a loading page (F17).
+    const popup = openMailPopoutPlaceholder(
+      newMailPopoutComposeTarget(),
+      t("webmail_next.popout_loading", {
+        defaultValue: "Opening compose window…",
+      }),
+    );
     if (!popup) {
       toast({
-        title: t("webmail_next.popout_blocked", {
-          defaultValue: "Allow pop-up windows to open compose in a new window",
+        title: t("webmail_next.popout_blocked_compose", {
+          defaultValue:
+            "Allow pop-up windows to open the composer in a new window",
         }),
         variant: "warning",
       });
@@ -786,9 +858,10 @@ export function WebmailComposeDock({
       (draft.bcc ?? []).length ||
       (draft.attachments ?? []).length,
     );
+    popoutPendingRef.current = true;
     void (async () => {
       try {
-        let path = popoutComposePath({});
+        let path = popoutComposePath({ windowMode: true });
         if (hasContent) {
           const saved = await savedForSend();
           if (!saved.folder_enc || !saved.uid) {
@@ -803,9 +876,22 @@ export function WebmailComposeDock({
             folder: saved.folder_enc,
             uid: saved.uid,
             uidValidity: saved.uid_validity,
+            windowMode: true,
           });
         }
-        navigateMailPopout(popup, path);
+        if (!navigateMailPopout(popup, path)) {
+          // The reserved window was closed (or blocked from navigating): keep
+          // the dock and its draft instead of silently dropping the composer.
+          popup.close();
+          toast({
+            title: t("webmail_next.popout_blocked_compose", {
+              defaultValue:
+                "Allow pop-up windows to open the composer in a new window",
+            }),
+            variant: "warning",
+          });
+          return;
+        }
         onClose();
       } catch {
         popup.close();
@@ -813,6 +899,8 @@ export function WebmailComposeDock({
           title: t("webmail_next.draft_save_failed"),
           variant: "destructive",
         });
+      } finally {
+        popoutPendingRef.current = false;
       }
     })();
   };
@@ -867,13 +955,15 @@ export function WebmailComposeDock({
             ? "border-[var(--um-ink)] ring-2 ring-[var(--um-ink)]"
             : "border-[var(--um-border-strong)]"
         } ${
-          popout
-            ? "inset-0 h-dvh w-full max-w-none rounded-none border-0 shadow-none"
-            : isMaximized
-              ? "inset-4 rounded-xl"
-              : isMinimized
-                ? "bottom-0 right-8 w-72 h-10 rounded-t-lg overflow-hidden"
-                : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-xl"
+          page
+            ? "!relative !inset-auto !h-full !w-full !max-w-none rounded-none border-0 shadow-none"
+            : popout
+              ? "inset-0 h-dvh w-full max-w-none rounded-none border-0 shadow-none"
+              : isMaximized
+                ? "inset-4 rounded-xl"
+                : isMinimized
+                  ? "bottom-0 right-8 w-72 h-10 rounded-t-lg overflow-hidden"
+                  : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-xl"
         }`}
       >
         {/* Dock Header */}
@@ -882,7 +972,7 @@ export function WebmailComposeDock({
             {draft.subject || t("webmail_next.compose")}
           </span>
           <div className="flex items-center gap-1.5">
-            {!popout && (
+            {!chromeLess && (
               <>
                 <Button
                   type="button"

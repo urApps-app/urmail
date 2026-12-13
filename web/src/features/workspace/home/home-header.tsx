@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Calendar,
   Check,
@@ -14,7 +14,10 @@ import {
   vellumEyebrow,
   vellumPageTitle,
 } from "@/features/workspace/components/vellum";
+import { toast } from "@/components/ui/toast";
+import { useDismissable } from "@/hooks/use-dismissable";
 import { cn } from "@/lib/utils";
+import { POPOUT_BLOCKED_COMPOSE_KEY, useMailEntry } from "../popout-entry";
 import { btnPrimary, btnSecondary } from "./home-widget-chrome";
 
 export function HomeHeader({
@@ -34,6 +37,12 @@ export function HomeHeader({
 }) {
   const { t } = useTranslation();
   const [newOpen, setNewOpen] = useState(false);
+  const { openCompose } = useMailEntry();
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  const newTriggerRef = useRef<HTMLButtonElement>(null);
+  // F10: outside click and Escape close the menu and return focus to the
+  // trigger instead of leaving focus on <body>.
+  useDismissable(newOpen, newMenuRef, () => setNewOpen(false), newTriggerRef);
   return (
     <header className="flex flex-col gap-4 border-b border-[var(--um-border)] pb-[18px] sm:flex-row sm:items-end sm:justify-between motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200">
       <div className="min-w-0">
@@ -51,12 +60,25 @@ export function HomeHeader({
           to="/workspace/popout/compose"
           data-testid="quick-action-compose"
           className={btnPrimary}
+          onClick={(event) => {
+            const result = openCompose(event);
+            if (result === "blocked") {
+              toast({
+                title: t(POPOUT_BLOCKED_COMPOSE_KEY, {
+                  defaultValue:
+                    "Allow pop-up windows to open the composer in a new window",
+                }),
+                variant: "warning",
+              });
+            }
+          }}
         >
           <PenSquare className="h-3.5 w-3.5" />
           {t("workspace.home.quick_compose")}
         </Link>
-        <div className="relative">
+        <div ref={newMenuRef} className="relative">
           <button
+            ref={newTriggerRef}
             type="button"
             data-testid="quick-action-new"
             aria-expanded={newOpen}

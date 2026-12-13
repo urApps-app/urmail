@@ -18,6 +18,32 @@ describe("extension-scoped storage purge", () => {
     );
   });
 
+  it("purges every per-composer draft slot on sign-out", () => {
+    window.localStorage.setItem(
+      "urmail.webmail.active_draft:me@acme.test:new",
+      "{}",
+    );
+    window.localStorage.setItem(
+      "urmail.webmail.active_draft:me@acme.test:draft:7:3",
+      "{}",
+    );
+    window.localStorage.setItem("urmail.webmail.active_draft", "{}");
+    clearMailboxSession({ silent: true });
+    expect(
+      window.localStorage.getItem(
+        "urmail.webmail.active_draft:me@acme.test:new",
+      ),
+    ).toBeNull();
+    expect(
+      window.localStorage.getItem(
+        "urmail.webmail.active_draft:me@acme.test:draft:7:3",
+      ),
+    ).toBeNull();
+    expect(
+      window.localStorage.getItem("urmail.webmail.active_draft"),
+    ).toBeNull();
+  });
+
   it("purges urmail.ext.* and plugin:* keys on sign-out but keeps unrelated keys", () => {
     window.localStorage.setItem("urmail.ext.sample.todo_1", "1");
     window.localStorage.setItem("plugin:sample:state", "1");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import type { PeopleGroup } from "@/features/mailbox/mailbox-people-api";
+import { useDismissable } from "@/hooks/use-dismissable";
 import type { ContactsViewMode } from "./contact-utils";
 
 interface ContactsSidebarProps {
@@ -85,6 +86,11 @@ export function ContactsSidebar({
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<
     number | null
   >(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+
+  // F10: outside click / Escape closes the More menu and returns focus.
+  useDismissable(moreOpen, moreRef, () => setMoreOpen(false), moreButtonRef);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -491,20 +497,26 @@ export function ContactsSidebar({
 
       {/* Import / export / trash live in More; CardDAV stays visible. */}
       <div className="mt-auto space-y-1 border-t border-[var(--um-border)] p-2">
-        <div className="relative">
+        <div className="relative" ref={moreRef}>
+          {/* Native trigger keeps a DOM ref for the dismiss/focus-return contract. */}
           <Button
-            type="button"
+            asChild
             variant="ghost"
             size="sm"
-            data-testid="btn-contacts-more"
-            aria-label={t("workspace.nav.more")}
-            aria-expanded={moreOpen}
-            aria-haspopup="menu"
-            onClick={() => setMoreOpen((open) => !open)}
             className="h-auto w-full justify-start gap-2 px-2.5 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
           >
-            <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t("workspace.nav.more")}</span>
+            <button
+              ref={moreButtonRef}
+              type="button"
+              data-testid="btn-contacts-more"
+              aria-label={t("workspace.nav.more")}
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t("workspace.nav.more")}</span>
+            </button>
           </Button>
           {moreOpen ? (
             <div

@@ -89,7 +89,7 @@ it("pop-out window flushes the draft and omits the body from the URL", async () 
   await waitFor(() => expect(navigated).toHaveLength(1));
   expect(window.open).toHaveBeenCalledWith(
     "about:blank",
-    "urmail-mail-popout-compose",
+    expect.stringMatching(/^urmail-compose-/),
     expect.stringContaining("width=1024"),
   );
   expect(navigated[0]).toContain(
@@ -132,7 +132,7 @@ it("pop-out stays in the reply when the draft save fails", async () => {
   ).toBeTruthy();
   expect(window.open).toHaveBeenCalledWith(
     "about:blank",
-    "urmail-mail-popout-compose",
+    expect.stringMatching(/^urmail-compose-/),
     expect.stringContaining("width=1024"),
   );
   expect(popup.close).toHaveBeenCalled();

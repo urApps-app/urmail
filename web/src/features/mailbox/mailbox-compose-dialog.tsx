@@ -1,4 +1,5 @@
 import { MailboxAIPanel, plainToHTML } from "./mailbox-ai-panel";
+import { chooseMailboxIdentity } from "@/features/mail/identity";
 import { decodeFolderName } from "@/features/mail/lib/folder-names";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
@@ -241,31 +242,12 @@ export function composeFromSavedDraft(
   };
 }
 
-export function chooseMailboxIdentity(
-  settings: MailboxSettingsView,
-  identities: MailboxIdentity[],
-  draft: ComposeDraft,
-): string {
-  const allowed = new Set(
-    identities.map((value) => value.address.toLowerCase()),
-  );
-  if (draft.from) return draft.from;
-  const fallback =
-    typeof settings.preferences.default_from === "string" &&
-    allowed.has(settings.preferences.default_from)
-      ? settings.preferences.default_from
-      : settings.address;
-  if (
-    (draft.mode === "reply" || draft.mode === "reply-all") &&
-    settings.preferences.reply_identity !== "default"
-  ) {
-    const match = draft.replyRecipients?.find((value) =>
-      allowed.has(value.toLowerCase()),
-    );
-    if (match) return match.toLowerCase();
-  }
-  return fallback;
-}
+/**
+ * Identity resolution moved to `features/mail/identity.ts` so the popouts and
+ * the inline reply share one implementation (review F3). Re-exported here for
+ * the existing dialog callers and tests.
+ */
+export { chooseMailboxIdentity };
 
 /** Remove known quoted/signature text while retaining surrounding formatting. */
 function removeHTMLText(value: string, text: string, trailing = false) {

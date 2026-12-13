@@ -28,8 +28,6 @@ import (
 	_ "github.com/bushixiucai/urmail/internal/services/workspace/pluginops" // 登记 core:workspace@1 转发 op（M1-B）
 )
 
-var version = "dev"
-
 func main() {
 	os.Exit(run())
 }

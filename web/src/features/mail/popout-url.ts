@@ -3,6 +3,13 @@
 export const WORKSPACE_POPOUT_READ = "/workspace/popout/read";
 export const WORKSPACE_POPOUT_COMPOSE = "/workspace/popout/compose";
 
+/**
+ * Marks a popout URL as opened in a real window. Only then does the
+ * workspace shell drop its chrome; an in-app popout keeps the shell so the
+ * user can navigate back without `history.back()` (decision Q3 A).
+ */
+export const POPOUT_WINDOW_MODE_PARAM = "window";
+
 const READ_QUERY_KEYS = ["folder", "uid", "uid_validity"] as const;
 const COMPOSE_QUERY_KEYS = [
   "to",
@@ -19,6 +26,29 @@ export function isWorkspacePopoutPath(pathname: string): boolean {
   return path === "/workspace/popout" || path.startsWith("/workspace/popout/");
 }
 
+/** True when the popout URL asked for window mode (`window=1`). */
+export function isWorkspacePopoutWindowMode(search: string): boolean {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  return params.get(POPOUT_WINDOW_MODE_PARAM) === "1";
+}
+
+/** Add `window=1` to a popout path, keeping its query and hash intact. */
+export function withPopoutWindowMode(path: string): string {
+  const hashIndex = path.indexOf("#");
+  const beforeHash = hashIndex < 0 ? path : path.slice(0, hashIndex);
+  const hash = hashIndex < 0 ? "" : path.slice(hashIndex);
+  const queryIndex = beforeHash.indexOf("?");
+  const pathname =
+    queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex);
+  const params = new URLSearchParams(
+    queryIndex < 0 ? "" : beforeHash.slice(queryIndex + 1),
+  );
+  params.set(POPOUT_WINDOW_MODE_PARAM, "1");
+  return `${pathname}?${params.toString()}${hash}`;
+}
+
 export function splitComposeAddresses(
   value: string | null | undefined,
 ): string[] {
@@ -29,10 +59,15 @@ export function splitComposeAddresses(
     .filter(Boolean);
 }
 
-export function popoutReadPath(folder: string, uid: number): string {
+export function popoutReadPath(
+  folder: string,
+  uid: number,
+  options?: { windowMode?: boolean },
+): string {
   const params = new URLSearchParams();
   params.set("folder", folder);
   params.set("uid", String(uid));
+  if (options?.windowMode) params.set(POPOUT_WINDOW_MODE_PARAM, "1");
   return `${WORKSPACE_POPOUT_READ}?${params.toString()}`;
 }
 
@@ -45,6 +80,8 @@ export function popoutComposePath(fields: {
   folder?: string;
   uid?: number;
   uidValidity?: number;
+  /** Window mode: the shell is hidden and closing the tab is the exit. */
+  windowMode?: boolean;
 }): string {
   const params = new URLSearchParams();
   const put = (key: string, value: string | undefined) => {
@@ -66,6 +103,7 @@ export function popoutComposePath(fields: {
   ) {
     params.set("uid_validity", String(fields.uidValidity));
   }
+  if (fields.windowMode) params.set(POPOUT_WINDOW_MODE_PARAM, "1");
   const qs = params.toString();
   return qs ? `${WORKSPACE_POPOUT_COMPOSE}?${qs}` : WORKSPACE_POPOUT_COMPOSE;
 }

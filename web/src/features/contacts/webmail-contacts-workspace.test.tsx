@@ -685,6 +685,26 @@ describe("WebmailContactsWorkspace", () => {
       expect(screen.getByTestId("contacts-import-error")).toBeTruthy();
     });
   });
+
+  it("closes the contacts More menu on Escape and on outside press, returning focus (F10)", async () => {
+    renderWorkspace();
+    await screen.findByTestId("contacts-sidebar");
+
+    const trigger = screen.getByTestId("btn-contacts-more");
+    fireEvent.click(trigger);
+    expect(screen.getByTestId("contacts-more-menu")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("contacts-more-menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.getByTestId("contacts-more-menu")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByTestId("contacts-sidebar"), {
+      bubbles: true,
+    });
+    expect(screen.queryByTestId("contacts-more-menu")).toBeNull();
+  });
 });
 
 describe("WebmailRecipientChips enhancements", () => {

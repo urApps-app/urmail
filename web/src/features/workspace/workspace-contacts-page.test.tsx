@@ -65,9 +65,9 @@ describe("WorkspaceContactsPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "workspace.nav.contacts" }),
     ).toBeTruthy();
-    expect(screen.getByTestId("contacts-tab-org").getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    expect(
+      screen.getByTestId("contacts-tab-org").getAttribute("aria-selected"),
+    ).toBe("true");
     expect(
       screen.getByTestId("contacts-tab-personal").getAttribute("aria-selected"),
     ).toBe("false");

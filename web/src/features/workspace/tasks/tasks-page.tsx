@@ -119,6 +119,12 @@ export function TasksPageDefault() {
   const pushedOverlayRef = useRef(false);
   const closingOverlayRef = useRef(false);
   const appliedOverlayRef = useRef<string | null>(null);
+  /**
+   * F11: per-task request sequence. Rapid status toggles race each other; only
+   * the newest request may write the returned task into the cache or roll the
+   * optimistic value back.
+   */
+  const statusSeqRef = useRef<Map<number, number>>(new Map());
 
   const rememberLinkError = useCallback((value: string | null) => {
     taskLinkErrorRef.current = value;
@@ -354,6 +360,9 @@ export function TasksPageDefault() {
   ) => {
     if (task.status === nextStatus) return;
     const previous = task.status;
+    const seq = (statusSeqRef.current.get(task.id) ?? 0) + 1;
+    statusSeqRef.current.set(task.id, seq);
+    const isLatest = () => statusSeqRef.current.get(task.id) === seq;
     queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
       prev.map((item) =>
         item.id === task.id ? { ...item, status: nextStatus } : item,
@@ -361,11 +370,13 @@ export function TasksPageDefault() {
     );
     try {
       const updated = await updateTask(task.id, { status: nextStatus });
+      if (!isLatest()) return;
       queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
     } catch (err) {
+      if (!isLatest()) return;
       queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
         prev.map((item) =>
           item.id === task.id ? { ...item, status: previous } : item,

@@ -1,11 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import { toast } from "@/components/ui/toast";
-import { popoutReadPath } from "@/features/mail/popout-url";
 import {
-  MAIL_POPOUT_READ_TARGET,
-  tryOpenMailPopoutFromClick,
-} from "@/features/mail/popout-window";
+  mailReadEntryPath,
+  POPOUT_BLOCKED_READ_KEY,
+  useMailEntry,
+} from "@/features/workspace/popout-entry";
 import {
   vellumTag,
   vellumTagAmber,
@@ -75,6 +75,7 @@ export function SourceTag({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
+  const { openRead } = useMailEntry();
   if (!task.source_subject) return null;
   const width = compact ? "max-w-full" : "max-w-[260px]";
   const inner = (
@@ -84,7 +85,7 @@ export function SourceTag({
     </>
   );
   if (task.source_folder && task.source_message_uid) {
-    const readUrl = popoutReadPath(
+    const readUrl = mailReadEntryPath(
       task.source_folder,
       task.source_message_uid,
     );
@@ -98,15 +99,17 @@ export function SourceTag({
           "underline-offset-4 transition-colors hover:text-[var(--um-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
         )}
         onClick={(event) => {
-          if (
-            tryOpenMailPopoutFromClick(
-              event,
-              readUrl,
-              MAIL_POPOUT_READ_TARGET,
-            ) === "blocked"
-          ) {
+          const result = openRead(
+            event,
+            task.source_folder!,
+            task.source_message_uid!,
+          );
+          if (result === "blocked") {
             toast({
-              title: t("webmail_next.popout_blocked"),
+              title: t(POPOUT_BLOCKED_READ_KEY, {
+                defaultValue:
+                  "Allow pop-up windows to open mail in a new window",
+              }),
               variant: "warning",
             });
           }

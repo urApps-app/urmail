@@ -72,6 +72,13 @@ export function executeWorkspaceFrameAction(
   if (type === "openCompose" || type === "openComposer") {
     // Prefills a draft only; the user always reviews and sends it themselves.
     // A body is flushed to a server draft first and never enters the URL.
+    //
+    // Decision Q3 A / N2: an iframe bridge call carries no user gesture, so it
+    // must never try to open a window (a popup would be blocked anyway). It
+    // navigates to the in-app compose route without `window=1`: the workspace
+    // shell stays, and closing with `history.back()` returns to the app route.
+    // The app iframe itself still unmounts while the compose route is shown and
+    // remounts on return; removing that would need the Q3 D overlay (not done).
     const body = typeof data.body === "string" ? data.body.trim() : "";
     if (!body) {
       const qs = composerQueryFromParams(data).toString();
@@ -84,6 +91,8 @@ export function executeWorkspaceFrameAction(
     return;
   }
   if (type === "openMessage") {
+    // Same as openCompose: in-app read route without `window=1`, so the shell
+    // stays; the app iframe remounts on return.
     const path = messagePathFromParams(data);
     if (path) navigate(path);
     return;

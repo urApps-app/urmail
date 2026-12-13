@@ -62,8 +62,13 @@ type InstalledSummary struct {
 	Permissions  *contracts.PermissionSnapshot `json:"permissions,omitempty"`
 }
 
+// Update actions reported in AvailableUpdate.Action, telling the caller how a
+// catalog or bundled release relates to the installed version.
 const (
-	UpdateActionUpgrade         = "upgrade"
+	// UpdateActionUpgrade marks a release newer than the installed version.
+	UpdateActionUpgrade = "upgrade"
+	// UpdateActionCompatDowngrade marks a release older than the installed
+	// version that the current core version still supports.
 	UpdateActionCompatDowngrade = "compat_downgrade"
 )
 

@@ -2,9 +2,9 @@ import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context"
 import {
   loadSourceAccounts,
   parseSourceFolder,
-  sendSourceMail,
   sourceAccountKey,
 } from "./mail-sources";
+import { resolveReplyFrom } from "./identity";
 import {
   lazy,
   Suspense,
@@ -142,9 +142,11 @@ import {
   mailListQueryKey,
   nextMailListPageParam,
 } from "./prefetch";
-const WebmailComposeDock = lazy(() =>
-  import("./components/webmail-compose-dock").then((m) => ({
-    default: m.WebmailComposeDock,
+// The composer ships with its mailbox connections (F21/Q5): the same
+// component renders inside the workbench and inside both mail popouts.
+const ConnectedComposeDock = lazy(() =>
+  import("./components/connected-compose-dock").then((m) => ({
+    default: m.ConnectedComposeDock,
   })),
 );
 // Workspace calendar has its own route. This lazy chunk only covers a module
@@ -2621,19 +2623,8 @@ function WebmailNextWorkbenchDefault({
     const to = collect(authors);
     if (replyAll && to.length === 0) to.push(...collect(msg.to));
     const cc = replyAll ? collect([...(msg.to ?? []), ...(msg.cc ?? [])]) : [];
-    const preferences = mailboxSettings?.preferences;
-    const matched =
-      preferences?.reply_identity === "default"
-        ? undefined
-        : [...(msg.to ?? []), ...(msg.cc ?? []), ...(msg.from ?? [])].find(
-            ({ email }) => own.has(email?.toLowerCase()),
-          )?.email;
-    const preferred = preferences?.default_from;
-    const from =
-      matched ||
-      (typeof preferred === "string" && own.has(preferred.toLowerCase())
-        ? preferred
-        : undefined);
+    // One identity rule for inline replies, the dock and the popouts (F3/Q5).
+    const from = resolveReplyFrom(msg, mailboxSettings, identities);
     const { quotedHtml: html, quotedText: text } = buildReplyQuote(msg);
     return {
       from,
@@ -4453,7 +4444,7 @@ function WebmailNextWorkbenchDefault({
         {/* 3. Floating Compose Dock */}
         {isComposeOpen && (
           <Suspense fallback={null}>
-            <WebmailComposeDock
+            <ConnectedComposeDock
               key={composeKey}
               isOpen={isComposeOpen}
               onClose={() => {
@@ -4471,11 +4462,8 @@ function WebmailNextWorkbenchDefault({
               initialUid={composeUid}
               initialUidValidity={composeUidValidity}
               draftFolderEnc={draftsEnc}
-              onMailChanged={invalidateMailAfterMutation}
               inReplyTo={composeInReplyTo}
               sendNonce={sendNonce}
-              undoDelaySeconds={undoSendDelay}
-              serverManagedUndo={hasMailboxSession()}
               onMinimizeToTray={(draftState) => {
                 setMinimizedDrafts((prev) => [
                   ...prev,
@@ -4483,6 +4471,8 @@ function WebmailNextWorkbenchDefault({
                 ]);
                 setIsComposeOpen(false);
               }}
+              // The workbench keeps its richer trash flow (notice + undo) and
+              // the shared connection layer supplies the rest (F21).
               onTrashDraft={async (uid, validity) => {
                 const source =
                   draftsEnc ??
@@ -4495,32 +4485,9 @@ function WebmailNextWorkbenchDefault({
                 return transfer(source, [uid], validity, "trash");
               }}
               insertTextRef={composeInsertTextRef}
-              externalAccounts={sourceAccounts}
               defaultExternalAccountKey={
                 composeFrom.startsWith("source:") ? composeFrom : undefined
               }
-              onSendExternal={async (account, payload) => {
-                await sendSourceMail(account, {
-                  to: payload.to,
-                  cc: payload.cc,
-                  bcc: payload.bcc,
-                  subject: payload.subject,
-                  text_body: payload.text,
-                  html_body: payload.html || undefined,
-                  in_reply_to: payload.inReplyTo,
-                  attachments: payload.attachments.map((file) => ({
-                    filename: file.filename,
-                    content_type: file.content_type,
-                    content_b64: file.content_base64,
-                  })),
-                });
-                void queryClient.invalidateQueries({
-                  queryKey: [
-                    ...workspaceKeys.appContributions(mailboxScope),
-                    "mail-source-list",
-                  ],
-                });
-              }}
             />
           </Suspense>
         )}

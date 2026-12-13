@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -29,6 +29,8 @@ import {
 } from "./trash-api";
 
 const PAGE_SIZE = 50;
+/** F12: search runs on the server, so typing is debounced (300ms) before refetching. */
+const SEARCH_DEBOUNCE_MS = 300;
 const rowId = (item: Pick<TrashItem, "kind" | "id">) =>
   `${item.kind}:${item.id}`;
 const EMPTY_KEYS: Record<TrashKind, string> = {
@@ -45,14 +47,28 @@ export function TrashPage() {
   const kind: TrashKind =
     searchParams.get("kind") === "contact" ? "contact" : "event";
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [emptyOpen, setEmptyOpen] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(search.trim()),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const list = useInfiniteQuery({
-    queryKey: trashKey(scope, kind),
+    queryKey: trashKey(scope, kind, debouncedSearch),
     queryFn: ({ pageParam, signal }) =>
-      listTrash(kind, { cursor: pageParam, limit: PAGE_SIZE, signal }),
+      listTrash(kind, {
+        cursor: pageParam,
+        limit: PAGE_SIZE,
+        signal,
+        q: debouncedSearch,
+      }),
     initialPageParam: "" as string,
     getNextPageParam: (last) => last.next_cursor || undefined,
     enabled: Boolean(scope),
@@ -61,14 +77,8 @@ export function TrashPage() {
     () => (list.data?.pages ?? []).flatMap((page) => page.items ?? []),
     [list.data],
   );
-  const needle = search.trim().toLowerCase();
-  const visible = needle
-    ? items.filter((item) =>
-        [item.title, item.collection_name, item.source_name].some((field) =>
-          (field ?? "").toLowerCase().includes(needle),
-        ),
-      )
-    : items;
+  const searching = debouncedSearch.length > 0;
+  const visible = items;
 
   const refresh = async () => {
     clearApiEtagCache();
@@ -117,6 +127,7 @@ export function TrashPage() {
         await refresh();
       } else {
         setRow(key, { error: apiError(err) });
+        toast.error(apiError(err));
       }
     },
   });
@@ -125,10 +136,17 @@ export function TrashPage() {
     mutationFn: (item: TrashItem) => purgeTrashItem(item.kind, item.id),
     onSuccess: async (_res, item) => {
       setRow(rowId(item), undefined);
+      setPurgeTarget(null);
       toast.success(t("workspace.trash.purged"));
       await refresh();
     },
-    onError: (err, item) => setRow(rowId(item), { error: apiError(err) }),
+    onError: (err, item) => {
+      // F7: a failed permanent delete must be visible and must not leave the
+      // confirm dialog stuck open.
+      setPurgeTarget(null);
+      setRow(rowId(item), { error: apiError(err) });
+      toast.error(apiError(err));
+    },
   });
 
   const empty = useMutation({
@@ -145,6 +163,8 @@ export function TrashPage() {
   });
 
   const busy = restore.isPending || purge.isPending || empty.isPending;
+  const purgeTitle =
+    (purgeTarget?.title ?? "").trim() || t("workspace.trash.untitled");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="trash-page">
@@ -173,6 +193,7 @@ export function TrashPage() {
             next.set("kind", value);
             setSearchParams(next, { replace: true });
             setSearch("");
+            setDebouncedSearch("");
           }}
           search={search}
           onSearchChange={setSearch}
@@ -192,7 +213,7 @@ export function TrashPage() {
             <EmptyState
               icon={<Trash2 className="h-5 w-5" />}
               title={
-                needle ? t("workspace.trash.no_match") : t(EMPTY_KEYS[kind])
+                searching ? t("workspace.trash.no_match") : t(EMPTY_KEYS[kind])
               }
               description={t("workspace.trash.empty_description")}
             />
@@ -251,13 +272,27 @@ export function TrashPage() {
           if (!purge.isPending && !next) setPurgeTarget(null);
         }}
         title={t("workspace.trash.purge")}
-        description={t("workspace.trash.purge_confirm")}
+        description={
+          purgeTarget
+            ? t("workspace.trash.purge_confirm_item", {
+                title: purgeTitle,
+                // Locale owner: workspace.trash.purge_confirm_item
+                // en = Permanent deletion of “{{title}}”. This cannot be undone.
+                // zh = 永久删除“{{title}}”。此操作不可撤销。
+                defaultValue: `${t("workspace.trash.purge_confirm")} ${purgeTitle}`,
+              })
+            : t("workspace.trash.purge_confirm")
+        }
         confirmLabel={t("workspace.trash.purge")}
         destructive
         onConfirm={async () => {
           if (!purgeTarget) return;
-          await purge.mutateAsync(purgeTarget);
-          setPurgeTarget(null);
+          try {
+            await purge.mutateAsync(purgeTarget);
+          } catch {
+            // onError already surfaced the toast and closed the dialog; swallow
+            // here so ConfirmDialog's awaited handler never rejects.
+          }
         }}
       />
     </div>

@@ -23,6 +23,10 @@ const (
 	DefaultListLimit = 50
 	MaxListLimit     = 200
 
+	// MaxSearchQueryLen 是搜索词的最大长度（按 rune 计）。处理器先 trim 再按它截断，
+	// 避免超长输入把 strpos 扫全表时还要处理多字节边界。
+	MaxSearchQueryLen = 128
+
 	purgeChunk = 500
 )
 
@@ -77,7 +81,18 @@ func visibleWhere(alias string) string {
 }
 
 // List 返回当前邮箱的回收站条目（最近删除的在前），按 (deleted_at, id) 键集分页。
+//
+// 保留原签名以兼容既有调用方；不带搜索词时等价于 ListSearch(..., q="", ...)。
 func (s *Service) List(ctx context.Context, owner Owner, kind Kind, cursor string, limit int) (ListPage, error) {
+	return s.ListSearch(ctx, owner, kind, cursor, "", limit)
+}
+
+// ListSearch 返回当前邮箱的回收站条目，并按 q 做大小写不敏感的包含匹配。
+//
+// 匹配范围是标题、所属集合名（日历 / 通讯录）与外部来源名（workspace.dav_sources.name）；
+// q 为空时不过滤。匹配用 strpos(lower(col), lower(q)) 而不是 LIKE，所以 q 里的 % 与 _
+// 是字面量，不会被当成通配符注入。q 与 cursor 可以组合：先过滤、再按键集分页。
+func (s *Service) ListSearch(ctx context.Context, owner Owner, kind Kind, cursor, q string, limit int) (ListPage, error) {
 	if err := s.validate(owner); err != nil {
 		return ListPage{}, err
 	}
@@ -85,6 +100,7 @@ func (s *Service) List(ctx context.Context, owner Owner, kind Kind, cursor strin
 	if err != nil {
 		return ListPage{}, err
 	}
+	q = strings.TrimSpace(q)
 	if limit <= 0 {
 		limit = DefaultListLimit
 	}
@@ -107,13 +123,16 @@ func (s *Service) List(ctx context.Context, owner Owner, kind Kind, cursor strin
 		       AND src.kind = '%[5]s' AND src.collection_id = t.%[4]s AND src.revoked_at IS NULL
 		WHERE t.tenant_id = $1 AND t.mailbox_id = $2 AND %[6]s
 		  AND ($3::timestamptz IS NULL OR (t.deleted_at, t.id) < ($3, $4))
+		  AND ($6::text = '' OR strpos(lower(t.%[1]s), lower($6::text)) > 0
+		       OR strpos(lower(coalesce(c.name, '')), lower($6::text)) > 0
+		       OR strpos(lower(coalesce(src.name, '')), lower($6::text)) > 0)
 		ORDER BY t.deleted_at DESC, t.id DESC
 		LIMIT $5`, spec.titleCol, spec.table, spec.collectionTable, spec.collectionCol, spec.linkKind, visibleWhere("t"))
 	var afterArg any
 	if !after.IsZero() {
 		afterArg = after
 	}
-	rows, err := tx.Query(ctx, query, owner.TenantID, owner.MailboxID, afterArg, afterID, limit+1)
+	rows, err := tx.Query(ctx, query, owner.TenantID, owner.MailboxID, afterArg, afterID, limit+1, q)
 	if err != nil {
 		return ListPage{}, err
 	}

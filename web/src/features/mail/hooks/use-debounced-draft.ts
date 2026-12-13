@@ -35,26 +35,90 @@ interface DraftPayload {
  * copy of an unsent draft survives both page refreshes and full browser
  * restarts — the server copy is not guaranteed while the drafts endpoint is
  * gated. The mailbox address scopes the stash when a browser is shared.
+ *
+ * Review F13: one mailbox no longer shares a single slot between the main
+ * workbench and every popout composer. Saved drafts are keyed by their IMAP
+ * identity (`:draft:<uid>:<validity>`), fresh drafts by composer
+ * (`:new` in the workbench, `:new:<composerId>` in a popout).
  */
 const STORAGE_KEY = "urmail.webmail.active_draft";
 
+/** Debounce between the last keystroke and the server draft save (Q4 A). */
+export const DRAFT_SAVE_DEBOUNCE_MS = 800;
+
+function mailboxPrefix(mailbox: string): string {
+  return `${STORAGE_KEY}:${mailbox.toLowerCase()}`;
+}
+
+/** Key for one composer slot: a saved draft wins over the new-draft slot. */
+export function draftStorageKey(
+  prefix: string,
+  draft: { uid?: number; uid_validity?: number },
+  composerId?: string,
+): string {
+  if (draft.uid != null) {
+    return draft.uid_validity != null
+      ? `${prefix}:draft:${draft.uid}:${draft.uid_validity}`
+      : `${prefix}:draft:${draft.uid}`;
+  }
+  return composerId ? `${prefix}:new:${composerId}` : `${prefix}:new`;
+}
+
+function parseKeyIdentity(key: string, prefix: string) {
+  if (key === prefix) return { uid: undefined, validity: undefined };
+  const rest = key.slice(prefix.length + 1);
+  const parts = rest.split(":");
+  if (parts[0] === "draft" && parts[1]) {
+    const uid = Number(parts[1]);
+    const validity = parts[2] != null ? Number(parts[2]) : undefined;
+    return {
+      uid: Number.isFinite(uid) ? uid : undefined,
+      validity:
+        validity != null && Number.isFinite(validity) ? validity : undefined,
+    };
+  }
+  return { uid: undefined, validity: undefined };
+}
+
+/**
+ * Remove every stashed slot that belongs to the given draft UIDs. The stash
+ * now holds several slots per mailbox, so the prefix is scanned instead of
+ * reading one fixed key (review F13).
+ */
 export function clearStoredDraftForUids(
   mailbox: string | null | undefined,
   uids: number[],
   validity?: number,
 ): void {
   if (typeof window === "undefined" || !mailbox || uids.length === 0) return;
-  const key = `${STORAGE_KEY}:${mailbox.toLowerCase()}`;
+  const prefix = mailboxPrefix(mailbox);
+  const matches = (uid: number | undefined, keyValidity?: number) =>
+    uid != null &&
+    uids.includes(uid) &&
+    (!validity || !keyValidity || keyValidity === validity);
   try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Partial<DraftPayload>;
-    if (
-      parsed.uid != null &&
-      uids.includes(parsed.uid) &&
-      (!validity || !parsed.uid_validity || parsed.uid_validity === validity)
-    ) {
-      window.localStorage.removeItem(key);
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && (key === prefix || key.startsWith(`${prefix}:`))) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) {
+      const identity = parseKeyIdentity(key, prefix);
+      if (identity.uid != null) {
+        if (matches(identity.uid, identity.validity)) {
+          window.localStorage.removeItem(key);
+        }
+        continue;
+      }
+      // Legacy/shared slots carry the identity in the payload instead.
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Partial<DraftPayload>;
+      if (matches(parsed.uid, parsed.uid_validity)) {
+        window.localStorage.removeItem(key);
+      }
     }
   } catch {
     // ignore unavailable storage
@@ -92,6 +156,15 @@ function writeStoredDraft(key: string | null, draft: DraftPayload): void {
   }
 }
 
+function removeStoredDraft(key: string | null): void {
+  if (!key) return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore unavailable storage
+  }
+}
+
 const EMPTY_DRAFT: DraftPayload = {
   to: [],
   cc: [],
@@ -102,17 +175,76 @@ const EMPTY_DRAFT: DraftPayload = {
   attachments: [],
 };
 
+export interface UseDebouncedDraftOptions {
+  /**
+   * Independent composer identity for fresh-draft slots. The workbench omits
+   * it (one `:new` slot); each popout passes its own id.
+   */
+  composerId?: string;
+}
+
+type InitialStash = {
+  draft: DraftPayload | null;
+  /** Slot that was read, or the slot this composer writes to. */
+  key: string | null;
+  legacy: boolean;
+};
+
+function readInitialStash(
+  prefix: string | null,
+  initialDraft: Partial<DraftPayload> | undefined,
+  composerId: string | undefined,
+): InitialStash {
+  const writeKey = prefix
+    ? draftStorageKey(prefix, initialDraft ?? {}, composerId)
+    : null;
+  if (!prefix || typeof window === "undefined") {
+    return { draft: null, key: writeKey, legacy: false };
+  }
+  const candidates: { key: string; legacy: boolean }[] = [];
+  candidates.push({ key: writeKey as string, legacy: false });
+  // The pre-F13 shared slot is only claimed by the single workbench composer;
+  // a popout must never adopt (and later overwrite) the workbench draft.
+  if (!composerId) candidates.push({ key: prefix, legacy: true });
+  for (const candidate of candidates) {
+    const stored = readStoredDraft(candidate.key);
+    if (stored && hasDraftContent(stored)) {
+      return { draft: stored, key: candidate.key, legacy: candidate.legacy };
+    }
+  }
+  return { draft: null, key: writeKey, legacy: false };
+}
+
 export function useDebouncedDraft(
   initialDraft?: Partial<DraftPayload>,
   defaultFrom?: string,
   trashSavedDraft?: (uid: number, validity: number) => Promise<boolean>,
   onDraftSaved?: () => void,
+  options?: UseDebouncedDraftOptions,
 ) {
+  const composerId = options?.composerId;
   const mailbox = (
     getExpiredMailboxSession()?.address || getMailboxAddress()
   )?.toLowerCase();
-  const storageKey = mailbox ? `${STORAGE_KEY}:${mailbox}` : null;
-  const restoredFromStashRef = useRef(false);
+  const prefix = mailbox ? mailboxPrefix(mailbox) : null;
+  const initialStashRef = useRef<InitialStash | null>(null);
+  if (initialStashRef.current === null) {
+    initialStashRef.current = readInitialStash(
+      prefix,
+      initialDraft,
+      composerId,
+    );
+  }
+  const initialStash = initialStashRef.current;
+  const storageKeyRef = useRef<string | null>(initialStash.key);
+  const legacyKeyRef = useRef<string | null>(
+    initialStash.legacy && prefix ? prefix : null,
+  );
+  // A composer opened with explicit startup data (a saved draft being resumed)
+  // is already backed by the server; only a stash-restored one is unsaved.
+  const restoredFromStashRef = useRef(
+    Boolean(initialStash.draft) && !initialDraft,
+  );
   const [draft, setDraftState] = useState<DraftPayload>(() => {
     if (initialDraft) {
       return {
@@ -131,15 +263,12 @@ export function useDebouncedDraft(
         uid_validity: initialDraft.uid_validity,
       };
     }
-    if (typeof window !== "undefined") {
-      const stored = readStoredDraft(storageKey);
-      if (stored && hasDraftContent(stored)) {
-        restoredFromStashRef.current = true;
-        return {
-          ...EMPTY_DRAFT,
-          ...stored,
-        };
-      }
+    const stored = initialStash.draft;
+    if (stored) {
+      return {
+        ...EMPTY_DRAFT,
+        ...stored,
+      };
     }
     return { ...EMPTY_DRAFT };
   });
@@ -154,14 +283,44 @@ export function useDebouncedDraft(
   const [lastSaveFailed, setLastSaveFailed] = useState(false);
   const [saveErrorCode, setSaveErrorCode] = useState<string | null>(null);
   const [discardError, setDiscardError] = useState<string | null>(null);
+  /**
+   * Unsaved edits. Cleared only by a save that covered every edit, so the
+   * composer can warn before unload (review F4/Q4 A).
+   */
+  const [isDirty, setIsDirty] = useState(restoredFromStash);
+  /** Mirror of `isDirty` for callbacks that must not depend on a render. */
+  const dirtyRef = useRef(restoredFromStash);
+  const editVersionRef = useRef(0);
   const discarding = useRef(false);
   const inFlight = useRef<Promise<boolean> | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  /** Move the stash to the slot that matches the current draft identity. */
+  const syncStorageKey = useCallback(
+    (next: DraftPayload) => {
+      if (!prefix) return;
+      const nextKey = draftStorageKey(prefix, next, composerId);
+      if (nextKey !== storageKeyRef.current) {
+        removeStoredDraft(storageKeyRef.current);
+        storageKeyRef.current = nextKey;
+      }
+      if (legacyKeyRef.current && legacyKeyRef.current !== nextKey) {
+        removeStoredDraft(legacyKeyRef.current);
+        legacyKeyRef.current = null;
+      }
+    },
+    [composerId, prefix],
+  );
+
   const saveToServer = useCallback(
     async (currentDraft: DraftPayload): Promise<boolean> => {
       // Only save if there is content to save
-      if (!hasDraftContent(currentDraft)) return true;
+      if (!hasDraftContent(currentDraft)) {
+        dirtyRef.current = false;
+        setIsDirty(false);
+        return true;
+      }
+      const editVersion = editVersionRef.current;
 
       setIsSaving(true);
       // A new attempt supersedes the previous failure indication; there is
@@ -171,7 +330,7 @@ export function useDebouncedDraft(
       setSaveErrorCode(null);
       try {
         // 1. Local durable backup (localStorage, survives refresh+restart)
-        writeStoredDraft(storageKey, currentDraft);
+        writeStoredDraft(storageKeyRef.current, currentDraft);
 
         // 2. Server IMAP APPEND
         const res = await saveDraft({
@@ -199,7 +358,14 @@ export function useDebouncedDraft(
           };
           draftRef.current = saved;
           setDraftState(saved);
-          writeStoredDraft(storageKey, saved);
+          syncStorageKey(saved);
+          writeStoredDraft(storageKeyRef.current, saved);
+          // A save that covered every edit clears the dirty flag; edits that
+          // landed during the flight keep it set for the next save.
+          if (editVersionRef.current === editVersion) {
+            dirtyRef.current = false;
+            setIsDirty(false);
+          }
           // REVIEW-UIUX-014 (QA pr164 single point): same-source h23 clock
           // as the list/reading panes — never the locale-default 12h form.
           setLastSavedAt(
@@ -230,7 +396,7 @@ export function useDebouncedDraft(
         setIsSaving(false);
       }
     },
-    [defaultFrom, onDraftSaved, storageKey],
+    [defaultFrom, onDraftSaved, syncStorageKey],
   );
 
   const saveLatest = useCallback(async (): Promise<boolean> => {
@@ -258,14 +424,18 @@ export function useDebouncedDraft(
       const next = { ...draftRef.current, ...updates };
       draftRef.current = next;
       setDraftState(next);
-      writeStoredDraft(storageKey, next);
+      editVersionRef.current += 1;
+      dirtyRef.current = true;
+      setIsDirty(true);
+      syncStorageKey(next);
+      writeStoredDraft(storageKeyRef.current, next);
       cancelDebounce();
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
         void saveLatest();
-      }, 2000);
+      }, DRAFT_SAVE_DEBOUNCE_MS);
     },
-    [cancelDebounce, saveLatest, storageKey],
+    [cancelDebounce, saveLatest, syncStorageKey],
   );
 
   const retrySave = useCallback((): Promise<boolean> => {
@@ -276,7 +446,7 @@ export function useDebouncedDraft(
   const flushPending = useCallback(() => {
     if (debounceTimerRef.current) return retrySave();
     if (inFlight.current) return inFlight.current;
-    if (!draftRef.current.uid && hasDraftContent(draftRef.current)) {
+    if (dirtyRef.current && hasDraftContent(draftRef.current)) {
       return retrySave();
     }
     return null;
@@ -292,17 +462,18 @@ export function useDebouncedDraft(
 
   const clearDraft = useCallback(() => {
     cancelDebounce();
-    try {
-      if (storageKey) localStorage.removeItem(storageKey);
-    } catch {
-      // ignore unavailable storage
-    }
+    removeStoredDraft(storageKeyRef.current);
+    removeStoredDraft(legacyKeyRef.current);
+    legacyKeyRef.current = null;
     draftRef.current = EMPTY_DRAFT;
     setDraftState(EMPTY_DRAFT);
+    editVersionRef.current += 1;
+    dirtyRef.current = false;
+    setIsDirty(false);
     setLastSavedAt(null);
     setLastSaveFailed(false);
     setSaveErrorCode(null);
-  }, [cancelDebounce, storageKey]);
+  }, [cancelDebounce]);
 
   const discardDraft = useCallback(async (): Promise<boolean> => {
     if (discarding.current) return false;
@@ -350,6 +521,7 @@ export function useDebouncedDraft(
     discardDraft,
     discardError,
     isSaving,
+    isDirty,
     lastSavedAt,
     lastSaveFailed,
     saveErrorCode,

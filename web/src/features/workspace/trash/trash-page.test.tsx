@@ -180,7 +180,14 @@ describe("TrashPage", () => {
         ([, o]) => (o as { method?: string } | undefined)?.method === "DELETE",
       ),
     ).toBe(false);
-    expect(screen.getByText("workspace.trash.purge_confirm")).toBeTruthy();
+    // F7: the confirmation names the item being deleted permanently.
+    const confirmDialog = screen.getByRole("dialog");
+    expect(confirmDialog.textContent).toContain(
+      "workspace.trash.purge_confirm",
+    );
+    expect(confirmDialog.textContent).toContain(
+      "<script>alert(1)</script> Planning",
+    );
     const purgeButtons = screen.getAllByRole("button", {
       name: "workspace.trash.purge",
     });
@@ -203,6 +210,80 @@ describe("TrashPage", () => {
         expect.stringContaining("kind=contact"),
         expect.anything(),
       ),
+    );
+  });
+
+  it("permanent delete failures toast and close the confirmation dialog (F7)", async () => {
+    h.mailboxRequest.mockImplementation(
+      async (_path: string, options?: { method?: string }) => {
+        if (options?.method === "DELETE") throw err(500, "TRASH_PURGE_FAILED");
+        return { items: [eventItem] };
+      },
+    );
+    renderPage();
+    await screen.findByTestId("trash-restore-event-11");
+    fireEvent.click(screen.getAllByText("workspace.trash.purge")[0]);
+    const purgeButtons = screen.getAllByRole("button", {
+      name: "workspace.trash.purge",
+    });
+    fireEvent.click(purgeButtons[purgeButtons.length - 1]);
+
+    await waitFor(() =>
+      expect(h.toastError).toHaveBeenCalledWith("generic:TRASH_PURGE_FAILED"),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The row keeps an inline error as well as the toast.
+    expect(screen.getByText("generic:TRASH_PURGE_FAILED")).toBeTruthy();
+  });
+
+  it("search is debounced and sent to the server instead of filtering loaded rows (F12)", async () => {
+    const unrelated = {
+      ...eventItem,
+      id: 12,
+      title: "Unrelated Board Meeting",
+    };
+    h.mailboxRequest.mockImplementation(
+      async (path: string, options?: { method?: string }) => {
+        if (options?.method && options.method !== "GET") {
+          return { restored: true, id: 11 };
+        }
+        if (path.includes("q=")) return { items: [unrelated] };
+        return { items: [eventItem] };
+      },
+    );
+    renderPage();
+    await screen.findByTestId("trash-restore-event-11");
+
+    fireEvent.change(
+      screen.getByLabelText("workspace.trash.search_placeholder"),
+      { target: { value: "board" } },
+    );
+
+    await waitFor(
+      () =>
+        expect(
+          h.mailboxRequest.mock.calls.some(([path]) =>
+            String(path).includes("q=board"),
+          ),
+        ).toBe(true),
+      { timeout: 2000 },
+    );
+    // The server picked the row: no local filtering of already loaded pages.
+    expect(await screen.findByTestId("trash-row-event-12")).toBeTruthy();
+    expect(screen.queryByTestId("trash-row-event-11")).toBeNull();
+  });
+
+  it("a failed restore surfaces a toast in addition to the inline row error", async () => {
+    h.mailboxRequest.mockImplementation(
+      async (_path: string, options?: { method?: string }) => {
+        if (options?.method === "POST") throw err(500, "TRASH_RESTORE_FAILED");
+        return { items: [eventItem] };
+      },
+    );
+    renderPage();
+    fireEvent.click(await screen.findByTestId("trash-restore-event-11"));
+    await waitFor(() =>
+      expect(h.toastError).toHaveBeenCalledWith("generic:TRASH_RESTORE_FAILED"),
     );
   });
 });

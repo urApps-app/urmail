@@ -1,15 +1,21 @@
-import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { WebmailComposeDock } from "./components/webmail-compose-dock";
+import { ConnectedComposeDock } from "./components/connected-compose-dock";
 import {
   getMessage,
+  type MailboxAISource,
   type OutgoingAttachment,
 } from "@/features/mailbox/mailbox-api";
 import { loadOutgoingAttachments } from "./popout-draft";
-import { splitComposeAddresses } from "./popout-url";
+import { closeMailPopout } from "./popout-window";
+import {
+  isWorkspacePopoutWindowMode,
+  splitComposeAddresses,
+} from "./popout-url";
 
 interface PopoutDraft {
+  from?: string;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -21,16 +27,30 @@ interface PopoutDraft {
   uidValidity?: number;
   folderEnc?: string;
   inReplyTo?: string;
+  aiSource?: MailboxAISource;
+}
+
+function newComposerId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
 }
 
 export function MailPopoutCompose() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params] = useSearchParams();
   const folder = params.get("folder")?.trim() ?? "";
   const uid = Number(params.get("uid"));
   const uidValidity = Number(params.get("uid_validity")) || undefined;
   const hasDraft = Boolean(folder) && Number.isSafeInteger(uid) && uid > 0;
+  const windowMode = isWorkspacePopoutWindowMode(location.search);
+  // One popout composer keeps its own local draft slot (review F13): it must
+  // never restore or overwrite the workbench draft for the same mailbox.
+  const composerIdRef = useRef<string>(newComposerId());
   const startup: PopoutDraft = {
     to: splitComposeAddresses(params.get("to")),
     cc: splitComposeAddresses(params.get("cc")),
@@ -72,6 +92,9 @@ export function MailPopoutCompose() {
         const attachments = await loadOutgoingAttachments(folder, uid, detail);
         if (!active) return;
         setDraft({
+          // Review F3: a restored draft keeps the identity it was saved with;
+          // losing it silently switched the From address on resume.
+          from: detail.from?.[0]?.email || undefined,
           to: (detail.to ?? []).map((item) => item.email).filter(Boolean),
           cc: (detail.cc ?? []).map((item) => item.email).filter(Boolean),
           bcc: (detail.bcc ?? []).map((item) => item.email).filter(Boolean),
@@ -83,6 +106,7 @@ export function MailPopoutCompose() {
           uidValidity: detail.uid_validity ?? uidValidity,
           folderEnc: detail.folder_enc || folder,
           inReplyTo: detail.in_reply_to,
+          aiSource: detail.reply_source,
         });
         setPhase("ready");
       } catch {
@@ -96,20 +120,21 @@ export function MailPopoutCompose() {
     };
   }, [attempt, folder, hasDraft, uid, uidValidity]);
 
-  const close = () => {
-    // Prefer closing the tab. `noopener` clears `window.opener`, so do not
-    // gate on it — fall back to the workspace mail route if still open.
-    window.close();
-    window.setTimeout(() => {
-      if (!window.closed) navigate("/workspace/mail");
-    }, 0);
-  };
+  // Sending and closing both return to where the composer came from (Q3 A):
+  // window mode closes the tab, in-app pops history instead of resetting to Mail.
+  const close = () => closeMailPopout(navigate, { windowMode });
+
+  // Window mode fills the tab (no shell chrome); in-app keeps the shell and
+  // must stay height-constrained inside it (review N4 / decision Q3 A).
+  const rootClass = windowMode ? "h-dvh" : "h-full min-h-0";
 
   if (hasDraft && phase === "loading") {
     return (
       <div
         data-testid="mail-popout-compose"
-        className="flex h-dvh items-center justify-center text-sm text-muted-foreground"
+        data-um-workspace=""
+        data-window-mode={windowMode ? "true" : "false"}
+        className={`flex ${rootClass} items-center justify-center text-sm text-muted-foreground`}
       >
         {t("state.loading")}
       </div>
@@ -120,8 +145,10 @@ export function MailPopoutCompose() {
     return (
       <div
         data-testid="mail-popout-compose-error"
+        data-um-workspace=""
+        data-window-mode={windowMode ? "true" : "false"}
         role="alert"
-        className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center text-sm"
+        className={`flex ${rootClass} flex-col items-center justify-center gap-3 px-6 text-center text-sm`}
       >
         <p>{t("page.webmail.compose_draft_restore_failed")}</p>
         <button
@@ -139,11 +166,18 @@ export function MailPopoutCompose() {
   const ready = hasDraft ? draft : startup;
   if (!ready) return null;
   return (
-    <div data-testid="mail-popout-compose" className="h-dvh">
-      <WebmailComposeDock
+    <div
+      data-testid="mail-popout-compose"
+      data-um-workspace=""
+      data-window-mode={windowMode ? "true" : "false"}
+      className={rootClass}
+    >
+      <ConnectedComposeDock
         isOpen
-        presentation="popout"
+        presentation={windowMode ? "popout" : "page"}
+        composerId={composerIdRef.current}
         onClose={close}
+        initialFrom={ready.from}
         initialTo={ready.to}
         initialCc={ready.cc}
         initialBcc={ready.bcc}
@@ -155,6 +189,7 @@ export function MailPopoutCompose() {
         initialUidValidity={ready.uidValidity}
         draftFolderEnc={ready.folderEnc}
         inReplyTo={ready.inReplyTo}
+        aiSource={ready.aiSource}
       />
     </div>
   );
