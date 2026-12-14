@@ -70,14 +70,22 @@ vi.mock("@/app/auth-context", () => {
   };
 });
 
+const localeSpies = vi.hoisted(() => ({
+  setLocale: vi.fn(),
+}));
+
+const themeSpies = vi.hoisted(() => ({
+  setMode: vi.fn(),
+}));
+
 vi.mock("@/app/providers", () => ({
-  useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),
+  useI18nLocale: () => ({ locale: "zh-CN", setLocale: localeSpies.setLocale }),
 }));
 
 vi.mock("@/app/theme-provider", () => {
   const modeVal = {
     mode: "light" as const,
-    setMode: vi.fn(),
+    setMode: themeSpies.setMode,
     resolvedTheme: "light" as const,
   };
   return {
@@ -130,6 +138,8 @@ describe("ConsoleLayout", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     statusState.quarantined = false;
+    localeSpies.setLocale.mockReset();
+    themeSpies.setMode.mockReset();
     vi.mocked(request).mockResolvedValue({});
     authState.admin = {
       role_preset: "mail_admin",
@@ -236,16 +246,18 @@ describe("ConsoleLayout", () => {
       screen.getByRole("link", { name: "通知" }).getAttribute("href"),
     ).toBe("/console/notifications");
     expect(
+      screen.getByRole("link", { name: "审计日志" }).getAttribute("href"),
+    ).toBe("/console/audit");
+    expect(
       screen.getByRole("link", { name: "系统设置" }).getAttribute("href"),
     ).toBe("/console/system");
     expect(screen.queryByText("证书与 ACME")).toBeNull();
-    expect(screen.queryByText("审计日志")).toBeNull();
 
     const workspaceLink = screen.getByRole("link", { name: "工作台" });
     expect(workspaceLink.getAttribute("href")).toBe("/workspace");
   });
 
-  it("highlights flat parent nav items for plugin sub-routes, certificates, and audit routes", () => {
+  it("highlights flat parent nav items for plugin sub-routes, certificates, and peer audit route", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -267,13 +279,15 @@ describe("ConsoleLayout", () => {
     unmountCerts();
 
     renderConsole("/console/audit");
-    const notifyAuditLink = screen.getByRole("link", { name: "通知" });
-    expect(notifyAuditLink.className).toContain(
+    const auditLink = screen.getByRole("link", { name: "审计日志" });
+    const notifyLink = screen.getByRole("link", { name: "通知" });
+    expect(auditLink.className).toContain("bg-[var(--console-nav-active)]");
+    expect(notifyLink.className).not.toContain(
       "bg-[var(--console-nav-active)]",
     );
   });
 
-  it("routes audit-only administrators to /console/audit on 通知", () => {
+  it("shows peer 审计日志 item and hides 通知 for audit-only administrators", () => {
     authState.admin = {
       role_preset: "security_auditor",
       is_super_admin: false,
@@ -283,11 +297,10 @@ describe("ConsoleLayout", () => {
     };
 
     renderConsole("/console/audit");
-    const notifyAuditLink = screen.getByRole("link", { name: "通知" });
-    expect(notifyAuditLink.getAttribute("href")).toBe("/console/audit");
-    expect(notifyAuditLink.className).toContain(
-      "bg-[var(--console-nav-active)]",
-    );
+    expect(screen.queryByRole("link", { name: "通知" })).toBeNull();
+    const auditLink = screen.getByRole("link", { name: "审计日志" });
+    expect(auditLink.getAttribute("href")).toBe("/console/audit");
+    expect(auditLink.className).toContain("bg-[var(--console-nav-active)]");
   });
 
   it("populates domain selector from domains field and aggregates plugin attention badge onto flat 应用中心 item", async () => {
@@ -492,7 +505,7 @@ describe("ConsoleLayout", () => {
     expect(wideContainer?.className).not.toContain("max-w-[1320px]");
   });
 
-  it("renders vellum brand header, CJK-friendly group headers, and governance/declarative command routes without topbar theme/locale switcher", async () => {
+  it("renders console brand header, topbar 1-click theme/locale controls, and document surface marker", async () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -501,9 +514,21 @@ describe("ConsoleLayout", () => {
       allowed_domain_ids: [],
     };
 
-    renderConsole("/console");
+    const { unmount } = renderConsole("/console");
 
+    expect(document.documentElement.hasAttribute("data-console-surface")).toBe(
+      true,
+    );
+    expect(document.documentElement.hasAttribute("data-ws-surface")).toBe(
+      false,
+    );
     expect(screen.getByTestId("sidebar-brand-mark")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("console-topbar-theme-toggle"));
+    expect(themeSpies.setMode).toHaveBeenCalledWith("dark");
+
+    fireEvent.click(screen.getByTestId("console-topbar-locale-toggle"));
+    expect(localeSpies.setLocale).toHaveBeenCalledWith("en");
 
     const groupHeader = screen.getByText("邮件与组织");
     expect(groupHeader.className).toContain("text-xs");
@@ -524,6 +549,17 @@ describe("ConsoleLayout", () => {
     expect(
       await screen.findByRole("option", { name: /自建应用/ }),
     ).toBeTruthy();
+
+    unmount();
+    expect(document.documentElement.hasAttribute("data-console-surface")).toBe(
+      false,
+    );
+  });
+
+  it("keeps domainScope badge visible on mobile viewports", () => {
+    renderConsole("/console/domains");
+    const scopeBadge = screen.getByText("限 2 个域名");
+    expect(scopeBadge.className).not.toContain("hidden");
   });
 
   it("supports full-bleed workbench mode by hiding sidebar and header", () => {

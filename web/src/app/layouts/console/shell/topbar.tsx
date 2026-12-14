@@ -1,8 +1,10 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Menu, Search } from "lucide-react";
+import { ChevronRight, Menu, Moon, Search, Sun } from "lucide-react";
 import type { ConsoleDomainItem } from "@/app/console-context";
+import { useI18nLocale } from "@/app/providers";
+import { useOptionalThemeMode } from "@/app/theme-provider";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,11 +51,32 @@ export function ConsoleTopbar({
   onOpenMobileNav,
 }: ConsoleTopbarProps) {
   const { t } = useTranslation();
+  const { locale, setLocale } = useI18nLocale();
+  const themeCtx = useOptionalThemeMode();
+  const isDark = (themeCtx?.resolvedTheme ?? "light") === "dark";
+
+  const handleToggleTheme = () => {
+    themeCtx?.setMode(isDark ? "light" : "dark");
+  };
+
+  const handleToggleLocale = () => {
+    setLocale(locale === "en" ? "zh-CN" : "en");
+  };
+
+  const themeToggleLabel = `${t("appearance.theme")}: ${
+    isDark ? t("appearance.dark") : t("appearance.light")
+  }`;
+  const localeToggleLabel = `${t("appearance.language")}: ${
+    locale === "en" ? "English" : "简体中文"
+  }`;
+  const commandLabel = t("console.command.trigger", {
+    defaultValue: "快捷跳转",
+  }).replace(/(\.{3}|…)$/, "");
 
   const healthConfig = useMemo(() => {
     if (healthStatus === "error") {
       return {
-        dotClass: "bg-destructive",
+        dotClass: "bg-[var(--console-status-danger)]",
         label: t("console.health.error", { defaultValue: "系统异常" }),
         href: "/console/system?tab=diagnostics",
       };
@@ -73,13 +96,13 @@ export function ConsoleTopbar({
   }, [healthStatus, t]);
 
   return (
-    <header className="h-12 border-b border-border bg-background/85 backdrop-blur-sm flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
-      <div className="flex items-center gap-2 min-w-0">
+    <header className="h-12 border-b border-[var(--console-border,var(--border))] bg-[var(--console-topbar-bg,var(--background))] backdrop-blur-md flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 shrink-0 sticky top-0 z-20">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
         <Button
           variant="ghost"
           size="icon"
           aria-label={t("layout.open_menu")}
-          className="md:hidden h-8 w-8 shrink-0"
+          className="md:hidden h-9 w-9 touch-target shrink-0 console-press"
           onClick={onOpenMobileNav}
         >
           <Menu className="h-4 w-4" />
@@ -91,21 +114,21 @@ export function ConsoleTopbar({
         >
           {breadcrumb.group && (
             <>
-              <span className="hidden lg:inline text-muted-foreground whitespace-nowrap shrink-0">
+              <span className="hidden lg:inline text-[var(--console-ink-muted,var(--muted-foreground))] whitespace-nowrap shrink-0">
                 {breadcrumb.group}
               </span>
-              <ChevronRight className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+              <ChevronRight className="hidden lg:inline h-3.5 w-3.5 text-[var(--console-ink-muted,var(--muted-foreground))]/60 shrink-0" />
             </>
           )}
           {breadcrumb.isDetail ? (
             <>
               <Link
                 to={breadcrumb.href}
-                className="text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
+                className="text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground whitespace-nowrap shrink-0 transition-colors"
               >
                 {breadcrumb.name}
               </Link>
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--console-ink-muted,var(--muted-foreground))]/60 shrink-0" />
               <span className="font-medium text-foreground truncate">
                 {entityLabel ||
                   t("console.breadcrumb.detail", {
@@ -121,12 +144,12 @@ export function ConsoleTopbar({
         </nav>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <Link
           to={healthConfig.href}
           aria-label={healthConfig.label}
           title={healthConfig.label}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card/60 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-2.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] hover:border-[var(--console-border-strong)] hover:text-foreground console-press whitespace-nowrap"
         >
           <span
             aria-hidden="true"
@@ -135,13 +158,13 @@ export function ConsoleTopbar({
               healthConfig.dotClass,
             )}
           />
-          <span className="hidden sm:inline">{healthConfig.label}</span>
+          <span className="hidden xl:inline">{healthConfig.label}</span>
         </Link>
 
         {domainScope === "selected" && (
           <Badge
             variant="outline"
-            className="hidden sm:inline-flex h-7 text-xs font-medium"
+            className="inline-flex h-7 sm:h-8 items-center rounded-full border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] px-2 text-[11px] sm:text-xs font-medium text-[var(--console-status-warn-text)] tabular-nums whitespace-nowrap shrink-0"
           >
             {t("admins.domain_scope_limited", {
               count: allowedDomainCount,
@@ -161,7 +184,7 @@ export function ConsoleTopbar({
               aria-label={t("console.domain_context.label", {
                 defaultValue: "域名上下文",
               })}
-              className="h-8 w-[116px] sm:w-[180px] text-xs"
+              className="h-8 w-[108px] sm:w-[168px] text-xs bg-[var(--console-surface,var(--card))] border-[var(--console-border-strong,var(--input))]"
             >
               <SelectValue
                 placeholder={t("console.domain_context.all", {
@@ -184,20 +207,50 @@ export function ConsoleTopbar({
           </Select>
         )}
 
+        <div
+          className="inline-flex h-8 items-center gap-0.5 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-0.5 shrink-0"
+          data-testid="console-topbar-quick-controls"
+        >
+          {themeCtx && (
+            <button
+              type="button"
+              data-testid="console-topbar-theme-toggle"
+              onClick={handleToggleTheme}
+              aria-label={themeToggleLabel}
+              title={themeToggleLabel}
+              className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[4px] text-[var(--console-ink-secondary,var(--muted-foreground))] hover:bg-[var(--console-surface,var(--card))] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring console-press cursor-pointer"
+            >
+              {isDark ? (
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="console-topbar-locale-toggle"
+            onClick={handleToggleLocale}
+            aria-label={localeToggleLabel}
+            title={localeToggleLabel}
+            className="inline-flex h-[26px] min-w-[26px] items-center justify-center rounded-[4px] px-1.5 text-[11px] font-semibold text-[var(--console-ink-secondary,var(--muted-foreground))] hover:bg-[var(--console-surface,var(--card))] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring console-press cursor-pointer"
+          >
+            {locale === "en" ? "EN" : "中"}
+          </button>
+        </div>
+
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={onOpenCommand}
-          className="h-8 gap-2 px-2.5 text-xs text-muted-foreground shrink-0 whitespace-nowrap"
+          className="h-8 gap-2 px-2.5 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground border-[var(--console-border-strong,var(--input))] bg-[var(--console-surface,var(--card))] shrink-0 whitespace-nowrap console-press"
         >
-          <Search className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">
-            {t("console.command.trigger", {
-              defaultValue: "快捷跳转...",
-            })}
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden md:inline whitespace-nowrap">
+            {commandLabel}
           </span>
-          <kbd className="hidden lg:inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
+          <kbd className="hidden lg:inline-flex items-center rounded border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-1.5 py-0.5 text-[10px] font-mono leading-none text-[var(--console-ink-secondary,var(--muted-foreground))]">
             ⌘K
           </kbd>
         </Button>

@@ -13,7 +13,7 @@ interface InlineAlertProps {
 }
 
 const variantStyles: Record<AlertVariant, string> = {
-  info: "border-[var(--console-border,var(--border))] bg-muted/40 text-foreground",
+  info: "border-[var(--console-status-info-border,var(--console-border,var(--border)))] bg-[var(--console-status-info-fill,var(--muted))] text-[var(--console-status-info-text,var(--foreground))]",
   success:
     "border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]",
   warning:

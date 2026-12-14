@@ -1,4 +1,11 @@
-import type { ComponentType, ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +36,48 @@ export function ConsoleTabs<T extends string = string>({
 }: ConsoleTabsProps<T>) {
   const { t } = useTranslation();
   const visible = tabs.filter((tab) => !tab.hidden);
+  const navRef = useRef<HTMLElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const [indicator, setIndicator] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+  }>({ left: 0, width: 0, ready: false });
+
+  const measureIndicator = useCallback(() => {
+    const activeEl = tabRefs.current.get(value);
+    if (!activeEl || activeEl.offsetWidth === 0) {
+      setIndicator((prev) =>
+        prev.ready ? { left: 0, width: 0, ready: false } : prev,
+      );
+      return;
+    }
+    const nextLeft = activeEl.offsetLeft;
+    const nextWidth = activeEl.offsetWidth;
+    setIndicator((prev) =>
+      prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        ? prev
+        : { left: nextLeft, width: nextWidth, ready: true },
+    );
+  }, [value]);
+
+  useLayoutEffect(() => {
+    measureIndicator();
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const onResize = () => measureIndicator();
+    window.addEventListener("resize", onResize);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(onResize);
+      observer.observe(navEl);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+  }, [measureIndicator, visible.length]);
+
   if (visible.length === 0) return null;
 
   return (
@@ -39,7 +88,8 @@ export function ConsoleTabs<T extends string = string>({
       )}
     >
       <nav
-        className="flex items-center gap-1 -mb-px overflow-x-auto"
+        ref={navRef}
+        className="relative flex items-center gap-1 -mb-px overflow-x-auto"
         aria-label={ariaLabel ?? t("console.tabs_aria")}
         role="tablist"
       >
@@ -49,14 +99,19 @@ export function ConsoleTabs<T extends string = string>({
           return (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current.set(tab.id, el);
+              }}
               type="button"
               role="tab"
               aria-selected={active}
               onClick={() => onChange(tab.id)}
               className={cn(
-                "relative inline-flex items-center gap-2 px-3 py-2.5 text-sm border-b-2 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t-md",
+                "relative inline-flex min-h-11 md:min-h-0 items-center gap-2 px-3 py-2.5 text-sm border-b-2 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t-md console-press",
                 active
-                  ? "border-foreground text-foreground font-medium"
+                  ? indicator.ready
+                    ? "border-transparent text-foreground font-medium"
+                    : "border-foreground text-foreground font-medium"
                   : "border-transparent text-muted-foreground hover:text-foreground hover:border-foreground/25",
               )}
             >
@@ -86,6 +141,16 @@ export function ConsoleTabs<T extends string = string>({
             </button>
           );
         })}
+        {indicator.ready && indicator.width > 0 && (
+          <span
+            aria-hidden="true"
+            className="console-tabs-indicator"
+            style={{
+              transform: `translateX(${indicator.left}px)`,
+              width: `${indicator.width}px`,
+            }}
+          />
+        )}
       </nav>
     </div>
   );

@@ -26,9 +26,10 @@ export interface SidebarBrandHeaderProps {
   onNavigate?: () => void;
   /**
    * `vellum` renders the paper/ink workspace look (ink square mark, hairline
-   * type scale). The default keeps the original look used by the console.
+   * type scale). `console` locks to exact 48px (`h-12`) using `--console-*`
+   * tokens only. The default keeps the legacy neutral look.
    */
-  variant?: "default" | "vellum";
+  variant?: "default" | "vellum" | "console";
 }
 
 export function SidebarBrandHeader({
@@ -49,6 +50,7 @@ export function SidebarBrandHeader({
   variant = "default",
 }: SidebarBrandHeaderProps) {
   const vellum = variant === "vellum";
+  const isConsole = variant === "console";
   const renderBrandMark = () => {
     if (logoUrl) {
       return (
@@ -57,6 +59,21 @@ export function SidebarBrandHeader({
           alt={brandName}
           className="h-6 max-w-[104px] object-contain shrink-0"
         />
+      );
+    }
+
+    if (isConsole) {
+      return (
+        <div
+          data-testid="sidebar-brand-mark"
+          className={cn(
+            "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[var(--console-radius-md,6px)] bg-[var(--console-accent)] text-[var(--console-accent-fg)] font-bold text-xs tracking-tight",
+            brandBadgeClassName,
+          )}
+          style={brandBadgeStyle}
+        >
+          {brandBadgeContent ?? brandName.slice(0, 1).toUpperCase()}
+        </div>
       );
     }
 
@@ -106,7 +123,11 @@ export function SidebarBrandHeader({
             aria-label={brandName}
             className={cn(
               "flex h-9 w-9 items-center justify-center transition-opacity duration-150",
-              vellum ? "rounded-[var(--um-radius-md)]" : "rounded-lg",
+              vellum
+                ? "rounded-[var(--um-radius-md)]"
+                : isConsole
+                  ? "rounded-[var(--console-radius-md,6px)]"
+                  : "rounded-lg",
               showCollapseButton &&
                 "group-hover:opacity-0 group-focus-within:opacity-0",
             )}
@@ -128,7 +149,9 @@ export function SidebarBrandHeader({
                     "absolute inset-0 h-9 w-9 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150",
                     vellum
                       ? "rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press"
-                      : "text-muted-foreground hover:text-foreground",
+                      : isConsole
+                        ? "rounded-[var(--console-radius-md,6px)] text-[var(--console-sidebar-muted,var(--muted-foreground))] hover:bg-[var(--console-surface-hover,var(--accent))] hover:text-[var(--console-sidebar-ink,var(--foreground))] console-press"
+                        : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   <PanelLeftOpen className="h-4 w-4" />
@@ -152,22 +175,34 @@ export function SidebarBrandHeader({
       <Link
         to={to}
         onClick={onNavigate}
-        className={cn("flex items-center min-w-0", vellum ? "gap-2" : "gap-2")}
+        className={cn(
+          "flex items-center min-w-0",
+          isConsole ? "gap-2.5" : "gap-2",
+        )}
       >
         {renderBrandMark()}
-        <div className="min-w-0">
+        <div className="min-w-0 leading-tight">
           <div
             className={cn(
               "font-semibold leading-tight truncate",
               vellum
                 ? "text-[15px] tracking-[-0.02em] text-[var(--um-ink-emphasis)]"
-                : "text-sm text-foreground",
+                : isConsole
+                  ? "text-sm tracking-[-0.02em] text-[var(--console-sidebar-ink,var(--foreground))]"
+                  : "text-sm text-foreground",
             )}
           >
             {brandName}
           </div>
           {subtitle && (
-            <div className="text-[11px] text-muted-foreground truncate">
+            <div
+              className={cn(
+                "text-[11px] leading-tight truncate",
+                isConsole
+                  ? "text-[var(--console-sidebar-muted,var(--muted-foreground))]"
+                  : "text-muted-foreground",
+              )}
+            >
               {subtitle}
             </div>
           )}
@@ -184,7 +219,9 @@ export function SidebarBrandHeader({
             "shrink-0",
             vellum
               ? "h-8 w-8 rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press"
-              : "h-7 w-7 text-muted-foreground hover:text-foreground",
+              : isConsole
+                ? "h-7 w-7 rounded-[var(--console-radius-md,6px)] text-[var(--console-sidebar-muted,var(--muted-foreground))] hover:bg-[var(--console-surface-hover,var(--accent))] hover:text-[var(--console-sidebar-ink,var(--foreground))] console-press"
+                : "h-7 w-7 text-muted-foreground hover:text-foreground",
           )}
           aria-label={collapseLabel}
           onClick={onToggleCollapse}

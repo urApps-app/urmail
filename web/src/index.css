@@ -65,89 +65,240 @@
   --elev-toast: 0 8px 20px rgba(0, 0, 0, 0.5);
 }
 
+/*
+ * Ink & Vellum Console (Direction 01) — strictly scoped to
+ * `html[data-console-surface]` (Radix Portal Bridge) and `.console-shell`.
+ * Brand overrides injected by ThemeInjector (`--console-brand-accent` /
+ * `--console-brand-accent-foreground`) flow through `--console-accent`.
+ * Zero --um-*, --brand-*, data-um-*, or data-layout-* identifiers.
+ */
+html[data-console-surface],
 .console-shell {
-  /* Ink on Vellum (light): aligned with mail/theme-default.css.
-     Brand --primary / --primary-foreground / --ring remain inherited from :root
-     so ThemeInjector overrides continue to work untouched. */
+  /* Surfaces (Ink & Vellum Light) */
   --console-canvas: #f9f7f3;
   --console-surface: #ffffff;
   --console-surface-subtle: #f5f2ec;
-  --console-sidebar: #f4f1ea;
-  --console-nav-active: #eae5db;
-  --console-border: rgba(28, 25, 23, 0.08);
-  --console-sidebar-border: rgba(28, 25, 23, 0.08);
-  --console-shadow-card:
-    0 1px 2px rgba(28, 25, 23, 0.03), 0 4px 12px -6px rgba(28, 25, 23, 0.05);
-  --console-shadow-drawer: -8px 0 28px rgba(28, 25, 23, 0.1);
+  --console-surface-hover: rgba(28, 25, 23, 0.04);
+  --console-surface-selected: #eee9df;
+  --console-sidebar: #f3efe8;
+  --console-sidebar-ink: #1c1917;
+  --console-sidebar-muted: #57534e;
+  --console-nav-active: #e9e4d9;
+  --console-nav-active-ink: #1c1917;
+  --console-topbar-bg: rgba(249, 247, 243, 0.88);
 
-  /* Status suite (do not reuse Workspace --um-* inside Console). */
+  /* Ink */
+  --console-ink: #1c1917;
+  --console-ink-secondary: #57534e;
+  --console-ink-muted: #6f6a63;
+
+  /* Hairlines */
+  --console-border: rgba(28, 25, 23, 0.09);
+  --console-border-strong: rgba(28, 25, 23, 0.17);
+  --console-sidebar-border: rgba(28, 25, 23, 0.085);
+
+  /* Primary Ink CTA (ThemeInjector compatible via --console-brand-accent) */
+  --console-accent: var(--console-brand-accent, #1c1917);
+  --console-accent-fg: var(--console-brand-accent-foreground, #ffffff);
+  --console-accent-hover: #2f2b27;
+  --console-accent-soft: #eae5db;
+  --console-ring: #57534e;
+
+  /* Elevation & Geometry */
+  --console-shadow-card:
+    0 1px 2px rgba(28, 25, 23, 0.035), 0 4px 12px -6px rgba(28, 25, 23, 0.055);
+  --console-shadow-drawer: -10px 0 32px rgba(28, 25, 23, 0.12);
+  --console-shadow-popover:
+    0 12px 32px -6px rgba(28, 25, 23, 0.16), 0 0 0 1px var(--console-border);
+  --console-backdrop: rgba(28, 25, 23, 0.38);
+
+  --console-radius-sm: 4px;
+  --console-radius-md: 6px;
+  --console-radius-lg: 8px;
+  --console-radius-pill: 9999px;
+  --console-topbar-h: 48px;
+  --console-ctrl-h: 32px;
+  --console-row-h: 44px;
+
+  /* Motion Timing (Pneumatic Vellum Glide) */
+  --console-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --console-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --console-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --console-dur-instant: 90ms;
+  --console-dur-fast: 160ms;
+  --console-dur-view: 180ms;
+  --console-dur-drawer: 240ms;
+  --console-dur-drawer-exit: 160ms;
+
+  /* Semantic Status Suite */
   --console-status-ok: #166534;
   --console-status-ok-fill: #f0fdf4;
   --console-status-ok-border: #bbf7d0;
   --console-status-ok-text: #166534;
-  --console-status-warn: #92400e;
+  --console-status-warn: #b45309;
   --console-status-warn-fill: #fef3c7;
   --console-status-warn-border: #fde68a;
   --console-status-warn-text: #92400e;
-  --console-status-danger: #991b1b;
+  --console-status-danger: #b91c1c;
   --console-status-danger-fill: #fee2e2;
   --console-status-danger-border: #fecaca;
   --console-status-danger-text: #991b1b;
+  --console-status-info: #1e40af;
+  --console-status-info-fill: #eff6ff;
+  --console-status-info-border: #bfdbfe;
+  --console-status-info-text: #1e40af;
 
-  --background: #f9f7f3;
-  --foreground: #1c1917;
-  --card: #ffffff;
-  --card-foreground: #1c1917;
-  --popover: #ffffff;
-  --popover-foreground: #1c1917;
-  --muted: #f2efe9;
-  --muted-foreground: #57534e;
-  --accent: rgba(28, 25, 23, 0.04);
-  --accent-foreground: #1c1917;
-  --secondary: #f2efe9;
-  --secondary-foreground: #1c1917;
-  --border: rgba(28, 25, 23, 0.08);
-  --input: rgba(28, 25, 23, 0.12);
+  /* Radix Portal Bridge: map shadcn semantic vars onto --console-* */
+  --background: var(--console-canvas);
+  --foreground: var(--console-ink);
+  --card: var(--console-surface);
+  --card-foreground: var(--console-ink);
+  --popover: var(--console-surface);
+  --popover-foreground: var(--console-ink);
+  --primary: var(--console-accent);
+  --primary-foreground: var(--console-accent-fg);
+  --secondary: var(--console-surface-subtle);
+  --secondary-foreground: var(--console-ink);
+  --muted: var(--console-surface-subtle);
+  --muted-foreground: var(--console-ink-secondary);
+  --accent: var(--console-surface-hover);
+  --accent-foreground: var(--console-ink);
+  --border: var(--console-border);
+  --input: var(--console-border-strong);
+  --ring: var(--console-ring);
 }
 
+:root.dark[data-console-surface],
+html.dark[data-console-surface],
 .dark .console-shell {
+  /* Surfaces (Roasted Obsidian Dark) */
   --console-canvas: #161513;
-  --console-surface: #1d1b18;
-  --console-surface-subtle: #25221e;
-  --console-sidebar: #12110f;
-  --console-nav-active: #2a2722;
-  --console-border: rgba(237, 234, 228, 0.08);
-  --console-sidebar-border: rgba(237, 234, 228, 0.08);
-  --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --console-shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.5);
+  --console-surface: #1e1c19;
+  --console-surface-subtle: #26231f;
+  --console-surface-hover: rgba(237, 233, 226, 0.055);
+  --console-surface-selected: #2d2924;
+  --console-sidebar: #11100e;
+  --console-sidebar-ink: #ede9e2;
+  --console-sidebar-muted: #b8b2a7;
+  --console-nav-active: #2a2621;
+  --console-nav-active-ink: #f5f2ec;
+  --console-topbar-bg: rgba(22, 21, 19, 0.88);
 
-  --console-status-ok: #86efac;
-  --console-status-ok-fill: rgba(22, 101, 52, 0.24);
-  --console-status-ok-border: rgba(74, 222, 128, 0.32);
+  /* Ink */
+  --console-ink: #ede9e2;
+  --console-ink-secondary: #b8b2a7;
+  --console-ink-muted: #9a948a;
+
+  /* Hairlines */
+  --console-border: rgba(237, 233, 226, 0.1);
+  --console-border-strong: rgba(237, 233, 226, 0.19);
+  --console-sidebar-border: rgba(237, 233, 226, 0.09);
+
+  /* Primary Ivory CTA (ThemeInjector compatible via --console-brand-accent) */
+  --console-accent: var(--console-brand-accent, #ede9e2);
+  --console-accent-fg: var(--console-brand-accent-foreground, #161513);
+  --console-accent-hover: #ffffff;
+  --console-accent-soft: #2b2722;
+  --console-ring: #b8b2a7;
+
+  /* Elevation */
+  --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --console-shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.56);
+  --console-shadow-popover:
+    0 14px 36px -6px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--console-border);
+  --console-backdrop: rgba(0, 0, 0, 0.62);
+
+  /* High-Contrast Semantic Status Suite */
+  --console-status-ok: #4ade80;
+  --console-status-ok-fill: rgba(22, 101, 52, 0.28);
+  --console-status-ok-border: rgba(74, 222, 128, 0.36);
   --console-status-ok-text: #86efac;
   --console-status-warn: #fbbf24;
-  --console-status-warn-fill: rgba(146, 64, 14, 0.25);
-  --console-status-warn-border: rgba(245, 158, 11, 0.35);
-  --console-status-warn-text: #fbbf24;
-  --console-status-danger: #fca5a5;
-  --console-status-danger-fill: rgba(153, 27, 27, 0.32);
-  --console-status-danger-border: rgba(248, 113, 113, 0.32);
+  --console-status-warn-fill: rgba(146, 64, 14, 0.3);
+  --console-status-warn-border: rgba(245, 158, 11, 0.4);
+  --console-status-warn-text: #fde68a;
+  --console-status-danger: #f87171;
+  --console-status-danger-fill: rgba(153, 27, 27, 0.34);
+  --console-status-danger-border: rgba(248, 113, 113, 0.38);
   --console-status-danger-text: #fca5a5;
+  --console-status-info: #60a5fa;
+  --console-status-info-fill: rgba(30, 64, 175, 0.3);
+  --console-status-info-border: rgba(96, 165, 250, 0.38);
+  --console-status-info-text: #93c5fd;
 
-  --background: #161513;
-  --foreground: #edeae4;
-  --card: #1d1b18;
-  --card-foreground: #edeae4;
-  --popover: #1d1b18;
-  --popover-foreground: #edeae4;
-  --muted: #25221e;
-  --muted-foreground: #b8b2a7;
-  --accent: rgba(237, 234, 228, 0.05);
-  --accent-foreground: #edeae4;
-  --secondary: #25221e;
-  --secondary-foreground: #edeae4;
-  --border: rgba(237, 234, 228, 0.08);
-  --input: rgba(237, 234, 228, 0.14);
+  /* Radix Portal Bridge */
+  --background: var(--console-canvas);
+  --foreground: var(--console-ink);
+  --card: var(--console-surface);
+  --card-foreground: var(--console-ink);
+  --popover: var(--console-surface);
+  --popover-foreground: var(--console-ink);
+  --primary: var(--console-accent);
+  --primary-foreground: var(--console-accent-fg);
+  --secondary: var(--console-surface-subtle);
+  --secondary-foreground: var(--console-ink);
+  --muted: var(--console-surface-subtle);
+  --muted-foreground: var(--console-ink-secondary);
+  --accent: var(--console-surface-hover);
+  --accent-foreground: var(--console-ink);
+  --border: var(--console-border);
+  --input: var(--console-border-strong);
+  --ring: var(--console-ring);
+}
+
+/* Native <select> normalization & Chromium ::picker-icon double-arrow kill switch */
+html[data-console-surface] select:not([multiple]),
+select.console-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: var(--console-surface);
+  color: var(--console-ink);
+  border-color: var(--console-border-strong);
+  padding-right: 1.75rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236f6a63' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 14px 14px;
+}
+
+select.console-select {
+  height: var(--console-ctrl-h, 32px);
+  padding: 0 1.75rem 0 0.625rem;
+  border-radius: var(--console-radius-md, 6px);
+  border-width: 1px;
+  border-style: solid;
+  font-size: 0.8125rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--console-dur-fast, 160ms) var(--console-ease-out),
+    background-color var(--console-dur-fast, 160ms) var(--console-ease-out);
+}
+
+:root.dark[data-console-surface] select:not([multiple]),
+html.dark[data-console-surface] select:not([multiple]),
+.dark select.console-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b8b2a7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+html[data-console-surface] select::picker-icon,
+select.console-select::picker-icon {
+  display: none;
+  content: none;
+}
+
+html[data-console-surface] select:not([multiple]) option,
+select.console-select option {
+  background-color: var(--console-surface);
+  color: var(--console-ink);
+}
+
+/* Calm static skeletons inside Console (replaces pulsing animate-pulse) */
+html[data-console-surface] [aria-hidden="true"].animate-pulse:not(svg),
+.console-shell [aria-hidden="true"].animate-pulse:not(svg) {
+  animation: console-skeleton-fade 200ms
+    var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
 @theme inline {
@@ -327,6 +478,99 @@
   }
 }
 
+/* Ink & Vellum Console motion choreography keyframes (Direction 01) */
+@keyframes console-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes console-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes console-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes console-bulk-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes console-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes console-check-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.13);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes console-skeleton-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes console-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -352,7 +596,19 @@
   .ws-check-pop,
   .ws-check-draw,
   .ws-row-exit,
-  .ws-undo-progress {
+  .ws-undo-progress,
+  .console-view-enter,
+  .console-enter,
+  .console-stagger > *,
+  .console-press,
+  .console-press:active,
+  .console-modal-in,
+  .console-bulk-bar-in,
+  .console-drawer-in,
+  .console-check-pop,
+  .console-skeleton-fade,
+  .console-shake,
+  .console-tabs-indicator {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -494,6 +750,99 @@
       transform: none;
       pointer-events: auto;
     }
+  }
+
+  /* Ink & Vellum Console motion primitives (Direction 01) */
+  .console-view-enter {
+    animation: console-view-enter var(--console-dur-view, 180ms)
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-enter {
+    animation: console-enter 200ms
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-stagger > * {
+    animation: console-enter 200ms
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+  .console-stagger > *:nth-child(1) {
+    animation-delay: 0ms;
+  }
+  .console-stagger > *:nth-child(2) {
+    animation-delay: 35ms;
+  }
+  .console-stagger > *:nth-child(3) {
+    animation-delay: 70ms;
+  }
+  .console-stagger > *:nth-child(4) {
+    animation-delay: 105ms;
+  }
+  .console-stagger > *:nth-child(5) {
+    animation-delay: 140ms;
+  }
+  .console-stagger > *:nth-child(n + 6) {
+    animation-delay: 170ms;
+  }
+
+  .console-press {
+    transition:
+      transform var(--console-dur-instant, 90ms)
+        var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      background-color var(--console-dur-fast, 160ms)
+        var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      border-color var(--console-dur-fast, 160ms)
+        var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      color var(--console-dur-fast, 160ms)
+        var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      box-shadow var(--console-dur-fast, 160ms)
+        var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+  .console-press:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  .console-modal-in {
+    animation: console-modal-in 180ms
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-bulk-bar-in {
+    animation: console-bulk-bar-in 200ms
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-drawer-in {
+    animation: console-drawer-in var(--console-dur-drawer, 240ms)
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-check-pop {
+    animation: console-check-pop 220ms
+      var(--console-ease-spring, cubic-bezier(0.34, 1.36, 0.64, 1));
+  }
+
+  .console-shake {
+    animation: console-shake 240ms ease-in-out;
+  }
+
+  .console-skeleton-fade {
+    animation: console-skeleton-fade 200ms
+      var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .console-tabs-indicator {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    background-color: var(--console-accent, var(--foreground));
+    border-radius: 2px 2px 0 0;
+    pointer-events: none;
+    transition:
+      transform 200ms var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      width 200ms var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   }
 
   /* REVIEW-UIUX-009: expand the interactive hit area of dense inline

@@ -38,12 +38,13 @@ export function StatCard({
     <Card
       className={cn(
         "bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)] transition-colors",
-        to && "hover:border-foreground/25",
+        to &&
+          "hover:border-[var(--console-border-strong,var(--border))] console-press",
         className,
       )}
     >
       <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 pt-3.5 pb-1.5">
-        <CardTitle className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <CardTitle className="flex items-center gap-1.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
           {status && (
             <span
               aria-hidden="true"
@@ -55,9 +56,11 @@ export function StatCard({
           )}
           <span className="truncate">{title}</span>
         </CardTitle>
-        <div className="flex items-center gap-1 text-muted-foreground/80 shrink-0">
+        <div className="flex items-center gap-1 text-[var(--console-ink-muted,var(--muted-foreground))] shrink-0">
           {Icon && <Icon className="h-3.5 w-3.5" />}
-          {to && <ArrowUpRight className="h-3.5 w-3.5" />}
+          {to && (
+            <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          )}
         </div>
       </CardHeader>
       <CardContent className="px-4 pb-3.5 pt-0">
@@ -66,13 +69,13 @@ export function StatCard({
             {value}
           </div>
           {trend && (
-            <div className="text-xs font-medium tabular-nums text-muted-foreground">
+            <div className="text-xs font-medium tabular-nums text-[var(--console-ink-secondary,var(--muted-foreground))]">
               {trend}
             </div>
           )}
         </div>
         {hint && (
-          <div className="mt-2 text-xs text-muted-foreground flex items-center gap-1 tabular-nums">
+          <div className="mt-2 text-xs text-[var(--console-ink-muted,var(--muted-foreground))] flex items-center gap-1 tabular-nums">
             {hint}
           </div>
         )}
@@ -84,7 +87,7 @@ export function StatCard({
     return (
       <Link
         to={to}
-        className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="group block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         {inner}
       </Link>

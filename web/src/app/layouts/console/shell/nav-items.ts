@@ -68,7 +68,6 @@ export interface BuildConsoleNavInput {
   t: TFunction;
   pluginConsoleMenus: readonly PluginConsoleMenuItem[];
   pluginAttentionCount: number;
-  canReadNotifications: boolean;
 }
 
 /**
@@ -79,7 +78,6 @@ export function buildConsoleNav({
   t,
   pluginConsoleMenus,
   pluginAttentionCount,
-  canReadNotifications,
 }: BuildConsoleNavInput): ConsoleNavModel {
   const appsGroup = t("nav.group_appearance_plugins", {
     defaultValue: "工作台与应用",
@@ -195,17 +193,15 @@ export function buildConsoleNav({
         },
         {
           name: t("nav.notifications", { defaultValue: "通知" }),
-          href: canReadNotifications
-            ? "/console/notifications"
-            : "/console/audit",
+          href: "/console/notifications",
           icon: Bell,
-          permissions: [
-            "notifications:read",
-            "notifications:manage",
-            "audit:read",
-            "audit:export",
-          ],
-          activePrefixes: ["/console/notifications", "/console/audit"],
+          permissions: ["notifications:read", "notifications:manage"],
+        },
+        {
+          name: t("nav.audit", { defaultValue: "审计日志" }),
+          href: "/console/audit",
+          icon: ScrollText,
+          permissions: ["audit:read", "audit:export"],
         },
         {
           name: t("nav.system", { defaultValue: "系统设置" }),
@@ -282,13 +278,6 @@ export function buildConsoleNav({
       group: infraGroup,
       icon: ShieldCheck,
       permissions: ["system:read", "system:manage"],
-    },
-    {
-      name: t("nav.audit", { defaultValue: "审计日志" }),
-      href: "/console/audit",
-      group: infraGroup,
-      icon: ScrollText,
-      permissions: ["audit:read", "audit:export"],
     },
     {
       name: t("console.account.title", { defaultValue: "个人账号与安全" }),

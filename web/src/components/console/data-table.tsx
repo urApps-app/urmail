@@ -133,7 +133,7 @@ export function DataTable<TData>({
   return (
     <div className={cn("space-y-3", className)}>
       {enableRowSelection && selectedRows.length > 0 && bulkActions && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/50 px-3.5 py-2 text-sm">
+        <div className="console-bulk-bar-in flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface-selected,var(--muted))] px-3.5 py-2 text-sm">
           <span className="font-medium text-foreground tabular-nums">
             {t("console.table.selected_count", {
               count: selectedRows.length,
@@ -146,9 +146,9 @@ export function DataTable<TData>({
         </div>
       )}
 
-      <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-hidden">
-        <Table>
-          <TableHeader className="sticky top-0 z-10 bg-muted/40">
+      <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+        <Table className="min-w-[600px]">
+          <TableHeader className="sticky top-0 z-10 bg-[var(--console-surface-subtle,var(--muted))]">
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow
                 key={headerGroup.id}
@@ -157,7 +157,7 @@ export function DataTable<TData>({
                 {headerGroup.headers.map((header) => (
                   <TableHead
                     key={header.id}
-                    className="h-9 px-3.5 text-xs font-medium text-muted-foreground whitespace-nowrap"
+                    className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap"
                   >
                     {header.isPlaceholder
                       ? null
@@ -180,9 +180,9 @@ export function DataTable<TData>({
                   {mergedColumns.map((_, colIdx) => (
                     <TableCell
                       key={`skeleton-cell-${colIdx}`}
-                      className="px-3.5 py-2"
+                      className="px-3.5 py-2 whitespace-nowrap"
                     >
-                      <Skeleton className="h-4 w-full max-w-[180px]" />
+                      <Skeleton className="h-4 w-full max-w-[180px] console-skeleton-fade" />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -208,7 +208,7 @@ export function DataTable<TData>({
                   key={row.id}
                   data-state={row.getIsSelected() ? "selected" : undefined}
                   className={cn(
-                    "h-11 border-b border-[var(--console-border,var(--border))] transition-colors hover:bg-muted/35 data-[state=selected]:bg-muted/55",
+                    "h-11 border-b border-[var(--console-border,var(--border))] transition-colors hover:bg-[var(--console-surface-hover,var(--muted))] data-[state=selected]:bg-[var(--console-surface-selected,var(--muted))]",
                     onRowClick && "cursor-pointer",
                   )}
                   onClick={
@@ -218,7 +218,7 @@ export function DataTable<TData>({
                   {row.getVisibleCells().map((cell) => (
                     <TableCell
                       key={cell.id}
-                      className="px-3.5 py-2 text-sm tabular-nums"
+                      className="px-3.5 py-2 text-sm tabular-nums whitespace-nowrap"
                     >
                       {flexRender(
                         cell.column.columnDef.cell,
@@ -248,6 +248,7 @@ export function DataTable<TData>({
               type="button"
               size="sm"
               variant="outline"
+              className="h-8 console-press"
               disabled={loading || pagination.page <= 1}
               onClick={() => pagination.onPageChange(pagination.page - 1)}
             >
@@ -258,6 +259,7 @@ export function DataTable<TData>({
               type="button"
               size="sm"
               variant="outline"
+              className="h-8 console-press"
               disabled={loading || pagination.page >= totalPages}
               onClick={() => pagination.onPageChange(pagination.page + 1)}
             >

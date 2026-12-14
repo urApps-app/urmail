@@ -35,9 +35,9 @@ export function PageHeader({
         {backTo && (
           <Link
             to={backTo}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mb-1.5"
+            className="group inline-flex min-h-9 sm:min-h-0 items-center gap-1.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground transition-colors mb-1.5 console-press"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" />
             <span>{backLabel ?? t("action.back")}</span>
           </Link>
         )}
@@ -48,7 +48,7 @@ export function PageHeader({
           {badge}
         </div>
         {description && (
-          <p className="text-sm leading-relaxed text-muted-foreground max-w-2xl">
+          <p className="text-sm leading-relaxed text-[var(--console-ink-secondary,var(--muted-foreground))] max-w-2xl">
             {description}
           </p>
         )}

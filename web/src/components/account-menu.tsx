@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -71,6 +72,7 @@ export function AccountMenu({
   const auth = useOptionalAuth();
   const { locale, setLocale } = useI18nLocale();
   const { mode, setMode, resolvedTheme } = useThemeMode();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const mailboxAddress =
     currentSurface === "webmail" ? getMailboxAddress() : null;
@@ -106,6 +108,7 @@ export function AccountMenu({
   );
 
   const handleSignOut = async () => {
+    setMenuOpen(false);
     if (onSignOut) {
       await onSignOut();
       return;
@@ -119,32 +122,47 @@ export function AccountMenu({
     }
   };
 
+  const navigateAndClose = (to: string) => {
+    setMenuOpen(false);
+    navigate(to);
+  };
+
   const ThemeIcon =
     mode === "system" ? Monitor : resolvedTheme === "dark" ? Moon : Sun;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={t("account_menu.label", { defaultValue: "Account menu" })}
           className={cn(
-            "inline-flex items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+            isConsoleSurface &&
+              "rounded-[var(--console-radius-md,6px)] text-[var(--console-sidebar-ink,var(--foreground))] hover:bg-[var(--console-surface-hover,var(--accent))] console-press",
+            isConsoleSurface && !compact && "min-h-11 md:min-h-0",
             compact && "h-9 w-9 justify-center gap-0 p-0",
             className,
           )}
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+          <span
+            className={cn(
+              "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+              isConsoleSurface
+                ? "bg-[var(--console-accent,var(--primary))] text-[var(--console-accent-fg,var(--primary-foreground))]"
+                : "bg-primary text-primary-foreground",
+            )}
+          >
             {initials}
           </span>
           {!compact &&
             displayName &&
             (isConsoleSurface && roleLabel ? (
               <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
-                <span className="truncate text-sm font-medium">
+                <span className="truncate text-[13px] font-medium">
                   {displayName}
                 </span>
-                <span className="text-[11px] text-muted-foreground truncate">
+                <span className="text-[11px] text-[var(--console-sidebar-muted,var(--muted-foreground))] truncate">
                   {roleLabel}
                 </span>
               </span>
@@ -162,7 +180,11 @@ export function AccountMenu({
       <DropdownMenuContent
         side={compact ? "right" : undefined}
         align="end"
-        className="w-64"
+        className={cn(
+          "w-64 data-[state=closed]:duration-75",
+          isConsoleSurface &&
+            "bg-[var(--console-surface,var(--popover))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-popover,var(--elev-menu))]",
+        )}
       >
         <DropdownMenuLabel className="font-normal">
           <div className="flex flex-col gap-1">
@@ -192,7 +214,7 @@ export function AccountMenu({
             </DropdownMenuLabel>
             <DropdownMenuGroup>
               <DropdownMenuItem
-                onSelect={() => navigate("/workspace")}
+                onSelect={() => navigateAndClose("/workspace")}
                 onMouseEnter={prefetchWorkspaceShell}
                 onFocus={prefetchWorkspaceShell}
               >
@@ -205,7 +227,7 @@ export function AccountMenu({
                 )}
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() => navigate("/console")}
+                onSelect={() => navigateAndClose("/console")}
                 onMouseEnter={prefetchConsoleShell}
                 onFocus={prefetchConsoleShell}
               >
@@ -222,6 +244,7 @@ export function AccountMenu({
               {canOpenDashboard && (
                 <DropdownMenuItem
                   onSelect={() => {
+                    setMenuOpen(false);
                     window.location.assign("/dashboard/?__urmail_enter=1");
                   }}
                 >
@@ -295,7 +318,9 @@ export function AccountMenu({
         <DropdownMenuGroup>
           {auth && (
             <>
-              <DropdownMenuItem onSelect={() => navigate("/console/account")}>
+              <DropdownMenuItem
+                onSelect={() => navigateAndClose("/console/account")}
+              >
                 <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
                 <span>
                   {t("account_menu.security", {
@@ -304,7 +329,7 @@ export function AccountMenu({
                 </span>
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() => navigate("/console/account?tab=tokens")}
+                onSelect={() => navigateAndClose("/console/account?tab=tokens")}
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
                 <span>

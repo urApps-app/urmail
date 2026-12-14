@@ -345,6 +345,19 @@ describe("Console Primitives", () => {
 
       expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     });
+
+    it("enforces min-w-[600px] horizontal scroll protection on table", () => {
+      const { container } = render(
+        <DataTable
+          columns={columns}
+          data={[{ id: "1", name: "alpha.example" }]}
+          getRowId={(row) => row.id}
+        />,
+      );
+
+      const table = container.querySelector("table");
+      expect(table?.className).toContain("min-w-[600px]");
+    });
   });
 
   describe("FilterBar", () => {
@@ -367,8 +380,10 @@ describe("Console Primitives", () => {
       );
 
       const input = screen.getByPlaceholderText("搜索关键词...");
-      expect(input.className).toContain("h-10");
-      expect(input.closest("div.rounded-lg")?.className).toContain("min-h-10");
+      expect(input.className).toContain("h-8");
+      const bar = input.closest("div.rounded-lg");
+      expect(bar?.className).toContain("py-2");
+      expect(bar?.className).toContain("px-3");
       fireEvent.change(input, { target: { value: "mail" } });
       expect(onSearchChange).not.toHaveBeenCalled();
 

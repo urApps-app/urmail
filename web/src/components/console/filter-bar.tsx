@@ -51,14 +51,14 @@ export function FilterBar({
   return (
     <div
       className={cn(
-        "flex min-h-10 flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3",
+        "flex min-h-10 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] px-3 py-2",
         className,
       )}
     >
       <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
         {onSearchChange && (
           <div className="relative w-full sm:w-64">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -66,7 +66,7 @@ export function FilterBar({
                 searchPlaceholder ??
                 t("action.search", { defaultValue: "搜索..." })
               }
-              className="h-10 pl-8 pr-8 text-sm bg-background/60"
+              className="h-8 pl-8 pr-8 text-xs sm:text-sm bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border-strong,var(--input))]"
             />
             {draft && (
               <button
@@ -76,7 +76,7 @@ export function FilterBar({
                   setDraft("");
                   onSearchChange("");
                 }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -89,7 +89,7 @@ export function FilterBar({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-10 text-xs text-muted-foreground hover:text-foreground"
+            className="h-8 text-xs text-muted-foreground hover:text-foreground console-press"
             onClick={onReset}
           >
             <RotateCcw className="h-3.5 w-3.5 mr-1" />
@@ -99,14 +99,14 @@ export function FilterBar({
       </div>
 
       {(actions || onRefresh) && (
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
           {actions}
           {onRefresh && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-10 shrink-0"
+              className="h-8 shrink-0 text-xs console-press"
               disabled={refreshing}
               onClick={onRefresh}
             >

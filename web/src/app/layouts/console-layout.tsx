@@ -24,6 +24,7 @@ import {
   ConsoleTopbar,
   type ConsoleHealthStatus,
 } from "./console/shell/topbar";
+import { useConsoleDocumentMarker } from "./use-console-document-marker";
 
 const SIDEBAR_COLLAPSED_KEY = "urmail.console.sidebar_collapsed";
 
@@ -74,6 +75,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
 }
 
 function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
+  useConsoleDocumentMarker();
+
   // Strip workspace/plugin theme stylesheet & skin attribute so extension CSS
   // never leaks into the admin console shell. This effect stays on the layout
   // owner: moving it into a child that unmounts (fullBleed / MFA redirect)
@@ -193,20 +196,14 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     return "healthy";
   }, [overviewData, publicStatus.quarantined]);
 
-  const canReadNotifications = hasAnyPermission(
-    "notifications:read",
-    "notifications:manage",
-  );
-
   const navModel = useMemo(
     () =>
       buildConsoleNav({
         t,
         pluginConsoleMenus,
         pluginAttentionCount,
-        canReadNotifications,
       }),
-    [t, pluginConsoleMenus, pluginAttentionCount, canReadNotifications],
+    [t, pluginConsoleMenus, pluginAttentionCount],
   );
 
   const navGroups = useMemo(
@@ -326,6 +323,11 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   const isWideContainer = /^\/console\/sites\/[^/]+/.test(location.pathname);
 
+  const sectionKey = useMemo(() => {
+    const parts = location.pathname.split("/").filter(Boolean);
+    return parts.slice(0, 2).join("/") || "console";
+  }, [location.pathname]);
+
   if (mfaRequiredForConsole && location.pathname !== "/console/account") {
     return <Navigate to="/console/account?tab=mfa" replace />;
   }
@@ -371,7 +373,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         {fullBleed ? (
           <main
             ref={mainRef}
-            className="flex-1 min-h-0 flex flex-col overflow-hidden h-screen animate-in fade-in duration-150"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden h-screen"
           >
             {(publicStatus.quarantined || mfaRequiredForConsole) && (
               <div className="shrink-0 px-5 sm:px-6 pt-4 space-y-3">
@@ -392,18 +394,18 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                 )}
               </div>
             )}
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              key={sectionKey}
+              className="flex-1 min-h-0 flex flex-col overflow-hidden console-view-enter"
+            >
               {children ?? <Outlet />}
             </div>
           </main>
         ) : (
-          <main
-            ref={mainRef}
-            className="flex-1 overflow-y-auto animate-in fade-in duration-150"
-          >
+          <main ref={mainRef} className="flex-1 overflow-y-auto">
             <div
               className={cn(
-                "w-full mx-auto px-5 sm:px-6 py-6",
+                "w-full mx-auto px-4 sm:px-6 py-5 sm:py-6",
                 !isWideContainer && "max-w-[1320px]",
               )}
             >
@@ -424,7 +426,9 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   })}
                 />
               )}
-              {children ?? <Outlet />}
+              <div key={sectionKey} className="console-view-enter">
+                {children ?? <Outlet />}
+              </div>
             </div>
           </main>
         )}
