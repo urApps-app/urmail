@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MapPin, Plus, Repeat, Users, X } from "lucide-react";
+import { MapPin, Repeat, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   vellumCard,
   wsBadgeNeutral,
-  wsBtnPrimarySm,
 } from "@/features/workspace/components/vellum";
 import {
   addDaysLocal,
@@ -340,15 +339,6 @@ export function CalendarMonthView({
               </h3>
               <span className={wsBadgeNeutral}>{selectedDayEvents.length}</span>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => onCreateAtDate(selectedMobileDay)}
-              className={`${wsBtnPrimarySm} h-7 gap-1 px-2.5 text-xs shadow-none`}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("webmail_next.calendar_new_event")}</span>
-            </Button>
           </div>
 
           {selectedDayEvents.length === 0 ? (

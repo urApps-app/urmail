@@ -590,14 +590,12 @@ export function ContactsSidebar({
         {/* CardDAV Sync URL Card */}
         <div
           data-testid="contacts-carddav-card"
-          className={`${vellumCard} mt-2 space-y-2 p-3 text-xs`}
+          className={`${vellumCard} mt-2 space-y-2 p-2.5 text-xs`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--um-ink)]">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold text-[var(--um-ink)]">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
-              <span className="truncate">
-                {t("webmail_next.contacts_carddav_title")}
-              </span>
+              <span>{t("webmail_next.contacts_carddav_title")}</span>
             </span>
             <Button
               type="button"
@@ -625,7 +623,7 @@ export function ContactsSidebar({
               ) : (
                 <>
                   <Copy className="h-3 w-3" />
-                  <span>{t("webmail_next.calendar_copy_url")}</span>
+                  <span>{t("action.copy")}</span>
                 </>
               )}
             </Button>

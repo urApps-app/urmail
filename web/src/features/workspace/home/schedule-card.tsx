@@ -40,7 +40,11 @@ export function makeScheduleWidget(input: {
     if (startDay === startOfTomorrow.getTime()) {
       return t("workspace.home.tomorrow_label");
     }
-    return formatH23Date(start);
+    const full = formatH23Date(start);
+    if (start.getFullYear() === startOfToday.getFullYear()) {
+      return full.slice(5);
+    }
+    return full;
   };
 
   return {
@@ -133,7 +137,7 @@ export function makeScheduleWidget(input: {
                     >
                       <span
                         className={cn(
-                          "flex w-[64px] shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums",
+                          "flex min-w-[64px] shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums",
                           isToday
                             ? "font-medium text-[var(--um-ink)]"
                             : "text-[var(--um-ink-muted)]",
@@ -148,9 +152,7 @@ export function makeScheduleWidget(input: {
                               : "bg-[var(--um-border-strong)]",
                           )}
                         />
-                        <span className="truncate">
-                          {formatEventDayLabel(ev.starts_at)}
-                        </span>
+                        <span>{formatEventDayLabel(ev.starts_at)}</span>
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium text-[var(--um-ink)]">
