@@ -786,6 +786,13 @@ html[data-ws-surface] select::-ms-expand {
   display: none;
 }
 
+/* Chromium 135+ / WebView base-select：隐藏内置 ::picker-icon，杜绝与自定义 SVG chevron 重叠。 */
+html[data-ws-surface] select::picker-icon,
+select.ws-select::picker-icon {
+  display: none;
+  content: none;
+}
+
 /* 禁用态墨色实心主按钮：纸面灰底 + 次级墨色文字，且不再叠加 opacity。 */
 html[data-ws-surface]
   :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):is(
