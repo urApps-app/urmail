@@ -159,7 +159,7 @@ export function CustomizerToolbar({
             })}
           </Button>
         </div>
-        {scope === "domain" ? (
+        {scope === "domain" && (
           <Select
             value={selectedDomainId ? String(selectedDomainId) : ""}
             onValueChange={onDomainChange}
@@ -184,34 +184,6 @@ export function CustomizerToolbar({
               ))}
             </SelectContent>
           </Select>
-        ) : (
-          <div data-testid="appearance-domain-select-na" className="space-y-1">
-            <div
-              aria-disabled="true"
-              aria-label={t("appearance.customizer.select_domain", {
-                defaultValue: "Select domain",
-              })}
-              className="flex h-11 md:h-8 w-full items-center justify-between rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] px-3 text-xs text-muted-foreground opacity-70"
-            >
-              <span className="truncate">
-                {selectedDomainId
-                  ? getDomainLabel(
-                      domains.find((d) => d.id === selectedDomainId) ?? {
-                        id: selectedDomainId,
-                      },
-                    )
-                  : t("appearance.customizer.domain_control_na_placeholder", {
-                      defaultValue: "Not applicable for platform scope",
-                    })}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("appearance.customizer.domain_control_na", {
-                defaultValue:
-                  "Domain selection does not apply while editing the platform default appearance",
-              })}
-            </p>
-          </div>
         )}
         {platformScopeUnavailable && (
           <p className="text-xs text-muted-foreground">

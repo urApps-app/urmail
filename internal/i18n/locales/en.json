@@ -399,8 +399,6 @@
   "appearance.customizer.opt_radius_sharp": "Sharp",
   "appearance.customizer.opt_radius_standard": "Standard",
   "appearance.customizer.platform_scope_unavailable": "Domain-scoped administrators cannot edit the platform default appearance",
-  "appearance.customizer.domain_control_na": "Domain selection does not apply while editing the platform default appearance",
-  "appearance.customizer.domain_control_na_placeholder": "Not applicable for platform scope",
   "appearance.customizer.preview_cal_event_1": "Weekly Product & Appearance Review",
   "appearance.customizer.preview_cal_event_2": "Security Policy Sync",
   "appearance.customizer.preview_cal_event_3": "Pre-release Check",
@@ -5163,5 +5161,7 @@
   "page.plugins.detail_permissions_title": "Authorized Permissions",
   "page.plugins.detail_danger_title": "Danger Zone",
   "page.plugins.detail_danger_desc": "Workspace members will lose access after uninstalling; optionally purge app data.",
-  "page.plugins.detail_uninstall_btn": "Uninstall App"
+  "page.plugins.detail_uninstall_btn": "Uninstall App",
+  "workspace.notifications.calendar.invite": "Calendar invitation",
+  "workspace.notifications.mail.new": "New mail"
 }

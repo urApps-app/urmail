@@ -258,10 +258,10 @@ export function NotificationAdmin() {
               ),
             )}
 
-            <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 sm:grid-cols-2">
+            <div className="sm:col-span-2 grid gap-3 sm:grid-cols-2">
               <label
                 htmlFor="notify-relay-implicit-tls"
-                className="flex items-center justify-between gap-3 text-sm cursor-pointer select-none"
+                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3.5 py-2.5 text-sm cursor-pointer select-none"
               >
                 <span className="text-xs font-medium text-foreground">
                   {t("notify.admin.implicit_tls")}
@@ -276,7 +276,7 @@ export function NotificationAdmin() {
 
               <label
                 htmlFor="notify-relay-enabled"
-                className="flex items-center justify-between gap-3 text-sm cursor-pointer select-none"
+                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3.5 py-2.5 text-sm cursor-pointer select-none"
               >
                 <span className="text-xs font-medium text-foreground">
                   {t("notify.admin.enable")}

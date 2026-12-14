@@ -399,8 +399,6 @@
   "appearance.customizer.opt_radius_sharp": "直角",
   "appearance.customizer.opt_radius_standard": "标准圆角",
   "appearance.customizer.platform_scope_unavailable": "按域名授权的管理员不能编辑平台默认外观",
-  "appearance.customizer.domain_control_na": "编辑平台默认外观时，域名选择不适用",
-  "appearance.customizer.domain_control_na_placeholder": "平台范围不适用",
   "appearance.customizer.preview_cal_event_1": "产品周会与外观评审",
   "appearance.customizer.preview_cal_event_2": "安全策略同步",
   "appearance.customizer.preview_cal_event_3": "发布前检查",
@@ -1520,7 +1518,7 @@
   "notify.admin.from": "发件邮箱",
   "notify.admin.help": "通道凭据仅写入、不回显。保存不会发送测试邮件；启用后由后台按持久待发任务处理。保存须完整填写配置，清空认证字段表示使用无需认证的受控中继。",
   "notify.admin.host": "中继主机",
-  "notify.admin.implicit_tls": "使用隐式TLS（否则要求STARTTLS）",
+  "notify.admin.implicit_tls": "使用隐式 TLS（否则要求 STARTTLS）",
   "notify.admin.password": "密码",
   "notify.admin.port": "端口",
   "notify.admin.save": "保存通道配置",
@@ -5163,5 +5161,7 @@
   "page.plugins.detail_permissions_title": "已授权权限摘要",
   "page.plugins.detail_danger_title": "危险操作",
   "page.plugins.detail_danger_desc": "卸载后工作台成员将无法访问此应用；可选择同时清理应用专属数据。",
-  "page.plugins.detail_uninstall_btn": "卸载应用"
+  "page.plugins.detail_uninstall_btn": "卸载应用",
+  "workspace.notifications.calendar.invite": "日历邀请",
+  "workspace.notifications.mail.new": "新邮件提醒"
 }

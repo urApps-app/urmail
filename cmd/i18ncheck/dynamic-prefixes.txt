@@ -101,6 +101,8 @@ workspace.tasks.status.*     # tasks-page.tsx
 mailbox.quota_exceeded
 
 # Notification title keys derived from the persisted core type ID.
+workspace.notifications.calendar.invite
+workspace.notifications.mail.new
 workspace.notifications.mail.received
 workspace.notifications.note.comment
 workspace.notifications.security.alert

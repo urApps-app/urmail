@@ -431,7 +431,7 @@ export function PluginDetailPage() {
 
   if (loading && !plugin) {
     return (
-      <div className="max-w-[880px] space-y-5">
+      <div className="max-w-5xl space-y-5">
         <Skeleton className="h-12 w-64 console-skeleton-fade" />
         <Skeleton className="h-44 w-full console-skeleton-fade" />
         <Skeleton className="h-52 w-full console-skeleton-fade" />
@@ -441,7 +441,7 @@ export function PluginDetailPage() {
 
   if (loadError || !plugin) {
     return (
-      <div className="max-w-[880px] space-y-4">
+      <div className="max-w-5xl space-y-4">
         <PageHeader
           title={displayName}
           backTo="/console/plugins"
@@ -489,7 +489,7 @@ export function PluginDetailPage() {
   );
 
   return (
-    <div className="max-w-[880px] space-y-5 console-view-enter">
+    <div className="max-w-5xl space-y-5 console-view-enter">
       <PageHeader
         title={displayName}
         description={pluginMeta?.description}

@@ -926,11 +926,11 @@ export function PluginsInstalledPage() {
               : null;
 
         return (
-          <div className="flex items-start gap-3 py-1">
+          <div className="flex min-w-0 items-start gap-3 py-1">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))]">
               <StoreAppIcon row={item} />
             </div>
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-0 flex-1 overflow-hidden space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 {pid ? (
                   <Link
@@ -996,7 +996,10 @@ export function PluginsInstalledPage() {
               </div>
 
               {item.description && (
-                <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground line-clamp-1">
+                <p
+                  title={item.description}
+                  className="block max-w-[220px] sm:max-w-[360px] lg:max-w-[460px] xl:max-w-[540px] truncate text-xs leading-relaxed text-muted-foreground"
+                >
                   {item.description}
                 </p>
               )}

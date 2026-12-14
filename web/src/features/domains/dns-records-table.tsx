@@ -6,7 +6,6 @@ import {
   Copy,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
 } from "lucide-react";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -353,7 +352,7 @@ export function DNSRecordsTable({
                 className="h-8 text-xs console-press"
                 onClick={onResync}
               >
-                <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
                 {t("dns.check.resync")}
               </Button>
             )}

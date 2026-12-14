@@ -218,12 +218,20 @@ export function AuditPage() {
     {
       id: "actor",
       header: t("page.audit.col_actor", { defaultValue: "操作人与 IP" }),
-      cell: ({ row }) => (
-        <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] tabular-nums">
-          {t("page.audit.actor", { id: row.original.actor_user_id ?? "—" })} ·{" "}
-          {row.original.actor_ip ?? "—"}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const hasActor =
+          row.original.actor_user_id !== null &&
+          row.original.actor_user_id !== undefined;
+        const ip = row.original.actor_ip?.trim();
+        const label = hasActor
+          ? `${t("page.audit.actor", { id: row.original.actor_user_id })}${ip ? ` · ${ip}` : ""}`
+          : ip || "—";
+        return (
+          <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] tabular-nums">
+            {label}
+          </span>
+        );
+      },
     },
     {
       id: "created_at",
@@ -514,10 +522,12 @@ export function AuditPage() {
                   {t("page.audit.col_actor", { defaultValue: "操作人" })}
                 </dt>
                 <dd className="font-mono text-foreground tabular-nums break-all">
-                  {t("page.audit.actor", {
-                    id: selectedLog.actor_user_id ?? "—",
-                  })}{" "}
-                  · {selectedLog.actor_ip ?? "—"}
+                  {selectedLog.actor_user_id !== null &&
+                  selectedLog.actor_user_id !== undefined
+                    ? `${t("page.audit.actor", {
+                        id: selectedLog.actor_user_id,
+                      })}${selectedLog.actor_ip ? ` · ${selectedLog.actor_ip}` : ""}`
+                    : selectedLog.actor_ip || "—"}
                 </dd>
               </div>
               <div className="space-y-1 col-span-2">

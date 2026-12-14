@@ -38,6 +38,14 @@ const MEMBER_POLICY_FALLBACK_LABELS: Record<
   string,
   { zh: string; en: string }
 > = {
+  "calendar.invite": {
+    zh: "日历邀请",
+    en: "Calendar invitation",
+  },
+  "mail.new": {
+    zh: "新邮件提醒",
+    en: "New mail",
+  },
   "sync.notify_failed": {
     zh: "日程同步邀请发送失败",
     en: "Calendar sync invite failed",
@@ -55,6 +63,49 @@ const MEMBER_POLICY_FALLBACK_LABELS: Record<
     en: "External calendar scheduling unverified",
   },
 };
+
+const MEMBER_POLICY_SOURCE_FALLBACKS: Record<
+  string,
+  { zh: string; en: string }
+> = {
+  calendar: { zh: "日历", en: "Calendar" },
+  mail: { zh: "邮件", en: "Mail" },
+  notes: { zh: "笔记", en: "Notes" },
+  tasks: { zh: "任务", en: "Tasks" },
+  security: { zh: "安全", en: "Security" },
+};
+
+const MEMBER_POLICY_HINT_FALLBACKS: Record<string, { zh: string; en: string }> =
+  {
+    "calendar.invite": {
+      zh: "收到新的日程邀请或会议变更时推送站内通知。",
+      en: "Notify members in-app when a calendar invitation or update arrives.",
+    },
+    "mail.new": {
+      zh: "收件箱收到新邮件时推送站内提醒。",
+      en: "Notify members in-app when new mail arrives.",
+    },
+    "mail.received": {
+      zh: "收件箱收到新邮件时推送站内提醒。",
+      en: "Notify members in-app when new mail arrives.",
+    },
+    "security.alert": {
+      zh: "账号异常登录、密码变更或安全风控触发时向成员发送高优先级告警。",
+      en: "Send high-priority alerts for suspicious sign-ins, password changes, or security events.",
+    },
+    "note.comment": {
+      zh: "共享笔记收到新评论或提及提醒时推送站内通知。",
+      en: "Notify members when a shared note receives a new comment or mention.",
+    },
+    "task.assigned": {
+      zh: "任务被指派给成员时推送站内通知。",
+      en: "Notify members when a task is assigned to them.",
+    },
+    "task.due": {
+      zh: "待办任务临近截止时间时推送站内提醒。",
+      en: "Notify members when a task approaches its due time.",
+    },
+  };
 
 export function NotificationsPage() {
   const { t } = useTranslation();
@@ -277,6 +328,10 @@ function MemberPolicy() {
     if (i18n?.exists && i18n.exists(singularKey)) {
       return t(singularKey);
     }
+    const fallback = MEMBER_POLICY_HINT_FALLBACKS[typeId];
+    if (fallback) {
+      return isZh ? fallback.zh : fallback.en;
+    }
     return null;
   };
 
@@ -288,7 +343,11 @@ function MemberPolicy() {
     if (i18n?.exists && i18n.exists(sourceKey)) {
       return t(sourceKey);
     }
-    return sourceApp;
+    const fallback = MEMBER_POLICY_SOURCE_FALLBACKS[short];
+    if (fallback) {
+      return isZh ? fallback.zh : fallback.en;
+    }
+    return short;
   };
 
   return (
@@ -344,13 +403,9 @@ function MemberPolicy() {
                           {resolveSourceLabel(row.source_app)}
                         </Badge>
                       </div>
-                      {hint ? (
+                      {hint && (
                         <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] leading-relaxed">
                           {hint}
-                        </p>
-                      ) : (
-                        <p className="text-xs font-mono text-[var(--console-ink-muted,var(--muted-foreground))]">
-                          {row.source_app}
                         </p>
                       )}
                     </div>

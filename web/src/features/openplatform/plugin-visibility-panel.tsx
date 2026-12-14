@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, Save } from "lucide-react";
 import { request } from "@/lib/api/client";
@@ -221,8 +221,7 @@ export function PluginVisibilityPanel({
     void loadPolicyAndOptions();
   }, [loadPolicyAndOptions]);
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleSubmit = async () => {
     if (!canWrite) return;
     setSaving(true);
     try {
@@ -351,7 +350,10 @@ export function PluginVisibilityPanel({
   return (
     <Card
       data-testid={`plugin-visibility-panel-${pluginId}`}
-      className={cn("border-border", className)}
+      className={cn(
+        "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]",
+        className,
+      )}
     >
       <CardHeader className="space-y-1">
         <CardTitle className="flex items-center gap-2 text-base">
@@ -386,8 +388,8 @@ export function PluginVisibilityPanel({
           </Button>
         </CardContent>
       ) : (
-        <form onSubmit={handleSubmit}>
-          <CardContent className="space-y-4">
+        <div>
+          <CardContent className="space-y-4 pb-5">
             <div className="space-y-1.5">
               <label
                 htmlFor={`visibility-mode-${pluginId}`}
@@ -451,58 +453,62 @@ export function PluginVisibilityPanel({
                 groupIds,
                 (id) => setGroupIds((prev) => toggleId(prev, id)),
               )}
-            <details className="space-y-3">
+            <details>
               <summary className="cursor-pointer text-sm font-medium">
                 {t("workspace.apps.denied_audience")}
               </summary>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={denyAll}
-                  disabled={!canWrite}
-                  onCheckedChange={(value) => setDenyAll(value === true)}
-                />
-                {t("workspace.apps.deny_all")}
-              </label>
-              {renderTargetSection(
-                "denied_domains",
-                t("page.open_platform.plugins.visibility_mode.domains"),
-                domainOptions,
-                deniedDomains,
-                (id) => setDeniedDomains((ids) => toggleId(ids, id)),
-              )}
-              {renderTargetSection(
-                "denied_departments",
-                t("page.open_platform.plugins.visibility_mode.departments"),
-                departmentOptions,
-                deniedDepartments,
-                (id) => setDeniedDepartments((ids) => toggleId(ids, id)),
-              )}
-              {renderTargetSection(
-                "denied_groups",
-                t("page.open_platform.plugins.visibility_mode.groups"),
-                groupOptions,
-                deniedGroups,
-                (id) => setDeniedGroups((ids) => toggleId(ids, id)),
-              )}
+              <div className="mt-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={denyAll}
+                    disabled={!canWrite}
+                    onCheckedChange={(value) => setDenyAll(value === true)}
+                  />
+                  {t("workspace.apps.deny_all")}
+                </label>
+                {renderTargetSection(
+                  "denied_domains",
+                  t("page.open_platform.plugins.visibility_mode.domains"),
+                  domainOptions,
+                  deniedDomains,
+                  (id) => setDeniedDomains((ids) => toggleId(ids, id)),
+                )}
+                {renderTargetSection(
+                  "denied_departments",
+                  t("page.open_platform.plugins.visibility_mode.departments"),
+                  departmentOptions,
+                  deniedDepartments,
+                  (id) => setDeniedDepartments((ids) => toggleId(ids, id)),
+                )}
+                {renderTargetSection(
+                  "denied_groups",
+                  t("page.open_platform.plugins.visibility_mode.groups"),
+                  groupOptions,
+                  deniedGroups,
+                  (id) => setDeniedGroups((ids) => toggleId(ids, id)),
+                )}
+              </div>
             </details>
           </CardContent>
 
           {canWrite && (
-            <CardFooter className="justify-end border-t border-border pt-4">
+            <CardFooter className="justify-end border-t border-[var(--console-border,var(--border))] py-3.5">
               <Button
-                type="submit"
+                type="button"
                 size="sm"
+                className="h-8 text-xs console-press"
                 disabled={saving}
+                onClick={() => void handleSubmit()}
                 data-testid="plugin-visibility-save-btn"
               >
-                <Save className="mr-1.5 h-4 w-4" />
+                <Save className="mr-1.5 h-3.5 w-3.5" />
                 {saving
                   ? t("page.open_platform.plugins.visibility_saving")
                   : t("page.open_platform.plugins.visibility_save")}
               </Button>
             </CardFooter>
           )}
-        </form>
+        </div>
       )}
     </Card>
   );

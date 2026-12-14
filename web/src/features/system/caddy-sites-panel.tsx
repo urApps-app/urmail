@@ -411,19 +411,25 @@ export function CaddySitesPanel() {
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <Badge
-                              variant={
-                                site.dns_health_status === "healthy"
-                                  ? "success"
-                                  : site.dns_health_status === "drifted"
-                                    ? "destructive"
-                                    : "secondary"
-                              }
-                            >
-                              {t(`domain.health.${site.dns_health_status}`, {
-                                defaultValue: site.dns_health_status,
-                              })}
-                            </Badge>
+                            {(() => {
+                              const healthStatus =
+                                site.dns_health_status || "unknown";
+                              return (
+                                <Badge
+                                  variant={
+                                    healthStatus === "healthy"
+                                      ? "success"
+                                      : healthStatus === "drifted"
+                                        ? "destructive"
+                                        : "secondary"
+                                  }
+                                >
+                                  {t(`domain.health.${healthStatus}`, {
+                                    defaultValue: healthStatus,
+                                  })}
+                                </Badge>
+                              );
+                            })()}
                             {site.cloudflare_proxied && (
                               <Badge variant="outline">CF Proxy</Badge>
                             )}

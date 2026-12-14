@@ -826,7 +826,7 @@ export function BackupOffsiteAdmin({
 
           {status !== null && canManageBackup && (
             <>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid items-start gap-4 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-sm font-medium">
                   {t(`${ERROR_PREFIX}.type.label`)}
                   <select
@@ -870,7 +870,9 @@ export function BackupOffsiteAdmin({
               {protocol !== "" && (
                 <div
                   className={
-                    protocol === "s3" ? "grid gap-4 sm:grid-cols-2" : "grid"
+                    protocol === "s3"
+                      ? "grid items-start gap-4 sm:grid-cols-2"
+                      : "grid"
                   }
                 >
                   <label className="grid gap-1.5 text-sm font-medium">
@@ -942,13 +944,18 @@ export function BackupOffsiteAdmin({
                 />
               </div>
 
-              <fieldset
+              <div
+                role="group"
+                aria-labelledby="backup-credentials-heading"
                 data-testid="backup-credentials"
                 className="space-y-3 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
               >
-                <legend className="px-1.5 text-sm font-medium">
+                <div
+                  id="backup-credentials-heading"
+                  className="border-b border-[var(--console-border,var(--border))] pb-2 text-sm font-medium text-foreground"
+                >
                   {t(`${ERROR_PREFIX}.credentials.section_title`)}
-                </legend>
+                </div>
                 {status.configured && status.has_credentials && (
                   <div className="space-y-1.5">
                     <div
@@ -1116,7 +1123,7 @@ export function BackupOffsiteAdmin({
                     </label>
                   </div>
                 )}
-              </fieldset>
+              </div>
 
               {validationErrors.length > 0 && (
                 <div
