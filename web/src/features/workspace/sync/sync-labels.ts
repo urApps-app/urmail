@@ -56,11 +56,45 @@ export const SYNC_REASON_KEYS: Record<string, string> = {
   SCOPE_UNSUPPORTED: "workspace.sync.reason.SCOPE_UNSUPPORTED",
   SPLIT_PREREQ: "workspace.sync.reason.SPLIT_PREREQ",
   SPLIT_ORPHAN: "workspace.sync.reason.SPLIT_ORPHAN",
+  PUSH_FAILED: "workspace.sync.conflict.push_rejected",
+  PUSH_REJECTED: "workspace.sync.conflict.push_rejected",
+  UNREACHABLE_24H: "workspace.sync.reason.TEMPORARY",
+  NETWORK_ERROR: "workspace.sync.reason.TEMPORARY",
+  TIMEOUT: "workspace.sync.reason.TEMPORARY",
+  HTTP_5XX: "workspace.sync.reason.TEMPORARY",
+  RATE_LIMITED: "workspace.sync.reason.TEMPORARY",
+  HTTP_401: "workspace.sync.reason.AUTH_FAILED",
+  HTTP_403: "workspace.sync.reason.AUTH_FAILED",
+  UNAUTHORIZED: "workspace.sync.reason.AUTH_FAILED",
+  HTTP_412: "workspace.sync.reason.PRECONDITION_FAILED",
+  ETAG_MISMATCH: "workspace.sync.reason.PRECONDITION_FAILED",
+  CONFLICT: "workspace.sync.reason.PRECONDITION_FAILED",
+  REMOTE_MODIFIED: "workspace.sync.reason.PRECONDITION_FAILED",
+  MASS_DELETE: "workspace.sync.reason.MASS_DELETE_HOLD",
+  RESTORE: "workspace.sync.reason.RESTORE_RECONCILE",
+  USER_REVIEW: "workspace.sync.layer.status_pending",
+  HELD: "workspace.sync.layer.status_pending",
+  PING_PONG: "workspace.sync.conflict.ping_pong",
+  UNPATCHABLE: "workspace.sync.lock.UNPATCHABLE",
+  LOCAL_UNPATCHABLE: "workspace.sync.lock.UNPATCHABLE",
+  ITEM_ACL: "workspace.sync.lock.ITEM_ACL",
+  UNSUPPORTED: "workspace.sync.reason.SCOPE_UNSUPPORTED",
+  CONFIRM_MISSING: "workspace.sync.reason.CONSENT_MISSING",
+  SUSPENDED: "workspace.sync.state.suspended",
 };
 export const SYNC_REASON_UNKNOWN_KEY = "workspace.sync.reason.unknown";
 
 export function syncReasonKey(code: string | undefined): string {
-  return (code && SYNC_REASON_KEYS[code]) || SYNC_REASON_UNKNOWN_KEY;
+  if (!code) return SYNC_REASON_UNKNOWN_KEY;
+  const trimmed = code.trim();
+  if (!trimmed) return SYNC_REASON_UNKNOWN_KEY;
+  return (
+    SYNC_REASON_KEYS[trimmed] ??
+    SYNC_REASON_KEYS[trimmed.toUpperCase()] ??
+    CONFLICT_REASON_KEYS[trimmed] ??
+    CONFLICT_REASON_KEYS[trimmed.toLowerCase()] ??
+    SYNC_REASON_UNKNOWN_KEY
+  );
 }
 
 /** 「需处理」引导：告诉成员下一步该做什么。 */
@@ -135,7 +169,15 @@ export const CONFLICT_REASON_KEYS: Record<string, string> = {
 };
 
 export function conflictReasonKey(code: string): string {
-  return CONFLICT_REASON_KEYS[code] ?? SYNC_REASON_UNKNOWN_KEY;
+  const trimmed = code?.trim();
+  if (!trimmed) return SYNC_REASON_UNKNOWN_KEY;
+  return (
+    CONFLICT_REASON_KEYS[trimmed] ??
+    CONFLICT_REASON_KEYS[trimmed.toLowerCase()] ??
+    SYNC_REASON_KEYS[trimmed] ??
+    SYNC_REASON_KEYS[trimmed.toUpperCase()] ??
+    SYNC_REASON_UNKNOWN_KEY
+  );
 }
 
 /** 日历事件字段名（变更摘要）。未知字段按文本回显（已转义）。 */

@@ -215,6 +215,66 @@ function measureFrameHeight(frame: HTMLIFrameElement): number {
   }
 }
 
+/**
+ * Observe whether the root document is currently in Dark Mode so HTML email
+ * bodies default to warm Ink & Vellum dark paper in Dark Mode while always
+ * rendering light paper in Light Mode (unless the user explicitly toggles
+ * `mailPaperLight` in Dark Mode).
+ */
+function useDocumentDarkMode(): boolean {
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== "undefined"
+      ? document.documentElement.classList.contains("dark")
+      : false,
+  );
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    const sync = () => setIsDark(root.classList.contains("dark"));
+    sync();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return isDark;
+}
+
+/**
+ * Apply warm Ink & Vellum theme tokens (resolved from live `--um-*` CSS
+ * variables, zero hardcoded hex) when rendering dark-paper email HTML inside
+ * the sandboxed iframe.
+ */
+function buildThemeAwareMailSrcDoc(
+  sanitizedHtml: string,
+  paperLight: boolean,
+): string {
+  const baseDoc = applyMailPaperSurface(sanitizedHtml, paperLight);
+  if (paperLight || typeof document === "undefined") return baseDoc;
+  const styles = window.getComputedStyle(document.documentElement);
+  const bg = styles.getPropertyValue("--um-surface").trim();
+  const ink = styles.getPropertyValue("--um-ink").trim();
+  const subtle = styles.getPropertyValue("--um-surface-subtle").trim();
+  const border = styles.getPropertyValue("--um-border-strong").trim();
+  const link = styles.getPropertyValue("--brand-primary").trim();
+  if (!bg || !ink) return baseDoc;
+  const overrideCss =
+    `html,body{color-scheme:dark;background-color:${bg}!important;color:${ink}!important}` +
+    `body *{color:inherit!important;background-color:transparent!important${border ? `;border-color:${border}!important` : ""}}` +
+    (subtle
+      ? `blockquote,pre,code{background-color:${subtle}!important}` +
+        `code{padding:1px 4px;border-radius:4px}` +
+        (border
+          ? `blockquote{border-left:3px solid ${border}!important;padding:10px 14px;border-radius:4px}`
+          : "")
+      : "") +
+    (link ? `a,a *{color:${link}!important}` : "");
+  return baseDoc.replace(
+    /(<style\b[^>]*data-urmail-base="1"[^>]*>)([\s\S]*?)(<\/style>)/i,
+    `$1$2${overrideCss}$3`,
+  );
+}
+
 function SanitizedHtmlFrame({
   title,
   html,
@@ -397,7 +457,7 @@ function SanitizedHtmlFrame({
           minHeight: FRAME_MIN_HEIGHT,
         }}
         onLoad={handleLoad}
-        srcDoc={applyMailPaperSurface(html, paperLight)}
+        srcDoc={buildThemeAwareMailSrcDoc(html, paperLight)}
       />
     </div>
   );
@@ -459,6 +519,8 @@ export function WebmailReadingPane({
   messageBannerSlot,
 }: WebmailReadingPaneProps) {
   const builtinAccess = useBuiltinAccess();
+  const isDarkDocument = useDocumentDarkMode();
+  const effectivePaperLight = !isDarkDocument || mailPaperLight;
   const { t } = useTranslation();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
@@ -1117,7 +1179,7 @@ export function WebmailReadingPane({
           <SanitizedHtmlFrame
             title={message.subject || "Email Content"}
             onReady={onFrameReady}
-            paperLight={mailPaperLight}
+            paperLight={effectivePaperLight}
             html={useWorker ? workerHtml : fallbackSanitizedHtml}
           />
         ) : (

@@ -566,7 +566,7 @@ export function WorkspaceCommandPalette({
                 className="hidden shrink-0 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink-muted)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] sm:inline-flex"
                 aria-label={t("action.close")}
               >
-                ESC
+                Esc
               </DialogClose>
             </div>
 
@@ -711,7 +711,7 @@ export function WorkspaceCommandPalette({
                 ↵
               </kbd>
               <kbd className="rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 font-sans">
-                esc
+                Esc
               </kbd>
             </div>
           </DialogPrimitive.Content>

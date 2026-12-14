@@ -766,7 +766,7 @@ export function WorkspaceAppsPage() {
                       asChild
                       size="sm"
                       variant="outline"
-                      className={wsBtnSecondary}
+                      className={wsBtnSecondarySm}
                       data-testid={`workspace-builtin-open-${app.id}`}
                     >
                       <Link to={app.to}>
@@ -1024,7 +1024,8 @@ export function WorkspaceAppsPage() {
                           <Button
                             type="button"
                             size="sm"
-                            className={wsBtnPrimarySm}
+                            variant="outline"
+                            className={wsBtnSecondarySm}
                             onClick={() => handleOpenOrAdd(app)}
                             data-testid={`workspace-app-open-${app.plugin_id}`}
                           >

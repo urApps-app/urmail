@@ -247,21 +247,23 @@ export function DAVSourcesSection({
                     </>
                   ) : (
                     <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className={wsBtnSecondarySm}
-                        disabled={
-                          manage.isPending ||
-                          (safeMode &&
-                            source.endpoint.startsWith("provider://"))
-                        }
-                        onClick={() =>
-                          manage.mutate({ id: source.id, action: "refresh" })
-                        }
-                      >
-                        {t("workspace.dav.refresh")}
-                      </Button>
+                      {(!source.sync || source.sync.direction === "pull") && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className={wsBtnSecondarySm}
+                          disabled={
+                            manage.isPending ||
+                            (safeMode &&
+                              source.endpoint.startsWith("provider://"))
+                          }
+                          onClick={() =>
+                            manage.mutate({ id: source.id, action: "refresh" })
+                          }
+                        >
+                          {t("workspace.dav.refresh")}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"

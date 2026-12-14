@@ -142,7 +142,7 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
 
   const [mailPaperLight, setMailPaperLightState] = useState<boolean>(() => {
     const raw = readStorage(PAPER_LIGHT_KEY);
-    return raw == null ? true : raw === "1";
+    return raw === "1";
   });
   const [desktopLayout, setDesktopLayoutState] = useState<DesktopLayoutMode>(
     () => (readStorage(DESKTOP_LAYOUT_KEY) as DesktopLayoutMode) || "split",

@@ -1,7 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Repeat, X } from "lucide-react";
+import { MapPin, Plus, Repeat, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  vellumCard,
+  wsBadgeNeutral,
+  wsBtnPrimarySm,
+} from "@/features/workspace/components/vellum";
 import {
   addDaysLocal,
   type CalendarOccurrence,
@@ -34,6 +39,41 @@ interface CalendarMonthViewProps {
 }
 
 const MAX_VISIBLE_PER_DAY = 3;
+const COMPACT_MEDIA_QUERY = "(max-width: 767px)";
+
+function readIsCompactViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(COMPACT_MEDIA_QUERY).matches;
+  }
+  return window.innerWidth < 768;
+}
+
+function useIsCompactViewport(): boolean {
+  const [isCompact, setIsCompact] = useState(readIsCompactViewport);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia(COMPACT_MEDIA_QUERY);
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsCompact(event.matches);
+    };
+    setIsCompact(mq.matches);
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  return isCompact;
+}
 
 interface SpanBar {
   occ: CalendarOccurrence;
@@ -62,11 +102,17 @@ export function CalendarMonthView({
   selectedKey = null,
 }: CalendarMonthViewProps) {
   const { t, i18n } = useTranslation();
+  const isCompact = useIsCompactViewport();
   const [draggedOcc, setDraggedOcc] = useState<CalendarOccurrence | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [morePopoverDayKey, setMorePopoverDayKey] = useState<string | null>(
     null,
   );
+  const [selectedMobileDay, setSelectedMobileDay] = useState<Date>(anchorDate);
+
+  useEffect(() => {
+    setSelectedMobileDay(anchorDate);
+  }, [anchorDate]);
 
   const days = getMonthGridDays(anchorDate, weekStartsOn);
   const weekdayHeaderKeys = getWeekdayHeaderKeys(weekStartsOn);
@@ -187,6 +233,191 @@ export function CalendarMonthView({
     onRescheduleOccurrence(draggedOcc, newStart.getTime(), newEnd.getTime());
   };
 
+  // Mobile (<768px): compact dot-indicator month grid + readable selected-day agenda below
+  if (isCompact) {
+    const selectedDayKey = formatLocalDateKey(selectedMobileDay);
+    const selectedDayEvents = eventsForDay(selectedMobileDay);
+    const selectedDayHeading = safeFormatDate(
+      selectedMobileDay,
+      i18n.language,
+      {
+        month: "long",
+        day: "numeric",
+        weekday: "short",
+      },
+    );
+
+    return (
+      <div
+        data-testid="calendar-month-view"
+        className="flex flex-1 flex-col overflow-hidden bg-[var(--um-surface)]"
+      >
+        {/* Weekday headers */}
+        <div className="grid shrink-0 grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface-subtle)]">
+          {weekdayHeaderKeys.map((key) => (
+            <div
+              key={key}
+              className="py-1.5 text-center text-[11px] font-medium text-[var(--um-ink-muted)]"
+            >
+              {t(key)}
+            </div>
+          ))}
+        </div>
+
+        {/* Compact dot-indicator month grid */}
+        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-1 py-1">
+          {weekRows.map((weekDays, weekIdx) => (
+            <div
+              key={formatLocalDateKey(weekDays[0]) || weekIdx}
+              className="grid grid-cols-7"
+            >
+              {weekDays.map((day) => {
+                const key = formatLocalDateKey(day);
+                const inMonth = day.getMonth() === anchorDate.getMonth();
+                const isToday = isSameLocalDay(day, today);
+                const isSelected = key === selectedDayKey;
+                const dayEvents = eventsForDay(day);
+                const dots = dayEvents.slice(0, 3);
+                const extraCount = dayEvents.length - dots.length;
+
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`month-day-${key}`}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedMobileDay(day)}
+                    className={`ws-press relative flex h-11 flex-col items-center justify-start rounded-[var(--um-radius-md)] pt-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
+                      isSelected && !isToday
+                        ? "bg-[var(--um-nav-active)]"
+                        : "hover:bg-[var(--um-row-hover)]"
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs leading-none tabular-nums ${
+                        isToday
+                          ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)]"
+                          : isSelected
+                            ? "font-semibold text-[var(--um-ink-emphasis)]"
+                            : inMonth
+                              ? "font-normal text-[var(--um-ink)]"
+                              : "font-normal text-[var(--um-ink-muted)]"
+                      }`}
+                    >
+                      {day.getDate()}
+                    </span>
+                    <span className="mt-1 flex h-2 items-center justify-center gap-0.5">
+                      {dots.map((occ) => (
+                        <span
+                          key={occ.key}
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: occ.color }}
+                        />
+                      ))}
+                      {extraCount > 0 && (
+                        <span className="text-[9px] font-medium leading-none tabular-nums text-[var(--um-ink-muted)]">
+                          +{extraCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+
+        {/* Selected-day readable agenda */}
+        <div
+          data-testid="calendar-mobile-day-agenda"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--um-ground)] px-3 py-3"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <h3 className="truncate text-[13.5px] font-semibold text-[var(--um-ink-emphasis)]">
+                {selectedDayHeading}
+              </h3>
+              <span className={wsBadgeNeutral}>{selectedDayEvents.length}</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onCreateAtDate(selectedMobileDay)}
+              className={`${wsBtnPrimarySm} h-7 gap-1 px-2.5 text-xs shadow-none`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t("webmail_next.calendar_new_event")}</span>
+            </Button>
+          </div>
+
+          {selectedDayEvents.length === 0 ? (
+            <div
+              className={`${vellumCard} flex flex-1 flex-col items-center justify-center px-4 py-8 text-center text-xs text-[var(--um-ink-muted)]`}
+            >
+              {t("people.events_empty")}
+            </div>
+          ) : (
+            <ul
+              className={`${vellumCard} divide-y divide-[var(--um-border)] overflow-hidden`}
+            >
+              {selectedDayEvents.map((occ) => {
+                const attendeeCount = occ.event.attendees?.length ?? 0;
+                const timeText = occ.allDay
+                  ? t("people.all_day")
+                  : `${formatTimeShort(occ.startMs)} – ${formatTimeShort(occ.endMs)}`;
+                return (
+                  <li key={occ.key}>
+                    <button
+                      type="button"
+                      data-testid={`month-event-${occ.event.id}`}
+                      onClick={() => onSelectOccurrence(occ)}
+                      className={`ws-press flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors ${
+                        selectedKey === occ.key
+                          ? "bg-[var(--um-surface-subtle)]"
+                          : "hover:bg-[var(--um-row-hover)]"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="mt-0.5 h-9 w-[3px] shrink-0 rounded-full"
+                        style={{ backgroundColor: occ.color }}
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
+                          <span>{timeText}</span>
+                          {occ.isRecurring && (
+                            <Repeat className="h-3 w-3 shrink-0" />
+                          )}
+                          {attendeeCount > 0 && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Users className="h-3 w-3 shrink-0" />
+                              <span>{attendeeCount}</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="break-words text-[13.5px] font-medium leading-snug text-[var(--um-ink)]">
+                          {occ.summary}
+                        </p>
+                        {occ.location && (
+                          <p className="flex items-center gap-1 truncate text-xs text-[var(--um-ink-muted)]">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{occ.location}</span>
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Desktop (>=768px): full 7-column spanning grid
   return (
     <div
       data-testid="calendar-month-view"
@@ -217,7 +448,7 @@ export function CalendarMonthView({
           return (
             <div
               key={formatLocalDateKey(weekDays[0]) || weekIdx}
-              className="relative grid flex-1 grid-cols-7 min-h-[112px]"
+              className="relative grid min-h-[112px] flex-1 grid-cols-7"
             >
               {/* Multi-day & all-day spanning bars overlay */}
               {maxSpanLanes > 0 && (
@@ -465,7 +696,7 @@ export function CalendarMonthView({
                                 setMorePopoverDayKey(null);
                                 onDoubleClickOccurrence?.(occ);
                               }}
-                              className="flex h-auto w-full justify-start items-center gap-1 rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] font-normal text-[var(--um-ink)] hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)]"
+                              className="flex h-auto w-full items-center justify-start gap-1 rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] font-normal text-[var(--um-ink)] hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)]"
                               style={{
                                 backgroundColor: eventSoftBackground(occ.color),
                                 borderLeftColor: occ.color,

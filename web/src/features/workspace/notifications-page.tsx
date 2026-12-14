@@ -341,8 +341,8 @@ export function NotificationsPage() {
         }
       />
 
-      <div className="ws-view-enter mx-auto w-full max-w-4xl px-4 py-5 md:px-6 md:py-6">
-        <div className="space-y-4">
+      <div className="ws-view-enter px-4 py-5 md:px-6 md:py-6">
+        <div className="mx-auto w-full max-w-4xl space-y-4">
           {error && (
             <p
               role="alert"

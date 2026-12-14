@@ -68,52 +68,19 @@ const TaskBoardCard = memo(function TaskBoardCard({
           "[contain-intrinsic-size:auto_150px] [content-visibility:auto]",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <button
-          type="button"
-          data-testid={`task-card-title-${task.id}`}
-          onClick={() => onOpen(task)}
-          className={cn(
-            "rounded-[var(--um-radius-sm)] text-left text-[13.5px] font-medium leading-[1.4] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-            isDone
-              ? "text-[var(--um-ink-muted)] line-through"
-              : "text-[var(--um-ink)]",
-          )}
-        >
-          {task.title}
-        </button>
-        <div className="flex shrink-0 items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-          <WorkspaceUIActions
-            point="tasks.item.actions"
-            context={{ task_id: task.id }}
-          />
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            data-testid={`task-card-edit-${task.id}`}
-            aria-label={t("action.edit")}
-            onClick={() => onOpen(task)}
-            className={cn(ICON_BTN, "h-7 w-7")}
-          >
-            <Edit3 className="h-3 w-3" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            data-testid={`task-card-delete-${task.id}`}
-            aria-label={t("action.delete")}
-            onClick={() => onDelete(task)}
-            className={cn(
-              ICON_BTN,
-              "h-7 w-7 hover:text-[var(--um-danger-strong)]",
-            )}
-          >
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        </div>
-      </div>
+      <button
+        type="button"
+        data-testid={`task-card-title-${task.id}`}
+        onClick={() => onOpen(task)}
+        className={cn(
+          "block w-full rounded-[var(--um-radius-sm)] text-left text-[13.5px] font-medium leading-[1.4] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+          isDone
+            ? "text-[var(--um-ink-muted)] line-through"
+            : "text-[var(--um-ink)]",
+        )}
+      >
+        {task.title}
+      </button>
 
       {task.description && (
         <p className="line-clamp-2 text-xs leading-[1.45] text-[var(--um-ink-tertiary)]">
@@ -129,10 +96,10 @@ const TaskBoardCard = memo(function TaskBoardCard({
         <SourceTag task={task} compact />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border-subtle)] pt-2 text-[11.5px] text-[var(--um-ink-muted)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {(task.assignee_email || dueLabel) && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-[var(--um-ink-muted)]">
           {task.assignee_email && (
-            <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
+            <span className="inline-flex max-w-full items-center gap-1 truncate">
               <User className="h-3 w-3 shrink-0" />
               <span className="truncate">{task.assignee_email}</span>
             </span>
@@ -140,7 +107,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
           {dueLabel && (
             <span
               className={cn(
-                "inline-flex items-center gap-1 tabular-nums",
+                "inline-flex shrink-0 items-center gap-1 tabular-nums",
                 overdue && wsBadgeWarning,
               )}
             >
@@ -149,14 +116,48 @@ const TaskBoardCard = memo(function TaskBoardCard({
             </span>
           )}
         </div>
+      )}
 
+      <div className="flex items-center justify-between gap-2 whitespace-nowrap border-t border-[var(--um-border-subtle)] pt-2">
         <TaskStatusSelect
           value={task.status}
           options={statusOptions}
           onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
-          triggerClassName={cn(QUIET_SELECT, "h-7 px-2 text-[11.5px]")}
+          triggerClassName={cn(QUIET_SELECT, "h-7 shrink-0 px-2 text-[11.5px]")}
           contentClassName={SELECT_CONTENT}
         />
+
+        <div className="flex shrink-0 items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          <WorkspaceUIActions
+            point="tasks.item.actions"
+            context={{ task_id: task.id }}
+          />
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-card-edit-${task.id}`}
+            aria-label={t("action.edit")}
+            onClick={() => onOpen(task)}
+            className={cn(ICON_BTN, "h-7 w-7 shrink-0")}
+          >
+            <Edit3 className="h-3 w-3" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-card-delete-${task.id}`}
+            aria-label={t("action.delete")}
+            onClick={() => onDelete(task)}
+            className={cn(
+              ICON_BTN,
+              "h-7 w-7 shrink-0 hover:text-[var(--um-danger-strong)]",
+            )}
+          >
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        </div>
       </div>
     </div>
   );

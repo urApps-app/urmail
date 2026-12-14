@@ -198,81 +198,85 @@ export function TrashPage() {
           </Button>
         }
       />
-      <div className="ws-view-enter mx-auto w-full max-w-3xl space-y-4 px-4 py-5 md:px-6">
-        <TrashToolbar
-          kind={kind}
-          onKindChange={(value) => {
-            const next = new URLSearchParams(searchParams);
-            next.set("kind", value);
-            setSearchParams(next, { replace: true });
-            setSearch("");
-            setDebouncedSearch("");
-          }}
-          search={search}
-          onSearchChange={setSearch}
-        />
-        {list.isPending && (
-          <div
-            role="status"
-            aria-label={t("workspace.trash.loading")}
-            className={cn(vellumCard, "space-y-3 p-5")}
-          >
-            <div className={cn(wsSkeleton, "h-12 w-full")} />
-            <div className={cn(wsSkeleton, "h-12 w-full")} />
-          </div>
-        )}
-        {list.isError && (
-          <p role="alert" className="text-xs text-[var(--um-danger-text)]">
-            {apiError(list.error)}
-          </p>
-        )}
-        {!list.isPending && !list.isError && visible.length === 0 && (
-          <div className={cn(vellumCard, "p-5")} data-testid="trash-empty">
-            <EmptyState
-              icon={<Trash2 className="h-5 w-5" />}
-              title={
-                searching ? t("workspace.trash.no_match") : t(EMPTY_KEYS[kind])
-              }
-              description={t("workspace.trash.empty_description")}
-            />
-          </div>
-        )}
-        {visible.length > 0 && (
-          <ul
-            className={cn(
-              vellumCard,
-              "divide-y divide-[var(--um-border)] overflow-hidden",
-            )}
-            aria-label={t(TAB_KEYS[kind])}
-          >
-            {visible.map((item) => (
-              <TrashRow
-                key={rowId(item)}
-                item={item}
-                state={rows[rowId(item)]}
-                busy={busy}
-                onRestore={(row, asCopy) =>
-                  restore.mutate({ item: row, asCopy })
-                }
-                onPurge={(row) => setPurgeTarget(row)}
-              />
-            ))}
-          </ul>
-        )}
-        {list.hasNextPage && (
-          <div className="flex justify-center">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={wsBtnSecondarySm}
-              disabled={list.isFetchingNextPage}
-              onClick={() => void list.fetchNextPage()}
+      <div className="ws-view-enter px-4 py-5 md:px-6">
+        <div className="mx-auto w-full max-w-3xl space-y-4">
+          <TrashToolbar
+            kind={kind}
+            onKindChange={(value) => {
+              const next = new URLSearchParams(searchParams);
+              next.set("kind", value);
+              setSearchParams(next, { replace: true });
+              setSearch("");
+              setDebouncedSearch("");
+            }}
+            search={search}
+            onSearchChange={setSearch}
+          />
+          {list.isPending && (
+            <div
+              role="status"
+              aria-label={t("workspace.trash.loading")}
+              className={cn(vellumCard, "space-y-3 p-5")}
             >
-              {t("workspace.trash.load_more")}
-            </Button>
-          </div>
-        )}
+              <div className={cn(wsSkeleton, "h-12 w-full")} />
+              <div className={cn(wsSkeleton, "h-12 w-full")} />
+            </div>
+          )}
+          {list.isError && (
+            <p role="alert" className="text-xs text-[var(--um-danger-text)]">
+              {apiError(list.error)}
+            </p>
+          )}
+          {!list.isPending && !list.isError && visible.length === 0 && (
+            <div className={cn(vellumCard, "p-5")} data-testid="trash-empty">
+              <EmptyState
+                icon={<Trash2 className="h-5 w-5" />}
+                title={
+                  searching
+                    ? t("workspace.trash.no_match")
+                    : t(EMPTY_KEYS[kind])
+                }
+                description={t("workspace.trash.empty_description")}
+              />
+            </div>
+          )}
+          {visible.length > 0 && (
+            <ul
+              className={cn(
+                vellumCard,
+                "divide-y divide-[var(--um-border)] overflow-hidden",
+              )}
+              aria-label={t(TAB_KEYS[kind])}
+            >
+              {visible.map((item) => (
+                <TrashRow
+                  key={rowId(item)}
+                  item={item}
+                  state={rows[rowId(item)]}
+                  busy={busy}
+                  onRestore={(row, asCopy) =>
+                    restore.mutate({ item: row, asCopy })
+                  }
+                  onPurge={(row) => setPurgeTarget(row)}
+                />
+              ))}
+            </ul>
+          )}
+          {list.hasNextPage && (
+            <div className="flex justify-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={wsBtnSecondarySm}
+                disabled={list.isFetchingNextPage}
+                onClick={() => void list.fetchNextPage()}
+              >
+                {t("workspace.trash.load_more")}
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
       <ConfirmDialog
         open={emptyOpen}

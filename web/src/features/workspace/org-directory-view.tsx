@@ -24,6 +24,7 @@ import {
   vellumNavItem,
   vellumNavItemActive,
   vellumTag,
+  wsBadgeNeutral,
   wsBtnQuiet,
   wsBtnSecondarySm,
   wsIconBtn,
@@ -562,8 +563,18 @@ export function OrgDirectoryView({
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-2.5 md:px-6">
             {searchBox}
             {!membersLoading && (
-              <span className="hidden text-xs tabular-nums text-[var(--um-ink-muted)] sm:inline">
-                {filteredMembers.length}
+              <span
+                data-testid="directory-member-count"
+                className={cn(
+                  wsBadgeNeutral,
+                  "hidden h-6 gap-1.5 rounded-full px-2.5 text-xs sm:inline-flex",
+                )}
+              >
+                <Users className="h-3 w-3 text-[var(--um-ink-muted)]" />
+                <span>{activeFilterLabel}</span>
+                <span className="font-semibold text-[var(--um-ink)] tabular-nums">
+                  {filteredMembers.length}
+                </span>
               </span>
             )}
           </div>

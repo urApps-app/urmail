@@ -144,7 +144,7 @@ export function WorkspaceSegmentedControl<T extends string = string>({
       aria-label={ariaLabel}
       data-testid={testId}
       className={cn(
-        "relative inline-flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] p-0.5",
+        "relative inline-flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--ws-seg-track)] p-0.5",
         size === "sm" ? "h-8" : "h-9",
         fullWidth && "flex w-full",
         className,
@@ -154,7 +154,7 @@ export function WorkspaceSegmentedControl<T extends string = string>({
         aria-hidden="true"
         data-testid="segmented-indicator"
         className={cn(
-          "pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-[calc(var(--um-radius-md)-2px)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] motion-reduce:transition-none",
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-[calc(var(--um-radius-md)-2px)] border border-[var(--ws-seg-thumb-border)] bg-[var(--ws-seg-thumb)] shadow-[var(--um-shadow-card)] motion-reduce:transition-none",
           indicator.ready ? "opacity-100" : "opacity-0",
           indicator.animate &&
             "transition-[transform,width] duration-[220ms] ease-[var(--ws-ease-out,cubic-bezier(0.22,1,0.36,1))]",
@@ -203,7 +203,7 @@ export function WorkspaceSegmentedControl<T extends string = string>({
                 : "text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]",
               isActive &&
                 !indicator.ready &&
-                "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]",
+                "border border-[var(--ws-seg-thumb-border)] bg-[var(--ws-seg-thumb)] shadow-[var(--um-shadow-card)]",
             )}
           >
             {option.icon && (

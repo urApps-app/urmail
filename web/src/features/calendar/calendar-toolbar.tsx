@@ -116,7 +116,7 @@ export function CalendarToolbar({
   );
 
   return (
-    <header className="flex min-w-0 shrink-0 flex-col gap-2 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 md:h-12 md:flex-row md:items-center md:gap-2 md:px-4 md:py-0">
+    <header className="flex min-w-0 shrink-0 flex-col gap-1.5 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 py-1.5 md:h-12 md:flex-row md:items-center md:gap-2 md:bg-[var(--um-surface)] md:px-4 md:py-0">
       {/* Mobile Row 1: Sidebar + Heading + Search/More/+ New | Desktop: unwrapped */}
       <div className="flex min-w-0 items-center justify-between gap-1.5 md:contents">
         <div className="flex min-w-0 flex-1 items-center gap-1 md:contents">

@@ -4297,7 +4297,6 @@
   "workspace.tasks.status.done": "Done",
   "workspace.tasks.status.in_progress": "In Progress",
   "workspace.tasks.status.todo": "To Do",
-  "workspace.tasks.subtitle": "Organize personal and team tasks across list and board views.",
   "workspace.tasks.title": "Team Tasks",
   "workspace.tasks.toast.created": "Task created",
   "workspace.tasks.toast.deleted": "Task deleted",

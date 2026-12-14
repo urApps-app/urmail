@@ -129,20 +129,28 @@ export function makeScheduleWidget(input: {
                     <Link
                       to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
                       data-testid={`schedule-event-item-${ev.id}`}
-                      className={cn(rowLinkClass, "items-stretch gap-3")}
+                      className={cn(rowLinkClass, "items-baseline gap-3")}
                     >
                       <span
-                        aria-hidden="true"
                         className={cn(
-                          "my-0.5 w-[2.5px] shrink-0 rounded-full",
+                          "flex w-[64px] shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums",
                           isToday
-                            ? "bg-[var(--um-ink)]"
-                            : "bg-[var(--um-border-strong)]",
+                            ? "font-medium text-[var(--um-ink)]"
+                            : "text-[var(--um-ink-muted)]",
                         )}
-                      />
-                      <span className="w-[82px] shrink-0 pt-px text-xs tabular-nums text-[var(--um-ink-muted)]">
-                        {formatEventDayLabel(ev.starts_at)}{" "}
-                        {formatH23TimeShort(ev.starts_at)}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                            isToday
+                              ? "bg-[var(--um-ink)]"
+                              : "bg-[var(--um-border-strong)]",
+                          )}
+                        />
+                        <span className="truncate">
+                          {formatEventDayLabel(ev.starts_at)}
+                        </span>
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium text-[var(--um-ink)]">

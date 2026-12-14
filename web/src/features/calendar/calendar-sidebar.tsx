@@ -28,6 +28,7 @@ import {
   vellumCard,
   vellumNavItem,
   wsBadgeWarning,
+  wsBtnSecondarySm,
 } from "@/features/workspace/components/vellum";
 import type {
   CalendarDraft,
@@ -260,26 +261,28 @@ export function CalendarSidebar({
                   type="button"
                   data-testid={`mini-day-${key}`}
                   onClick={() => onSelectDate(day)}
-                  className={`ws-press relative mx-auto flex h-7 w-7 items-center justify-center rounded-full p-0 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
-                    isToday
-                      ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
-                      : isSelected
-                        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink-emphasis)]"
-                        : inMonth
-                          ? "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
-                          : "font-normal text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)]"
-                  }`}
+                  className="ws-press group relative mx-auto flex h-8 w-7 flex-col items-center justify-start rounded-[var(--um-radius-md)] p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
-                  <span className="leading-none tabular-nums">
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-full text-xs leading-none tabular-nums transition-colors ${
+                      isToday
+                        ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)] group-hover:bg-[var(--um-cta-hover)]"
+                        : isSelected
+                          ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink-emphasis)]"
+                          : inMonth
+                            ? "font-normal text-[var(--um-ink)] group-hover:bg-[var(--um-row-hover)]"
+                            : "font-normal text-[var(--um-ink-muted)] group-hover:bg-[var(--um-row-hover)]"
+                    }`}
+                  >
                     {day.getDate()}
                   </span>
                   {hasEvents && (
                     <span
                       aria-hidden="true"
                       data-testid={`mini-dot-${key}`}
-                      className={`pointer-events-none absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full ${
+                      className={`pointer-events-none absolute bottom-[1px] left-1/2 h-1 w-1 -translate-x-1/2 rounded-full ${
                         isToday
-                          ? "bg-[var(--um-cta-foreground)]"
+                          ? "bg-[var(--um-ink)]"
                           : inMonth
                             ? "bg-[var(--um-ink-secondary)]"
                             : "bg-[var(--um-ink-muted)]"
@@ -409,21 +412,23 @@ export function CalendarSidebar({
 
           <div
             data-testid="calendar-caldav-card"
-            className={`${vellumCard} space-y-1.5 p-3 text-xs`}
+            className={`${vellumCard} space-y-2 p-3 text-xs`}
           >
-            <div className="flex items-center justify-between gap-1">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--um-ink)]">
-                <Link2 className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
-                <span>{t("webmail_next.calendar_caldav_title")}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--um-ink)]">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
+                <span className="truncate">
+                  {t("webmail_next.calendar_caldav_title")}
+                </span>
               </span>
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 data-testid="btn-copy-caldav-url"
                 aria-label={t("webmail_next.calendar_copy_url")}
                 onClick={() => void handleCopyCaldav()}
-                className="ws-press h-auto gap-1 rounded-[var(--um-radius-sm)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className={`${wsBtnSecondarySm} h-6 shrink-0 gap-1 rounded-[var(--um-radius-sm)] px-2 text-[11px] shadow-none`}
               >
                 {copiedCaldav ? (
                   <>

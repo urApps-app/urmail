@@ -96,3 +96,43 @@ it("keeps native DAV binding available in safe mode", async () => {
     state.request.mock.calls.some(([url]) => url.endsWith("/providers")),
   ).toBe(false);
 });
+
+it("renders only a single sync button when writable sync is active", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  state.request.mockImplementation((url: string) => {
+    if (url.endsWith("/providers")) return Promise.resolve({ providers: [] });
+    if (url.includes("/sync/issues")) return Promise.resolve({ items: [] });
+    return Promise.resolve({
+      sources: [
+        {
+          id: 9,
+          name: "Team Calendar",
+          kind: "calendar",
+          endpoint: "https://dav.example.test/cal",
+          collection_id: 3,
+          sync: {
+            direction: "both",
+            conflict_policy: "lww",
+            delete_policy: "propagate",
+            state: "active",
+            writable_blocked_reason: "",
+            capabilities: { can_write: true },
+            counts: { pending: 0, failed: 0, held: 0, conflicts: 0 },
+          },
+        },
+      ],
+    });
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <DAVSourcesSection />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByTestId("sync-run-9")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "workspace.dav.refresh" }),
+  ).toBeNull();
+});

@@ -1353,7 +1353,7 @@ describe("WorkspaceShell", () => {
     const systemBtn = screen.getByTestId("workspace-theme-system");
 
     expect(darkBtn.getAttribute("aria-checked")).toBe("true");
-    expect(darkBtn.className).toContain("bg-[var(--um-surface)]");
+    expect(darkBtn.className).toContain("bg-[var(--ws-seg-thumb)]");
     expect(lightBtn.getAttribute("aria-checked")).toBe("false");
     expect(systemBtn.getAttribute("aria-checked")).toBe("false");
 
@@ -1422,6 +1422,10 @@ describe("WorkspaceShell", () => {
       screen.getByTestId("workspace-pinned-app-app-1").className,
     ).toContain("justify-center");
 
+    // Mobile header renders the same SVG envelope brand mark as desktop
+    const mobileBrandMark = screen.getByTestId("mobile-brand-mark");
+    expect(mobileBrandMark.querySelector("svg")).toBeTruthy();
+
     // Mobile header button has 44x44 touch target and bottom bar has safe-area padding
     const headerMenuBtn = screen.getByTestId(
       "workspace-mobile-header-menu-btn",
@@ -1441,6 +1445,9 @@ describe("WorkspaceShell", () => {
     expect(sheet.className).toContain("rounded-t-2xl");
     expect(sheet.className).toContain("ws-sheet-up");
     expect(screen.getByTestId("workspace-mobile-sheet-backdrop")).toBeTruthy();
+    expect(
+      screen.getByTestId("workspace-mobile-command-trigger").textContent,
+    ).not.toContain("⌘K");
 
     // Direction 02 3-state theme selector + language pill (no duplicate switchers)
     const mobileThemeGroup = screen.getByTestId(

@@ -273,7 +273,7 @@ export function WorkspaceSidebar({
                   {showMailBadge && (
                     <span
                       data-testid="workspace-nav-mail-badge"
-                      className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
+                      className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ink-emphasis)] tabular-nums"
                     >
                       {formatBadgeCount(unreadMailCount)}
                     </span>
@@ -282,10 +282,10 @@ export function WorkspaceSidebar({
                     <span
                       data-testid="workspace-nav-tasks-badge"
                       className={[
-                        "absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+                        "absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full border px-1 text-[10px] font-semibold leading-none tabular-nums",
                         hasOverdueTasks
-                          ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
-                          : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
+                          ? "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
+                          : "border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
                       ].join(" ")}
                     >
                       {formatBadgeCount(openTasksCount)}

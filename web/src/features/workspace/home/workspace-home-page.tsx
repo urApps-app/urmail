@@ -16,8 +16,6 @@ import {
   type CoreHomeWidgetDefinition,
   type WorkspaceHomeWidgetsHandle,
 } from "@/features/workspace/home/workspace-home-widgets";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
-import { usePublicBrand } from "@/components/brand/public-brand";
 import { listRecentNotes } from "@/features/workspace/notes/api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
@@ -91,12 +89,6 @@ function WorkspaceHomePageDefault() {
   const [completingTaskId, setCompletingTaskId] = useState<number | null>(null);
   const [editingLayout, setEditingLayout] = useState(false);
   const widgetsRef = useRef<WorkspaceHomeWidgetsHandle>(null);
-  const publicBrand = usePublicBrand();
-  const workspaceTheme = useWorkspaceTheme();
-  const teamName =
-    workspaceTheme?.themeIdentity?.site_name?.trim() ||
-    publicBrand?.name?.trim() ||
-    "";
 
   const mailboxAddress = auth?.user?.email || getMailboxAddress() || "";
   const mailboxScope = mailboxAddress.toLowerCase();
@@ -134,7 +126,7 @@ function WorkspaceHomePageDefault() {
     }
   }, [i18n.language, now]);
 
-  const eyebrow = teamName ? `${formattedToday} · ${teamName}` : formattedToday;
+  const eyebrow = formattedToday;
 
   const foldersQuery = useQuery({
     queryKey: workspaceKeys.folders(mailboxScope),

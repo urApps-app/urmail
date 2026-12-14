@@ -18,7 +18,12 @@ import {
   resumeSourceSync,
   runSourceSync,
 } from "./sync-api";
-import { blockedReasonKey, syncHintKey, syncReasonKey } from "./sync-labels";
+import {
+  SYNC_STATE_KEYS,
+  blockedReasonKey,
+  syncHintKey,
+  syncReasonKey,
+} from "./sync-labels";
 import { SyncStatusBadge, sourceDisplayState } from "./sync-status-badge";
 import type {
   SyncConflictPolicy,
@@ -299,7 +304,11 @@ export function SyncLinkPanel({
             aria-hidden="true"
           />
           <div className="space-y-0.5">
-            <p className="font-medium">{t(syncReasonKey(sync.state_reason))}</p>
+            <p className="font-medium">
+              {sync.state_reason?.trim()
+                ? t(syncReasonKey(sync.state_reason))
+                : t(SYNC_STATE_KEYS[sync.state])}
+            </p>
             <p>{t(syncHintKey(sync.state_reason))}</p>
           </div>
         </div>
@@ -310,22 +319,11 @@ export function SyncLinkPanel({
         </p>
       )}
 
-      <div className="flex items-start gap-3">
-        <Switch
-          id={switchId}
-          checked={enabled}
-          disabled={switchDisabled}
-          aria-describedby={`${switchId}-help`}
-          onCheckedChange={(next) => {
-            setMessage(null);
-            if (next) setConsentOpen(true);
-            else patch.mutate({ direction: "pull" });
-          }}
-        />
-        <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-4 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)] px-3.5 py-2.5">
+        <div className="min-w-0 space-y-0.5">
           <Label
             htmlFor={switchId}
-            className="text-[13px] font-medium text-[var(--um-ink)]"
+            className="cursor-pointer text-[13px] font-medium text-[var(--um-ink)]"
           >
             {t("workspace.sync.writable.label")}
           </Label>
@@ -343,11 +341,23 @@ export function SyncLinkPanel({
                   : t("workspace.sync.writable.off_help")}
           </p>
         </div>
+        <Switch
+          id={switchId}
+          className="shrink-0"
+          checked={enabled}
+          disabled={switchDisabled}
+          aria-describedby={`${switchId}-help`}
+          onCheckedChange={(next) => {
+            setMessage(null);
+            if (next) setConsentOpen(true);
+            else patch.mutate({ direction: "pull" });
+          }}
+        />
       </div>
 
       <ol
         aria-label={t("workspace.sync.layer.heading")}
-        className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-2"
         data-testid={`sync-layers-${source.id}`}
       >
         {LAYERS.map((layer, index) => {
@@ -356,12 +366,14 @@ export function SyncLinkPanel({
             <li
               key={layer}
               className={cn(
-                "flex items-center gap-2 rounded-[var(--um-radius-md)] border px-2.5 py-2 text-xs transition-colors",
+                "flex items-start gap-2 rounded-[var(--um-radius-md)] border px-3 py-2 text-xs transition-colors",
                 LAYER_CELL_STYLES[status],
               )}
             >
-              <LayerIcon status={status} />
-              <span className="min-w-0 truncate font-medium">
+              <span className="mt-0.5 inline-flex shrink-0">
+                <LayerIcon status={status} />
+              </span>
+              <span className="min-w-0 leading-snug font-medium">
                 <span className="mr-1 opacity-60 tabular-nums">
                   {index + 1}.
                 </span>

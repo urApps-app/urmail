@@ -226,6 +226,7 @@ function IssueRow({
                 type="button"
                 size="sm"
                 variant="outline"
+                className={wsBtnSecondarySm}
                 disabled={busy}
                 onClick={() => onAction(issue, "restore")}
               >
@@ -235,6 +236,7 @@ function IssueRow({
                 type="button"
                 size="sm"
                 variant="ghost"
+                className={wsBtnQuiet}
                 disabled={busy}
                 onClick={() => onAction(issue, "dismiss")}
               >
@@ -252,6 +254,7 @@ function IssueRow({
                       type="button"
                       size="sm"
                       variant="destructive"
+                      className={wsBtnDangerOutline}
                       disabled={busy}
                       onClick={() => onUserReview(outboxId, "release")}
                     >
@@ -261,6 +264,7 @@ function IssueRow({
                       type="button"
                       size="sm"
                       variant="outline"
+                      className={wsBtnSecondarySm}
                       disabled={busy}
                       onClick={() => onUserReview(outboxId, "keep-upstream")}
                     >
@@ -275,6 +279,7 @@ function IssueRow({
                     type="button"
                     size="sm"
                     variant="destructive"
+                    className={wsBtnDangerOutline}
                     disabled={busy}
                     onClick={() => onConfirmHeld(issue)}
                   >
@@ -284,6 +289,7 @@ function IssueRow({
                     type="button"
                     size="sm"
                     variant="outline"
+                    className={wsBtnSecondarySm}
                     disabled={busy}
                     onClick={() => onAction(issue, "dismiss")}
                   >

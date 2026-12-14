@@ -33,6 +33,7 @@ import {
   wsBtnPrimary,
   wsBtnPrimarySm,
   wsBtnQuiet,
+  wsBtnSecondarySm,
   wsInputSm,
   wsPopoverContent,
 } from "@/features/workspace/components/vellum";
@@ -589,17 +590,19 @@ export function ContactsSidebar({
         {/* CardDAV Sync URL Card */}
         <div
           data-testid="contacts-carddav-card"
-          className={`${vellumCard} mt-2 space-y-1.5 p-2.5`}
+          className={`${vellumCard} mt-2 space-y-2 p-3 text-xs`}
         >
-          <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--um-ink)]">
-              <RefreshCw className="h-3 w-3 text-[var(--um-ink-muted)]" />
-              <span>{t("webmail_next.contacts_carddav_title")}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--um-ink)]">
+              <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
+              <span className="truncate">
+                {t("webmail_next.contacts_carddav_title")}
+              </span>
             </span>
             <Button
               type="button"
-              size="icon"
-              variant="ghost"
+              size="sm"
+              variant="outline"
               data-testid="btn-copy-carddav-url"
               onClick={() => {
                 const origin =
@@ -610,14 +613,20 @@ export function ContactsSidebar({
                 window.setTimeout(() => setCopiedCarddav(false), 1800);
                 toast.success(t("webmail_next.contacts_carddav_copied"));
               }}
-              aria-label={t("action.copy")}
-              title={t("action.copy")}
-              className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              aria-label={t("webmail_next.calendar_copy_url")}
+              title={t("webmail_next.calendar_copy_url")}
+              className={`${wsBtnSecondarySm} h-6 shrink-0 gap-1 rounded-[var(--um-radius-sm)] px-2 text-[11px] shadow-none`}
             >
               {copiedCarddav ? (
-                <Check className="h-3 w-3 text-[var(--um-success-text)]" />
+                <>
+                  <Check className="h-3 w-3 text-[var(--um-success-text)]" />
+                  <span>{t("webmail_next.calendar_copied")}</span>
+                </>
               ) : (
-                <Copy className="h-3 w-3" />
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>{t("webmail_next.calendar_copy_url")}</span>
+                </>
               )}
             </Button>
           </div>

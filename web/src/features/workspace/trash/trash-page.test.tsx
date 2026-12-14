@@ -286,4 +286,20 @@ describe("TrashPage", () => {
       expect(h.toastError).toHaveBeenCalledWith("generic:TRASH_RESTORE_FAILED"),
     );
   });
+
+  it("omits external-source recreate hint for legacy or local-delete markers", async () => {
+    mockList([
+      {
+        ...eventItem,
+        id: 21,
+        title: "Legacy Deleted Event",
+        source_name: "历史删除",
+        trashed_by: "legacy",
+      },
+    ]);
+    renderPage();
+    const row = await screen.findByTestId("trash-row-event-21");
+    expect(row.textContent).not.toContain("workspace.trash.restore_recreates");
+    expect(row.textContent).not.toContain("workspace.trash.from_source");
+  });
 });

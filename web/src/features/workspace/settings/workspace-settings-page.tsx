@@ -629,8 +629,7 @@ export function WorkspaceSettingsPage() {
                 size="md"
                 ariaLabel={t("appearance.theme")}
                 testId="settings-theme-mode-segmented"
-                className="w-full sm:w-auto"
-                fullWidth={false}
+                className="flex w-full sm:inline-flex sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none"
               />
             </div>
 

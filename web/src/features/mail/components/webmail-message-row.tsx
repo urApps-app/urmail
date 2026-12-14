@@ -209,7 +209,7 @@ function WebmailMessageRowView({
     </p>
   );
   const quickActionClass =
-    "p-1 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press";
+    "p-0.5 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press";
 
   return (
     <div
@@ -292,13 +292,13 @@ function WebmailMessageRowView({
         {item.isUnread ? (
           <div
             data-testid={`unread-dot-${item.uid}`}
-            className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
+            className={`h-2 w-2 shrink-0 rounded-full bg-[var(--brand-primary)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
               isSelected ? "opacity-0" : ""
             }`}
             aria-label={t("webmail_next.row_unread")}
           />
         ) : (
-          <div className="w-1.5 h-1.5" />
+          <div className="h-2 w-2 shrink-0" />
         )}
         <button
           type="button"
@@ -309,7 +309,7 @@ function WebmailMessageRowView({
             event.stopPropagation();
             onToggleCheck(event);
           }}
-          className={`touch-target absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] ${
+          className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] after:content-[''] after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 ${
             isSelected ? "opacity-100" : "opacity-0"
           }`}
         >
@@ -325,11 +325,11 @@ function WebmailMessageRowView({
           the subject (and snippet) under the sender line; list_only keeps one
           line. Children get a 20px indent, connector lines, Reply label. */}
       <div
-        className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-hidden ${
+        className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden ${
           isChild ? "pl-5" : ""
         } ${stacked ? "" : "justify-center"}`}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="relative flex items-center gap-1.5 min-w-0">
           {isChild && (
             <span
               className={`shrink-0 mr-1 ${
@@ -430,7 +430,7 @@ function WebmailMessageRowView({
             className={`touch-target shrink-0 p-0.5 rounded hover:text-[var(--um-star)] transition-opacity ${
               item.isStarred
                 ? "text-[var(--um-star)]"
-                : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
             }`}
             aria-label={starLabel}
             title={starLabel}
@@ -440,13 +440,13 @@ function WebmailMessageRowView({
             />
           </button>
 
-          {/* Timestamp (fades on desktop hover when top-right quick actions reveal) + overflow trigger. */}
+          {/* Timestamp (fades on desktop pointer hover when quick actions reveal) + overflow trigger. */}
           <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
             <span
               title={dateTitle}
               className={
                 hasQuickActions
-                  ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 md:group-focus-within:opacity-0 [@media(hover:none)]:opacity-100"
+                  ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 [@media(hover:none)]:opacity-100"
                   : undefined
               }
             >
@@ -460,7 +460,7 @@ function WebmailMessageRowView({
                 type="button"
                 aria-haspopup="menu"
                 aria-label={t("webmail_next.context_menu")}
-                className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 group-focus-within:w-5 group-focus-within:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
+                className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
                 onClick={(event) => {
                   event.stopPropagation();
                   const rect = event.currentTarget.getBoundingClientRect();
@@ -471,6 +471,79 @@ function WebmailMessageRowView({
               </button>
             )}
           </span>
+
+          {/* Hover quick actions strictly contained inside line 1's right meta slot — reveals only on pointer hover or keyboard focus inside the action pill itself, never stuck on active row and never clipping adjacent rows. */}
+          {hasQuickActions && (
+            <span
+              data-testid={`mail-row-quick-actions-${item.uid}`}
+              className={`absolute top-1/2 -translate-y-1/2 z-10 flex h-5 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-0.5 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
+                onContextMenu ? "right-6" : "right-0"
+              }`}
+            >
+              {onLabel && (
+                <button
+                  type="button"
+                  data-testid={`row-label-${item.uid}`}
+                  onClick={onLabel}
+                  className={quickActionClass}
+                  aria-label={t("webmail_next.labels_title", "Labels")}
+                  title={t("webmail_next.labels_title", "Labels")}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onSnooze && (
+                <button
+                  type="button"
+                  data-testid={`row-snooze-${item.uid}`}
+                  onClick={onSnooze}
+                  className={quickActionClass}
+                  aria-label={t("webmail_next.snooze", "Snooze")}
+                  title={t("webmail_next.snooze", "Snooze")}
+                >
+                  <AlarmClock className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onToggleRead && (
+                <button
+                  type="button"
+                  onClick={onToggleRead}
+                  className={quickActionClass}
+                  aria-label={readLabel}
+                  title={readLabel}
+                >
+                  {item.isUnread ? (
+                    <MailOpen className="w-3.5 h-3.5" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+              {onArchive && (
+                <button
+                  type="button"
+                  data-testid={`row-archive-${item.uid}`}
+                  onClick={onArchive}
+                  className={quickActionClass}
+                  aria-label={archiveLabel}
+                  title={archiveLabel}
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="p-0.5 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press"
+                  aria-label={deleteLabel}
+                  title={deleteLabel}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </span>
+          )}
         </div>
 
         {/* Stacked line 2(/3): subject + preview snippet — the snippet is
@@ -487,85 +560,6 @@ function WebmailMessageRowView({
           </>
         )}
       </div>
-
-      {/* Hover quick actions anchor in the top-right meta slot (replaces timestamp on desktop hover, never obscuring subject/snippet). */}
-      {hasQuickActions && (
-        <span
-          data-testid={`mail-row-quick-actions-${item.uid}`}
-          className={`absolute z-10 flex [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1 py-0.5 shadow-[var(--um-shadow-card)] opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-x-0 ${
-            stacked
-              ? onContextMenu
-                ? "right-8 top-1.5"
-                : "right-2 top-1.5"
-              : onContextMenu
-                ? "right-8 top-1/2 -translate-y-1/2"
-                : "right-2 top-1/2 -translate-y-1/2"
-          }`}
-        >
-          {onLabel && (
-            <button
-              type="button"
-              data-testid={`row-label-${item.uid}`}
-              onClick={onLabel}
-              className={quickActionClass}
-              aria-label={t("webmail_next.labels_title", "Labels")}
-              title={t("webmail_next.labels_title", "Labels")}
-            >
-              <Tag className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onSnooze && (
-            <button
-              type="button"
-              data-testid={`row-snooze-${item.uid}`}
-              onClick={onSnooze}
-              className={quickActionClass}
-              aria-label={t("webmail_next.snooze", "Snooze")}
-              title={t("webmail_next.snooze", "Snooze")}
-            >
-              <AlarmClock className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onToggleRead && (
-            <button
-              type="button"
-              onClick={onToggleRead}
-              className={quickActionClass}
-              aria-label={readLabel}
-              title={readLabel}
-            >
-              {item.isUnread ? (
-                <MailOpen className="w-3.5 h-3.5" />
-              ) : (
-                <Mail className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-          {onArchive && (
-            <button
-              type="button"
-              data-testid={`row-archive-${item.uid}`}
-              onClick={onArchive}
-              className={quickActionClass}
-              aria-label={archiveLabel}
-              title={archiveLabel}
-            >
-              <Archive className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              className="p-1 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press"
-              aria-label={deleteLabel}
-              title={deleteLabel}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </span>
-      )}
     </div>
   );
 }

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { Suspense } from "react";
-import { useTranslation } from "react-i18next";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { wsSkeleton } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
@@ -18,8 +17,6 @@ export function SettingsContent({
   suspenseKey: string;
   children: ReactNode;
 }) {
-  const { t } = useTranslation();
-
   return (
     <div
       data-testid="workspace-settings-content"
@@ -27,11 +24,6 @@ export function SettingsContent({
     >
       <div className="mx-auto max-w-[740px] space-y-4 md:space-y-6">
         <WorkspacePageHeader
-          eyebrow={
-            <span className="hidden md:inline">
-              {t("workspace.settings.title")}
-            </span>
-          }
           title={title}
           subtitle={description}
           actions={actions}

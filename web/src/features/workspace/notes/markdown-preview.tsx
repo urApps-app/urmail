@@ -41,11 +41,17 @@ function sanitizeStrictUrl(raw: string): string | null {
   }
 }
 
+const MAX_INLINE_DEPTH = 4;
+
 function renderInline(
   text: string,
   keyPrefix: string,
   opts: MarkdownStrictOptions = {},
+  depth = 0,
 ): React.ReactNode[] {
+  if (depth >= MAX_INLINE_DEPTH) {
+    return [text];
+  }
   const nodes: React.ReactNode[] = [];
   // Matches: ![alt](url), [label](url), `code`, **bold**, *italic*
   const tokenRe =
@@ -101,11 +107,11 @@ function renderInline(
             }
             className="text-[var(--um-ink-emphasis)] underline decoration-[var(--um-border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--um-ink)]"
           >
-            {match[4]}
+            {renderInline(match[4], `${key}-a`, opts, depth + 1)}
           </a>,
         );
       } else {
-        nodes.push(match[4]);
+        nodes.push(renderInline(match[4], `${key}-a`, opts, depth + 1));
       }
     } else if (match[6] !== undefined) {
       nodes.push(
@@ -122,13 +128,13 @@ function renderInline(
           key={key}
           className="font-semibold text-[var(--um-ink-emphasis)]"
         >
-          {match[7]}
+          {renderInline(match[7], `${key}-b`, opts, depth + 1)}
         </strong>,
       );
     } else if (match[8] !== undefined) {
       nodes.push(
         <em key={key} className="italic">
-          {match[8]}
+          {renderInline(match[8], `${key}-i`, opts, depth + 1)}
         </em>,
       );
     }

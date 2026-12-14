@@ -4297,7 +4297,6 @@
   "workspace.tasks.status.done": "已完成",
   "workspace.tasks.status.in_progress": "进行中",
   "workspace.tasks.status.todo": "待办",
-  "workspace.tasks.subtitle": "通过列表与看板视图协作管理个人及团队任务。",
   "workspace.tasks.title": "团队任务",
   "workspace.tasks.toast.created": "任务已创建",
   "workspace.tasks.toast.deleted": "任务已删除",

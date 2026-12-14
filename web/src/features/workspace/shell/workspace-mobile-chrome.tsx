@@ -12,6 +12,7 @@ import {
   Blocks,
   HelpCircle,
   LogOut,
+  Mail,
   Menu,
   MoreHorizontal,
   Search,
@@ -202,10 +203,11 @@ export function MobileHeader({
             />
           ) : (
             <span
+              data-testid="mobile-brand-mark"
               aria-hidden="true"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] bg-[var(--um-ink)] text-[11px] font-bold text-[var(--um-ground)]"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] bg-[var(--um-ink)] text-[var(--um-ground)]"
             >
-              {brandName.charAt(0).toUpperCase()}
+              <Mail className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           )}
           <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-[var(--um-ink-emphasis)]">
@@ -278,7 +280,7 @@ export function MobileBottomBar({
             {showMailBadge && (
               <span
                 data-testid="workspace-mobile-nav-mail-badge"
-                className="absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
+                className="absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ink-emphasis)] tabular-nums"
               >
                 {formatBadgeCount(unreadMailCount)}
               </span>
@@ -287,10 +289,10 @@ export function MobileBottomBar({
               <span
                 data-testid="workspace-mobile-nav-tasks-badge"
                 className={[
-                  "absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+                  "absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full border px-1 text-[10px] font-semibold leading-none tabular-nums",
                   hasOverdueTasks
-                    ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
-                    : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
+                    ? "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
+                    : "border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
                 ].join(" ")}
               >
                 {formatBadgeCount(openTasksCount)}
@@ -417,19 +419,14 @@ export function MobileSheet({
               onClose();
               onOpenCommandPalette();
             }}
-            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-[13px] text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            className="flex min-h-11 w-full items-center gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-[13px] text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
-            <span className="flex items-center gap-2">
-              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {t("workspace.command.open", {
-                  defaultValue: "Quick search",
-                })}
-              </span>
+            <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {t("workspace.command.open", {
+                defaultValue: "Quick search",
+              })}
             </span>
-            <kbd className="font-sans text-[11px] tabular-nums text-[var(--um-ink-muted)]">
-              ⌘K
-            </kbd>
           </button>
 
           <div

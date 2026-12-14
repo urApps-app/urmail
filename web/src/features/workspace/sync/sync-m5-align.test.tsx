@@ -19,7 +19,11 @@ import {
   registerSyncConfirmHost,
   runWithSyncConfirm,
 } from "./sync-confirm-flow";
-import { SYNC_REASON_KEYS } from "./sync-labels";
+import {
+  SYNC_REASON_KEYS,
+  SYNC_REASON_UNKNOWN_KEY,
+  syncReasonKey,
+} from "./sync-labels";
 import { useSyncAwareApiError } from "./use-sync-api-error";
 
 const h = vi.hoisted(() => ({ mailboxRequest: vi.fn() }));
@@ -125,6 +129,17 @@ describe("A2: stable codes introduced by the backend are labelled", () => {
       "SPLIT_ORPHAN",
     ]) {
       expect(SYNC_REASON_KEYS[code]).toBe(`workspace.sync.reason.${code}`);
+    }
+  });
+
+  it("maps backend fallback codes and normalizes casing without returning unknown", () => {
+    for (const code of [
+      "PUSH_FAILED",
+      "UNREACHABLE_24H",
+      "USER_REVIEW",
+      "precondition_failed",
+    ]) {
+      expect(syncReasonKey(code)).not.toBe(SYNC_REASON_UNKNOWN_KEY);
     }
   });
 });

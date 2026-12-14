@@ -83,4 +83,18 @@ describe("MarkdownPreview", () => {
     expect(table?.querySelectorAll("th")).toHaveLength(2);
     expect(table?.querySelector("tbody td strong")?.textContent).toBe("2");
   });
+
+  it("renders inline code nested inside bold and italic without literal backticks", () => {
+    const md =
+      "修复 **原生 `<select>` 双箭头重叠** 与 *斜体 `ws-press` 反馈*。";
+    render(<MarkdownPreview content={md} />);
+    const preview = screen.getByTestId("markdown-preview");
+    const strong = preview.querySelector("strong");
+    expect(strong?.querySelector("code")?.textContent).toBe("<select>");
+    expect(strong?.textContent).toBe("原生 <select> 双箭头重叠");
+    expect(preview.textContent).not.toContain("`");
+
+    const em = preview.querySelector("em");
+    expect(em?.querySelector("code")?.textContent).toBe("ws-press");
+  });
 });

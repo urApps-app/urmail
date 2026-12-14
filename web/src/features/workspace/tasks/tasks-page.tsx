@@ -556,8 +556,7 @@ export function TasksPageDefault() {
         <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-5">
           <WorkspacePageHeader
             title={t("workspace.tasks.title")}
-            subtitle={t("workspace.tasks.subtitle")}
-            className="px-0 pb-4 pt-0 md:px-0"
+            className="px-0 pb-3.5 pt-0 md:px-0"
             segmented={
               <WorkspaceSegmentedControl
                 value={viewMode}

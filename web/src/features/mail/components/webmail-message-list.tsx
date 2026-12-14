@@ -1427,7 +1427,7 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="@container/list-header min-h-11 max-md:min-h-10 max-md:h-10 px-3 max-md:px-2.5 py-1.5 max-md:py-0 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
+        <div className="@container/list-header min-h-11 max-md:min-h-9 max-md:h-9 px-3 max-md:px-2.5 py-1.5 max-md:py-0 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
           <div className="flex flex-auto basis-max max-w-full min-w-0 flex-wrap max-md:flex-nowrap items-center gap-x-2 gap-y-0.5">
             <Button
               data-testid="select-all-button"
@@ -1537,7 +1537,7 @@ export function WebmailMessageList({
       <div
         ref={parentRef}
         data-testid="message-rows-container"
-        className="flex-1 overflow-y-auto contain-strict will-change-scroll"
+        className="flex-1 overflow-y-auto contain-strict will-change-scroll max-md:pb-24"
         style={{ contain: "layout paint" }}
       >
         {items.length === 0 ? (
@@ -1690,6 +1690,7 @@ export function WebmailMessageList({
             <SkeletonRow height={rowHeight} />
           </div>
         )}
+        <div aria-hidden="true" className="h-24 shrink-0 md:hidden" />
       </div>
       {contextHandlers && (
         <WebmailRowContextMenu

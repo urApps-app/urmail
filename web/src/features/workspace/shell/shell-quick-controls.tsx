@@ -107,7 +107,7 @@ export function ShellQuickControls({
               defaultValue: "Appearance",
             })}
             data-testid="workspace-theme-segmented"
-            className="inline-flex h-8 items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] p-0.5"
+            className="inline-flex h-8 items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--ws-seg-track)] p-0.5"
           >
             {THEME_OPTIONS.map((opt) => {
               const ModeIcon = opt.Icon;
@@ -129,7 +129,7 @@ export function ShellQuickControls({
                   className={[
                     "inline-flex h-7 w-7 items-center justify-center rounded-[calc(var(--um-radius-md)-2px)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                     active
-                      ? "bg-[var(--um-surface)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
+                      ? "border border-[var(--ws-seg-thumb-border)] bg-[var(--ws-seg-thumb)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
                       : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                   ].join(" ")}
                 >
@@ -216,7 +216,7 @@ export function ShellQuickControls({
             defaultValue: "Appearance",
           })}
           data-testid="workspace-mobile-theme-segmented"
-          className="inline-flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] p-0.5"
+          className="inline-flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--ws-seg-track)] p-0.5"
         >
           {THEME_OPTIONS.map((opt) => {
             const ModeIcon = opt.Icon;
@@ -238,7 +238,7 @@ export function ShellQuickControls({
                 className={[
                   "inline-flex h-10 w-11 items-center justify-center rounded-[calc(var(--um-radius-md)-2px)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                   active
-                    ? "bg-[var(--um-surface)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
+                    ? "border border-[var(--ws-seg-thumb-border)] bg-[var(--ws-seg-thumb)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
                     : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                 ].join(" ")}
               >

@@ -19,20 +19,53 @@ export interface NotificationFeedItem {
 }
 
 const CORE_SOURCE_KEYS: Record<string, string> = {
-  "core:mail": "workspace.notifications.source.mail",
-  "core:calendar": "workspace.notifications.source.calendar",
-  "core:tasks": "workspace.notifications.source.tasks",
-  "core:notes": "workspace.notifications.source.notes",
-  "core:security": "workspace.notifications.source.security",
+  mail: "workspace.notifications.source.mail",
+  calendar: "workspace.notifications.source.calendar",
+  tasks: "workspace.notifications.source.tasks",
+  notes: "workspace.notifications.source.notes",
+  security: "workspace.notifications.source.security",
+  contacts: "workspace.nav.contacts",
 };
+
+const CORE_NOTIFICATION_TYPE_KEYS: Record<string, string> = {
+  "mail.received": "workspace.notifications.mail.received",
+  "calendar.invitation": "workspace.notifications.calendar.invitation",
+  "task.assigned": "workspace.notifications.task.assigned",
+  "task.due": "workspace.notifications.task.due",
+  "note.comment": "workspace.notifications.note.comment",
+  "security.alert": "workspace.notifications.security.alert",
+};
+
+const RAW_KEY_PATTERN = /^[a-z0-9_]+(\.[a-z0-9_-]+)+$/i;
+
+function resolveCoreSourceKey(source: string): string | undefined {
+  const normalized = source
+    .trim()
+    .toLowerCase()
+    .replace(/^core:/, "");
+  return CORE_SOURCE_KEYS[normalized];
+}
 
 function humanizeSource(source: string): string {
   const raw = source
-    .replace(/^(plugin:|local\.)/, "")
+    .replace(/^(plugin:|core:|local\.)/, "")
     .replace(/[-_.]+/g, " ")
     .trim();
   if (!raw) return source;
   return raw.replace(/\b\p{L}/gu, (char) => char.toLocaleUpperCase());
+}
+
+function extractParamDetail(
+  params: Record<string, unknown> | undefined,
+): string {
+  if (!params) return "";
+  for (const key of ["title", "subject", "summary", "name", "message"]) {
+    const val = params[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  return "";
 }
 
 export function NotificationRow({
@@ -42,15 +75,96 @@ export function NotificationRow({
   item: NotificationFeedItem;
   onMark: (id: number) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const hasExists = typeof i18n?.exists === "function";
+  const keyExists = (key: string) => (hasExists ? i18n.exists(key) : false);
+
   const sourceKey = item.source_app
-    ? CORE_SOURCE_KEYS[item.source_app]
+    ? resolveCoreSourceKey(item.source_app)
     : undefined;
   const sourceName = item.source_app
     ? sourceKey
       ? t(sourceKey)
       : humanizeSource(item.source_app)
     : "";
+
+  const detail = extractParamDetail(item.params);
+
+  const titleText = (() => {
+    const titleKey = item.title_key?.trim() ?? "";
+    const typeKey = CORE_NOTIFICATION_TYPE_KEYS[item.type_id];
+    const prefixedTitleKey = titleKey
+      ? `workspace.notifications.${titleKey}`
+      : "";
+    const prefixedTypeKey = item.type_id
+      ? `workspace.notifications.${item.type_id}`
+      : "";
+
+    if (hasExists) {
+      if (titleKey && keyExists(titleKey)) {
+        return t(titleKey, { replace: item.params });
+      }
+      if (prefixedTitleKey && keyExists(prefixedTitleKey)) {
+        const label = t(prefixedTitleKey, { replace: item.params });
+        return detail && !label.includes(detail)
+          ? `${label} · ${detail}`
+          : label;
+      }
+      if (typeKey && keyExists(typeKey)) {
+        const label = t(typeKey, { replace: item.params });
+        return detail && !label.includes(detail)
+          ? `${label} · ${detail}`
+          : label;
+      }
+      if (prefixedTypeKey && keyExists(prefixedTypeKey)) {
+        const label = t(prefixedTypeKey, { replace: item.params });
+        return detail && !label.includes(detail)
+          ? `${label} · ${detail}`
+          : label;
+      }
+      if (detail) {
+        return detail;
+      }
+      return t(titleKey || item.type_id, {
+        replace: item.params,
+        defaultValue: item.type_id,
+      });
+    }
+
+    if ((!titleKey || titleKey === item.type_id) && typeKey) {
+      return t(typeKey, { replace: item.params });
+    }
+    if (titleKey in CORE_NOTIFICATION_TYPE_KEYS) {
+      return t(CORE_NOTIFICATION_TYPE_KEYS[titleKey], { replace: item.params });
+    }
+    return t(titleKey || item.type_id, {
+      replace: item.params,
+      defaultValue: item.type_id,
+    });
+  })();
+
+  const bodyText = (() => {
+    const bodyKey = item.body_key?.trim() ?? "";
+    if (!bodyKey) return "";
+    if (hasExists) {
+      if (keyExists(bodyKey)) {
+        return t(bodyKey, { replace: item.params });
+      }
+      const prefixed = `workspace.notifications.${bodyKey}`;
+      if (keyExists(prefixed)) {
+        return t(prefixed, { replace: item.params });
+      }
+      if (RAW_KEY_PATTERN.test(bodyKey)) {
+        const fallback =
+          (typeof item.params?.body === "string" && item.params.body.trim()) ||
+          (typeof item.params?.preview === "string" &&
+            item.params.preview.trim()) ||
+          "";
+        return fallback;
+      }
+    }
+    return t(bodyKey, { replace: item.params });
+  })();
 
   return (
     <li
@@ -86,21 +200,15 @@ export function NotificationRow({
                   if (!item.read_unix) onMark(item.id);
                 }}
               >
-                {t(item.title_key, {
-                  replace: item.params,
-                  defaultValue: item.type_id,
-                })}
+                {titleText}
               </Link>
             ) : (
-              t(item.title_key, {
-                replace: item.params,
-                defaultValue: item.type_id,
-              })
+              titleText
             )}
           </div>
-          {item.body_key && (
+          {bodyText && (
             <p className="text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
-              {t(item.body_key, { replace: item.params })}
+              {bodyText}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">

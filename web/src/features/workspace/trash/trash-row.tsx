@@ -25,6 +25,34 @@ const TRASHED_BY_KEYS: Record<string, string> = {
   legacy: "workspace.trash.by_legacy",
 };
 
+const NON_EXTERNAL_SOURCE_LABELS = new Set([
+  "legacy",
+  "local",
+  "member",
+  "system",
+  "bulk",
+  "历史删除",
+  "本地删除",
+  "由你删除",
+  "由系统删除",
+  "批量删除",
+  "deleted earlier",
+  "deleted locally",
+]);
+
+function hasExternalSourceName(
+  item: TrashItem,
+  byLabel: string | undefined,
+): boolean {
+  const raw = item.source_name?.trim();
+  if (!raw) return false;
+  if (item.trashed_by === "legacy") return false;
+  const lower = raw.toLowerCase();
+  if (NON_EXTERNAL_SOURCE_LABELS.has(lower)) return false;
+  if (byLabel && lower === byLabel.trim().toLowerCase()) return false;
+  return true;
+}
+
 export interface RowState {
   /** 409 TRASH_RESTORE_CONFLICT：同 UID / 同键条目已存在，只能「作为副本恢复」。 */
   conflict?: boolean;
@@ -49,6 +77,8 @@ export function TrashRow({
   const { t, i18n } = useTranslation();
   const days = Math.max(0, item.days_left);
   const by = item.trashed_by ? TRASHED_BY_KEYS[item.trashed_by] : undefined;
+  const byLabel = by ? t(by) : undefined;
+  const externalSource = hasExternalSourceName(item, byLabel);
   const expired = state?.expired === true;
   const lowRetention = !expired && days <= 5;
   const retentionPercent = expired
@@ -79,13 +109,13 @@ export function TrashRow({
             <p className="text-xs text-[var(--um-ink-muted)] tabular-nums">
               {[
                 item.collection_name ? safeText(item.collection_name, 80) : "",
-                item.source_name
+                externalSource && item.source_name
                   ? t("workspace.trash.from_source", {
                       name: safeText(item.source_name, 80),
                     })
                   : "",
                 t("workspace.trash.deleted_at", { time: fmt(item.deleted_at) }),
-                by ? t(by) : "",
+                byLabel ?? "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -122,7 +152,7 @@ export function TrashRow({
                   : t("workspace.trash.days_left", { count: days })}
               </p>
             </div>
-            {item.source_name && !expired && (
+            {externalSource && item.source_name && !expired && (
               <p className="text-xs text-[var(--um-ink-muted)]">
                 {t("workspace.trash.restore_recreates", {
                   name: safeText(item.source_name, 80),

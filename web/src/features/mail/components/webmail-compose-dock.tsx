@@ -1147,7 +1147,7 @@ export function WebmailComposeDock({
                         data-testid="compose-from-select"
                         value={from}
                         onChange={(e) => handleSelectIdentity(e.target.value)}
-                        className="ws-select h-7 rounded-[var(--um-radius-sm)] bg-transparent pl-1.5 pr-7 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                        className="ws-select h-7 w-auto max-w-full rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] pl-2 pr-7 text-xs font-medium text-[var(--um-ink)] hover:border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                       >
                         {identities.map((id) => (
                           <option key={id.address} value={id.address}>

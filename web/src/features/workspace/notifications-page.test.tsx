@@ -266,3 +266,24 @@ it("marks all unread notifications as read and hides button when none are unread
     { method: "PATCH" },
   );
 });
+
+it("resolves bare core notification type keys and non-prefixed source_app values", async () => {
+  vi.mocked(mailboxRequest).mockResolvedValue({
+    items: [
+      {
+        id: 51,
+        type_id: "calendar.invitation",
+        source_app: "calendar",
+        title_key: "calendar.invitation",
+        params: { title: "Design Review" },
+        created_unix: 350100,
+      },
+    ],
+  });
+  open("/workspace/notifications");
+
+  expect(
+    await screen.findByText("workspace.notifications.calendar.invitation"),
+  ).toBeTruthy();
+  expect(screen.getByTestId("notification-source-51")).toBeTruthy();
+});
