@@ -209,6 +209,124 @@
   }
 }
 
+/* Ink & Vellum Studio motion choreography keyframes (pure CSS, zero external deps) */
+@keyframes ws-enter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ws-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ws-drawer-slide {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ws-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes ws-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ws-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ws-check-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ws-check-draw {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ws-row-exit {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+    max-height: 92px;
+  }
+  55% {
+    opacity: 0;
+    transform: translateX(-18px);
+    max-height: 92px;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-18px);
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    border-width: 0;
+  }
+}
+
+@keyframes ws-undo-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -221,7 +339,20 @@
 
   .vellum-enter,
   .vellum-press,
-  .vellum-press:active {
+  .vellum-press:active,
+  .ws-enter,
+  .ws-stagger > *,
+  .ws-press,
+  .ws-press:active,
+  .ws-view-enter,
+  .ws-drawer-slide,
+  .ws-sheet-up,
+  .ws-popover-in,
+  .ws-modal-in,
+  .ws-check-pop,
+  .ws-check-draw,
+  .ws-row-exit,
+  .ws-undo-progress {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -240,6 +371,129 @@
 
   .vellum-press:active:not(:disabled) {
     transform: scale(0.98);
+  }
+
+  /* Ink & Vellum Studio workspace motion primitives */
+  .ws-enter {
+    animation: ws-enter-rise var(--ws-dur-view, 280ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-stagger > * {
+    animation: ws-enter-rise var(--ws-dur-view, 280ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+  .ws-stagger > *:nth-child(1) {
+    animation-delay: 0ms;
+  }
+  .ws-stagger > *:nth-child(2) {
+    animation-delay: 42ms;
+  }
+  .ws-stagger > *:nth-child(3) {
+    animation-delay: 84ms;
+  }
+  .ws-stagger > *:nth-child(4) {
+    animation-delay: 126ms;
+  }
+  .ws-stagger > *:nth-child(5) {
+    animation-delay: 168ms;
+  }
+  .ws-stagger > *:nth-child(6) {
+    animation-delay: 210ms;
+  }
+  .ws-stagger > *:nth-child(n + 7) {
+    animation-delay: 240ms;
+  }
+
+  .ws-press {
+    transition:
+      transform var(--ws-dur-instant, 90ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      background-color var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      border-color var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      color var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      box-shadow var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+  .ws-press:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  .ws-view-enter {
+    animation: ws-view-enter var(--ws-dur-base, 220ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-drawer-slide {
+    animation: ws-drawer-slide var(--ws-dur-panel, 240ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-sheet-up {
+    animation: ws-sheet-up 260ms
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-popover-in {
+    animation: ws-popover-in var(--ws-dur-fast, 160ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-modal-in {
+    animation: ws-modal-in var(--ws-dur-fast, 160ms)
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-check-pop {
+    animation: ws-check-pop var(--ws-dur-panel, 240ms)
+      var(--ws-ease-spring, cubic-bezier(0.34, 1.36, 0.64, 1));
+  }
+
+  .ws-check-draw {
+    stroke-dasharray: 22;
+    stroke-dashoffset: 0;
+    animation: ws-check-draw 200ms
+      var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  .ws-row-exit {
+    overflow: hidden;
+    pointer-events: none;
+    animation: ws-row-exit var(--ws-dur-base, 220ms)
+      var(--ws-ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards;
+  }
+
+  .ws-undo-progress {
+    transform-origin: left center;
+    animation: ws-undo-progress var(--ws-undo-duration, 5000ms) linear forwards;
+  }
+
+  /* Hover quick-actions reveal with horizontal slide; touch keeps actions visible */
+  .ws-hover-actions {
+    opacity: 0;
+    transform: translateX(6px);
+    pointer-events: none;
+    transition:
+      opacity var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      transform var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+  .group:hover .ws-hover-actions,
+  .group:focus-within .ws-hover-actions {
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+  @media (hover: none) {
+    .ws-hover-actions {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
   }
 
   /* REVIEW-UIUX-009: expand the interactive hit area of dense inline

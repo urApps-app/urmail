@@ -6,47 +6,71 @@
    后缀只表达同 role 内的档位关系，不引入新 role；新 role 走单点注册。 */
 
 :root {
-  /* 方向 01：Vellum Editorial (暖纸墨韵) 基底 */
-  --um-ground: #f9f7f3;
+  /* 方向 01：Ink & Vellum Studio (墨纸工坊) 基底 */
+  --um-ground: #f7f4ee;
   --um-surface: #ffffff;
-  --um-surface-muted: #f2efe9;
-  --um-surface-subtle: #f5f2ec;
-  --um-border: rgba(28, 25, 23, 0.08);
+  --um-surface-muted: #efebe2;
+  --um-surface-subtle: #faf8f4;
+  --um-border: rgba(28, 25, 23, 0.085);
   --um-border-subtle: rgba(28, 25, 23, 0.05);
   --um-ink: #1c1917;
   --um-ink-secondary: #57534e;
-  --um-ink-tertiary: #57534e;
+  --um-ink-tertiary: #6b655e;
   --um-ink-read: var(--um-ink-secondary);
-  --um-ink-disabled: #d6d3d1;
+  --um-ink-disabled: #c7c1b8;
   --um-ink-hover: #292524;
   /* settings 目录令牌迁移（A3，v0.6.20）新增：值取自迁移前 settings 硬编码色；
      ink-emphasis/danger-ring 为 UIUX 复核裁定命名（2026-11-10），单点注册。 */
-  --um-border-strong: rgba(28, 25, 23, 0.16);
-  --um-border-inset: rgba(28, 25, 23, 0.1);
-  --um-surface-inset: #f2efe9;
-  --um-ink-emphasis: #292524;
+  --um-border-strong: rgba(28, 25, 23, 0.165);
+  --um-border-inset: rgba(28, 25, 23, 0.11);
+  --um-surface-inset: #e8e3d8;
+  --um-ink-emphasis: #141210;
   --um-ink-muted: #78716c;
   --um-danger-border-strong: #fca5a5;
   --um-danger-ring: #f87171;
   --um-success-text-strong: #15803d;
   --um-warning-fill-soft: #fffbeb;
   --um-warning-text-deep: #78350f;
-  --um-row-hover: rgba(28, 25, 23, 0.04);
-  --um-row-selected: #eae5db;
+  --um-row-hover: rgba(28, 25, 23, 0.042);
+  --um-row-selected: #eae4d8;
   --um-row-active: #ffffff;
   --um-star: #b45309;
 
-  /* Vellum Editorial：侧栏信笺底、导航当前项墨纸胶囊、纸卡轻影 */
-  --um-sidebar: #f4f1ea;
-  --um-nav-active: #eae5db;
+  /* Ink & Vellum Studio：侧栏暖笺底、导航当前项墨纸胶囊、纸卡轻影 */
+  --um-sidebar: #f1ede4;
+  --um-nav-active: #e6e0d4;
   --um-shadow-card:
-    0 1px 2px rgba(28, 25, 23, 0.03), 0 4px 12px -6px rgba(28, 25, 23, 0.05);
+    0 1px 2px rgba(28, 25, 23, 0.04), 0 4px 14px -6px rgba(28, 25, 23, 0.06);
 
-  --um-radius-sm: 4px;
-  --um-radius-md: 6px;
-  --um-radius-lg: 8px;
+  --um-radius-sm: 5px;
+  --um-radius-md: 8px;
+  --um-radius-lg: 12px;
 
-  --elev-dock: 0 12px 40px rgba(28, 25, 23, 0.14);
+  --elev-dock:
+    0 16px 44px -8px rgba(28, 25, 23, 0.2), 0 0 0 1px var(--um-border-strong);
+
+  /* Workspace internal layout, elevation & motion tokens (--ws-*, outside UI Contract 2) */
+  --ws-rail-width: 60px;
+  --ws-sidebar-expanded: 216px;
+  --ws-subnav-width: 228px;
+  --ws-header-height: 48px;
+  --ws-mobile-header-height: 52px;
+  --ws-mobile-bottom-height: 56px;
+
+  --ws-elev-popover:
+    0 10px 28px -6px rgba(28, 25, 23, 0.14), 0 0 0 1px var(--um-border);
+  --ws-elev-drawer: -12px 0 36px rgba(28, 25, 23, 0.12);
+  --ws-elev-modal:
+    0 24px 56px -12px rgba(28, 25, 23, 0.24), 0 0 0 1px var(--um-border);
+
+  --ws-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ws-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ws-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ws-dur-instant: 90ms;
+  --ws-dur-fast: 160ms;
+  --ws-dur-base: 220ms;
+  --ws-dur-panel: 240ms;
+  --ws-dur-view: 280ms;
 
   /* 状态颜色 */
   --um-color-success: #15803d;
@@ -71,7 +95,7 @@
      Ink on Paper 方向 A 主操作回归墨色系；品牌蓝收缩回注册预算
      （未读点/3px 阅读指示条/焦点环）。值取自既有 ink 词表，零新色。 */
   --um-cta: var(--um-ink);
-  --um-cta-hover: var(--um-ink-hover);
+  --um-cta-hover: #302c28;
   --um-cta-foreground: #ffffff;
   /* T2 AI 强调软底（pm-brand-regress-1 裁定 D2，UIUX 2026-11-28）：
      值 = ai-accent 12% 于纸面的混合，避免消费侧 color-mix。 */
@@ -93,29 +117,59 @@
 
 /* T3 um-shell 桥（pm-brand-regress-1 裁定 D3，UIUX 2026-11-28）：
    shadcn 体系页面（auth/console 登录面）的作用域覆写，冷灰→纸面；
-   primary/ring 语义维持。dark 不新增（决策①b，v1 light-only）。 */
+   primary/ring 语义维持。 */
 .um-shell {
-  --background: #f9f7f3; /* um-ground */
+  --background: #f7f4ee; /* um-ground */
   --foreground: #1c1917; /* um-ink */
   --card: #ffffff; /* um-surface */
   --card-foreground: #1c1917;
   --popover: #ffffff;
   --popover-foreground: #1c1917;
-  --muted: #f2efe9; /* um-surface-muted */
+  --muted: #efebe2; /* um-surface-muted */
   --muted-foreground: #57534e; /* um-ink-secondary */
-  --accent: rgba(28, 25, 23, 0.04); /* um-row-hover */
+  --accent: rgba(28, 25, 23, 0.042); /* um-row-hover */
   --accent-foreground: #1c1917;
-  --border: rgba(28, 25, 23, 0.08); /* um-border */
-  --input: rgba(28, 25, 23, 0.12);
+  --border: rgba(28, 25, 23, 0.085); /* um-border */
+  --input: rgba(28, 25, 23, 0.165);
   --primary: #1c1917;
   --primary-foreground: #ffffff;
-  --secondary: #f2efe9;
+  --secondary: #efebe2;
   --secondary-foreground: #1c1917;
   --ring: #57534e;
-  --console-sidebar: #f4f1ea; /* um-sidebar */
-  --console-sidebar-border: rgba(28, 25, 23, 0.08);
+  --console-sidebar: #f1ede4; /* um-sidebar */
+  --console-sidebar-border: rgba(28, 25, 23, 0.085);
   --console-brand-accent: #1c1917;
   --console-brand-accent-foreground: #ffffff;
+}
+
+/* Radix Portal Bridge (scoped exclusively to /workspace via html[data-ws-surface]):
+   Ensures portaled Dialog, Sheet, DropdownMenu, Popover, Select, Tooltip & Toast
+   automatically inherit Ink & Vellum + active Theme Manifest v3 tokens in both
+   Light and Dark modes without affecting /console or /login. */
+html[data-ws-surface],
+html[data-ws-surface].dark {
+  --background: var(--um-ground);
+  --foreground: var(--um-ink);
+  --card: var(--um-surface);
+  --card-foreground: var(--um-ink);
+  --popover: var(--um-surface);
+  --popover-foreground: var(--um-ink);
+  --muted: var(--um-surface-muted);
+  --muted-foreground: var(--um-ink-secondary);
+  --accent: var(--um-row-hover);
+  --accent-foreground: var(--um-ink);
+  --border: var(--um-border);
+  --input: var(--um-border-strong);
+  --primary: var(--um-cta);
+  --primary-foreground: var(--um-cta-foreground);
+  --secondary: var(--um-surface-muted);
+  --secondary-foreground: var(--um-ink);
+  --destructive: var(--um-danger-strong);
+  --destructive-foreground: var(--um-cta-foreground);
+  --ring: var(--brand-primary);
+  --radius: var(--um-radius-md);
+  --elev-menu: var(--ws-elev-popover);
+  --elev-toast: var(--ws-elev-popover);
 }
 
 [data-urmail-skin="active"] {
@@ -167,9 +221,9 @@
 
 .um-shell[data-radius="standard"],
 .um-workspace-root[data-radius="standard"] {
-  --um-radius-sm: 4px;
-  --um-radius-md: 6px;
-  --um-radius-lg: 8px;
+  --um-radius-sm: 5px;
+  --um-radius-md: 8px;
+  --um-radius-lg: 12px;
   --radius: var(--um-radius-md);
 }
 
@@ -376,11 +430,18 @@
 }
 
 .um-skeleton-fade {
-  animation: um-fade-in 200ms ease-out;
+  animation: um-fade-in 200ms ease-out both;
 }
 
 .um-skeleton-block {
   border-radius: var(--um-radius-sm);
+  background-color: var(--um-surface-muted);
+}
+
+/* Suppress harsh pulse animations on workspace skeleton placeholders in favor
+   of unified static fade-in (preserves SVG icon indicators and /console). */
+html[data-ws-surface] [aria-hidden="true"].animate-pulse:not(svg) {
+  animation: um-fade-in 200ms ease-out both;
   background-color: var(--um-surface-muted);
 }
 
@@ -398,56 +459,66 @@
 :root.dark,
 .dark {
   color-scheme: dark;
-  --um-ground: #161513;
+  --um-ground: #151412;
   --um-surface: #1d1b18;
-  --um-surface-muted: #25221e;
-  --um-surface-subtle: var(--um-surface-muted);
-  --um-surface-inset: #2a2722;
-  --um-border: rgba(237, 234, 228, 0.08);
-  --um-border-subtle: rgba(237, 234, 228, 0.05);
-  --um-border-strong: rgba(237, 234, 228, 0.14);
-  --um-border-inset: rgba(237, 234, 228, 0.1);
-  --um-ink: #edeae4;
-  --um-ink-secondary: #b8b2a7;
-  --um-ink-tertiary: #b8b2a7;
+  --um-surface-subtle: #22201c;
+  --um-surface-muted: #27241f;
+  --um-surface-inset: #2d2923;
+  --um-border: rgba(237, 233, 226, 0.09);
+  --um-border-subtle: rgba(237, 233, 226, 0.055);
+  --um-border-strong: rgba(237, 233, 226, 0.18);
+  --um-border-inset: rgba(237, 233, 226, 0.12);
+  --um-ink: #ede9e2;
+  --um-ink-secondary: #b7b1a6;
+  --um-ink-tertiary: #a39c90;
   --um-ink-read: var(--um-ink-secondary);
-  --um-ink-emphasis: #f5f2ec;
-  --um-ink-muted: #8a8378;
-  --um-ink-disabled: #5c5751;
-  --um-ink-hover: #f5f2ec;
-  --um-row-hover: rgba(237, 234, 228, 0.05);
-  --um-row-selected: #2a2722;
-  --um-row-active: #1d1b18;
+  --um-ink-emphasis: #f7f5f0;
+  --um-ink-muted: #8c857a;
+  --um-ink-disabled: #5a554e;
+  --um-ink-hover: #f7f5f0;
+  --um-row-hover: rgba(237, 233, 226, 0.055);
+  --um-row-selected: #2c2822;
+  --um-row-active: #25221e;
   --um-star: #fbbf24;
-  --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
-  --um-sidebar: #12110f;
+  --um-color-success: #4ade80;
+  --um-color-warning: #fbbf24;
+  --um-color-danger: #f87171;
+  --elev-dock:
+    0 20px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(237, 233, 226, 0.22);
+  --um-sidebar: #11100e;
   --um-nav-active: #2a2722;
-  --um-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --um-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.34);
+  --ws-elev-popover:
+    0 12px 32px rgba(0, 0, 0, 0.54), 0 0 0 1px var(--um-border-strong);
+  --ws-elev-drawer: -12px 0 40px rgba(0, 0, 0, 0.56);
+  --ws-elev-modal:
+    0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px var(--um-border-strong);
   --brand-primary: #60a5fa;
   --um-brand-strong: #93c5fd;
-  --um-brand-soft: rgba(96, 165, 250, 0.14);
-  --um-brand-border: rgba(96, 165, 250, 0.32);
+  --um-brand-soft: rgba(96, 165, 250, 0.16);
+  --um-brand-border: rgba(96, 165, 250, 0.34);
   --um-cta: var(--um-ink);
-  --um-cta-hover: var(--um-ink-hover);
-  --um-cta-foreground: #161513;
+  --um-cta-hover: #ffffff;
+  --um-cta-foreground: #151412;
   --um-ai-accent: #f59e0b;
   --um-ai-accent-strong: #fbbf24;
   --um-ai-accent-soft: #231f1a;
-  --um-warning-fill: rgba(146, 64, 14, 0.25);
-  --um-warning-fill-soft: rgba(146, 64, 14, 0.16);
+  --um-warning-strong: #f59e0b;
+  --um-warning-fill: rgba(146, 64, 14, 0.28);
+  --um-warning-fill-soft: rgba(146, 64, 14, 0.18);
   --um-warning-border: rgba(245, 158, 11, 0.35);
   --um-warning-text: #fbbf24;
   --um-warning-text-strong: #fcd34d;
   --um-warning-text-deep: #fde68a;
   --um-danger-fill: rgba(153, 27, 27, 0.32);
-  --um-danger-fill-soft: rgba(153, 27, 27, 0.2);
-  --um-danger-border: rgba(248, 113, 113, 0.32);
-  --um-danger-border-strong: rgba(248, 113, 113, 0.45);
+  --um-danger-fill-soft: rgba(153, 27, 27, 0.22);
+  --um-danger-border: rgba(248, 113, 113, 0.34);
+  --um-danger-border-strong: rgba(248, 113, 113, 0.48);
   --um-danger-ring: #f87171;
   --um-danger-text: #fca5a5;
   --um-danger-strong: #ef4444;
   --um-danger-strong-hover: #f87171;
-  --um-success-fill: rgba(22, 101, 52, 0.24);
+  --um-success-fill: rgba(22, 101, 52, 0.28);
   --um-success-border: rgba(74, 222, 128, 0.32);
   --um-success-text: #86efac;
   --um-success-text-strong: #4ade80;
@@ -455,27 +526,27 @@
 
 :root.dark .um-shell,
 .dark .um-shell {
-  --background: #161513;
-  --foreground: #edeae4;
+  --background: #151412;
+  --foreground: #ede9e2;
   --card: #1d1b18;
-  --card-foreground: #edeae4;
+  --card-foreground: #ede9e2;
   --popover: #1d1b18;
-  --popover-foreground: #edeae4;
-  --muted: #25221e;
-  --muted-foreground: #b8b2a7;
-  --accent: rgba(237, 234, 228, 0.05);
-  --accent-foreground: #edeae4;
-  --border: rgba(237, 234, 228, 0.08);
-  --input: rgba(237, 234, 228, 0.13);
-  --primary: #edeae4;
-  --primary-foreground: #161513;
-  --secondary: #25221e;
-  --secondary-foreground: #edeae4;
-  --ring: #b8b2a7;
-  --console-sidebar: #12110f;
-  --console-sidebar-border: rgba(237, 234, 228, 0.08);
-  --console-brand-accent: #edeae4;
-  --console-brand-accent-foreground: #161513;
+  --popover-foreground: #ede9e2;
+  --muted: #27241f;
+  --muted-foreground: #b7b1a6;
+  --accent: rgba(237, 233, 226, 0.055);
+  --accent-foreground: #ede9e2;
+  --border: rgba(237, 233, 226, 0.09);
+  --input: rgba(237, 233, 226, 0.18);
+  --primary: #ede9e2;
+  --primary-foreground: #151412;
+  --secondary: #27241f;
+  --secondary-foreground: #ede9e2;
+  --ring: #b7b1a6;
+  --console-sidebar: #11100e;
+  --console-sidebar-border: rgba(237, 233, 226, 0.09);
+  --console-brand-accent: #ede9e2;
+  --console-brand-accent-foreground: #151412;
 }
 
 /* When an active skin is applied on <html>, let .um-shell inherit skin tokens
@@ -676,33 +747,36 @@ html[data-ws-surface]
   border-color: var(--um-border-strong);
 }
 
-/* 原生 select：去掉系统箭头，统一为自绘 chevron（两段渐变线，颜色取 currentColor）。 */
-html[data-ws-surface] select:not([class*="appearance-none"]) {
+/* 原生 select：彻底去除系统下拉三角，统一为单一高精 SVG chevron（杜绝双箭头）。 */
+html[data-ws-surface] select:not([class*="appearance-none"]),
+html[data-ws-surface] select.ws-select,
+select.ws-select {
   appearance: none;
   -webkit-appearance: none;
+  -moz-appearance: none;
   padding-right: 2rem;
   background-repeat: no-repeat;
-  background-size:
-    6px 6px,
-    6px 6px;
-  background-position:
-    right 15px center,
-    right 10px center;
-  background-image:
-    linear-gradient(
-      to top right,
-      transparent calc(50% - 0.7px),
-      color-mix(in srgb, currentColor 62%, transparent) calc(50% - 0.7px),
-      color-mix(in srgb, currentColor 62%, transparent) calc(50% + 0.7px),
-      transparent calc(50% + 0.7px)
-    ),
-    linear-gradient(
-      to top left,
-      transparent calc(50% - 0.7px),
-      color-mix(in srgb, currentColor 62%, transparent) calc(50% - 0.7px),
-      color-mix(in srgb, currentColor 62%, transparent) calc(50% + 0.7px),
-      transparent calc(50% + 0.7px)
-    );
+  background-size: 14px 14px;
+  background-position: right 0.625rem center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2357534e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+:root.dark[data-ws-surface] select:not([class*="appearance-none"]),
+:root.dark[data-ws-surface] select.ws-select,
+.dark select.ws-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b7b1a6' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+/* 自带外部 Chevron 图标且声明 appearance-none 的原生 select，强制清除浏览器默认箭头与背景图。 */
+html[data-ws-surface] select[class*="appearance-none"]:not(.ws-select) {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: none;
+}
+
+html[data-ws-surface] select::-ms-expand {
+  display: none;
 }
 
 /* 禁用态墨色实心主按钮：纸面灰底 + 次级墨色文字，且不再叠加 opacity。 */
