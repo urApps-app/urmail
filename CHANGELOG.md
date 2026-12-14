@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.8.0] - 2026-12-14
+
+### 新特性与优化
+- **Ink & Vellum Studio（工作台全量视觉重塑）**：落地 Wave 0 语义令牌体系，对工作台首页、邮件（收件箱、读信、写信与浮层）、日历、任务、笔记、通讯录、外部来源同步与回收站完成统一 Ink & Vellum 重塑；统一隐藏样式化 `<select>` 的原生 `::picker-icon` 箭头，并修复日程日期 `MM-DD` 展示、CardDAV 侧栏标题截断与移动端重复新建按钮等细节。
+- **Ink & Vellum Console 与应用商店**：建立管理控制台 Wave 0 基础架构，完成全控制台页面（总览、系统、站点、管理员、域名、邮箱、组织架构、Open API 与审计）的 Ink & Vellum 重塑，新增宝塔风格应用商店体验，并修复 Phase 4 视觉评审 P0/P1 问题。
+
 ## [2.7.5] - 2026-12-14
 
 ### 优化与修复
