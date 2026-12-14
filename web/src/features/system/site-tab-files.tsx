@@ -24,6 +24,7 @@ import {
 import { formatBytes } from "@/lib/format-bytes";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -385,18 +386,10 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
 
   return (
     <div className="space-y-4">
-      {errorText && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          {errorText}
-        </div>
-      )}
-      {feedback && (
-        <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-4 py-2 text-sm text-[var(--console-status-ok-text)]">
-          {feedback}
-        </div>
-      )}
+      {errorText && <InlineAlert variant="destructive" message={errorText} />}
+      {feedback && <InlineAlert variant="success" message={feedback} />}
 
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <CardTitle className="text-base">
@@ -404,7 +397,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 defaultValue: "站点沙盒文件管理器",
               })}
             </CardTitle>
-            <CardDescription className="font-mono text-xs">
+            <CardDescription className="font-mono text-xs tabular-nums">
               {t("site_workbench.files_summary_line", {
                 siteKey,
                 count: siteFileCount,
@@ -413,7 +406,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted">
+            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--background))] px-3 text-xs font-medium hover:bg-[var(--console-surface-hover,var(--muted))] console-press">
               <Upload className="h-3.5 w-3.5" />
               {t("site_workbench.files_upload")}
               <input
@@ -426,7 +419,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 }}
               />
             </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
+            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90 console-press">
               <Archive className="h-3.5 w-3.5" />
               {t("site_workbench.files_zip_deploy")}
               <input
@@ -442,6 +435,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             <Button
               variant="outline"
               size="sm"
+              className="h-8 console-press"
               onClick={() => {
                 setCreateModal("file");
                 setCreateName("");
@@ -453,6 +447,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             <Button
               variant="outline"
               size="sm"
+              className="h-8 console-press"
               onClick={() => {
                 setCreateModal("folder");
                 setCreateName("");
@@ -464,6 +459,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             <Button
               variant="outline"
               size="sm"
+              className="h-8 console-press"
               onClick={() => void handleOpenReleases()}
             >
               <History className="mr-1 h-3.5 w-3.5" />
@@ -471,7 +467,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             </Button>
             <a
               href={fsExportZipUrl(siteId)}
-              className="inline-flex items-center gap-1 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--background))] px-3 text-xs font-medium hover:bg-[var(--console-surface-hover,var(--muted))] console-press"
             >
               <Download className="h-3.5 w-3.5" />
               {t("site_workbench.files_download_all")}
@@ -480,6 +476,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               type="button"
               variant={batchMode ? "secondary" : "outline"}
               size="sm"
+              className="h-8 console-press"
               onClick={toggleBatchMode}
             >
               <ListChecks className="mr-1 h-3.5 w-3.5" />
@@ -490,6 +487,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             <Button
               variant="ghost"
               size="sm"
+              className="h-8 w-8 p-0 console-press"
               disabled={loading}
               onClick={() => void loadDir(currentDir)}
             >
@@ -499,7 +497,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         </CardHeader>
 
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-1 font-mono">
               <button
                 type="button"
@@ -526,8 +524,8 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             </div>
 
             {batchMode && selectedPaths.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="secondary">
+              <div className="flex flex-wrap items-center gap-1.5 console-bulk-bar-in">
+                <Badge variant="secondary" className="tabular-nums">
                   {t("site_workbench.files_selected_count", {
                     count: selectedPaths.length,
                   })}
@@ -535,6 +533,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-7 console-press"
                   onClick={() => {
                     setTransferDest(currentDir);
                     setTransferModal("copy");
@@ -546,6 +545,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-7 console-press"
                   onClick={() => {
                     setTransferDest(currentDir);
                     setTransferModal("move");
@@ -557,6 +557,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-7 console-press"
                   onClick={() => {
                     setCompressName("archive.zip");
                     setCompressOpen(true);
@@ -568,6 +569,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 <Button
                   size="sm"
                   variant="destructive"
+                  className="h-7 console-press"
                   onClick={() => void handleDeletePaths(selectedPaths, true)}
                 >
                   <Trash2 className="mr-1 h-3 w-3" />
@@ -577,153 +579,168 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             )}
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {batchMode && (
-                  <TableHead className="w-10">
-                    <Checkbox
-                      checked={
-                        entries.length > 0 &&
-                        selectedPaths.length === entries.length
-                      }
-                      onCheckedChange={(v) =>
-                        setSelectedPaths(v ? entries.map((e) => e.path) : [])
-                      }
-                    />
+          <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+            <Table className="min-w-[600px]">
+              <TableHeader>
+                <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                  {batchMode && (
+                    <TableHead className="w-10">
+                      <Checkbox
+                        checked={
+                          entries.length > 0 &&
+                          selectedPaths.length === entries.length
+                        }
+                        onCheckedChange={(v) =>
+                          setSelectedPaths(v ? entries.map((e) => e.path) : [])
+                        }
+                      />
+                    </TableHead>
+                  )}
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.files_col_name")}
                   </TableHead>
-                )}
-                <TableHead>{t("site_workbench.files_col_name")}</TableHead>
-                <TableHead>{t("site_workbench.files_col_size")}</TableHead>
-                <TableHead>{t("site_workbench.files_col_mtime")}</TableHead>
-                <TableHead className="text-right">
-                  {t("site_workbench.files_col_actions")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {entries.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={batchMode ? 5 : 4}
-                    className="py-8 text-center text-sm text-muted-foreground"
-                  >
-                    {t("site_workbench.files_empty")}
-                  </TableCell>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.files_col_size")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.files_col_mtime")}
+                  </TableHead>
+                  <TableHead className="text-right whitespace-nowrap">
+                    {t("site_workbench.files_col_actions")}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                entries.map((entry) => {
-                  const checked = selectedPaths.includes(entry.path);
-                  const isZip = entry.name.toLowerCase().endsWith(".zip");
-                  return (
-                    <TableRow key={entry.path}>
-                      {batchMode && (
-                        <TableCell>
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={(v) =>
-                              setSelectedPaths((prev) =>
-                                v
-                                  ? [...prev, entry.path]
-                                  : prev.filter((p) => p !== entry.path),
-                              )
-                            }
-                          />
-                        </TableCell>
-                      )}
-                      <TableCell>
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-2 font-mono text-xs hover:underline"
-                          onClick={() => void openEntry(entry)}
-                        >
-                          {entry.is_dir ? (
-                            <Folder className="h-4 w-4 text-amber-600" />
-                          ) : entry.is_image ? (
-                            <ImageIcon className="h-4 w-4 text-emerald-600" />
-                          ) : (
-                            <FileCode2 className="h-4 w-4 text-muted-foreground" />
-                          )}
-                          <span>{entry.name}</span>
-                        </button>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {entry.is_dir ? "—" : formatBytes(entry.size)}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {formatH23DateTime(entry.mod_time)}
-                      </TableCell>
-                      <TableCell className="text-right space-x-1">
-                        {(entry.is_text || entry.is_image) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
+              </TableHeader>
+              <TableBody>
+                {entries.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={batchMode ? 5 : 4}
+                      className="py-8 text-center text-sm text-muted-foreground"
+                    >
+                      {t("site_workbench.files_empty")}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  entries.map((entry) => {
+                    const checked = selectedPaths.includes(entry.path);
+                    const isZip = entry.name.toLowerCase().endsWith(".zip");
+                    return (
+                      <TableRow
+                        key={entry.path}
+                        className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                      >
+                        {batchMode && (
+                          <TableCell>
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(v) =>
+                                setSelectedPaths((prev) =>
+                                  v
+                                    ? [...prev, entry.path]
+                                    : prev.filter((p) => p !== entry.path),
+                                )
+                              }
+                            />
+                          </TableCell>
+                        )}
+                        <TableCell className="whitespace-nowrap">
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-2 font-mono text-xs hover:underline"
                             onClick={() => void openEntry(entry)}
-                            title={
-                              entry.is_image
-                                ? t("site_workbench.files_preview")
-                                : t("action.edit")
-                            }
                           >
-                            <FileCode2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                        {isZip && !entry.is_dir && (
+                            {entry.is_dir ? (
+                              <Folder className="h-4 w-4 text-[var(--console-status-warn-text)]" />
+                            ) : entry.is_image ? (
+                              <ImageIcon className="h-4 w-4 text-[var(--console-status-ok-text)]" />
+                            ) : (
+                              <FileCode2 className="h-4 w-4 text-muted-foreground" />
+                            )}
+                            <span>{entry.name}</span>
+                          </button>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums whitespace-nowrap">
+                          {entry.is_dir ? "—" : formatBytes(entry.size)}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                          {formatH23DateTime(entry.mod_time)}
+                        </TableCell>
+                        <TableCell className="text-right whitespace-nowrap space-x-1">
+                          {(entry.is_text || entry.is_image) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 w-8 p-0 console-press"
+                              onClick={() => void openEntry(entry)}
+                              title={
+                                entry.is_image
+                                  ? t("site_workbench.files_preview")
+                                  : t("action.edit")
+                              }
+                            >
+                              <FileCode2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {isZip && !entry.is_dir && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 w-8 p-0 console-press"
+                              onClick={() =>
+                                void fsExtract(
+                                  siteId,
+                                  entry.path,
+                                  currentDir,
+                                ).then(() => loadDir(currentDir))
+                              }
+                              title={t("site_workbench.files_extract_here")}
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {!entry.is_dir && (
+                            <a
+                              href={fsDownloadUrl(siteId, entry.path)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-[var(--console-surface-hover,var(--muted))]"
+                              title={t("action.download")}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </a>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() =>
-                              void fsExtract(
-                                siteId,
-                                entry.path,
-                                currentDir,
-                              ).then(() => loadDir(currentDir))
-                            }
-                            title={t("site_workbench.files_extract_here")}
+                            className="h-8 w-8 p-0 console-press"
+                            onClick={() => {
+                              setRenameTarget(entry);
+                              setRenameValue(entry.name);
+                            }}
+                            title={t("site_workbench.files_rename")}
                           >
-                            <Archive className="h-3.5 w-3.5" />
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                        )}
-                        {!entry.is_dir && (
-                          <a
-                            href={fsDownloadUrl(siteId, entry.path)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted"
-                            title={t("action.download")}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0 console-press"
+                            onClick={() => void handleDeletePaths([entry.path])}
+                            title={t("action.delete")}
                           >
-                            <Download className="h-3.5 w-3.5" />
-                          </a>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setRenameTarget(entry);
-                            setRenameValue(entry.name);
-                          }}
-                          title={t("site_workbench.files_rename")}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleDeletePaths([entry.path])}
-                          title={t("action.delete")}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
+                            <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
 
       {editorTabs.length > 0 && activeTab && (
-        <Card>
+        <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader className="pb-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1">
@@ -946,47 +963,55 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               {t("site_workbench.files_releases_empty")}
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("site_workbench.files_release_id")}</TableHead>
-                  <TableHead>
-                    {t("site_workbench.files_release_time")}
-                  </TableHead>
-                  <TableHead>
-                    {t("site_workbench.files_release_size")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("site_workbench.files_col_actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {releases.map((rel) => (
-                  <TableRow key={rel.id}>
-                    <TableCell className="font-mono text-xs">
-                      {rel.id}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {formatH23DateTime(rel.created_at)}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {rel.file_count} · {formatBytes(rel.total_bytes)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void handleRollback(rel.id)}
-                      >
-                        <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                        {t("site_workbench.files_rollback_btn")}
-                      </Button>
-                    </TableCell>
+            <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                    <TableHead>
+                      {t("site_workbench.files_release_id")}
+                    </TableHead>
+                    <TableHead>
+                      {t("site_workbench.files_release_time")}
+                    </TableHead>
+                    <TableHead>
+                      {t("site_workbench.files_release_size")}
+                    </TableHead>
+                    <TableHead className="text-right">
+                      {t("site_workbench.files_col_actions")}
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {releases.map((rel) => (
+                    <TableRow
+                      key={rel.id}
+                      className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                    >
+                      <TableCell className="font-mono text-xs">
+                        {rel.id}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums">
+                        {formatH23DateTime(rel.created_at)}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums">
+                        {rel.file_count} · {formatBytes(rel.total_bytes)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 console-press"
+                          onClick={() => void handleRollback(rel.id)}
+                        >
+                          <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                          {t("site_workbench.files_rollback_btn")}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </DialogContent>
       </Dialog>

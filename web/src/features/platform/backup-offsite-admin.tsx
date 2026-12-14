@@ -8,6 +8,7 @@ import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -23,9 +24,13 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-// Classic Paper & Ink design tokens (03-DESIGN-SYSTEM-AND-STYLES.md §2).
-import "@/features/mail/theme-default.css";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 interface BackupRun {
   id: number;
@@ -167,8 +172,10 @@ const UNCONFIGURED_STATUS: BackupOffsiteStatus = {
   credential_summary: {},
 };
 
+const CONSOLE_CARD_CLASS =
+  "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
 const selectClass =
-  "h-10 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "console-select h-9 w-full rounded-md border border-[var(--console-border-strong,var(--input))] bg-[var(--console-surface,var(--background))] px-3 pr-9 text-sm text-[var(--console-ink,var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 const hintClass = "text-xs leading-4 text-muted-foreground";
 // Host key fingerprints are pinned as SHA256:<43 unpadded base64 chars> (50 chars total) per contract.
 const SHA256_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
@@ -682,524 +689,588 @@ export function BackupOffsiteAdmin({
   const unconfigured = status !== null && !status.configured;
 
   return (
-    <Card data-testid="platform-backup-offsite-admin">
-      <CardHeader>
-        <CardTitle>{t(`${ERROR_PREFIX}.title`)}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          {t(`${ERROR_PREFIX}.help`)}
-        </p>
-
-        {status === null && !loadFailed && (
-          <p role="status">{t("common.loading")}</p>
-        )}
-        {loadFailed && (
-          <div
-            role="alert"
-            data-testid="backup-load-failed"
-            className="space-y-2 text-sm"
-          >
-            <p>{t(`${ERROR_PREFIX}.load_failed`)}</p>
-            <Button variant="outline" onClick={() => setRevision((v) => v + 1)}>
-              {t(`${ERROR_PREFIX}.retry`)}
-            </Button>
-          </div>
-        )}
-
-        {status !== null && (
-          <div
-            data-testid="backup-status"
-            className="rounded-md border p-3 text-sm"
-          >
-            {unconfigured ? (
-              <div data-testid="backup-empty-state" className="space-y-1">
-                <p className="font-medium">
-                  {t(`${ERROR_PREFIX}.status.not_configured`)}
-                </p>
-                <p className="text-xs leading-4 text-muted-foreground">
-                  {t(`${ERROR_PREFIX}.status.not_configured_hint`)}
-                </p>
+    <div className="space-y-6" data-testid="platform-backup-offsite-admin">
+      <Card className={CONSOLE_CARD_CLASS}>
+        <CardHeader>
+          <CardTitle className="text-base">
+            {t(`${ERROR_PREFIX}.title`)}
+          </CardTitle>
+          <CardDescription>{t(`${ERROR_PREFIX}.help`)}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {status === null && !loadFailed && (
+            <div role="status" aria-busy="true" className="space-y-2.5">
+              <span className="sr-only">{t("common.loading")}</span>
+              <div className="h-14 w-full rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="h-9 rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+                <div className="h-9 rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
               </div>
-            ) : (
-              <div data-testid="backup-current-config" className="space-y-1">
-                <p>
-                  <span className="text-muted-foreground">
-                    {t(`${ERROR_PREFIX}.status.state`)}
-                  </span>{" "}
-                  <span data-testid="backup-state-value">
-                    {status.enabled
-                      ? t(`${ERROR_PREFIX}.status.enabled`)
-                      : t(`${ERROR_PREFIX}.status.disabled`)}
-                  </span>
-                </p>
-                <p>
-                  <span className="text-muted-foreground">
-                    {t(`${ERROR_PREFIX}.type.label`)}
-                  </span>{" "}
-                  {t(`${ERROR_PREFIX}.type.${status.type}`)}
-                  {status.endpoint ? ` · ${status.endpoint}` : ""}
-                  {status.type === "s3" && status.bucket
-                    ? ` · ${status.bucket}`
-                    : ""}
-                </p>
-                {status.prefix ? (
-                  <p className="break-all">
-                    <span className="text-muted-foreground">
-                      {t(`${ERROR_PREFIX}.field.prefix`)}
-                    </span>{" "}
-                    {status.prefix}
-                  </p>
-                ) : null}
-                {status.age_recipient ? (
-                  <p className="break-all">
-                    <span className="text-muted-foreground">
-                      {t(`${ERROR_PREFIX}.field.age_recipient`)}
-                    </span>{" "}
-                    {status.age_recipient}
-                  </p>
-                ) : null}
-                {status.has_credentials && (
-                  <p className="text-xs text-muted-foreground">
-                    {t(`${ERROR_PREFIX}.credentials.retained`)}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {saveNotice && (
-          <p
-            role={saveNotice.ok ? "status" : "alert"}
-            data-testid="backup-save-result"
-          >
-            {t(saveNotice.key)}
-          </p>
-        )}
-
-        {status !== null && canManageBackup && (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-sm">
-                {t(`${ERROR_PREFIX}.type.label`)}
-                <select
-                  data-testid="backup-type-select"
-                  className={selectClass}
-                  value={protocol}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setProtocol(e.target.value as BackupProtocol | "");
-                    resetTest();
-                  }}
-                >
-                  <option value="">
-                    {t(`${ERROR_PREFIX}.type.placeholder`)}
-                  </option>
-                  <option value="s3">{t(`${ERROR_PREFIX}.type.s3`)}</option>
-                  <option value="sftp">{t(`${ERROR_PREFIX}.type.sftp`)}</option>
-                  <option value="webdav">
-                    {t(`${ERROR_PREFIX}.type.webdav`)}
-                  </option>
-                </select>
-              </label>
-              <label className="grid gap-1 text-sm">
-                {t(`${ERROR_PREFIX}.field.prefix`)}
-                <Input
-                  data-testid="backup-prefix"
-                  name="prefix"
-                  maxLength={300}
-                  value={fields.prefix}
-                  disabled={busy}
-                  onChange={(e) => setField("prefix", e.target.value)}
-                />
-                <span className={hintClass}>
-                  {t(`${ERROR_PREFIX}.field.prefix_hint`)}
-                </span>
-              </label>
             </div>
-
-            {protocol !== "" && (
-              <>
-                <label className="grid gap-1 text-sm">
-                  {t(`${ERROR_PREFIX}.field.endpoint`)}
-                  <Input
-                    data-testid="backup-endpoint"
-                    name="endpoint"
-                    maxLength={300}
-                    value={fields.endpoint}
-                    disabled={busy}
-                    onChange={(e) => setField("endpoint", e.target.value)}
-                  />
-                  <span className={hintClass}>
-                    {t(`${ERROR_PREFIX}.field.endpoint_${protocol}_hint`)}
-                  </span>
-                </label>
-
-                {protocol === "s3" && (
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.field.bucket`)}
-                    <Input
-                      data-testid="backup-bucket"
-                      name="bucket"
-                      maxLength={255}
-                      value={fields.bucket}
-                      disabled={busy}
-                      onChange={(e) => setField("bucket", e.target.value)}
-                    />
-                  </label>
-                )}
-              </>
-            )}
-
-            <label className="grid gap-1 text-sm">
-              {t(`${ERROR_PREFIX}.field.age_recipient`)}
-              <Input
-                data-testid="backup-age-recipient"
-                name="age_recipient"
-                maxLength={200}
-                value={fields.age_recipient}
-                disabled={busy}
-                onChange={(e) => setField("age_recipient", e.target.value)}
-              />
-              <span className={hintClass}>
-                {t(`${ERROR_PREFIX}.field.age_recipient_hint`)}
-              </span>
-            </label>
-
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                data-testid="backup-enabled"
-                type="checkbox"
-                checked={fields.enabled}
-                disabled={busy}
-                onChange={(e) => setField("enabled", e.target.checked)}
-              />
-              <span>
-                {t(`${ERROR_PREFIX}.field.enabled`)}
-                <span className="block text-xs leading-4 text-muted-foreground">
-                  {status.has_credentials
-                    ? t(`${ERROR_PREFIX}.field.enabled_retain_hint`)
-                    : t(`${ERROR_PREFIX}.field.enabled_hint`)}
-                </span>
-              </span>
-            </label>
-
-            <fieldset
-              data-testid="backup-credentials"
-              className="space-y-3 rounded-md border p-3"
+          )}
+          {loadFailed && (
+            <div
+              role="alert"
+              data-testid="backup-load-failed"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-4 py-3 text-sm text-[var(--console-status-danger-text)]"
             >
-              <legend className="px-1 text-sm font-medium">
-                {t(`${ERROR_PREFIX}.credentials.section_title`)}
-              </legend>
-              {status.configured && status.has_credentials && (
-                <div className="space-y-1">
-                  <div
-                    data-testid="backup-credentials-summary"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {summaryEntries.map(([key]) => (
-                      <span
-                        key={key}
-                        className="rounded border bg-muted/40 px-2 py-0.5 text-xs"
-                      >
-                        {t(`${ERROR_PREFIX}.credentials.summary.${key}`)}
-                      </span>
-                    ))}
-                  </div>
-                  {unreadable && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {t(`${ERROR_PREFIX}.credentials.summary.unreadable`)}
-                    </p>
-                  )}
-                  <p className={hintClass}>
-                    {t(`${ERROR_PREFIX}.credentials.retained_hint`)}
-                  </p>
-                </div>
-              )}
-              {protocol === "s3" && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.access_key_id`)}
-                    <Input
-                      data-testid="backup-access-key-id"
-                      name="access_key_id"
-                      autoComplete="off"
-                      value={draft.access_key_id}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("access_key_id", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.secret_key`)}
-                    <Input
-                      data-testid="backup-secret-key"
-                      name="secret_key"
-                      type="password"
-                      autoComplete="new-password"
-                      value={draft.secret_key}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("secret_key", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.region`)}
-                    <Input
-                      data-testid="backup-region"
-                      name="region"
-                      autoComplete="off"
-                      value={draft.region}
-                      disabled={busy}
-                      onChange={(e) => setDraftField("region", e.target.value)}
-                    />
-                    <span className={hintClass}>
-                      {t(`${ERROR_PREFIX}.credentials.field.region_hint`)}
-                    </span>
-                  </label>
-                </div>
-              )}
-              {protocol === "sftp" && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.sftp_user`)}
-                    <Input
-                      data-testid="backup-sftp-user"
-                      name="sftp_user"
-                      autoComplete="off"
-                      value={draft.sftp_user}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("sftp_user", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.sftp_password`)}
-                    <Input
-                      data-testid="backup-sftp-password"
-                      name="sftp_password"
-                      type="password"
-                      autoComplete="new-password"
-                      value={draft.sftp_password}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("sftp_password", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.private_key_path`)}
-                    <Input
-                      data-testid="backup-private-key-path"
-                      name="private_key_path"
-                      autoComplete="off"
-                      value={draft.private_key_path}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("private_key_path", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(
-                      `${ERROR_PREFIX}.credentials.field.host_key_fingerprint`,
-                    )}
-                    <Input
-                      data-testid="backup-host-key-fingerprint"
-                      name="host_key_fingerprint"
-                      autoComplete="off"
-                      value={draft.host_key_fingerprint}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("host_key_fingerprint", e.target.value)
-                      }
-                    />
-                    <span className={hintClass}>
-                      {t(
-                        `${ERROR_PREFIX}.credentials.field.host_key_fingerprint_hint`,
-                      )}
-                    </span>
-                  </label>
-                </div>
-              )}
-              {protocol === "webdav" && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.webdav_username`)}
-                    <Input
-                      data-testid="backup-webdav-username"
-                      name="webdav_username"
-                      autoComplete="off"
-                      value={draft.webdav_username}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("webdav_username", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="grid gap-1 text-sm">
-                    {t(`${ERROR_PREFIX}.credentials.field.webdav_password`)}
-                    <Input
-                      data-testid="backup-webdav-password"
-                      name="webdav_password"
-                      type="password"
-                      autoComplete="new-password"
-                      value={draft.webdav_password}
-                      disabled={busy}
-                      onChange={(e) =>
-                        setDraftField("webdav_password", e.target.value)
-                      }
-                    />
-                  </label>
-                </div>
-              )}
-            </fieldset>
-
-            {validationErrors.length > 0 && (
-              <div
-                role="alert"
-                data-testid="backup-validation-errors"
-                className="space-y-1 text-sm text-[var(--console-status-danger-text)]"
-              >
-                {validationErrors.map((key) => (
-                  <p key={key}>{t(key)}</p>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
+              <p>{t(`${ERROR_PREFIX}.load_failed`)}</p>
               <Button
                 variant="outline"
-                data-testid="backup-test-connection"
-                disabled={busy || protocol === ""}
-                onClick={() => void handleTestConnection()}
+                size="sm"
+                className="h-8 console-press"
+                onClick={() => setRevision((v) => v + 1)}
               >
-                {testState === "loading"
-                  ? t(`${ERROR_PREFIX}.test.loading`)
-                  : t(`${ERROR_PREFIX}.test.button`)}
+                {t(`${ERROR_PREFIX}.retry`)}
               </Button>
-              <Button
-                data-testid="backup-save"
-                disabled={busy || protocol === ""}
-                onClick={() => void handleSave()}
-              >
-                {t(`${ERROR_PREFIX}.save.button`)}
-              </Button>
-              {status.configured && (
-                <Button
-                  variant="outline"
-                  className="text-destructive"
-                  data-testid={
-                    confirmClear ? "backup-clear-confirm" : "backup-clear"
-                  }
-                  disabled={busy}
-                  onClick={() => {
-                    if (!confirmClear) {
-                      setConfirmClear(true);
-                      window.setTimeout(() => setConfirmClear(false), 6000);
-                      return;
-                    }
-                    void handleClear();
-                  }}
+            </div>
+          )}
+
+          {status !== null && (
+            <div
+              data-testid="backup-status"
+              className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 text-sm"
+            >
+              {unconfigured ? (
+                <div data-testid="backup-empty-state" className="space-y-1">
+                  <p className="font-medium">
+                    {t(`${ERROR_PREFIX}.status.not_configured`)}
+                  </p>
+                  <p className="text-xs leading-4 text-muted-foreground">
+                    {t(`${ERROR_PREFIX}.status.not_configured_hint`)}
+                  </p>
+                </div>
+              ) : (
+                <div
+                  data-testid="backup-current-config"
+                  className="space-y-1.5"
                 >
-                  {confirmClear
-                    ? t(`${ERROR_PREFIX}.clear.confirm`)
-                    : t(`${ERROR_PREFIX}.clear.button`)}
-                </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-muted-foreground">
+                      {t(`${ERROR_PREFIX}.status.state`)}
+                    </span>
+                    <Badge
+                      variant={status.enabled ? "success" : "secondary"}
+                      data-testid="backup-state-value"
+                    >
+                      {status.enabled
+                        ? t(`${ERROR_PREFIX}.status.enabled`)
+                        : t(`${ERROR_PREFIX}.status.disabled`)}
+                    </Badge>
+                  </div>
+                  <p className="break-all">
+                    <span className="text-muted-foreground">
+                      {t(`${ERROR_PREFIX}.type.label`)}
+                    </span>{" "}
+                    <span className="font-medium">
+                      {t(`${ERROR_PREFIX}.type.${status.type}`)}
+                    </span>
+                    {status.endpoint ? (
+                      <span className="font-mono text-xs">
+                        {" "}
+                        · {status.endpoint}
+                      </span>
+                    ) : (
+                      ""
+                    )}
+                    {status.type === "s3" && status.bucket ? (
+                      <span className="font-mono text-xs">
+                        {" "}
+                        · {status.bucket}
+                      </span>
+                    ) : (
+                      ""
+                    )}
+                  </p>
+                  {status.prefix ? (
+                    <p className="break-all">
+                      <span className="text-muted-foreground">
+                        {t(`${ERROR_PREFIX}.field.prefix`)}
+                      </span>{" "}
+                      <span className="font-mono text-xs">{status.prefix}</span>
+                    </p>
+                  ) : null}
+                  {status.age_recipient ? (
+                    <p className="break-all">
+                      <span className="text-muted-foreground">
+                        {t(`${ERROR_PREFIX}.field.age_recipient`)}
+                      </span>{" "}
+                      <span className="font-mono text-xs">
+                        {status.age_recipient}
+                      </span>
+                    </p>
+                  ) : null}
+                  {status.has_credentials && (
+                    <p className="text-xs text-muted-foreground">
+                      {t(`${ERROR_PREFIX}.credentials.retained`)}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
+          )}
 
-            {testNotice && (
-              <p
-                role={testNotice.ok ? "status" : "alert"}
-                data-testid="backup-test-result"
-                className={
-                  testNotice.ok
-                    ? "text-sm"
-                    : "text-sm text-[var(--console-status-danger-text)]"
-                }
-              >
-                {testNotice.text}
-              </p>
-            )}
-
-            <p className="text-xs leading-4 text-muted-foreground">
-              {t(`${ERROR_PREFIX}.failure_semantics`)}
+          {saveNotice && (
+            <p
+              role={saveNotice.ok ? "status" : "alert"}
+              data-testid="backup-save-result"
+              className={
+                saveNotice.ok
+                  ? "rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-3.5 py-2.5 text-sm text-[var(--console-status-ok-text)]"
+                  : "rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-3.5 py-2.5 text-sm text-[var(--console-status-danger-text)]"
+              }
+            >
+              {t(saveNotice.key)}
             </p>
-          </>
-        )}
+          )}
 
-        <div className="pt-4 border-t space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">
-              {t(`${ERROR_PREFIX}.runs_title`, {
-                defaultValue: "近期备份记录",
-              })}
-            </h3>
-            <div className="flex items-center gap-2">
+          {status !== null && canManageBackup && (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="grid gap-1.5 text-sm font-medium">
+                  {t(`${ERROR_PREFIX}.type.label`)}
+                  <select
+                    data-testid="backup-type-select"
+                    className={selectClass}
+                    value={protocol}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setProtocol(e.target.value as BackupProtocol | "");
+                      resetTest();
+                    }}
+                  >
+                    <option value="">
+                      {t(`${ERROR_PREFIX}.type.placeholder`)}
+                    </option>
+                    <option value="s3">{t(`${ERROR_PREFIX}.type.s3`)}</option>
+                    <option value="sftp">
+                      {t(`${ERROR_PREFIX}.type.sftp`)}
+                    </option>
+                    <option value="webdav">
+                      {t(`${ERROR_PREFIX}.type.webdav`)}
+                    </option>
+                  </select>
+                </label>
+                <label className="grid gap-1.5 text-sm font-medium">
+                  {t(`${ERROR_PREFIX}.field.prefix`)}
+                  <Input
+                    data-testid="backup-prefix"
+                    name="prefix"
+                    maxLength={300}
+                    value={fields.prefix}
+                    disabled={busy}
+                    onChange={(e) => setField("prefix", e.target.value)}
+                  />
+                  <span className={`${hintClass} font-normal`}>
+                    {t(`${ERROR_PREFIX}.field.prefix_hint`)}
+                  </span>
+                </label>
+              </div>
+
+              {protocol !== "" && (
+                <div
+                  className={
+                    protocol === "s3" ? "grid gap-4 sm:grid-cols-2" : "grid"
+                  }
+                >
+                  <label className="grid gap-1.5 text-sm font-medium">
+                    {t(`${ERROR_PREFIX}.field.endpoint`)}
+                    <Input
+                      data-testid="backup-endpoint"
+                      name="endpoint"
+                      maxLength={300}
+                      value={fields.endpoint}
+                      disabled={busy}
+                      onChange={(e) => setField("endpoint", e.target.value)}
+                    />
+                    <span className={`${hintClass} font-normal`}>
+                      {t(`${ERROR_PREFIX}.field.endpoint_${protocol}_hint`)}
+                    </span>
+                  </label>
+
+                  {protocol === "s3" && (
+                    <label className="grid gap-1.5 text-sm font-medium self-start">
+                      {t(`${ERROR_PREFIX}.field.bucket`)}
+                      <Input
+                        data-testid="backup-bucket"
+                        name="bucket"
+                        maxLength={255}
+                        value={fields.bucket}
+                        disabled={busy}
+                        onChange={(e) => setField("bucket", e.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <label className="grid gap-1.5 text-sm font-medium">
+                {t(`${ERROR_PREFIX}.field.age_recipient`)}
+                <Input
+                  data-testid="backup-age-recipient"
+                  name="age_recipient"
+                  maxLength={200}
+                  value={fields.age_recipient}
+                  disabled={busy}
+                  className="font-mono text-xs"
+                  onChange={(e) => setField("age_recipient", e.target.value)}
+                />
+                <span className={`${hintClass} font-normal`}>
+                  {t(`${ERROR_PREFIX}.field.age_recipient_hint`)}
+                </span>
+              </label>
+
+              <div className="flex items-start justify-between gap-4 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3.5 py-3">
+                <div className="space-y-0.5 text-sm">
+                  <div className="font-medium">
+                    {t(`${ERROR_PREFIX}.field.enabled`)}
+                  </div>
+                  <p className="text-xs leading-4 text-muted-foreground">
+                    {status.has_credentials
+                      ? t(`${ERROR_PREFIX}.field.enabled_retain_hint`)
+                      : t(`${ERROR_PREFIX}.field.enabled_hint`)}
+                  </p>
+                </div>
+                <Switch
+                  data-testid="backup-enabled"
+                  aria-label={t(`${ERROR_PREFIX}.field.enabled`)}
+                  checked={fields.enabled}
+                  disabled={busy}
+                  onCheckedChange={(checked) =>
+                    setField("enabled", Boolean(checked))
+                  }
+                />
+              </div>
+
+              <fieldset
+                data-testid="backup-credentials"
+                className="space-y-3 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
+              >
+                <legend className="px-1.5 text-sm font-medium">
+                  {t(`${ERROR_PREFIX}.credentials.section_title`)}
+                </legend>
+                {status.configured && status.has_credentials && (
+                  <div className="space-y-1.5">
+                    <div
+                      data-testid="backup-credentials-summary"
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {summaryEntries.map(([key]) => (
+                        <Badge key={key} variant="secondary">
+                          {t(`${ERROR_PREFIX}.credentials.summary.${key}`)}
+                        </Badge>
+                      ))}
+                    </div>
+                    {unreadable && (
+                      <p
+                        role="alert"
+                        className="text-xs text-[var(--console-status-danger-text)]"
+                      >
+                        {t(`${ERROR_PREFIX}.credentials.summary.unreadable`)}
+                      </p>
+                    )}
+                    <p className={hintClass}>
+                      {t(`${ERROR_PREFIX}.credentials.retained_hint`)}
+                    </p>
+                  </div>
+                )}
+                {protocol === "s3" && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.access_key_id`)}
+                      <Input
+                        data-testid="backup-access-key-id"
+                        name="access_key_id"
+                        autoComplete="off"
+                        value={draft.access_key_id}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("access_key_id", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.secret_key`)}
+                      <Input
+                        data-testid="backup-secret-key"
+                        name="secret_key"
+                        type="password"
+                        autoComplete="new-password"
+                        value={draft.secret_key}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("secret_key", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.region`)}
+                      <Input
+                        data-testid="backup-region"
+                        name="region"
+                        autoComplete="off"
+                        value={draft.region}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("region", e.target.value)
+                        }
+                      />
+                      <span className={hintClass}>
+                        {t(`${ERROR_PREFIX}.credentials.field.region_hint`)}
+                      </span>
+                    </label>
+                  </div>
+                )}
+                {protocol === "sftp" && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.sftp_user`)}
+                      <Input
+                        data-testid="backup-sftp-user"
+                        name="sftp_user"
+                        autoComplete="off"
+                        value={draft.sftp_user}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("sftp_user", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.sftp_password`)}
+                      <Input
+                        data-testid="backup-sftp-password"
+                        name="sftp_password"
+                        type="password"
+                        autoComplete="new-password"
+                        value={draft.sftp_password}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("sftp_password", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.private_key_path`)}
+                      <Input
+                        data-testid="backup-private-key-path"
+                        name="private_key_path"
+                        autoComplete="off"
+                        value={draft.private_key_path}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("private_key_path", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(
+                        `${ERROR_PREFIX}.credentials.field.host_key_fingerprint`,
+                      )}
+                      <Input
+                        data-testid="backup-host-key-fingerprint"
+                        name="host_key_fingerprint"
+                        autoComplete="off"
+                        value={draft.host_key_fingerprint}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("host_key_fingerprint", e.target.value)
+                        }
+                      />
+                      <span className={hintClass}>
+                        {t(
+                          `${ERROR_PREFIX}.credentials.field.host_key_fingerprint_hint`,
+                        )}
+                      </span>
+                    </label>
+                  </div>
+                )}
+                {protocol === "webdav" && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.webdav_username`)}
+                      <Input
+                        data-testid="backup-webdav-username"
+                        name="webdav_username"
+                        autoComplete="off"
+                        value={draft.webdav_username}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("webdav_username", e.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      {t(`${ERROR_PREFIX}.credentials.field.webdav_password`)}
+                      <Input
+                        data-testid="backup-webdav-password"
+                        name="webdav_password"
+                        type="password"
+                        autoComplete="new-password"
+                        value={draft.webdav_password}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftField("webdav_password", e.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+              </fieldset>
+
+              {validationErrors.length > 0 && (
+                <div
+                  role="alert"
+                  data-testid="backup-validation-errors"
+                  className="space-y-1 rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-3.5 py-2.5 text-sm text-[var(--console-status-danger-text)]"
+                >
+                  {validationErrors.map((key) => (
+                    <p key={key}>{t(key)}</p>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  className="console-press"
+                  data-testid="backup-test-connection"
+                  disabled={busy || protocol === ""}
+                  onClick={() => void handleTestConnection()}
+                >
+                  {testState === "loading"
+                    ? t(`${ERROR_PREFIX}.test.loading`)
+                    : t(`${ERROR_PREFIX}.test.button`)}
+                </Button>
+                <Button
+                  className="console-press"
+                  data-testid="backup-save"
+                  disabled={busy || protocol === ""}
+                  onClick={() => void handleSave()}
+                >
+                  {t(`${ERROR_PREFIX}.save.button`)}
+                </Button>
+                {status.configured && (
+                  <Button
+                    variant="outline"
+                    className="text-destructive console-press"
+                    data-testid={
+                      confirmClear ? "backup-clear-confirm" : "backup-clear"
+                    }
+                    disabled={busy}
+                    onClick={() => {
+                      if (!confirmClear) {
+                        setConfirmClear(true);
+                        window.setTimeout(() => setConfirmClear(false), 6000);
+                        return;
+                      }
+                      void handleClear();
+                    }}
+                  >
+                    {confirmClear
+                      ? t(`${ERROR_PREFIX}.clear.confirm`)
+                      : t(`${ERROR_PREFIX}.clear.button`)}
+                  </Button>
+                )}
+              </div>
+
+              {testNotice && (
+                <p
+                  role={testNotice.ok ? "status" : "alert"}
+                  data-testid="backup-test-result"
+                  className={
+                    testNotice.ok
+                      ? "rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-3.5 py-2.5 text-sm text-[var(--console-status-ok-text)]"
+                      : "rounded-[var(--console-radius-md,6px)] border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-3.5 py-2.5 text-sm text-[var(--console-status-danger-text)]"
+                  }
+                >
+                  {testNotice.text}
+                </p>
+              )}
+
+              <p className="text-xs leading-4 text-muted-foreground">
+                {t(`${ERROR_PREFIX}.failure_semantics`)}
+              </p>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className={CONSOLE_CARD_CLASS}>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle className="text-base">
+            {t(`${ERROR_PREFIX}.runs_title`, {
+              defaultValue: "近期备份记录",
+            })}
+          </CardTitle>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 console-press"
+              disabled={runsLoading}
+              onClick={() => loadRuns()}
+            >
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              {t("action.refresh", { defaultValue: "刷新" })}
+            </Button>
+            {canManageBackup && (
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                disabled={runsLoading}
-                onClick={() => loadRuns()}
+                className="h-8 console-press"
+                disabled={triggering}
+                onClick={() => void handleTriggerBackup()}
               >
-                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                {t("action.refresh", { defaultValue: "刷新" })}
+                <Play className="h-3.5 w-3.5 mr-1.5" />
+                {t(`${ERROR_PREFIX}.trigger_now`, {
+                  defaultValue: "立即执行本地备份",
+                })}
               </Button>
-              {canManageBackup && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={triggering}
-                  onClick={() => void handleTriggerBackup()}
-                >
-                  <Play className="h-3.5 w-3.5 mr-1.5" />
-                  {t(`${ERROR_PREFIX}.trigger_now`, {
-                    defaultValue: "立即执行本地备份",
-                  })}
-                </Button>
-              )}
-            </div>
+            )}
           </div>
-
+        </CardHeader>
+        <CardContent>
           {runs.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {runsLoading
-                ? t("common.loading")
-                : t(`${ERROR_PREFIX}.runs_empty`, {
-                    defaultValue: "暂无备份执行记录。",
-                  })}
-            </p>
+            runsLoading ? (
+              <div className="space-y-2" role="status" aria-busy="true">
+                <span className="sr-only">{t("common.loading")}</span>
+                <div className="h-9 w-full rounded bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+                <div className="h-9 w-full rounded bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+              </div>
+            ) : (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                {t(`${ERROR_PREFIX}.runs_empty`, {
+                  defaultValue: "暂无备份执行记录。",
+                })}
+              </p>
+            )
           ) : (
-            <div className="border rounded-md overflow-x-auto">
-              <Table>
+            <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+              <Table className="min-w-[680px]">
                 <TableHeader>
-                  <TableRow>
-                    <TableHead>
+                  <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                    <TableHead className="whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_state`, { defaultValue: "状态" })}
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_scope`, { defaultValue: "范围" })}
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_started`, {
                         defaultValue: "开始时间",
                       })}
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_finished`, {
                         defaultValue: "结束时间",
                       })}
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="text-right whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_bytes`, { defaultValue: "大小" })}
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="text-right whitespace-nowrap">
                       {t(`${ERROR_PREFIX}.run_duration`, {
                         defaultValue: "耗时",
                       })}
@@ -1208,8 +1279,11 @@ export function BackupOffsiteAdmin({
                 </TableHeader>
                 <TableBody>
                   {runs.map((run) => (
-                    <TableRow key={run.id || run.run_uid}>
-                      <TableCell>
+                    <TableRow
+                      key={run.id || run.run_uid}
+                      className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                    >
+                      <TableCell className="whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <Badge variant={runStateBadgeVariant(run.state)}>
                             {runStateLabel(run.state, t)}
@@ -1218,7 +1292,7 @@ export function BackupOffsiteAdmin({
                             <TooltipProvider>
                               <Tooltip>
                                 <TooltipTrigger asChild>
-                                  <span className="text-xs text-destructive underline cursor-help">
+                                  <span className="text-xs font-medium text-destructive underline cursor-help">
                                     !
                                   </span>
                                 </TooltipTrigger>
@@ -1230,21 +1304,21 @@ export function BackupOffsiteAdmin({
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs font-mono">
+                      <TableCell className="text-xs font-mono whitespace-nowrap">
                         {run.scope || "—"}
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell className="text-xs font-mono text-muted-foreground tabular-nums whitespace-nowrap">
                         {formatH23DateTime(run.started_at)}
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell className="text-xs font-mono text-muted-foreground tabular-nums whitespace-nowrap">
                         {run.finished_at
                           ? formatH23DateTime(run.finished_at)
                           : "—"}
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell className="text-right text-xs font-mono tabular-nums whitespace-nowrap">
                         {formatRunBytes(run.bytes)}
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell className="text-right text-xs font-mono tabular-nums whitespace-nowrap">
                         {run.duration_ms != null
                           ? `${Math.round(run.duration_ms / 1000)}s`
                           : "—"}
@@ -1255,8 +1329,8 @@ export function BackupOffsiteAdmin({
               </Table>
             </div>
           )}
-        </div>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

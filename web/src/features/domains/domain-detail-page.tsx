@@ -13,6 +13,7 @@ import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
   ConsoleTabs,
+  InlineAlert,
   PageHeader,
   type ConsoleTabItem,
 } from "@/components/console";
@@ -301,27 +302,25 @@ export function DomainDetailPage() {
   if (loading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-8 w-48 console-skeleton-fade" />
+        <Skeleton className="h-40 w-full console-skeleton-fade" />
       </div>
     );
   }
 
   if (error || !domain) {
     return (
-      <div className="space-y-4">
-        <Button asChild variant="ghost" size="sm">
+      <div className="space-y-4 console-view-enter">
+        <Button asChild variant="ghost" size="sm" className="console-press">
           <Link to="/console/domains">
             <ArrowLeft className="h-4 w-4 mr-1.5" />
             {t("action.back", { defaultValue: "返回" })}
           </Link>
         </Button>
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
-        >
-          {error ?? t("error.NOT_FOUND")}
-        </div>
+        <InlineAlert
+          variant="destructive"
+          message={error ?? t("error.NOT_FOUND")}
+        />
       </div>
     );
   }
@@ -352,7 +351,7 @@ export function DomainDetailPage() {
     tabs.find((tab) => tab.id === activeTab && !tab.hidden)?.id ?? "dns";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         backTo="/console/domains"
         backLabel={t("page.domains.title")}

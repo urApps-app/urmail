@@ -45,8 +45,8 @@ export function AttentionCards({
   const { t } = useTranslation();
 
   return (
-    <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
-      <CardHeader className="px-5 py-4 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
+    <Card className="console-enter bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+      <CardHeader className="px-5 py-3.5 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
         <div className="space-y-0.5">
           <CardTitle className="text-[15px] font-semibold tracking-tight flex items-center gap-2">
             {items.length > 0 ? (
@@ -78,8 +78,8 @@ export function AttentionCards({
       <CardContent className="p-4 space-y-4">
         {loading ? (
           <div className="space-y-2">
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full console-skeleton-fade" />
+            <Skeleton className="h-12 w-full console-skeleton-fade" />
           </div>
         ) : items.length === 0 && !needsSetup ? (
           <div className="flex items-center gap-2.5 rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-3.5 py-2.5 text-xs font-medium text-[var(--console-status-ok-text)]">
@@ -124,7 +124,7 @@ export function AttentionCards({
                     asChild
                     size="sm"
                     variant="outline"
-                    className="group h-7 px-2.5 text-xs shrink-0 bg-[var(--console-surface,var(--background))]"
+                    className="group console-press h-7 px-2.5 text-xs shrink-0 bg-[var(--console-surface,var(--background))]"
                   >
                     <Link to={item.to}>
                       {item.actionLabel}
@@ -202,7 +202,7 @@ export function AttentionCards({
                 },
               ].map((step) => {
                 const cardClass =
-                  "group flex items-center justify-between gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-2 text-xs font-medium hover:border-foreground/25 transition-colors";
+                  "group console-press flex items-center justify-between gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-2 text-xs font-medium hover:border-[var(--console-border-strong,var(--border))]";
                 const inner = (
                   <>
                     <span className="flex items-center gap-2 min-w-0">

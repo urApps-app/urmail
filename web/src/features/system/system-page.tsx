@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Plus, Settings, Stethoscope, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  KeyRound,
+  Plus,
+  Settings,
+  Stethoscope,
+  X,
+} from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -11,6 +18,7 @@ import {
   SettingsShell,
   type SettingsShellItem,
 } from "@/components/console";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -140,6 +148,7 @@ export function SystemPage() {
         items={availableTabs}
         value={activeTab}
         onChange={setActiveTab}
+        wide
         ariaLabel={t("system.title", { defaultValue: "系统设置与诊断" })}
       >
         {activeTab === "settings" && (
@@ -147,15 +156,35 @@ export function SystemPage() {
             <SettingsEditor platform />
 
             {canOpenDNSVault && (
-              <p className="text-sm">
-                <Link
-                  to="/console/domains?vault=1"
-                  className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  {t("dns.vault.title")}
-                </Link>
-              </p>
+              <Card className={CONSOLE_CARD_CLASS}>
+                <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] text-foreground">
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-semibold">
+                        <Link
+                          to="/console/domains?vault=1"
+                          className="inline-flex items-center gap-1 hover:underline"
+                        >
+                          {t("dns.vault.title")}
+                          <ArrowUpRight
+                            className="h-3.5 w-3.5 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {t("dns.vault.desc", {
+                          defaultValue:
+                            "统一托管您的 DNS 服务商 API 凭据。添加或绑定域名时可直接复用，无需重复输入密钥。",
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
             )}
 
             <Card className={CONSOLE_CARD_CLASS}>
@@ -175,7 +204,7 @@ export function SystemPage() {
                     type="button"
                     size="sm"
                     variant={annFormOpen ? "outline" : "default"}
-                    className="shrink-0"
+                    className="h-8 shrink-0 console-press"
                     onClick={() => {
                       setAnnFormOpen((prev) => !prev);
                       setAnnFormError(null);
@@ -317,12 +346,19 @@ export function SystemPage() {
                       </Select>
                     </div>
                     <div className="md:col-span-2 flex items-center gap-2">
-                      <Button type="submit" disabled={annBusy}>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        className="h-8 console-press"
+                        disabled={annBusy}
+                      >
                         {t("support.announcement.create")}
                       </Button>
                       <Button
                         type="button"
+                        size="sm"
                         variant="outline"
+                        className="h-8 console-press"
                         disabled={annBusy}
                         onClick={() => {
                           setAnnFormOpen(false);
@@ -343,24 +379,35 @@ export function SystemPage() {
                   <div className="space-y-3">
                     {announcements.map((a) => (
                       <article
-                        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
+                        className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
                         key={a.id}
                       >
-                        <h3 className="font-medium break-words">
-                          {localText(a.title)}
-                        </h3>
-                        <p className="mt-2 whitespace-pre-wrap break-words text-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <h3 className="font-medium break-words">
+                            {localText(a.title)}
+                          </h3>
+                          <Badge
+                            variant={
+                              a.state === "published"
+                                ? "success"
+                                : a.state === "withdrawn"
+                                  ? "secondary"
+                                  : "warning"
+                            }
+                          >
+                            {t(`support.announcement.${a.state}`)}
+                          </Badge>
+                        </div>
+                        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">
                           {localText(a.body)}
                         </p>
                         {canManageSystem && (
                           <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <span className="text-sm">
-                              {t(`support.announcement.${a.state}`)}
-                            </span>
                             {a.state === "draft" && (
                               <Button
                                 variant="outline"
                                 size="sm"
+                                className="h-8 console-press"
                                 disabled={annBusy}
                                 onClick={() =>
                                   void runAnnouncementAction(() =>
@@ -386,6 +433,7 @@ export function SystemPage() {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                className="h-8 console-press"
                                 disabled={annBusy}
                                 onClick={() =>
                                   void runAnnouncementAction(() =>

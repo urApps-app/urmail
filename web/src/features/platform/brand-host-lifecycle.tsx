@@ -1,9 +1,11 @@
 import { formatH23DateTime } from "@/lib/format-h23";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 
 type Lifecycle = {
   host: { status: string; failure_reason?: string | null };
@@ -24,6 +26,7 @@ export function BrandHostLifecycle({
 }) {
   const { t } = useTranslation();
   const apiError = useApiErrorMessage();
+  const confirmId = useId();
   const [state, setState] = useState<Lifecycle | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,40 +75,60 @@ export function BrandHostLifecycle({
     }
   };
   const phase = state?.host.status;
+  const phaseBadgeVariant =
+    phase === "active"
+      ? "success"
+      : phase === "failed"
+        ? "destructive"
+        : phase === "verified" || phase === "cert-issued"
+          ? "warning"
+          : "secondary";
   return (
     <section
-      className="w-full space-y-2 rounded border p-3"
+      className="w-full space-y-2.5 rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3"
       aria-label={t("brand.host.lifecycle")}
     >
-      <p>
-        {t("brand.host.status")}:{" "}
-        {phase ? t(`brand.host.phase_${phase}`) : t("common.loading")}
-      </p>
-      <p className="text-sm text-muted-foreground">{t("brand.host.scope")}</p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">{t("brand.host.status")}:</span>
+        {phase ? (
+          <Badge variant={phaseBadgeVariant}>
+            {t(`brand.host.phase_${phase}`)}
+          </Badge>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {t("common.loading")}
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">{t("brand.host.scope")}</p>
       {state?.host.failure_reason && (
-        <p className="text-sm">
+        <p className="text-sm text-[var(--console-status-danger-text)]">
           {t("brand.host.failure")}: {state.host.failure_reason}
         </p>
       )}
       {phase === "active" && (
-        <p role="status">
-          {t("brand.host.certificate")}:{" "}
-          {t(
-            state?.certificate?.trusted
-              ? "brand.host.trusted"
-              : "brand.host.not_ready",
-          )}
+        <p role="status" className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">
+            {t("brand.host.certificate")}:
+          </span>
+          <Badge variant={state?.certificate?.trusted ? "success" : "warning"}>
+            {t(
+              state?.certificate?.trusted
+                ? "brand.host.trusted"
+                : "brand.host.not_ready",
+            )}
+          </Badge>
         </p>
       )}
       {challenge && (
-        <div className="space-y-1 text-sm">
+        <div className="space-y-1.5 text-sm">
           <p>{t("brand.host.publish")}</p>
-          <pre className="overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">
+          <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] p-2.5 font-mono text-xs">
             {challenge.name}
             {"\nTXT "}
             {challenge.value}
           </pre>
-          <p>
+          <p className="text-xs text-muted-foreground tabular-nums">
             {t("brand.host.expires")}: {formatH23DateTime(challenge.expires_at)}
           </p>
         </div>
@@ -115,19 +138,25 @@ export function BrandHostLifecycle({
           {error}
         </p>
       )}
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
+      <label
+        htmlFor={confirmId}
+        className="flex cursor-pointer items-start gap-2 text-sm"
+      >
+        <Checkbox
+          id={confirmId}
           checked={confirm}
           disabled={busy}
-          onChange={(e) => setConfirm(e.target.checked)}
+          className="mt-0.5"
+          onCheckedChange={(checked) => setConfirm(Boolean(checked))}
         />
-        {t("brand.host.confirm")}
+        <span>{t("brand.host.confirm")}</span>
       </label>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
           variant="outline"
+          size="sm"
+          className="h-8 console-press"
           disabled={busy}
           onClick={() => void refresh()}
         >
@@ -138,6 +167,8 @@ export function BrandHostLifecycle({
             <Button
               type="button"
               variant="outline"
+              size="sm"
+              className="h-8 console-press"
               disabled={!confirm || busy}
               onClick={() => void execute("challenge")}
             >
@@ -145,6 +176,8 @@ export function BrandHostLifecycle({
             </Button>
             <Button
               type="button"
+              size="sm"
+              className="h-8 console-press"
               disabled={!confirm || busy}
               onClick={() => void execute("verify")}
             >
@@ -157,6 +190,8 @@ export function BrandHostLifecycle({
           phase === "active") && (
           <Button
             type="button"
+            size="sm"
+            className="h-8 console-press"
             disabled={!confirm || busy}
             onClick={() => void execute("activate")}
           >

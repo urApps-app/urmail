@@ -28,6 +28,10 @@ vi.mock("@/app/auth-context", () => ({
   }),
 }));
 
+vi.mock("@/app/console-context", () => ({
+  useConsoleBreadcrumb: () => {},
+}));
+
 vi.mock("@/components/ui/toast", () => ({
   toast: Object.assign(vi.fn(), {
     success: h.toastSuccess,
@@ -93,11 +97,8 @@ vi.mock("./api", async (importOriginal) => {
     listPlugins: vi.fn(),
     listCatalogUpdates: vi.fn(),
     getPluginConfig: vi.fn(),
-    listDomains: vi.fn(),
-    listPluginPackages: vi.fn(),
     setPluginAutoUpdate: vi.fn(),
-    setPluginDomainScope: vi.fn(),
-    rollbackPlugin: vi.fn(),
+    uninstallPlugin: vi.fn(),
     restorePlugin: vi.fn(),
   };
 });
@@ -109,16 +110,17 @@ const forbidden = () =>
 const reapprovalRequired = () =>
   new ApiRequestError(400, { error: { code: "REAPPROVAL_REQUIRED" } });
 
-function renderPage(tab: string) {
+function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/console/plugins/demo?tab=${tab}`]}>
+      <MemoryRouter initialEntries={["/console/plugins/demo"]}>
         <Routes>
           <Route
             path="/console/plugins/:pluginId"
             element={<PluginDetailPage />}
           />
+          <Route path="/console/plugins" element={<div>App Center Home</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -152,7 +154,6 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
           status: "running",
           approved_by_operator: true,
           auto_update: false,
-          domain_scope: "all",
           manifest: { id: "demo", name: "Demo", version: "1.0.0" },
         },
       ],
@@ -162,131 +163,20 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
       config: {},
       configured_secrets: {},
     });
-    vi.mocked(pluginsApi.listDomains).mockResolvedValue([]);
-    vi.mocked(pluginsApi.listPluginPackages).mockResolvedValue([
-      {
-        plugin_id: "demo",
-        version: "1.0.0",
-        digest: "sha256:cur",
-        installed_at: "2026-12-01T00:00:00Z",
-      },
-      {
-        plugin_id: "demo",
-        version: "0.9.0",
-        digest: "sha256:old",
-        installed_at: "2026-11-01T00:00:00Z",
-      },
-    ] as never);
     vi.mocked(pluginsApi.setPluginAutoUpdate).mockResolvedValue();
-    vi.mocked(pluginsApi.setPluginDomainScope).mockResolvedValue();
-    vi.mocked(pluginsApi.rollbackPlugin).mockResolvedValue();
+    vi.mocked(pluginsApi.uninstallPlugin).mockResolvedValue();
     vi.mocked(pluginsApi.restorePlugin).mockResolvedValue();
   });
 
   afterEach(cleanup);
 
-  describe("rollback", () => {
-    it("retries exactly once with the Step-Up token", async () => {
-      vi.mocked(pluginsApi.rollbackPlugin)
-        .mockRejectedValueOnce(stepUpRequired())
-        .mockResolvedValueOnce();
-      renderPage("versions");
-      await clickButton("Rollback");
-      expect(screen.getByTestId("mock-step-up")).toBeTruthy();
-      await clickStepUp("Verify Step-Up");
-
-      await waitFor(() =>
-        expect(pluginsApi.rollbackPlugin).toHaveBeenCalledTimes(2),
-      );
-      expect(vi.mocked(pluginsApi.rollbackPlugin).mock.calls).toEqual([
-        ["demo", "0.9.0", undefined],
-        ["demo", "0.9.0", "tok-1"],
-      ]);
-      expect(h.toastSuccess).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not retry (or report an error) when Step-Up is cancelled", async () => {
-      vi.mocked(pluginsApi.rollbackPlugin).mockRejectedValue(stepUpRequired());
-      renderPage("versions");
-      await clickButton("Rollback");
-      await clickStepUp("Cancel Step-Up");
-
-      expect(pluginsApi.rollbackPlugin).toHaveBeenCalledTimes(1);
-      expect(h.toastError).not.toHaveBeenCalled();
-      expect(h.toastSuccess).not.toHaveBeenCalled();
-    });
-
-    it("stops after one retry when Step-Up is demanded again", async () => {
-      vi.mocked(pluginsApi.rollbackPlugin).mockRejectedValue(stepUpRequired());
-      renderPage("versions");
-      await clickButton("Rollback");
-      await clickStepUp("Verify Step-Up");
-
-      await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
-      expect(pluginsApi.rollbackPlugin).toHaveBeenCalledTimes(2);
-      expect(screen.queryByTestId("mock-step-up")).toBeNull();
-    });
-
-    it("403 FORBIDDEN shows the super-admin message without Step-Up", async () => {
-      vi.mocked(pluginsApi.rollbackPlugin).mockRejectedValue(forbidden());
-      renderPage("versions");
-      await clickButton("Rollback");
-
-      await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
-      expect(h.toastError).toHaveBeenCalledWith("error.SUPER_ADMIN_REQUIRED");
-      expect(screen.queryByTestId("mock-step-up")).toBeNull();
-      expect(pluginsApi.rollbackPlugin).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("domain scope", () => {
-    it("retries once with the Step-Up token", async () => {
-      vi.mocked(pluginsApi.setPluginDomainScope)
-        .mockRejectedValueOnce(stepUpRequired())
-        .mockResolvedValueOnce();
-      renderPage("access");
-      await clickButton("Save Domain Scope");
-      await clickStepUp("Verify Step-Up");
-
-      await waitFor(() =>
-        expect(pluginsApi.setPluginDomainScope).toHaveBeenCalledTimes(2),
-      );
-      expect(vi.mocked(pluginsApi.setPluginDomainScope).mock.calls).toEqual([
-        ["demo", "all", [], undefined],
-        ["demo", "all", [], "tok-1"],
-      ]);
-      expect(h.toastSuccess).toHaveBeenCalledTimes(1);
-    });
-
-    it("cancelling Step-Up leaves the server untouched", async () => {
-      vi.mocked(pluginsApi.setPluginDomainScope).mockRejectedValue(
-        stepUpRequired(),
-      );
-      renderPage("access");
-      await clickButton("Save Domain Scope");
-      await clickStepUp("Cancel Step-Up");
-
-      expect(pluginsApi.setPluginDomainScope).toHaveBeenCalledTimes(1);
-      expect(h.toastError).not.toHaveBeenCalled();
-    });
-
-    it("403 FORBIDDEN shows the super-admin message without Step-Up", async () => {
-      vi.mocked(pluginsApi.setPluginDomainScope).mockRejectedValue(forbidden());
-      renderPage("access");
-      await clickButton("Save Domain Scope");
-
-      await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
-      expect(h.toastError).toHaveBeenCalledWith("error.SUPER_ADMIN_REQUIRED");
-      expect(screen.queryByTestId("mock-step-up")).toBeNull();
-    });
-  });
-
   describe("auto-update", () => {
     async function toggle() {
-      renderPage("overview");
-      // [0] = enable plugin, [1] = auto-update
-      const switches = await screen.findAllByRole("switch");
-      await act(async () => fireEvent.click(switches[1]));
+      renderPage();
+      const sw = await screen.findByRole("switch", {
+        name: "page.open_platform.plugins.auto_update",
+      });
+      await act(async () => fireEvent.click(sw));
     }
 
     it("retries once with the Step-Up token", async () => {
@@ -326,6 +216,28 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
     });
   });
 
+  describe("danger zone uninstall", () => {
+    it("confirms purgeData and uninstalls behind Step-Up then returns to /console/plugins", async () => {
+      renderPage();
+      const uninstallBtn = await screen.findByTestId("plugin-detail-uninstall");
+      await act(async () => fireEvent.click(uninstallBtn));
+
+      const purgeCheckbox = await screen.findByRole("checkbox");
+      fireEvent.click(purgeCheckbox);
+      await clickButton("Confirm Uninstall");
+      await clickStepUp("Verify Step-Up");
+
+      await waitFor(() =>
+        expect(pluginsApi.uninstallPlugin).toHaveBeenCalledWith(
+          "demo",
+          "tok-1",
+          true,
+        ),
+      );
+      expect(await screen.findByText("App Center Home")).toBeTruthy();
+    });
+  });
+
   describe("restore / re-approval", () => {
     it("REAPPROVAL_REQUIRED on a plain restore asks for explicit confirmation, then sends approve_expanded with Step-Up", async () => {
       vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
@@ -349,7 +261,7 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
         .mockRejectedValueOnce(reapprovalRequired())
         .mockRejectedValueOnce(stepUpRequired())
         .mockResolvedValueOnce();
-      renderPage("overview");
+      renderPage();
       await clickButton("Restore");
 
       expect(h.toastError).not.toHaveBeenCalled();
@@ -388,11 +300,11 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
         ],
       } as never);
       vi.mocked(pluginsApi.restorePlugin).mockRejectedValue(stepUpRequired());
-      renderPage("versions");
+      renderPage();
       await clickButton("Approve & Restore");
 
       expect(pluginsApi.restorePlugin).not.toHaveBeenCalled();
-      expect(screen.getByText("mail:send", { selector: "div" })).toBeTruthy();
+      expect(screen.getByText("mail:send")).toBeTruthy();
       fireEvent.click(screen.getByRole("checkbox"));
       await clickButton("page.open_platform.plugins.reapproval_proceed");
       await clickStepUp("Cancel Step-Up");
@@ -406,15 +318,15 @@ describe("PluginDetailPage Step-Up for super-admin lifecycle operations", () => 
     });
   });
 
-  it("disables the super-admin-only controls with a hint for a non-super admin", async () => {
+  it("disables super-admin-only controls with a hint for a non-super admin", async () => {
     h.isSuperAdmin = false;
-    renderPage("versions");
-    const rollback = await screen.findByRole("button", { name: "Rollback" });
-    expect((rollback as HTMLButtonElement).disabled).toBe(true);
+    renderPage();
+    const uninstallBtn = await screen.findByTestId("plugin-detail-uninstall");
+    expect((uninstallBtn as HTMLButtonElement).disabled).toBe(true);
     expect(
       document.querySelector('span[title="error.SUPER_ADMIN_REQUIRED"]'),
     ).not.toBeNull();
-    fireEvent.click(rollback);
-    expect(pluginsApi.rollbackPlugin).not.toHaveBeenCalled();
+    fireEvent.click(uninstallBtn);
+    expect(pluginsApi.uninstallPlugin).not.toHaveBeenCalled();
   });
 });

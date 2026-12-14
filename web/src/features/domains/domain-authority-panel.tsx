@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
 type Domain = { id: number; fqdn: string; mode: string; status: string };
@@ -85,30 +87,30 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
       setBusy(false);
     }
   };
+  const confirmId = `authority-confirm-${domain.id}`;
   return (
     <section
-      className="space-y-3 rounded-md border p-4"
+      className="space-y-4 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] p-5"
       aria-labelledby={`authority-${domain.id}`}
     >
-      <h3 id={`authority-${domain.id}`} className="font-medium">
-        {t("domain.authority.title")}
-      </h3>
-      <p className="text-sm text-muted-foreground">
-        {t("domain.authority.scope")}
-      </p>
-      {error && (
-        <p role="alert" className="break-words text-sm text-destructive">
-          {error}
+      <div className="space-y-1">
+        <h3
+          id={`authority-${domain.id}`}
+          className="text-[15px] font-semibold tracking-tight"
+        >
+          {t("domain.authority.title")}
+        </h3>
+        <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+          {t("domain.authority.scope")}
         </p>
-      )}
-      {notice && (
-        <p role="status" className="text-sm">
-          {notice}
-        </p>
-      )}
+      </div>
+      {error && <InlineAlert variant="destructive" message={error} />}
+      {notice && <InlineAlert variant="success" message={notice} />}
       <Button
         type="button"
+        size="sm"
         variant="outline"
+        className="h-8 text-xs console-press"
         disabled={busy}
         onClick={() => void refresh()}
       >
@@ -207,10 +209,10 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
               .finally(() => setBusy(false));
           }}
         >
-          <label className="grid gap-1 text-sm">
-            {t("domain.authority.operation")}
+          <label className="grid gap-1.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
+            <span>{t("domain.authority.operation")}</span>
             <select
-              className="h-10 rounded-md border bg-background px-3"
+              className="console-select h-9 w-full max-w-sm text-sm"
               value={action}
               disabled={busy}
               onChange={(event) => {
@@ -266,18 +268,27 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
           <p className="text-sm text-muted-foreground">
             {t("domain.authority.operation_help")}
           </p>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              className="mt-1"
-              type="checkbox"
+          <div className="flex items-start gap-2.5 text-xs text-foreground">
+            <Checkbox
+              id={confirmId}
+              className="mt-0.5"
               checked={confirm}
-              onChange={(event) => setConfirm(event.target.checked)}
+              onCheckedChange={(checked) => setConfirm(Boolean(checked))}
             />
-            {t("domain.authority.confirm", { domain: domain.fqdn })}
-          </label>
-          <Button type="submit" disabled={busy || !confirm}>
-            {t(busy ? "state.loading" : "domain.authority.execute")}
-          </Button>
+            <label htmlFor={confirmId} className="cursor-pointer leading-snug">
+              {t("domain.authority.confirm", { domain: domain.fqdn })}
+            </label>
+          </div>
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 text-xs console-press"
+              disabled={busy || !confirm}
+            >
+              {t(busy ? "state.loading" : "domain.authority.execute")}
+            </Button>
+          </div>
         </form>
       )}
     </section>

@@ -169,6 +169,19 @@ export function PreviewFramePage() {
     () => new Set(["t-3"]),
   );
 
+  // When embedded inside CustomizerPreview, the parent toolbar already provides
+  // the single unified 8-view switcher; hide the floating duplicate pill bar.
+  const isEmbedded = useMemo(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("embedded") === "1") return true;
+    try {
+      return window.parent !== window;
+    } catch {
+      return true;
+    }
+  }, []);
+
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -461,7 +474,7 @@ export function PreviewFramePage() {
             </button>
           </div>
         </div>
-        {previewTabsBar}
+        {!isEmbedded && previewTabsBar}
       </div>
     );
   }
@@ -1692,7 +1705,7 @@ export function PreviewFramePage() {
           )}
         </div>
       </div>
-      {previewTabsBar}
+      {!isEmbedded && previewTabsBar}
     </div>
   );
 }

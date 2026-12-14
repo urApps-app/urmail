@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Bell, Clock, Settings2 } from "lucide-react";
+import { Bell, Clock, Settings2, Users } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -18,9 +18,10 @@ import {
 } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 import { NotificationAdmin } from "@/features/platform/notification-admin";
 import { ReminderPolicy } from "@/features/platform/reminder-policy";
-import { NotificationsAuditTabs } from "./notifications-audit-tabs";
 
 type Notice = {
   id: number;
@@ -32,6 +33,28 @@ type Notice = {
 };
 
 type NotifyTab = "logs" | "channels" | "reminders" | "member";
+
+const MEMBER_POLICY_FALLBACK_LABELS: Record<
+  string,
+  { zh: string; en: string }
+> = {
+  "sync.notify_failed": {
+    zh: "日程同步邀请发送失败",
+    en: "Calendar sync invite failed",
+  },
+  "sync.notify_uncertain": {
+    zh: "日程同步邀请结果待核",
+    en: "Calendar sync invite uncertain",
+  },
+  "sync.scheduling_locked": {
+    zh: "已连接日历通知已锁定",
+    en: "Connected calendar scheduling locked",
+  },
+  "sync.scheduling_unverified": {
+    zh: "外部日历可能重复发邀",
+    en: "External calendar scheduling unverified",
+  },
+};
 
 export function NotificationsPage() {
   const { t } = useTranslation();
@@ -84,7 +107,7 @@ export function NotificationsPage() {
     {
       id: "member",
       label: t("workspace.notifications.member_policy"),
-      icon: Bell,
+      icon: Users,
       hidden: !canManageMember,
     },
   ];
@@ -94,7 +117,7 @@ export function NotificationsPage() {
       id: "message",
       header: t("notify.col_message", { defaultValue: "通知内容" }),
       cell: ({ row }) => (
-        <span className="text-sm">
+        <span className="text-sm text-foreground whitespace-normal">
           {t(row.original.message_key, row.original.params)}
         </span>
       ),
@@ -113,22 +136,22 @@ export function NotificationsPage() {
       header: t("page.dashboard.status", { defaultValue: "状态" }),
       cell: ({ row }) => {
         const s = row.original.state;
-        return (
-          <Badge
-            variant={
-              s === "delivered" || s === "sent" ? "success" : "secondary"
-            }
-          >
-            {t(`notify.state.${s}`)}
-          </Badge>
-        );
+        const variant =
+          s === "delivered" || s === "sent"
+            ? "success"
+            : s === "failed" || s === "blocked"
+              ? "destructive"
+              : s === "pending" || s === "uncertain"
+                ? "warning"
+                : "secondary";
+        return <Badge variant={variant}>{t(`notify.state.${s}`)}</Badge>;
       },
     },
     {
       id: "created_at",
       header: t("common.created_at", { defaultValue: "时间" }),
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums">
           {formatH23DateTime(row.original.created_at)}
         </span>
       ),
@@ -136,7 +159,7 @@ export function NotificationsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 console-view-enter">
       <PageHeader
         title={t("notify.title")}
         description={t("notify.subtitle", {
@@ -144,16 +167,15 @@ export function NotificationsPage() {
         })}
       />
 
-      <NotificationsAuditTabs active="notifications" />
-
       <ConsoleTabs
         tabs={tabs}
         value={activeTab}
         onChange={(next) => setSearchParams({ tab: next }, { replace: true })}
+        ariaLabel={t("notify.title")}
       />
 
       {activeTab === "logs" && (
-        <div className="space-y-4">
+        <div className="space-y-3 console-view-enter">
           {error && (
             <InlineAlert
               variant="destructive"
@@ -162,6 +184,7 @@ export function NotificationsPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 console-press"
                   onClick={() => void refetch()}
                 >
                   {t("action.retry")}
@@ -179,28 +202,32 @@ export function NotificationsPage() {
             emptyTitle={t("notify.empty")}
           />
 
-          <div className="flex gap-2">
-            {before > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setBefore(0)}
-                disabled={isFetching}
-              >
-                {t("notify.latest")}
-              </Button>
-            )}
-            {more && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setBefore(rows[rows.length - 1].id)}
-                disabled={isFetching}
-              >
-                {t("notify.older")}
-              </Button>
-            )}
-          </div>
+          {(before > 0 || more) && (
+            <div className="flex items-center justify-end gap-1.5">
+              {before > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 console-press"
+                  onClick={() => setBefore(0)}
+                  disabled={isFetching}
+                >
+                  {t("notify.latest")}
+                </Button>
+              )}
+              {more && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 console-press"
+                  onClick={() => setBefore(rows[rows.length - 1].id)}
+                  disabled={isFetching}
+                >
+                  {t("notify.older")}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -217,8 +244,10 @@ interface MemberPolicyRow {
   default_inapp: boolean;
   mandatory_inapp: boolean;
 }
+
 function MemberPolicy() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = (i18n?.language ?? "zh-CN").toLowerCase().startsWith("zh");
   const client = useQueryClient();
   const key = ["console", "member-notification-policy"];
   const path = "/api/v1/workspace/notification-policy";
@@ -231,55 +260,143 @@ function MemberPolicy() {
       request(path, { method: "PUT", body: row }),
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
+
+  const resolveTypeLabel = (typeId: string) => {
+    const pluralKey = `workspace.notifications.${typeId}`;
+    const fallback = MEMBER_POLICY_FALLBACK_LABELS[typeId];
+    if (i18n?.exists && i18n.exists(pluralKey)) {
+      return t(pluralKey);
+    }
+    return t(pluralKey, {
+      defaultValue: fallback ? (isZh ? fallback.zh : fallback.en) : typeId,
+    });
+  };
+
+  const resolveTypeHint = (typeId: string) => {
+    const singularKey = `workspace.notification.${typeId}`;
+    if (i18n?.exists && i18n.exists(singularKey)) {
+      return t(singularKey);
+    }
+    return null;
+  };
+
+  const resolveSourceLabel = (sourceApp: string) => {
+    const short = sourceApp.startsWith("core:")
+      ? sourceApp.slice("core:".length)
+      : sourceApp;
+    const sourceKey = `workspace.notifications.source.${short}`;
+    if (i18n?.exists && i18n.exists(sourceKey)) {
+      return t(sourceKey);
+    }
+    return sourceApp;
+  };
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-4 console-view-enter">
       {(policies.error || save.error) && (
-        <p role="alert" className="text-sm text-destructive">
-          {t("workspace.notifications.failed")}
-        </p>
+        <InlineAlert
+          variant="destructive"
+          message={t("workspace.notifications.failed")}
+        />
       )}
-      {policies.data?.policies.map((row) => (
-        <div
-          key={row.source_app + row.type_id}
-          className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
-        >
-          <div>
-            <p className="text-sm font-medium">
-              {t("workspace.notifications." + row.type_id, {
-                defaultValue: row.type_id,
+
+      <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+        <CardContent className="p-0">
+          {policies.isLoading ? (
+            <div className="divide-y divide-[var(--console-border,var(--border))]">
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-4 px-5 py-3.5 console-skeleton-fade"
+                >
+                  <div className="space-y-1.5">
+                    <div className="h-4 w-36 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+                    <div className="h-3 w-24 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+                  </div>
+                  <div className="h-5 w-24 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--console-border,var(--border))]">
+              {policies.data?.policies.map((row) => {
+                const hint = resolveTypeHint(row.type_id);
+                const isSecurityAlert =
+                  row.source_app === "core:security" &&
+                  row.type_id === "security.alert";
+                const defaultSwitchId = `member-policy-default-${row.source_app}-${row.type_id}`;
+                const mandatorySwitchId = `member-policy-mandatory-${row.source_app}-${row.type_id}`;
+
+                return (
+                  <div
+                    key={row.source_app + row.type_id}
+                    className="flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-[var(--console-surface-hover,var(--accent))] sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-medium text-foreground">
+                          {resolveTypeLabel(row.type_id)}
+                        </p>
+                        <Badge
+                          variant="secondary"
+                          className="text-[11px] font-normal"
+                        >
+                          {resolveSourceLabel(row.source_app)}
+                        </Badge>
+                      </div>
+                      {hint ? (
+                        <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] leading-relaxed">
+                          {hint}
+                        </p>
+                      ) : (
+                        <p className="text-xs font-mono text-[var(--console-ink-muted,var(--muted-foreground))]">
+                          {row.source_app}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-5 shrink-0">
+                      <label
+                        htmlFor={defaultSwitchId}
+                        className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none"
+                      >
+                        <Switch
+                          id={defaultSwitchId}
+                          checked={row.default_inapp || row.mandatory_inapp}
+                          disabled={row.mandatory_inapp || save.isPending}
+                          onCheckedChange={(checked) =>
+                            save.mutate({ ...row, default_inapp: checked })
+                          }
+                        />
+                        <span>
+                          {t("workspace.notifications.default_inapp")}
+                        </span>
+                      </label>
+
+                      {isSecurityAlert && (
+                        <label
+                          htmlFor={mandatorySwitchId}
+                          className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none"
+                        >
+                          <Switch
+                            id={mandatorySwitchId}
+                            checked={row.mandatory_inapp}
+                            disabled={save.isPending}
+                            onCheckedChange={(checked) =>
+                              save.mutate({ ...row, mandatory_inapp: checked })
+                            }
+                          />
+                          <span>{t("workspace.notifications.mandatory")}</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
               })}
-            </p>
-            <p className="text-xs text-muted-foreground">{row.source_app}</p>
-          </div>
-          <div className="flex flex-wrap gap-4 text-sm">
-            <label>
-              <input
-                type="checkbox"
-                checked={row.default_inapp || row.mandatory_inapp}
-                disabled={row.mandatory_inapp || save.isPending}
-                onChange={(e) =>
-                  save.mutate({ ...row, default_inapp: e.target.checked })
-                }
-              />{" "}
-              {t("workspace.notifications.default_inapp")}
-            </label>
-            {row.source_app === "core:security" &&
-              row.type_id === "security.alert" && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={row.mandatory_inapp}
-                    disabled={save.isPending}
-                    onChange={(e) =>
-                      save.mutate({ ...row, mandatory_inapp: e.target.checked })
-                    }
-                  />{" "}
-                  {t("workspace.notifications.mandatory")}
-                </label>
-              )}
-          </div>
-        </div>
-      ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

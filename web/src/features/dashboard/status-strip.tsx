@@ -104,13 +104,13 @@ export function StatusStrip({
     >
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <Skeleton className="h-[88px] w-full rounded-lg" />
-          <Skeleton className="h-[88px] w-full rounded-lg" />
-          <Skeleton className="h-[88px] w-full rounded-lg" />
-          <Skeleton className="h-[88px] w-full rounded-lg" />
+          <Skeleton className="h-[88px] w-full rounded-lg console-skeleton-fade" />
+          <Skeleton className="h-[88px] w-full rounded-lg console-skeleton-fade" />
+          <Skeleton className="h-[88px] w-full rounded-lg console-skeleton-fade" />
+          <Skeleton className="h-[88px] w-full rounded-lg console-skeleton-fade" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 console-stagger">
           <div
             className={cn(
               "rounded-lg border px-3.5 py-3 shadow-[var(--console-shadow-card,none)] flex flex-col justify-between gap-4",
@@ -215,7 +215,7 @@ export function StatusStrip({
               <div className="space-y-1.5 text-xs">
                 <Link
                   to="/console/delivery"
-                  className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  className="group -mx-1.5 flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--console-surface-hover)] hover:text-foreground"
                 >
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                     <span
@@ -239,7 +239,7 @@ export function StatusStrip({
                 </Link>
                 <Link
                   to="/console/delivery"
-                  className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  className="group -mx-1.5 flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--console-surface-hover)] hover:text-foreground"
                 >
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                     <span
@@ -288,7 +288,7 @@ export function StatusStrip({
                 {canSystem && (
                   <Link
                     to="/console/sites?tab=certificates"
-                    className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                    className="group -mx-1.5 flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--console-surface-hover)] hover:text-foreground"
                   >
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                       <span
@@ -321,7 +321,7 @@ export function StatusStrip({
                 {canDomains && (
                   <Link
                     to="/console/domains"
-                    className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                    className="group -mx-1.5 flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--console-surface-hover)] hover:text-foreground"
                   >
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                       <span
@@ -381,7 +381,7 @@ export function StatusStrip({
               <div className="space-y-1.5 text-xs">
                 <Link
                   to="/console/backup"
-                  className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  className="group -mx-1.5 flex items-center justify-between gap-2 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--console-surface-hover)] hover:text-foreground"
                 >
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                     <span

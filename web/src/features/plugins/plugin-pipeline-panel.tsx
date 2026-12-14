@@ -8,6 +8,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
@@ -370,36 +377,41 @@ export function PluginPipelinePanel({
 
             {scanDeclared && (
               <div className="space-y-3" data-testid="pipeline-scan-settings">
-                <label className="block space-y-1 text-xs">
+                <div className="block space-y-1 text-xs">
                   <span className="text-muted-foreground">
                     {t("page.plugins.pipeline.scan_fail_mode")}
                   </span>
-                  <select
-                    className="h-9 w-full max-w-xs rounded-md border border-border bg-transparent px-2 text-sm"
+                  <Select
                     value={draft.scan_fail_mode}
                     disabled={!isSuperAdmin}
-                    data-testid="pipeline-fail-mode"
-                    onChange={(e) =>
+                    onValueChange={(value) =>
                       setDraft({
                         ...draft,
-                        scan_fail_mode:
-                          e.target.value === "closed" ? "closed" : "open",
+                        scan_fail_mode: value === "closed" ? "closed" : "open",
                       })
                     }
                   >
-                    <option value="open">
-                      {t("page.plugins.pipeline.fail_open")}
-                    </option>
-                    <option value="closed">
-                      {t("page.plugins.pipeline.fail_closed")}
-                    </option>
-                  </select>
+                    <SelectTrigger
+                      className="h-8 w-full max-w-xs text-sm"
+                      data-testid="pipeline-fail-mode"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="open">
+                        {t("page.plugins.pipeline.fail_open")}
+                      </SelectItem>
+                      <SelectItem value="closed">
+                        {t("page.plugins.pipeline.fail_closed")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                   <span className="block text-[11px] text-muted-foreground">
                     {draft.scan_fail_mode === "closed"
                       ? t("page.plugins.pipeline.fail_closed_hint")
                       : t("page.plugins.pipeline.fail_open_hint")}
                   </span>
-                </label>
+                </div>
                 <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-3 py-2 text-xs">
                   <Checkbox
                     checked={draft.content_granted}

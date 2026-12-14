@@ -6,7 +6,6 @@ import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -79,7 +78,16 @@ export function SyncLinksTable({ pluginId }: { pluginId?: string } = {}) {
     queryKey: SYNC_LINKS_QUERY_KEY,
     queryFn: listSyncLinks,
     refetchOnWindowFocus: false,
+    retry: (failureCount, err) =>
+      err instanceof ApiRequestError &&
+      (err.status === 404 || err.status === 403 || err.status === 501)
+        ? false
+        : failureCount < 2,
   });
+  const unavailable =
+    query.isError &&
+    query.error instanceof ApiRequestError &&
+    (query.error.status === 404 || query.error.status === 501);
   const links = (query.data ?? []).filter(
     (l) => !pluginId || l.plugin_id === pluginId,
   );
@@ -140,7 +148,13 @@ export function SyncLinksTable({ pluginId }: { pluginId?: string } = {}) {
       </div>
 
       {query.isLoading ? (
-        <Skeleton className="h-16 w-full" />
+        <div
+          className="h-16 w-full rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade"
+          role="status"
+          aria-busy="true"
+        />
+      ) : unavailable ? (
+        <InlineAlert variant="info" message={t("console.sync.links.empty")} />
       ) : query.isError ? (
         <InlineAlert
           variant="destructive"
@@ -155,128 +169,150 @@ export function SyncLinksTable({ pluginId }: { pluginId?: string } = {}) {
           {t("console.sync.links.empty")}
         </p>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("console.sync.links.col_link")}</TableHead>
-              <TableHead>{t("console.sync.links.col_source")}</TableHead>
-              <TableHead>{t("console.sync.links.col_state")}</TableHead>
-              <TableHead>{t("console.sync.links.col_counts")}</TableHead>
-              <TableHead>{t("console.sync.links.col_last")}</TableHead>
-              <TableHead className="text-right">
-                {t("console.sync.links.col_actions")}
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {links.map((link) => {
-              const reason = link.state_reason;
-              const isCalendar = link.kind === "calendar";
-              const busy =
-                (suspend.isPending && suspend.variables?.id === link.id) ||
-                (unlock.isPending && unlock.variables?.link.id === link.id);
-              return (
-                <TableRow key={link.id} data-testid={`sync-link-${link.id}`}>
-                  <TableCell className="text-xs">
-                    <div className="font-mono">#{link.id}</div>
-                    <div className="text-muted-foreground">
-                      {t("console.sync.links.mailbox", { id: link.mailbox_id })}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <div>
-                      {isCalendar
-                        ? t("console.sync.links.kind_calendar")
-                        : t("console.sync.links.kind_contacts")}
-                    </div>
-                    <div className="text-muted-foreground">
-                      {safeText(link.plugin_id || link.adapter, 80)}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <Badge
-                      variant={
-                        link.state === "active"
-                          ? "success"
-                          : link.state === "needs_attention" ||
-                              link.state === "suspended"
-                            ? "warning"
-                            : "secondary"
-                      }
-                    >
-                      {t(stateLabelKey(link.state as SyncState))}
-                    </Badge>
-                    {reason && (
-                      <div className="mt-1 text-muted-foreground">
-                        {t(SYNC_REASON_KEYS[reason] ?? SYNC_REASON_UNKNOWN_KEY)}
+        <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+          <Table className="min-w-[680px]">
+            <TableHeader>
+              <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                <TableHead className="whitespace-nowrap">
+                  {t("console.sync.links.col_link")}
+                </TableHead>
+                <TableHead className="whitespace-nowrap">
+                  {t("console.sync.links.col_source")}
+                </TableHead>
+                <TableHead className="whitespace-nowrap">
+                  {t("console.sync.links.col_state")}
+                </TableHead>
+                <TableHead className="whitespace-nowrap">
+                  {t("console.sync.links.col_counts")}
+                </TableHead>
+                <TableHead className="whitespace-nowrap">
+                  {t("console.sync.links.col_last")}
+                </TableHead>
+                <TableHead className="text-right whitespace-nowrap">
+                  {t("console.sync.links.col_actions")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {links.map((link) => {
+                const reason = link.state_reason;
+                const isCalendar = link.kind === "calendar";
+                const busy =
+                  (suspend.isPending && suspend.variables?.id === link.id) ||
+                  (unlock.isPending && unlock.variables?.link.id === link.id);
+                return (
+                  <TableRow
+                    key={link.id}
+                    data-testid={`sync-link-${link.id}`}
+                    className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                  >
+                    <TableCell className="text-xs whitespace-nowrap">
+                      <div className="font-mono tabular-nums">#{link.id}</div>
+                      <div className="text-muted-foreground tabular-nums">
+                        {t("console.sync.links.mailbox", {
+                          id: link.mailbox_id,
+                        })}
                       </div>
-                    )}
-                    {isCalendar && link.sched_lock && (
-                      <div
-                        className="mt-1 text-[var(--console-status-warn-text)]"
-                        data-testid={`sync-link-sched-lock-${link.id}`}
+                    </TableCell>
+                    <TableCell className="text-xs whitespace-nowrap">
+                      <div>
+                        {isCalendar
+                          ? t("console.sync.links.kind_calendar")
+                          : t("console.sync.links.kind_contacts")}
+                      </div>
+                      <div className="text-muted-foreground">
+                        {safeText(link.plugin_id || link.adapter, 80)}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <Badge
+                        variant={
+                          link.state === "active"
+                            ? "success"
+                            : link.state === "needs_attention" ||
+                                link.state === "suspended"
+                              ? "warning"
+                              : "secondary"
+                        }
                       >
-                        {t(
-                          SYNC_REASON_KEYS[link.sched_lock] ??
-                            SYNC_REASON_UNKNOWN_KEY,
+                        {t(stateLabelKey(link.state as SyncState))}
+                      </Badge>
+                      {reason && (
+                        <div className="mt-1 text-muted-foreground">
+                          {t(
+                            SYNC_REASON_KEYS[reason] ?? SYNC_REASON_UNKNOWN_KEY,
+                          )}
+                        </div>
+                      )}
+                      {isCalendar && link.sched_lock && (
+                        <div
+                          className="mt-1 text-[var(--console-status-warn-text)]"
+                          data-testid={`sync-link-sched-lock-${link.id}`}
+                        >
+                          {t(
+                            SYNC_REASON_KEYS[link.sched_lock] ??
+                              SYNC_REASON_UNKNOWN_KEY,
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs tabular-nums whitespace-nowrap">
+                      {t("console.sync.links.counts", {
+                        pending: link.counts?.pending ?? 0,
+                        failed: link.counts?.failed ?? 0,
+                        held: link.counts?.held ?? 0,
+                        conflicts: link.counts?.conflicts ?? 0,
+                      })}
+                    </TableCell>
+                    <TableCell className="text-xs font-mono text-muted-foreground tabular-nums whitespace-nowrap">
+                      {link.last_push_at || link.last_pull_at
+                        ? formatH23DateTime(
+                            (link.last_push_at || link.last_pull_at) as string,
+                          )
+                        : "—"}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {isCalendar && Boolean(link.sched_lock) && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 console-press"
+                            disabled={busy}
+                            onClick={() => unlock.mutate({ link, ack: false })}
+                            data-testid={`sync-link-unlock-${link.id}`}
+                          >
+                            <LockOpen
+                              className="mr-1.5 h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            {t("console.sync.links.unlock")}
+                          </Button>
                         )}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {t("console.sync.links.counts", {
-                      pending: link.counts?.pending ?? 0,
-                      failed: link.counts?.failed ?? 0,
-                      held: link.counts?.held ?? 0,
-                      conflicts: link.counts?.conflicts ?? 0,
-                    })}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {link.last_push_at || link.last_pull_at
-                      ? formatH23DateTime(
-                          (link.last_push_at || link.last_pull_at) as string,
-                        )
-                      : "—"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex flex-wrap justify-end gap-2">
-                      {isCalendar && Boolean(link.sched_lock) && (
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={busy}
-                          onClick={() => unlock.mutate({ link, ack: false })}
-                          data-testid={`sync-link-unlock-${link.id}`}
+                          className="h-8 console-press"
+                          disabled={busy || link.state === "suspended"}
+                          onClick={() => setSuspendTarget(link)}
+                          data-testid={`sync-link-suspend-${link.id}`}
                         >
-                          <LockOpen
+                          <PauseCircle
                             className="mr-1.5 h-3.5 w-3.5"
                             aria-hidden="true"
                           />
-                          {t("console.sync.links.unlock")}
+                          {t("console.sync.links.suspend")}
                         </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy || link.state === "suspended"}
-                        onClick={() => setSuspendTarget(link)}
-                        data-testid={`sync-link-suspend-${link.id}`}
-                      >
-                        <PauseCircle
-                          className="mr-1.5 h-3.5 w-3.5"
-                          aria-hidden="true"
-                        />
-                        {t("console.sync.links.suspend")}
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
       <ConfirmDialog

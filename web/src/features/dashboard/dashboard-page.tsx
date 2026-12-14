@@ -22,13 +22,7 @@ import { consoleQueryKeys } from "@/lib/query/keys";
 import { InlineAlert, PageHeader, StatCard } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { AttentionCards } from "./attention-cards";
 import {
@@ -98,21 +92,17 @@ export function DashboardPage() {
   );
 
   const quickActionClass =
-    "group flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/50 hover:text-foreground";
+    "group console-press flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium text-foreground/90 hover:bg-[var(--console-surface-hover,var(--muted))] hover:text-foreground";
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("page.dashboard.title", { defaultValue: "总览" })}
-        description={t("page.dashboard.subtitle", {
-          defaultValue:
-            "实时掌握邮件平台服务健康、资产规模、投递态势与安全审计",
-        })}
         badge={
           data?.platform?.version ? (
             <Badge
               variant="outline"
-              className="font-mono text-[11px] font-normal tabular-nums border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]"
+              className="font-mono text-[11px] font-normal tabular-nums border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--card))] text-[var(--console-ink-secondary,var(--muted-foreground))]"
             >
               {formatPlatformVersion(data.platform.version)}
             </Badge>
@@ -125,7 +115,7 @@ export function DashboardPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 text-xs"
+                className="h-8 text-xs console-press"
                 onClick={() => setSetupDismissed(false)}
               >
                 <Sparkles className="h-3.5 w-3.5 mr-1.5" />
@@ -138,7 +128,7 @@ export function DashboardPage() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 px-2.5 text-xs"
+              className="h-8 px-2.5 text-xs console-press"
               disabled={isFetching}
               onClick={() => void refetch()}
             >
@@ -214,7 +204,7 @@ export function DashboardPage() {
         </div>
 
         <div className="lg:col-span-4 space-y-5">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-4 console-stagger">
             <StatCard
               title={t("page.dashboard.domains", { defaultValue: "绑定域名" })}
               value={
@@ -294,18 +284,13 @@ export function DashboardPage() {
             />
           </div>
 
-          <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
-            <CardHeader className="px-4 py-3.5 border-b border-[var(--console-border,var(--border))] space-y-0.5">
-              <CardTitle className="text-[15px] font-semibold tracking-tight">
+          <Card className="console-enter bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+            <CardHeader className="px-4 py-3 border-b border-[var(--console-border,var(--border))] space-y-0">
+              <CardTitle className="text-sm font-semibold tracking-tight text-foreground">
                 {t("page.dashboard.quick_actions", {
                   defaultValue: "常用快捷入口",
                 })}
               </CardTitle>
-              <CardDescription className="text-xs">
-                {t("page.dashboard.quick_actions_desc", {
-                  defaultValue: "快速前往高频管理与运维功能",
-                })}
-              </CardDescription>
             </CardHeader>
             <CardContent className="p-2 space-y-0.5">
               {canDomains && (

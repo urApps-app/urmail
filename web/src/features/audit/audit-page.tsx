@@ -2,7 +2,19 @@ import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Download, Eye, ScrollText } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Eye,
+  RefreshCw,
+  RotateCcw,
+  ScrollText,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import {
   ApiRequestError,
@@ -13,6 +25,7 @@ import {
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { consoleQueryKeys } from "@/lib/query/keys";
+import { cn } from "@/lib/utils";
 import {
   DataTable,
   DetailDrawer,
@@ -21,10 +34,8 @@ import {
 } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { NotificationsAuditTabs } from "@/features/notifications/notifications-audit-tabs";
 
 interface AuditLog {
   id: number;
@@ -46,13 +57,23 @@ const emptyFilters = {
   to: "",
 };
 
+const ADVANCED_FILTER_KEYS: (keyof typeof emptyFilters)[] = [
+  "target_type",
+  "target_id",
+  "actor_user_id",
+  "from",
+  "to",
+];
+
 export function AuditPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = (i18n?.language ?? "zh-CN").toLowerCase().startsWith("zh");
   const auth = useOptionalAuth();
   const errorMessage = useApiErrorMessage();
   const mayExport = auth ? auth.hasPermission("audit:export") : false;
 
   const [filters, setFilters] = useState(emptyFilters);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState("");
   const [history, setHistory] = useState<string[]>([]);
@@ -75,22 +96,51 @@ export function AuditPage() {
   const logs = data?.logs ?? [];
   const next = data?.next_cursor ?? "";
 
-  const apply = (event: FormEvent) => {
-    event.preventDefault();
+  const activeAdvancedCount = ADVANCED_FILTER_KEYS.filter(
+    (key) => filters[key].trim().length > 0,
+  ).length;
+  const hasAnyFilter =
+    Boolean(query) ||
+    Object.values(filters).some((value) => value.trim().length > 0);
+
+  const buildQueryString = (nextFilters: typeof emptyFilters) => {
     const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) {
-      if (value) {
+    for (const [key, value] of Object.entries(nextFilters)) {
+      const trimmed = value.trim();
+      if (trimmed) {
         params.set(
           key,
           key === "from" || key === "to"
-            ? new Date(value).toISOString()
-            : value,
+            ? new Date(trimmed).toISOString()
+            : trimmed,
         );
       }
     }
+    return params.toString();
+  };
+
+  const apply = (event: FormEvent) => {
+    event.preventDefault();
     setCursor("");
     setHistory([]);
-    setQuery(params.toString());
+    setQuery(buildQueryString(filters));
+  };
+
+  const resetAll = () => {
+    setFilters(emptyFilters);
+    setQuery("");
+    setCursor("");
+    setHistory([]);
+  };
+
+  const copySelectedJson = async () => {
+    if (!selectedLog) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(selectedLog, null, 2));
+      toast.success(t("action.copied", { defaultValue: "已复制" }));
+    } catch {
+      toast.error(t("common.copy_failed", { defaultValue: "复制失败" }));
+    }
   };
 
   const download = async () => {
@@ -126,7 +176,7 @@ export function AuditPage() {
   const columns: ColumnDef<AuditLog, unknown>[] = [
     {
       id: "action",
-      header: t("page.audit.filter_action", { defaultValue: "操作" }),
+      header: t("common.actions", { defaultValue: "操作" }),
       cell: ({ row }) => (
         <Badge variant="outline" className="font-mono text-xs">
           {row.original.action}
@@ -137,7 +187,7 @@ export function AuditPage() {
       id: "target",
       header: t("page.audit.col_target", { defaultValue: "目标" }),
       cell: ({ row }) => (
-        <span className="text-sm text-muted-foreground break-all">
+        <span className="text-sm text-[var(--console-ink-secondary,var(--muted-foreground))] max-w-[240px] inline-block truncate align-bottom">
           {row.original.target_type ?? "—"} {row.original.target_id ?? ""}
         </span>
       ),
@@ -169,7 +219,7 @@ export function AuditPage() {
       id: "actor",
       header: t("page.audit.col_actor", { defaultValue: "操作人与 IP" }),
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] tabular-nums">
           {t("page.audit.actor", { id: row.original.actor_user_id ?? "—" })} ·{" "}
           {row.original.actor_ip ?? "—"}
         </span>
@@ -179,7 +229,7 @@ export function AuditPage() {
       id: "created_at",
       header: t("common.created_at", { defaultValue: "时间" }),
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums">
           {formatH23DateTime(row.original.created_at)}
         </span>
       ),
@@ -192,6 +242,7 @@ export function AuditPage() {
           <Button
             size="sm"
             variant="ghost"
+            className="h-8 w-8 p-0 console-press"
             aria-label={t("action.view", { defaultValue: "详情" })}
             onClick={(e) => {
               e.stopPropagation();
@@ -205,8 +256,10 @@ export function AuditPage() {
     },
   ];
 
+  const selectedOutcome = selectedLog?.detail?.outcome;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 console-view-enter">
       <PageHeader
         title={t("page.audit.title")}
         description={t("page.audit.subtitle")}
@@ -215,6 +268,7 @@ export function AuditPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               disabled={isLoading || exporting}
               onClick={() => void download()}
             >
@@ -225,113 +279,200 @@ export function AuditPage() {
         }
       />
 
-      <NotificationsAuditTabs active="audit" />
+      <form
+        onSubmit={apply}
+        aria-label={t("page.audit.filters")}
+        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] px-3 py-2"
+      >
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative w-full sm:w-64">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                type="text"
+                aria-label={t("page.audit.filter_action")}
+                placeholder={t("page.audit.filter_action")}
+                value={filters.action}
+                onChange={(event) =>
+                  setFilters((value) => ({
+                    ...value,
+                    action: event.target.value,
+                  }))
+                }
+                className="h-8 pl-8 pr-7 text-xs sm:text-sm bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border-strong,var(--input))]"
+              />
+              {filters.action && (
+                <button
+                  type="button"
+                  aria-label={t("action.clear", { defaultValue: "清空" })}
+                  onClick={() =>
+                    setFilters((value) => ({ ...value, action: "" }))
+                  }
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t("page.audit.filters")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={apply}
-            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-          >
-            {(Object.keys(emptyFilters) as (keyof typeof emptyFilters)[]).map(
-              (key) => (
-                <label key={key} className="space-y-1 text-xs font-medium">
-                  <span className="text-muted-foreground">
-                    {t(`page.audit.filter_${key}`)}
-                  </span>
-                  <Input
-                    type={
-                      key === "from" || key === "to"
-                        ? "datetime-local"
-                        : key === "actor_user_id"
-                          ? "number"
-                          : "text"
-                    }
-                    min={key === "actor_user_id" ? 1 : undefined}
-                    value={filters[key]}
-                    onChange={(event) =>
-                      setFilters((value) => ({
-                        ...value,
-                        [key]: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              ),
-            )}
-            <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3">
-              <Button size="sm" disabled={isFetching} type="submit">
-                {t("page.audit.apply")}
-              </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={
+                advancedOpen || activeAdvancedCount > 0
+                  ? "secondary"
+                  : "outline"
+              }
+              className="h-8 text-xs console-press"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
+              {t("page.audit.advanced_filters", {
+                defaultValue: isZh ? "高级筛选" : "Advanced filters",
+              })}
+              {activeAdvancedCount > 0 && (
+                <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-medium text-background tabular-nums">
+                  {activeAdvancedCount}
+                </span>
+              )}
+            </Button>
+
+            <Button
+              size="sm"
+              className="h-8 text-xs console-press"
+              disabled={isFetching}
+              type="submit"
+            >
+              {t("page.audit.apply")}
+            </Button>
+
+            {hasAnyFilter && (
               <Button
                 size="sm"
-                variant="outline"
+                variant="ghost"
                 type="button"
-                onClick={() => {
-                  setFilters(emptyFilters);
-                  setQuery("");
-                  setCursor("");
-                  setHistory([]);
-                }}
+                className="h-8 text-xs text-muted-foreground hover:text-foreground console-press"
+                onClick={resetAll}
               >
+                <RotateCcw className="h-3.5 w-3.5 mr-1" />
                 {t("action.reset", { defaultValue: "重置" })}
               </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 text-xs console-press"
+              disabled={isFetching}
+              onClick={() => void refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5 mr-1.5",
+                  isFetching && "animate-spin",
+                )}
+              />
+              {t("action.refresh", { defaultValue: "刷新" })}
+            </Button>
+          </div>
+        </div>
+
+        {advancedOpen && (
+          <div className="mt-2.5 grid gap-3 border-t border-[var(--console-border,var(--border))] pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            {ADVANCED_FILTER_KEYS.map((key) => (
+              <label key={key} className="space-y-1 text-xs font-medium block">
+                <span className="text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  {t(`page.audit.filter_${key}`)}
+                </span>
+                <Input
+                  type={
+                    key === "from" || key === "to"
+                      ? "datetime-local"
+                      : key === "actor_user_id"
+                        ? "number"
+                        : "text"
+                  }
+                  min={key === "actor_user_id" ? 1 : undefined}
+                  value={filters[key]}
+                  onChange={(event) =>
+                    setFilters((value) => ({
+                      ...value,
+                      [key]: event.target.value,
+                    }))
+                  }
+                  className="h-8 text-xs bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border-strong,var(--input))]"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+      </form>
 
       {error && (
         <InlineAlert
           variant="destructive"
           message={errorMessage(error)}
           action={
-            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 console-press"
+              onClick={() => void refetch()}
+            >
               {t("action.retry")}
             </Button>
           }
         />
       )}
 
-      <DataTable
-        columns={columns}
-        data={logs}
-        getRowId={(l) => String(l.id)}
-        loading={isLoading}
-        emptyIcon={<ScrollText className="h-5 w-5" />}
-        emptyTitle={t("page.audit.empty")}
-        onRowClick={(log) => setSelectedLog(log)}
-      />
+      <div className="space-y-3">
+        <DataTable
+          columns={columns}
+          data={logs}
+          getRowId={(l) => String(l.id)}
+          loading={isLoading}
+          emptyIcon={<ScrollText className="h-5 w-5" />}
+          emptyTitle={t("page.audit.empty")}
+          onRowClick={(log) => setSelectedLog(log)}
+        />
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={isFetching || history.length === 0}
-          onClick={() => {
-            setCursor(history[history.length - 1] ?? "");
-            setHistory((value) => value.slice(0, -1));
-          }}
-        >
-          {t("page.audit.previous")}
-        </Button>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {t("page.audit.page", { number: history.length + 1 })}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={isFetching || !next}
-          onClick={() => {
-            setHistory((value) => [...value, cursor]);
-            setCursor(next);
-          }}
-        >
-          {t("page.audit.next")}
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--console-ink-muted,var(--muted-foreground))]">
+          <span className="tabular-nums">
+            {t("page.audit.page", { number: history.length + 1 })}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 console-press"
+              disabled={isFetching || history.length === 0}
+              onClick={() => {
+                setCursor(history[history.length - 1] ?? "");
+                setHistory((value) => value.slice(0, -1));
+              }}
+            >
+              <ChevronLeft className="h-3.5 w-3.5 mr-1" />
+              {t("page.audit.previous")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 console-press"
+              disabled={isFetching || !next}
+              onClick={() => {
+                setHistory((value) => [...value, cursor]);
+                setCursor(next);
+              }}
+            >
+              {t("page.audit.next")}
+              <ChevronRight className="h-3.5 w-3.5 ml-1" />
+            </Button>
+          </div>
+        </div>
       </div>
 
       <DetailDrawer
@@ -343,9 +484,73 @@ export function AuditPage() {
         }
       >
         {selectedLog && (
-          <pre className="rounded-lg border border-border bg-muted/40 p-4 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all">
-            {JSON.stringify(selectedLog, null, 2)}
-          </pre>
+          <div className="space-y-4">
+            <dl className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 text-xs">
+              <div className="space-y-1">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("page.dashboard.status", { defaultValue: "结果" })}
+                </dt>
+                <dd>
+                  <Badge
+                    variant={
+                      selectedOutcome === "succeeded"
+                        ? "success"
+                        : selectedOutcome === "failed"
+                          ? "destructive"
+                          : "secondary"
+                    }
+                  >
+                    {selectedOutcome
+                      ? t(`page.audit.outcome_${selectedOutcome}`, {
+                          defaultValue: selectedOutcome,
+                        })
+                      : t("page.audit.outcome_unknown")}{" "}
+                    {selectedLog.detail?.status ?? ""}
+                  </Badge>
+                </dd>
+              </div>
+              <div className="space-y-1">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("page.audit.col_actor", { defaultValue: "操作人" })}
+                </dt>
+                <dd className="font-mono text-foreground tabular-nums break-all">
+                  {t("page.audit.actor", {
+                    id: selectedLog.actor_user_id ?? "—",
+                  })}{" "}
+                  · {selectedLog.actor_ip ?? "—"}
+                </dd>
+              </div>
+              <div className="space-y-1 col-span-2">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("page.audit.col_target", { defaultValue: "操作目标" })}
+                </dt>
+                <dd className="font-mono text-foreground break-all">
+                  {selectedLog.target_type ?? "—"} {selectedLog.target_id ?? ""}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  JSON
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-xs console-press"
+                  onClick={() => void copySelectedJson()}
+                >
+                  <Copy className="h-3 w-3 mr-1" />
+                  {t("action.copy", { defaultValue: "复制" })}
+                </Button>
+              </div>
+              <pre className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-4 text-xs font-mono leading-relaxed text-foreground overflow-x-auto whitespace-pre-wrap break-all">
+                {JSON.stringify(selectedLog, null, 2)}
+              </pre>
+            </div>
+          </div>
         )}
       </DetailDrawer>
     </div>

@@ -5,7 +5,13 @@ import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   Select,
   SelectContent,
@@ -113,9 +119,9 @@ export function SettingsEditor({
     }
   };
   return (
-    <Card>
+    <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
       <CardHeader>
-        <CardTitle>
+        <CardTitle className="text-[15px] font-semibold">
           {t(
             brandId
               ? "page.settings.brand"
@@ -124,106 +130,121 @@ export function SettingsEditor({
                 : "page.settings.tenant",
           )}
         </CardTitle>
+        <CardDescription>{t("page.settings.inheritance_hint")}</CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={save} className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            {t("page.settings.inheritance_hint")}
-          </p>
-          <label className="grid gap-1 text-sm">
-            {t("page.settings.locale")}
-            <Select
-              value={locale || "__inherit__"}
-              onValueChange={(val) => {
-                setLocale(val === "__inherit__" ? "" : val);
-                changed("locale");
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__inherit__">
-                  {t("page.settings.inherit")}
-                </SelectItem>
-                <SelectItem value="zh-CN">中文</SelectItem>
-                <SelectItem value="en">English</SelectItem>
-              </SelectContent>
-            </Select>
-          </label>
-          <label className="grid gap-1 text-sm">
-            {t("page.settings.primary")}
-            <Input
-              value={primary}
-              onChange={(e) => {
-                setPrimary(e.target.value);
-                changed("theme");
-              }}
-              placeholder="#rrggbb"
-              pattern="#[0-9a-fA-F]{6}"
-            />
-          </label>
-          <div className="grid gap-1">
-            <label htmlFor="settings-default-quota">
-              {t("page.settings.default_quota", {
-                defaultValue: "默认邮箱额度",
-              })}
-            </label>
-            <div className="flex gap-2">
-              <Input
-                id="settings-default-quota"
-                type="number"
-                min="0"
-                step="any"
-                placeholder={t("page.settings.inherit")}
-                value={quotaValue}
-                onChange={(e) => {
-                  setQuotaValue(e.target.value);
-                  changed("mailbox_default_quota_bytes");
-                }}
-              />
+        <form onSubmit={save} className="space-y-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="grid gap-1.5 text-sm font-medium self-start">
+              {t("page.settings.locale")}
               <Select
-                value={quotaUnit}
-                onValueChange={(val: "MB" | "GB") => {
-                  setQuotaUnit(val);
-                  if (quotaValue.trim() !== "") {
-                    changed("mailbox_default_quota_bytes");
-                  }
+                value={locale || "__inherit__"}
+                onValueChange={(val) => {
+                  setLocale(val === "__inherit__" ? "" : val);
+                  changed("locale");
                 }}
               >
-                <SelectTrigger className="w-24">
+                <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="MB">MB</SelectItem>
-                  <SelectItem value="GB">GB</SelectItem>
+                  <SelectItem value="__inherit__">
+                    {t("page.settings.inherit")}
+                  </SelectItem>
+                  <SelectItem value="zh-CN">中文</SelectItem>
+                  <SelectItem value="en">English</SelectItem>
                 </SelectContent>
               </Select>
+            </label>
+            <label className="grid gap-1.5 text-sm font-medium self-start">
+              {t("page.settings.primary")}
+              <Input
+                value={primary}
+                onChange={(e) => {
+                  setPrimary(e.target.value);
+                  changed("theme");
+                }}
+                placeholder="#rrggbb"
+                pattern="#[0-9a-fA-F]{6}"
+                className="font-mono text-xs"
+              />
+            </label>
+            <div className="grid gap-1.5 self-start">
+              <label
+                htmlFor="settings-default-quota"
+                className="text-sm font-medium"
+              >
+                {t("page.settings.default_quota", {
+                  defaultValue: "默认邮箱额度",
+                })}
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="settings-default-quota"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder={t("page.settings.inherit")}
+                  value={quotaValue}
+                  className="tabular-nums"
+                  onChange={(e) => {
+                    setQuotaValue(e.target.value);
+                    changed("mailbox_default_quota_bytes");
+                  }}
+                />
+                <Select
+                  value={quotaUnit}
+                  onValueChange={(val: "MB" | "GB") => {
+                    setQuotaUnit(val);
+                    if (quotaValue.trim() !== "") {
+                      changed("mailbox_default_quota_bytes");
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-24 shrink-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="MB">MB</SelectItem>
+                    <SelectItem value="GB">GB</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
+            <label className="grid gap-1.5 text-sm font-medium self-start">
+              {t("page.settings.business_timezone")}
+              <Input
+                value={timezone}
+                onChange={(e) => {
+                  setTimezone(e.target.value);
+                  changed("business_timezone");
+                }}
+                placeholder="Asia/Shanghai"
+                maxLength={100}
+              />
+              <span className="text-xs font-normal text-muted-foreground">
+                {t("page.settings.timezone_help")}
+              </span>
+            </label>
           </div>
-          <label className="grid gap-1">
-            {t("page.settings.business_timezone")}
-            <Input
-              value={timezone}
-              onChange={(e) => {
-                setTimezone(e.target.value);
-                changed("business_timezone");
-              }}
-              placeholder="Asia/Shanghai"
-              maxLength={100}
-            />
-            <span className="text-xs text-muted-foreground">
-              {t("page.settings.timezone_help")}
-            </span>
-          </label>
-          <Button type="submit" disabled={pending || edited.size === 0}>
-            {t("action.save")}
-          </Button>
-          {notice && (
-            <p role="status" className="text-sm break-words">
-              {notice}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 console-press"
+              disabled={pending || edited.size === 0}
+            >
+              {t("action.save")}
+            </Button>
+            {notice && (
+              <p
+                role="status"
+                className="text-sm text-muted-foreground break-words"
+              >
+                {notice}
+              </p>
+            )}
+          </div>
         </form>
       </CardContent>
     </Card>

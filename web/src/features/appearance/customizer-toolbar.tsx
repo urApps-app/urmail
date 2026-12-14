@@ -69,25 +69,31 @@ export function CustomizerToolbar({
       className="shrink-0 sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
     >
       <div className="flex items-center justify-between gap-2">
-        <button
+        <Button
           type="button"
+          size="sm"
+          variant="ghost"
           onClick={onNavigateBack}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
+          className="h-11 md:h-8 -ml-2 px-2.5 gap-1.5 text-sm md:text-[13px] font-medium text-[var(--console-ink,var(--foreground))] hover:bg-[var(--console-surface-hover,var(--muted))] shrink-0 console-press"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>{t("action.back", { defaultValue: "Back" })}</span>
-        </button>
+          <ArrowLeft className="h-4 w-4 shrink-0" />
+          <span>
+            {t("appearance.customizer.back_to_console", {
+              defaultValue: "返回控制台",
+            })}
+          </span>
+        </Button>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <Button
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 px-2.5 text-xs whitespace-nowrap"
+            className="h-11 md:h-8 px-3 text-xs whitespace-nowrap console-press"
             disabled={saving || publishing || loading || persistDisabled}
             onClick={() => void onSaveDraft()}
           >
-            <Save className="mr-1 h-3 w-3" />
+            <Save className="mr-1 h-3.5 w-3.5" />
             {t("appearance.customizer.save_draft", {
               defaultValue: "Save Draft",
             })}
@@ -95,11 +101,11 @@ export function CustomizerToolbar({
           <Button
             type="button"
             size="sm"
-            className="h-7 px-2.5 text-xs whitespace-nowrap"
+            className="h-11 md:h-8 px-3 text-xs whitespace-nowrap console-press"
             disabled={saving || publishing || loading || persistDisabled}
             onClick={() => void onPublish()}
           >
-            <Send className="mr-1 h-3 w-3" />
+            <Send className="mr-1 h-3.5 w-3.5" />
             {t("appearance.customizer.publish", {
               defaultValue: "Publish",
             })}
@@ -115,7 +121,7 @@ export function CustomizerToolbar({
             size="sm"
             variant="ghost"
             className={cn(
-              "h-7 text-xs font-medium",
+              "h-11 md:h-7 text-xs font-medium console-press",
               scope === "platform"
                 ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
                 : "text-muted-foreground hover:text-foreground hover:bg-transparent",
@@ -140,7 +146,7 @@ export function CustomizerToolbar({
             size="sm"
             variant="ghost"
             className={cn(
-              "h-7 text-xs font-medium",
+              "h-11 md:h-7 text-xs font-medium console-press",
               scope === "domain"
                 ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
                 : "text-muted-foreground hover:text-foreground hover:bg-transparent",
@@ -159,7 +165,7 @@ export function CustomizerToolbar({
             onValueChange={onDomainChange}
           >
             <SelectTrigger
-              className="h-8 text-xs bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border,var(--border))]"
+              className="h-11 md:h-8 text-xs bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border,var(--border))]"
               aria-label={t("appearance.customizer.select_domain", {
                 defaultValue: "Select domain",
               })}
@@ -185,7 +191,7 @@ export function CustomizerToolbar({
               aria-label={t("appearance.customizer.select_domain", {
                 defaultValue: "Select domain",
               })}
-              className="flex h-8 w-full items-center justify-between rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] px-3 text-xs text-muted-foreground opacity-70"
+              className="flex h-11 md:h-8 w-full items-center justify-between rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] px-3 text-xs text-muted-foreground opacity-70"
             >
               <span className="truncate">
                 {selectedDomainId
@@ -234,8 +240,8 @@ export function CustomizerToolbar({
           </Badge>
         ) : (
           <Badge
-            variant="secondary"
-            className="text-xs shrink-0 gap-1.5 font-normal border border-[var(--console-border,var(--border))]"
+            variant="outline"
+            className="text-xs shrink-0 gap-1.5 font-medium border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)]"
           >
             <span
               aria-hidden="true"
@@ -254,7 +260,7 @@ export function CustomizerToolbar({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="h-11 md:h-7 px-2 text-xs text-muted-foreground hover:text-foreground console-press"
                 disabled={saving || publishing || loading}
                 onClick={() => void onDiscardDraft()}
               >
@@ -269,7 +275,7 @@ export function CustomizerToolbar({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="h-11 md:h-7 px-2 text-xs text-muted-foreground hover:text-foreground console-press"
                 disabled={saving || publishing || loading || !selectedDomainId}
                 onClick={() => void onResetAllInheritance()}
               >

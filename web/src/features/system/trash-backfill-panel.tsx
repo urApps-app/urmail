@@ -6,8 +6,8 @@ import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   isStepUpCancelled,
   useStepUpRetry,
@@ -77,12 +77,21 @@ export function TrashBackfillPanel() {
     queryFn: getTrashBackfill,
     enabled: isSuperAdmin,
     refetchOnWindowFocus: false,
+    retry: (failureCount, err) =>
+      err instanceof ApiRequestError &&
+      (err.status === 404 || err.status === 403 || err.status === 501)
+        ? false
+        : failureCount < 2,
     refetchInterval: (q) => {
       const stage = q.state.data?.stage;
       return stage === "stamp" || stage === "purge" ? 15000 : false;
     },
   });
   const status = query.data;
+  const unavailable =
+    query.isError &&
+    query.error instanceof ApiRequestError &&
+    (query.error.status === 404 || query.error.status === 501);
 
   const control = useMutation({
     mutationFn: (action: TrashBackfillAction) =>
@@ -112,13 +121,16 @@ export function TrashBackfillPanel() {
 
   return (
     <section
-      className="space-y-4 rounded-lg border border-border bg-card p-5"
+      className="space-y-4 rounded-[var(--console-radius-lg,8px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-5 shadow-[var(--console-shadow-card,none)]"
       data-testid="trash-backfill-panel"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <h2 className="flex items-center gap-2 text-base font-semibold">
-            <Trash2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <Trash2
+              className="h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             {t("console.sync.backfill.title")}
           </h2>
           <p className="max-w-2xl text-xs text-muted-foreground">
@@ -129,6 +141,7 @@ export function TrashBackfillPanel() {
           type="button"
           variant="ghost"
           size="sm"
+          className="h-8 console-press"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
@@ -138,7 +151,17 @@ export function TrashBackfillPanel() {
       </div>
 
       {query.isLoading ? (
-        <Skeleton className="h-16 w-full" />
+        <div
+          className="h-16 w-full rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade"
+          role="status"
+          aria-busy="true"
+        />
+      ) : unavailable ? (
+        <InlineAlert
+          variant="info"
+          title={t("console.sync.backfill.title")}
+          message={t("console.sync.backfill.not_started")}
+        />
       ) : query.isError || !status ? (
         <InlineAlert
           variant="destructive"
@@ -179,19 +202,23 @@ export function TrashBackfillPanel() {
               <dt className="text-muted-foreground">
                 {t("console.sync.backfill.armed_at")}
               </dt>
-              <dd className="mt-1">{fmt(status.armed_at)}</dd>
+              <dd className="mt-1 font-mono tabular-nums">
+                {fmt(status.armed_at)}
+              </dd>
             </div>
             <div>
               <dt className="text-muted-foreground">
                 {t("console.sync.backfill.cutoff")}
               </dt>
-              <dd className="mt-1">{fmt(status.cutoff)}</dd>
+              <dd className="mt-1 font-mono tabular-nums">
+                {fmt(status.cutoff)}
+              </dd>
             </div>
             <div>
               <dt className="text-muted-foreground">
                 {t("console.sync.backfill.counts_label")}
               </dt>
-              <dd className="mt-1">
+              <dd className="mt-1 tabular-nums">
                 {t("console.sync.backfill.counts", {
                   visible: status.counts?.stamped_visible ?? 0,
                   expired: status.counts?.stamped_expired ?? 0,

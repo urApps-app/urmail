@@ -142,26 +142,6 @@ const PluginsInstalledPage = lazyWithRetry(() =>
     default: m.PluginsInstalledPage,
   })),
 );
-const PluginsCatalogPage = lazyWithRetry(() =>
-  import("@/features/plugins/plugins-catalog-page").then((m) => ({
-    default: m.PluginsCatalogPage,
-  })),
-);
-const PluginsSourcesPage = lazyWithRetry(() =>
-  import("@/features/plugins/plugins-sources-page").then((m) => ({
-    default: m.PluginsSourcesPage,
-  })),
-);
-const DeclarativeAppsPage = lazyWithRetry(() =>
-  import("@/features/declarative-apps/declarative-apps-page").then((m) => ({
-    default: m.DeclarativeAppsPage,
-  })),
-);
-const PluginsGovernancePage = lazyWithRetry(() =>
-  import("@/features/plugins/plugins-governance-page").then((m) => ({
-    default: m.PluginsGovernancePage,
-  })),
-);
 const PluginDetailPage = lazyWithRetry(() =>
   import("@/features/plugins/plugin-detail-page").then((m) => ({
     default: m.PluginDetailPage,
@@ -984,42 +964,25 @@ export function App() {
                   <Route
                     path="plugins/catalog"
                     element={
-                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
-                        <LazyPage>
-                          <PluginsCatalogPage />
-                        </LazyPage>
-                      </PermissionGate>
+                      <Navigate to="/console/plugins?filter=official" replace />
                     }
                   />
                   <Route
                     path="plugins/sources"
-                    element={
-                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
-                        <LazyPage>
-                          <PluginsSourcesPage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
+                    element={<Navigate to="/console/plugins" replace />}
                   />
                   <Route
                     path="plugins/declarative"
                     element={
-                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
-                        <LazyPage>
-                          <DeclarativeAppsPage />
-                        </LazyPage>
-                      </PermissionGate>
+                      <Navigate
+                        to="/console/plugins?filter=declarative"
+                        replace
+                      />
                     }
                   />
                   <Route
                     path="plugins/governance"
-                    element={
-                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
-                        <LazyPage>
-                          <PluginsGovernancePage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
+                    element={<Navigate to="/console/plugins" replace />}
                   />
                   <Route
                     path="plugins/:pluginId"

@@ -348,7 +348,7 @@ describe("PluginsInstalledPage Step-Up for super-admin lifecycle operations", ()
       key: "Enter",
     });
     const enableItem = await screen.findByRole("menuitem", { name: "Enable" });
-    const deleteItem = screen.getByRole("menuitem", { name: "Delete" });
+    const deleteItem = screen.getByRole("menuitem", { name: "卸载" });
     expect(enableItem.getAttribute("aria-disabled")).toBe("true");
     expect(deleteItem.getAttribute("aria-disabled")).toBe("true");
     expect(

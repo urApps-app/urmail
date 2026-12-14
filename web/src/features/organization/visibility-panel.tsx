@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -101,18 +102,18 @@ export function VisibilityPanel({ canWrite }: VisibilityPanelProps) {
   ];
 
   return (
-    <Card className={cn("max-w-2xl", CONSOLE_CARD_CLASS)}>
-      <CardHeader>
-        <CardTitle className="text-[15px] font-semibold">
+    <Card className={cn("w-full console-enter", CONSOLE_CARD_CLASS)}>
+      <CardHeader className="border-b border-[var(--console-border,var(--border))] pb-4">
+        <CardTitle className="text-[15px] font-semibold tracking-tight">
           {t("org.visibility.title", { defaultValue: "通讯录可见性策略" })}
         </CardTitle>
-        <CardDescription>
+        <CardDescription className="text-xs">
           {t("org.visibility.subtitle", {
             defaultValue: "控制成员在工作台组织通讯录中可以浏览的同事范围。",
           })}
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-5 pt-5">
         {visibilityError && (
           <InlineAlert
             variant="destructive"
@@ -120,11 +121,13 @@ export function VisibilityPanel({ canWrite }: VisibilityPanelProps) {
           />
         )}
         {visibilityLoading ? (
-          <div className="py-6 text-center text-sm text-muted-foreground">
-            {t("common.loading", { defaultValue: "加载中..." })}
+          <div className="grid gap-3 md:grid-cols-3">
+            <Skeleton className="h-28 w-full rounded-lg console-skeleton-fade" />
+            <Skeleton className="h-28 w-full rounded-lg console-skeleton-fade" />
+            <Skeleton className="h-28 w-full rounded-lg console-skeleton-fade" />
           </div>
         ) : (
-          <div className="space-y-2.5" role="radiogroup">
+          <div className="grid gap-3 md:grid-cols-3" role="radiogroup">
             {visibilityOptions.map((option) => {
               const active = policyDraft === option.value;
               return (
@@ -137,37 +140,54 @@ export function VisibilityPanel({ canWrite }: VisibilityPanelProps) {
                   data-testid={`visibility-option-${option.value}`}
                   onClick={() => setPolicyDraft(option.value)}
                   className={cn(
-                    "w-full rounded-lg border p-4 text-left transition-colors",
+                    "console-press flex flex-col justify-between rounded-lg border p-4 text-left cursor-pointer",
                     active
-                      ? "border-primary bg-primary/5"
-                      : "border-[var(--console-border,var(--border))] hover:bg-muted/40",
+                      ? "border-[var(--console-accent,var(--primary))] bg-[var(--console-surface-selected,var(--accent))] shadow-[var(--console-shadow-card,none)]"
+                      : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] hover:border-[var(--console-border-strong,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]",
                     !canWrite && "opacity-70 cursor-not-allowed",
                   )}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-sm text-foreground">
-                      {option.title}
-                    </span>
-                    {active && (
-                      <Badge variant="default" className="text-xs">
-                        {t("org.visibility.selected", {
-                          defaultValue: "已选择",
-                        })}
-                      </Badge>
-                    )}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-medium text-sm text-foreground">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+                            active
+                              ? "border-[var(--console-accent,var(--primary))]"
+                              : "border-[var(--console-border-strong,var(--input))]",
+                          )}
+                        >
+                          {active && (
+                            <span className="h-2 w-2 rounded-full bg-[var(--console-accent,var(--primary))] console-check-pop" />
+                          )}
+                        </span>
+                        <span>{option.title}</span>
+                      </span>
+                      {active && (
+                        <Badge variant="default" className="text-[11px]">
+                          {t("org.visibility.selected", {
+                            defaultValue: "已选择",
+                          })}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="pl-6 text-xs leading-relaxed text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                      {option.description}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {option.description}
-                  </p>
                 </button>
               );
             })}
           </div>
         )}
         {canWrite && (
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end border-t border-[var(--console-border,var(--border))] pt-4">
             <Button
               type="button"
+              size="sm"
+              className="h-8 px-4 text-xs console-press"
               disabled={
                 policyDraft === savedPolicy || saveVisibilityMutation.isPending
               }

@@ -44,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { request } from "@/lib/api/client";
@@ -266,27 +267,29 @@ export function DepartmentsPanel({
 
   return (
     <>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
-          <CardHeader>
-            <CardTitle className="text-[15px] font-semibold">
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Card className={cn("lg:col-span-7 console-enter", CONSOLE_CARD_CLASS)}>
+          <CardHeader className="border-b border-[var(--console-border,var(--border))] pb-3.5">
+            <CardTitle className="text-[15px] font-semibold tracking-tight">
               {t("org.departments.tree_title", { defaultValue: "部门树" })}
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-xs">
               {t("org.departments.tree_desc", {
                 defaultValue: "点击部门查看或管理部门成员。",
               })}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-4">
             {departmentsError ? (
               <InlineAlert
                 variant="destructive"
                 message={errorMessage(departmentsError)}
               />
             ) : departmentsLoading ? (
-              <div className="py-8 text-center text-sm text-muted-foreground">
-                {t("common.loading", { defaultValue: "加载中..." })}
+              <div className="space-y-2 py-1">
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
               </div>
             ) : departmentNodes.length === 0 ? (
               <EmptyState
@@ -309,8 +312,8 @@ export function DepartmentsPanel({
                       className={cn(
                         "relative flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
                         isSelected
-                          ? "bg-[var(--console-nav-active,var(--accent))] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-foreground"
-                          : "hover:bg-muted/40",
+                          ? "bg-[var(--console-surface-selected,var(--accent))] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-[var(--console-accent,var(--foreground))]"
+                          : "hover:bg-[var(--console-surface-hover,var(--muted))]",
                       )}
                     >
                       <button
@@ -394,9 +397,9 @@ export function DepartmentsPanel({
           </CardContent>
         </Card>
 
-        <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
-          <CardHeader>
-            <CardTitle className="text-[15px] font-semibold">
+        <Card className={cn("lg:col-span-5 console-enter", CONSOLE_CARD_CLASS)}>
+          <CardHeader className="border-b border-[var(--console-border,var(--border))] pb-3.5">
+            <CardTitle className="text-[15px] font-semibold tracking-tight">
               {selectedDept
                 ? t("org.departments.members_of", {
                     defaultValue: "{{name}} · 成员",
@@ -406,7 +409,7 @@ export function DepartmentsPanel({
                     defaultValue: "部门成员",
                   })}
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-xs">
               {selectedDept
                 ? t("org.departments.members_desc", {
                     defaultValue: "分配或移除该部门下的邮箱成员。",
@@ -416,9 +419,9 @@ export function DepartmentsPanel({
                   })}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-4 pt-4">
             {selectedDept && canWrite && (
-              <div className="space-y-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/30 p-3">
+              <div className="space-y-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3">
                 <div className="grid gap-2">
                   <Select
                     value={deptMemberMailboxId}
@@ -484,8 +487,9 @@ export function DepartmentsPanel({
             {selectedDept && (
               <>
                 {deptMembersLoading ? (
-                  <div className="py-6 text-center text-sm text-muted-foreground">
-                    {t("common.loading", { defaultValue: "加载中..." })}
+                  <div className="space-y-2 py-1">
+                    <Skeleton className="h-10 w-full rounded-md console-skeleton-fade" />
+                    <Skeleton className="h-10 w-full rounded-md console-skeleton-fade" />
                   </div>
                 ) : deptMembers.length === 0 ? (
                   <div className="py-6 text-center text-sm text-muted-foreground">

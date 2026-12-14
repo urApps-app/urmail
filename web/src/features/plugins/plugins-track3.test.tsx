@@ -231,19 +231,8 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
       );
     });
 
-    // Enter batch mode, select Alpha Plugin and Batch Enable
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /Batch Select|批量选择|console\.batch\.enter/,
-      }),
-    );
-    const rowCheckboxes = screen.getAllByRole("checkbox", {
-      name: /选择行|Select row|console\.table\.select_row/,
-    });
-    fireEvent.click(rowCheckboxes[0]);
-    expect(screen.getByText(/已选 1 项|1 selected/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Batch Enable" }));
+    // Enable Alpha Plugin directly via inline toggle + Step-Up
+    fireEvent.click(screen.getByTestId("plugin-toggle-alpha-plugin"));
     fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
 
     await waitFor(() => {
@@ -257,7 +246,7 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     fireEvent.keyDown(screen.getByTestId("plugin-actions-alpha-plugin"), {
       key: "Enter",
     });
-    const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
+    const deleteItem = await screen.findByRole("menuitem", { name: "卸载" });
     fireEvent.click(deleteItem);
 
     expect(

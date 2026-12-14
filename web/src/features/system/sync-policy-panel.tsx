@@ -5,10 +5,10 @@ import { RefreshCw, Repeat2 } from "lucide-react";
 import { InlineAlert } from "@/components/console";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   isStepUpCancelled,
   useStepUpRetry,
@@ -135,6 +135,12 @@ function sameHosts(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((h, i) => h === b[i]);
 }
 
+function isUnavailableError(err: unknown): boolean {
+  return (
+    err instanceof ApiRequestError && (err.status === 404 || err.status === 501)
+  );
+}
+
 /**
  * 租户级「可写来源同步」策略（设计 §10 第 2 层 + §15.2 外发限额）。
  * 实例级总开关（URMAIL_SYNC_WRITABLE_ENABLED）只能由运维通过环境变量设置，这里只读展示其效果；
@@ -153,8 +159,14 @@ export function SyncPolicyPanel() {
     queryFn: getSyncPolicy,
     enabled: isSuperAdmin,
     refetchOnWindowFocus: false,
+    retry: (failureCount, err) =>
+      err instanceof ApiRequestError &&
+      (err.status === 404 || err.status === 403 || err.status === 501)
+        ? false
+        : failureCount < 2,
   });
   const policy = query.data;
+  const unavailable = query.isError && isUnavailableError(query.error);
 
   const [draft, setDraft] = useState<Partial<SyncPolicy>>({});
   const [hostsText, setHostsText] = useState<string | null>(null);
@@ -260,7 +272,7 @@ export function SyncPolicyPanel() {
 
   return (
     <section
-      className="space-y-5 rounded-lg border border-border bg-card p-5"
+      className="space-y-5 rounded-[var(--console-radius-lg,8px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-5 shadow-[var(--console-shadow-card,none)]"
       data-testid="sync-policy-panel"
       aria-labelledby={`${formId}-title`}
     >
@@ -270,7 +282,10 @@ export function SyncPolicyPanel() {
             id={`${formId}-title`}
             className="flex items-center gap-2 text-base font-semibold"
           >
-            <Repeat2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <Repeat2
+              className="h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             {t("console.sync.policy.title")}
           </h2>
           <p className="max-w-2xl text-xs text-muted-foreground">
@@ -281,6 +296,7 @@ export function SyncPolicyPanel() {
           type="button"
           variant="ghost"
           size="sm"
+          className="h-8 console-press"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
@@ -290,10 +306,21 @@ export function SyncPolicyPanel() {
       </div>
 
       {query.isLoading ? (
-        <div className="space-y-2" data-testid="sync-policy-loading">
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-2/3" />
+        <div
+          className="space-y-2.5"
+          data-testid="sync-policy-loading"
+          role="status"
+          aria-busy="true"
+        >
+          <div className="h-8 w-full rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+          <div className="h-8 w-2/3 rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
         </div>
+      ) : unavailable ? (
+        <InlineAlert
+          variant="info"
+          title={t("console.sync.policy.title")}
+          message={t("console.sync.policy.instance_note")}
+        />
       ) : query.isError || !policy ? (
         <InlineAlert
           variant="destructive"
@@ -446,7 +473,7 @@ export function SyncPolicyPanel() {
         </>
       )}
 
-      <SyncLinksTable />
+      {!unavailable && <SyncLinksTable />}
       {stepUpDialog}
     </section>
   );

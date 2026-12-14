@@ -214,4 +214,54 @@ describe("DomainDetailPage", () => {
     expect(screen.queryByTestId("transport-panel-stub")).toBeNull();
     expect(screen.queryByTestId("dns-panel-stub")).toBeNull();
   });
+
+  it("synchronizes expand toggle across expected and observed DKIM records and renders a single sync button", async () => {
+    const longDkim = `v=DKIM1; k=rsa; p=${"A".repeat(120)}`;
+    const longObserved = `v=DKIM1; k=rsa; p=${"B".repeat(120)}`;
+    mockRequest.mockImplementation((path: string) => {
+      if (String(path).startsWith("/api/v1/domains/7/dns/status")) {
+        return Promise.resolve({
+          health_status: "healthy",
+          checked_at: "2026-12-01T00:00:00Z",
+          records: [
+            {
+              type: "TXT",
+              name: "dkim._domainkey.mail.example",
+              expected: longDkim,
+              observed: [longObserved],
+              status: "ok",
+              required: true,
+            },
+          ],
+        });
+      }
+      if (String(path).startsWith("/api/v1/domains/7")) {
+        return Promise.resolve({
+          domain: { ...detailDomain, dns_setup_mode: "provider" },
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    renderDetail("?tab=dns");
+
+    const expandButtons = await screen.findAllByRole("button", {
+      name: "展开完整值",
+    });
+    expect(expandButtons).toHaveLength(2);
+    expect(screen.getByText(longDkim).className).toContain("truncate");
+    expect(screen.getByText(longObserved).className).toContain("truncate");
+
+    // Clicking expand on observed expands both expected and observed together
+    fireEvent.click(expandButtons[1]);
+    expect(screen.getByText(longDkim).className).toContain("break-all");
+    expect(screen.getByText(longObserved).className).toContain("break-all");
+    expect(screen.getAllByRole("button", { name: "收起" })).toHaveLength(2);
+
+    // Only one primary DNS sync button exists (top toolbar), not duplicated in bottom card
+    expect(
+      screen.getAllByRole("button", { name: "dns.check.resync" }),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "同步 DNS 记录" })).toBeNull();
+  });
 });

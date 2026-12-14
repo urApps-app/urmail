@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { ShieldCheck } from "lucide-react";
 import { validNewPassword } from "@/lib/password-policy";
+import { cn } from "@/lib/utils";
 import { DetailDrawer } from "@/components/console";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -15,6 +18,30 @@ import {
 import { toast } from "@/components/ui/toast";
 import type { AdminAccess } from "@/app/auth-context";
 import type { AdminDomainOption, AdminRecord, PresetInfo } from "./admins-page";
+
+function formatPermissionAction(
+  perm: string,
+  t: (key: string, opts?: { defaultValue?: string }) => string,
+  isZh: boolean,
+): string {
+  const action = perm.includes(":") ? perm.split(":")[1] : perm;
+  switch (action) {
+    case "read":
+      return t("action.view", { defaultValue: isZh ? "查看" : "View" });
+    case "write":
+      return t("action.edit", { defaultValue: isZh ? "编辑" : "Edit" });
+    case "manage":
+      return t("page.domains.manage", {
+        defaultValue: isZh ? "管理" : "Manage",
+      });
+    case "export":
+      return isZh ? "导出" : "Export";
+    case "content":
+      return isZh ? "查阅内容" : "Read content";
+    default:
+      return action;
+  }
+}
 
 const PRESET_ORDER: AdminAccess["role_preset"][] = [
   "super_admin",
@@ -58,7 +85,8 @@ export function AdminEditorDrawer({
   saving,
   onSave,
 }: AdminEditorDrawerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = (i18n?.language ?? "zh-CN").toLowerCase().startsWith("zh");
 
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -117,6 +145,17 @@ export function AdminEditorDrawer({
   };
 
   const permSet = useMemo(() => new Set(permissions), [permissions]);
+  const totalAvailablePerms = useMemo(
+    () => permissionGroups.reduce((sum, g) => sum + g.perms.length, 0),
+    [permissionGroups],
+  );
+  const grantedPermCount = useMemo(() => {
+    if (isSuperAdmin) return totalAvailablePerms;
+    return permissionGroups.reduce(
+      (sum, g) => sum + g.perms.filter((p) => permSet.has(p)).length,
+      0,
+    );
+  }, [isSuperAdmin, permissionGroups, permSet, totalAvailablePerms]);
 
   const togglePerm = (perm: string, checked: boolean) => {
     setPreset("custom");
@@ -182,11 +221,19 @@ export function AdminEditorDrawer({
           <Button
             type="button"
             variant="outline"
+            size="sm"
+            className="h-8 console-press"
             onClick={() => onOpenChange(false)}
           >
             {t("action.cancel")}
           </Button>
-          <Button type="submit" form="admin-editor-form" disabled={saving}>
+          <Button
+            type="submit"
+            size="sm"
+            className="h-8 console-press"
+            form="admin-editor-form"
+            disabled={saving}
+          >
             {saving ? t("state.loading") : t("action.save")}
           </Button>
         </>
@@ -283,15 +330,15 @@ export function AdminEditorDrawer({
 
         {/* Domain Scope */}
         {!isSuperAdmin && (
-          <div className="space-y-3 rounded-lg border border-border p-4">
+          <div className="space-y-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-medium">
+                <h3 className="text-sm font-medium text-foreground">
                   {t("admins.domain_scope_title", {
                     defaultValue: "域名访问范围",
                   })}
                 </h3>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
                   {t("admins.domain_scope_desc", {
                     defaultValue: "限制该管理员仅可操作指定域名下的资产与队列",
                   })}
@@ -301,7 +348,7 @@ export function AdminEditorDrawer({
                 value={domainScope}
                 onValueChange={(v) => setDomainScope(v as "all" | "selected")}
               >
-                <SelectTrigger className="w-40 h-8 text-xs">
+                <SelectTrigger className="w-40 h-8 text-xs bg-[var(--console-surface,var(--card))]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -316,26 +363,36 @@ export function AdminEditorDrawer({
             </div>
 
             {domainScope === "selected" && (
-              <div className="grid gap-2 sm:grid-cols-2 pt-2 border-t border-border">
+              <div className="grid gap-2 sm:grid-cols-2 pt-3 border-t border-[var(--console-border,var(--border))]">
                 {domains.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     {t("page.domains.empty")}
                   </p>
                 ) : (
-                  domains.map((d) => (
-                    <label
-                      key={d.id}
-                      className="flex items-center gap-2 text-xs cursor-pointer"
-                    >
-                      <Checkbox
-                        checked={allowedDomainIds.includes(d.id)}
-                        onCheckedChange={(checked) =>
-                          toggleDomainId(d.id, checked === true)
-                        }
-                      />
-                      <span className="truncate font-mono">{d.fqdn}</span>
-                    </label>
-                  ))
+                  domains.map((d) => {
+                    const checked = allowedDomainIds.includes(d.id);
+                    return (
+                      <label
+                        key={d.id}
+                        className={cn(
+                          "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs cursor-pointer transition-colors",
+                          checked
+                            ? "border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--card))]"
+                            : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]/70 hover:bg-[var(--console-surface,var(--card))]",
+                        )}
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(val) =>
+                            toggleDomainId(d.id, val === true)
+                          }
+                        />
+                        <span className="truncate font-mono text-foreground">
+                          {d.fqdn}
+                        </span>
+                      </label>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -344,53 +401,77 @@ export function AdminEditorDrawer({
 
         {/* Granular RBAC Matrix */}
         <div className="space-y-3">
-          <div>
-            <h3 className="text-sm font-medium">
-              {t("admins.permissions_matrix", {
-                defaultValue: "细粒度权限矩阵",
-              })}
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {isSuperAdmin
-                ? t("admins.super_admin_all_perms", {
-                    defaultValue: "超级管理员默认拥有全部权限。",
-                  })
-                : t("admins.permissions_hint", {
-                    defaultValue: "勾选调整后将自动切换为自定义角色。",
-                  })}
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium text-foreground">
+                {t("admins.permissions_matrix", {
+                  defaultValue: "细粒度权限矩阵",
+                })}
+              </h3>
+              <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                {isSuperAdmin
+                  ? t("admins.super_admin_all_perms", {
+                      defaultValue: "超级管理员默认拥有全部权限。",
+                    })
+                  : t("admins.permissions_hint", {
+                      defaultValue: "勾选调整后将自动切换为自定义角色。",
+                    })}
+              </p>
+            </div>
+            <Badge
+              variant={isSuperAdmin ? "default" : "secondary"}
+              className="tabular-nums text-[11px] shrink-0"
+            >
+              {isSuperAdmin && <ShieldCheck className="h-3 w-3 mr-1" />}
+              {grantedPermCount} / {totalAvailablePerms}
+            </Badge>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            {permissionGroups.map(({ group, perms }) => (
-              <div
-                key={group}
-                className="rounded-lg border border-border p-3 space-y-2"
-              >
-                <div className="text-xs font-semibold text-foreground uppercase tracking-wide">
-                  {t(`admins.perm_group_${group}`, { defaultValue: group })}
+          <div className="overflow-hidden rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
+            <div className="divide-y divide-[var(--console-border,var(--border))]">
+              {permissionGroups.map(({ group, perms }) => (
+                <div
+                  key={group}
+                  className="flex flex-col gap-2 px-3.5 py-2.5 transition-colors hover:bg-[var(--console-surface-hover,var(--accent))] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 text-sm font-medium text-foreground">
+                    {t(`admins.perm_group_${group}`, { defaultValue: group })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {perms.map((perm) => {
+                      const checked = isSuperAdmin || permSet.has(perm);
+                      const actionLabel = formatPermissionAction(perm, t, isZh);
+                      return (
+                        <label
+                          key={perm}
+                          className={cn(
+                            "inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                            isSuperAdmin
+                              ? "cursor-not-allowed opacity-75"
+                              : "cursor-pointer",
+                            checked
+                              ? "border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] text-foreground"
+                              : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] text-[var(--console-ink-secondary,var(--muted-foreground))] hover:border-[var(--console-border-strong,var(--border))]",
+                          )}
+                        >
+                          <Checkbox
+                            disabled={isSuperAdmin}
+                            checked={checked}
+                            onCheckedChange={(val) =>
+                              togglePerm(perm, val === true)
+                            }
+                          />
+                          <span className="font-medium">{actionLabel}</span>
+                          <span className="font-mono text-[11px] text-[var(--console-ink-muted,var(--muted-foreground))]">
+                            {perm}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  {perms.map((perm) => (
-                    <label
-                      key={perm}
-                      className="flex items-center gap-2 text-xs cursor-pointer"
-                    >
-                      <Checkbox
-                        disabled={isSuperAdmin}
-                        checked={isSuperAdmin || permSet.has(perm)}
-                        onCheckedChange={(checked) =>
-                          togglePerm(perm, checked === true)
-                        }
-                      />
-                      <span className="font-mono text-muted-foreground">
-                        {perm}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </form>

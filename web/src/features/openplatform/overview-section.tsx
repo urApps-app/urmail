@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,8 +58,8 @@ const client = new UrMailClient({
   bearerToken: "urk_your_api_key_here",
 });
 
-const tenants = await client.listTenants({ limit: 20 });
-console.log(tenants.items);`;
+const meta = await client.getMeta();
+console.log(meta.service, meta.status);`;
 
 export function OverviewSection() {
   const { t } = useTranslation();
@@ -104,7 +105,7 @@ export function OverviewSection() {
   return (
     <div className="space-y-6">
       <div className="grid gap-6 md:grid-cols-2">
-        <Card>
+        <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
             <div className="space-y-1">
               <CardTitle className="flex items-center gap-2 text-base">
@@ -118,7 +119,7 @@ export function OverviewSection() {
             <Button
               variant="outline"
               size="sm"
-              className="h-8 gap-1.5 text-xs shrink-0"
+              className="h-8 gap-1.5 text-xs shrink-0 console-press"
               onClick={() => void checkHealth()}
               disabled={loading}
             >
@@ -131,17 +132,16 @@ export function OverviewSection() {
           <CardContent className="space-y-4">
             {loading ? (
               <div className="space-y-2">
-                <Skeleton className="h-5 w-32" />
-                <Skeleton className="h-4 w-48" />
-                <Skeleton className="h-4 w-40" />
+                <Skeleton className="h-5 w-32 console-skeleton-fade" />
+                <Skeleton className="h-4 w-48 console-skeleton-fade" />
+                <Skeleton className="h-4 w-40 console-skeleton-fade" />
               </div>
             ) : error ? (
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive space-y-1">
-                <div className="font-medium">
-                  {t("page.open_platform.overview.status_unhealthy")}
-                </div>
-                <p className="text-xs opacity-90">{error}</p>
-              </div>
+              <InlineAlert
+                variant="destructive"
+                title={t("page.open_platform.overview.status_unhealthy")}
+                message={error}
+              />
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
@@ -152,12 +152,12 @@ export function OverviewSection() {
                   </Badge>
                   <span className="text-sm font-medium">
                     {t("page.open_platform.overview.endpoint_label")}:{" "}
-                    <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
+                    <code className="font-mono text-xs bg-[var(--console-surface-subtle,var(--muted))] px-1.5 py-0.5 rounded">
                       /api/open/v1/meta
                     </code>
                   </span>
                 </div>
-                <dl className="grid grid-cols-2 gap-2 rounded-md border bg-muted/30 p-3 text-xs">
+                <dl className="grid grid-cols-2 gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3 text-xs">
                   <div>
                     <dt className="text-muted-foreground">
                       {t("page.open_platform.overview.service")}
@@ -170,7 +170,7 @@ export function OverviewSection() {
                     <dt className="text-muted-foreground">
                       {t("page.open_platform.overview.api_version")}
                     </dt>
-                    <dd className="font-mono font-medium mt-0.5">
+                    <dd className="font-mono font-medium mt-0.5 tabular-nums">
                       {meta?.api ?? meta?.version ?? "open/v1"}
                     </dd>
                   </div>
@@ -189,7 +189,7 @@ export function OverviewSection() {
                       <dt className="text-muted-foreground">
                         {t("page.open_platform.overview.tenant_id")}
                       </dt>
-                      <dd className="font-mono font-medium mt-0.5">
+                      <dd className="font-mono font-medium mt-0.5 tabular-nums">
                         {meta.tenant_id}
                       </dd>
                     </div>
@@ -200,7 +200,7 @@ export function OverviewSection() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <FileCode2 className="h-4 w-4 text-primary" />
@@ -211,7 +211,7 @@ export function OverviewSection() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-1.5">
+            <div className="rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3 text-xs space-y-1.5">
               <div className="text-muted-foreground">
                 {t("page.open_platform.overview.spec_path_label")}
               </div>
@@ -220,13 +220,23 @@ export function OverviewSection() {
               </code>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button asChild size="sm" variant="default" className="gap-1.5">
+              <Button
+                asChild
+                size="sm"
+                variant="default"
+                className="h-8 gap-1.5 text-xs console-press"
+              >
                 <a href="/api/open/v1/openapi.yaml" download="openapi.yaml">
                   <Download className="h-3.5 w-3.5" />
                   {t("page.open_platform.overview.download_spec")}
                 </a>
               </Button>
-              <Button asChild size="sm" variant="outline" className="gap-1.5">
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs console-press"
+              >
                 <a
                   href="/api/open/v1/openapi.yaml"
                   target="_blank"
@@ -243,7 +253,7 @@ export function OverviewSection() {
 
       <OpenApiExplorer />
 
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="text-base">
@@ -254,13 +264,13 @@ export function OverviewSection() {
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-md border bg-muted/40 p-0.5">
+            <div className="inline-flex rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5">
               <button
                 type="button"
                 onClick={() => setSdkLang("go")}
                 className={`px-2.5 py-1 text-xs font-medium rounded-xs transition-colors cursor-pointer ${
                   sdkLang === "go"
-                    ? "bg-background text-foreground shadow-xs"
+                    ? "bg-[var(--console-surface,var(--background))] text-foreground shadow-[var(--console-shadow-card,none)]"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -271,7 +281,7 @@ export function OverviewSection() {
                 onClick={() => setSdkLang("ts")}
                 className={`px-2.5 py-1 text-xs font-medium rounded-xs transition-colors cursor-pointer ${
                   sdkLang === "ts"
-                    ? "bg-background text-foreground shadow-xs"
+                    ? "bg-[var(--console-surface,var(--background))] text-foreground shadow-[var(--console-shadow-card,none)]"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -281,7 +291,7 @@ export function OverviewSection() {
             <Button
               variant="outline"
               size="sm"
-              className="h-8 gap-1.5 text-xs"
+              className="h-8 gap-1.5 text-xs console-press"
               onClick={() => void handleCopySnippet()}
             >
               {copied ? (
@@ -299,7 +309,7 @@ export function OverviewSection() {
           </div>
         </CardHeader>
         <CardContent>
-          <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-4 text-xs font-mono leading-relaxed text-foreground">
+          <pre className="overflow-x-auto rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-4 text-xs font-mono leading-relaxed text-foreground">
             <code>{activeSnippet}</code>
           </pre>
         </CardContent>

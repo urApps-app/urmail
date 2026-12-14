@@ -95,4 +95,53 @@ describe("CredentialsSection", () => {
       );
     });
   });
+
+  it("filters out revoked API keys when hide-revoked toggle is enabled", async () => {
+    mockRequest.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/open/v1/api-keys")) {
+        return {
+          api_keys: [
+            {
+              id: 1,
+              name: "Active Key",
+              prefix: "act123",
+              scopes: ["domains:read"],
+              created_at: "2026-12-01T00:00:00Z",
+              revoked_at: null,
+            },
+            {
+              id: 2,
+              name: "Old Revoked Key",
+              prefix: "rev456",
+              scopes: ["domains:read"],
+              created_at: "2026-11-01T00:00:00Z",
+              revoked_at: "2026-11-15T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (path === "/api/open/v1/oauth/settings") {
+        return {
+          dynamic_registration_enabled: false,
+          require_operator_approval: true,
+        };
+      }
+      if (path === "/api/open/v1/oauth/clients") {
+        return { clients: [] };
+      }
+      return {};
+    });
+
+    render(<CredentialsSection />);
+    await screen.findByText("Active Key");
+    expect(screen.getByText("Old Revoked Key")).toBeTruthy();
+
+    const toggle = screen.getByRole("switch", {
+      name: "page.open_platform.api_keys.hide_revoked",
+    });
+    fireEvent.click(toggle);
+
+    expect(screen.getByText("Active Key")).toBeTruthy();
+    expect(screen.queryByText("Old Revoked Key")).toBeNull();
+  });
 });

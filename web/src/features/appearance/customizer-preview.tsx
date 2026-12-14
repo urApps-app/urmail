@@ -42,7 +42,7 @@ export function CustomizerPreview({
     "inline-flex items-center gap-0.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5";
   const toolbarSegmentClass = (active: boolean) =>
     cn(
-      "h-6 px-2 text-xs font-medium shadow-none",
+      "h-11 md:h-6 px-2.5 md:px-2 text-xs font-medium shadow-none console-press",
       active
         ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
         : "text-muted-foreground hover:text-foreground hover:bg-transparent",
@@ -212,7 +212,7 @@ export function CustomizerPreview({
           title={t("appearance.customizer.preview_iframe_title", {
             defaultValue: "Appearance Preview",
           })}
-          src="/console/appearance/preview-frame"
+          src="/console/appearance/preview-frame?embedded=1"
           onLoad={postPreviewSnapshot}
           className={cn(
             "w-full flex-1 min-h-[480px] lg:min-h-0 rounded-lg border border-[var(--console-border,var(--border))] bg-background shadow-[var(--console-shadow-card,none)] transition-[max-width] duration-200",

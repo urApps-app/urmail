@@ -241,8 +241,49 @@ export function SiteDetailPage() {
 
   if (loading && !site) {
     return (
-      <div className="py-12 text-center text-sm text-muted-foreground">
-        {t("common.loading", { defaultValue: "加载中..." })}
+      <div
+        className="space-y-6"
+        role="status"
+        aria-busy="true"
+        data-testid="site-detail-loading"
+      >
+        <span className="sr-only">
+          {t("common.loading", { defaultValue: "加载中..." })}
+        </span>
+        <div className="space-y-2">
+          <div className="h-4 w-28 rounded bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="h-7 w-56 rounded bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-24 rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+              <div className="h-8 w-32 rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade" />
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-col gap-6 md:flex-row md:gap-8">
+          <div className="flex gap-2 md:w-44 md:flex-col md:shrink-0">
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="h-9 w-28 md:w-full rounded-[var(--console-radius-md,6px)] bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade"
+              />
+            ))}
+          </div>
+          <div className="flex-1 max-w-5xl space-y-4">
+            <div className="h-48 w-full rounded-[var(--console-radius-lg,8px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-5 space-y-3 console-skeleton-fade">
+              <div className="h-5 w-44 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+              <div className="h-4 w-72 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+              <div className="grid gap-4 md:grid-cols-2 pt-2">
+                <div className="h-9 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+                <div className="h-9 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+              </div>
+            </div>
+            <div className="h-36 w-full rounded-[var(--console-radius-lg,8px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-5 space-y-3 console-skeleton-fade">
+              <div className="h-5 w-36 rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+              <div className="h-9 w-full rounded bg-[var(--console-surface-subtle,var(--muted))]" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -288,7 +329,7 @@ export function SiteDetailPage() {
             </a>
             <Badge variant="outline">{site.site_key}</Badge>
             {dirty && (
-              <Badge variant="secondary">
+              <Badge variant="warning">
                 {t("site_workbench.unsaved", {
                   defaultValue: "有未保存更改",
                 })}
@@ -309,13 +350,23 @@ export function SiteDetailPage() {
                   : t("caddy_sites.disabled", { defaultValue: "已停用" })}
               </span>
             </div>
-            <Button variant="outline" size="sm" onClick={handlePreview}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="console-press"
+              onClick={handlePreview}
+            >
               <Code2 className="mr-1.5 h-4 w-4" />
               {t("caddy_sites.preview_validate", {
                 defaultValue: "试渲染与预校验",
               })}
             </Button>
-            <Button size="sm" disabled={saving} onClick={handleSave}>
+            <Button
+              size="sm"
+              className="console-press"
+              disabled={saving}
+              onClick={handleSave}
+            >
               <Save className="mr-1.5 h-4 w-4" />
               {saving
                 ? t("common.saving", { defaultValue: "保存中..." })
@@ -480,7 +531,7 @@ export function SiteDetailPage() {
               })}
             </DialogTitle>
           </DialogHeader>
-          <pre className="max-h-[60vh] overflow-auto rounded-md border bg-muted/40 p-4 font-mono text-xs">
+          <pre className="max-h-[60vh] overflow-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-4 font-mono text-xs">
             {previewResult?.rendered ?? ""}
           </pre>
         </DialogContent>

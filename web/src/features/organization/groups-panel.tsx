@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { request } from "@/lib/api/client";
@@ -240,27 +241,29 @@ export function GroupsPanel({
 
   return (
     <>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
-          <CardHeader>
-            <CardTitle className="text-[15px] font-semibold">
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Card className={cn("lg:col-span-7 console-enter", CONSOLE_CARD_CLASS)}>
+          <CardHeader className="border-b border-[var(--console-border,var(--border))] pb-3.5">
+            <CardTitle className="text-[15px] font-semibold tracking-tight">
               {t("org.groups.list_title", { defaultValue: "群组列表" })}
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-xs">
               {t("org.groups.list_desc", {
                 defaultValue: "支持绑定邮件别名并同步投递规则。",
               })}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-4">
             {groupsError ? (
               <InlineAlert
                 variant="destructive"
                 message={errorMessage(groupsError)}
               />
             ) : groupsLoading ? (
-              <div className="py-8 text-center text-sm text-muted-foreground">
-                {t("common.loading", { defaultValue: "加载中..." })}
+              <div className="space-y-2 py-1">
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
+                <Skeleton className="h-11 w-full rounded-md console-skeleton-fade" />
               </div>
             ) : groups.length === 0 ? (
               <EmptyState
@@ -281,12 +284,15 @@ export function GroupsPanel({
                       key={group.id}
                       data-testid={`group-row-${group.id}`}
                       className={cn(
-                        "flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
-                        isSelected ? "bg-accent/60" : "hover:bg-muted/40",
+                        "relative flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
+                        isSelected
+                          ? "bg-[var(--console-surface-selected,var(--accent))] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-[var(--console-accent,var(--foreground))]"
+                          : "hover:bg-[var(--console-surface-hover,var(--muted))]",
                       )}
                     >
                       <button
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedGroupId(group.id)}
                         className="min-w-0 flex-1 text-left"
                       >
@@ -351,9 +357,9 @@ export function GroupsPanel({
           </CardContent>
         </Card>
 
-        <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
-          <CardHeader>
-            <CardTitle className="text-[15px] font-semibold">
+        <Card className={cn("lg:col-span-5 console-enter", CONSOLE_CARD_CLASS)}>
+          <CardHeader className="border-b border-[var(--console-border,var(--border))] pb-3.5">
+            <CardTitle className="text-[15px] font-semibold tracking-tight">
               {selectedGroup
                 ? t("org.groups.members_of", {
                     defaultValue: "{{name}} · 成员",
@@ -361,7 +367,7 @@ export function GroupsPanel({
                   })
                 : t("org.groups.members_title", { defaultValue: "群组成员" })}
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="text-xs">
               {selectedGroup
                 ? t("org.groups.members_desc", {
                     defaultValue: "管理群组成员与所有者角色。",
@@ -371,9 +377,9 @@ export function GroupsPanel({
                   })}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-4 pt-4">
             {selectedGroup && canWrite && (
-              <div className="space-y-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/30 p-3">
+              <div className="space-y-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3">
                 <Select
                   value={groupMemberMailboxId}
                   onValueChange={setGroupMemberMailboxId}
@@ -439,8 +445,9 @@ export function GroupsPanel({
             {selectedGroup && (
               <>
                 {groupMembersLoading ? (
-                  <div className="py-6 text-center text-sm text-muted-foreground">
-                    {t("common.loading", { defaultValue: "加载中..." })}
+                  <div className="space-y-2 py-1">
+                    <Skeleton className="h-10 w-full rounded-md console-skeleton-fade" />
+                    <Skeleton className="h-10 w-full rounded-md console-skeleton-fade" />
                   </div>
                 ) : groupMembers.length === 0 ? (
                   <div className="py-6 text-center text-sm text-muted-foreground">

@@ -164,7 +164,7 @@ export function DomainListPage() {
           <div className="min-w-0 space-y-1">
             <Link
               to={`/console/domains/${d.id}`}
-              className="font-medium text-foreground hover:underline inline-flex items-center gap-2 break-all"
+              className="font-medium text-foreground hover:underline inline-flex items-center gap-2 whitespace-nowrap"
             >
               <Globe className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{d.display_fqdn || d.fqdn}</span>
@@ -298,7 +298,7 @@ export function DomainListPage() {
   const total = data?.total ?? domains.length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("page.domains.title")}
         description={t("page.domains.subtitle")}
@@ -309,13 +309,18 @@ export function DomainListPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="h-8 console-press"
                 onClick={() => setVaultOpen(true)}
               >
-                <KeyRound className="h-4 w-4 mr-1.5" />
+                <KeyRound className="h-3.5 w-3.5 mr-1.5" />
                 {t("dns.vault.title")}
               </Button>
-              <Button size="sm" onClick={() => setWizardOpen(true)}>
-                <Plus className="h-4 w-4 mr-1.5" />
+              <Button
+                size="sm"
+                className="h-8 console-press"
+                onClick={() => setWizardOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
                 {t("page.domains.add")}
               </Button>
             </>
@@ -346,7 +351,7 @@ export function DomainListPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger className="h-9 w-40 text-xs">
+            <SelectTrigger className="h-8 w-40 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -132,17 +132,24 @@ export function ConsoleOAuthAuthorizePage() {
   };
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-lg items-center justify-center p-4">
-      <Card className="w-full">
-        <CardHeader>
+    <div className="mx-auto flex min-h-[70vh] max-w-lg items-center justify-center p-4 console-view-enter">
+      <Card className="w-full bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)] console-modal-in">
+        <CardHeader className="pb-3">
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2 text-lg">
-              <Lock className="h-5 w-5 text-primary" />
+              <Lock className="h-4 w-4 text-[var(--console-ink-secondary,var(--primary))]" />
               {t("oauth.console_title", {
                 defaultValue: "管理员 OAuth 应用授权",
               })}
             </CardTitle>
-            <Badge variant={isVerified ? "default" : "secondary"}>
+            <Badge
+              variant="outline"
+              className={
+                isVerified
+                  ? "border-[var(--console-status-ok-border,var(--border))] bg-[var(--console-status-ok-fill,var(--muted))] text-[var(--console-status-ok-text,var(--foreground))]"
+                  : "border-[var(--console-status-warn-border,var(--border))] bg-[var(--console-status-warn-fill,var(--muted))] text-[var(--console-status-warn-text,var(--foreground))]"
+              }
+            >
               {isVerified ? (
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="h-3.5 w-3.5" />
@@ -164,38 +171,47 @@ export function ConsoleOAuthAuthorizePage() {
         </CardHeader>
 
         <CardContent className="space-y-4">
-          <div className="rounded-md border border-border bg-muted/40 p-3 text-sm space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">
+          <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 text-sm space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
                 {t("oauth.app_name", { defaultValue: "应用名称" })}
               </span>
-              <span className="font-medium" data-testid="oauth-app-name">
+              <span
+                className="font-medium text-foreground text-right truncate"
+                data-testid="oauth-app-name"
+              >
                 {clientName || "-"}
               </span>
             </div>
             {clientId && (
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Client ID</span>
-                <span className="font-mono text-xs">{clientId}</span>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  Client ID
+                </span>
+                <span className="font-mono text-xs text-foreground truncate">
+                  {clientId}
+                </span>
               </div>
             )}
             {user?.email && (
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
                   {t("oauth.admin_account", { defaultValue: "授权管理员" })}
                 </span>
-                <span className="text-xs font-medium">{user.email}</span>
+                <span className="text-xs font-medium text-foreground truncate">
+                  {user.email}
+                </span>
               </div>
             )}
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
                 {t("oauth.domain_scope", { defaultValue: "域名隔离范围" })}
               </span>
               <span
-                className="inline-flex items-center gap-1 text-xs font-medium"
+                className="inline-flex items-center gap-1 text-xs font-medium text-foreground tabular-nums"
                 data-testid="oauth-domain-scope"
               >
-                <Globe className="h-3.5 w-3.5" />
+                <Globe className="h-3.5 w-3.5 text-[var(--console-ink-muted,var(--muted-foreground))]" />
                 {requestedDomainScope === "selected"
                   ? t("oauth.domain_scope_selected", {
                       count: allowedDomainIds.length,
@@ -209,7 +225,7 @@ export function ConsoleOAuthAuthorizePage() {
           </div>
 
           <div className="space-y-2">
-            <div className="text-sm font-medium">
+            <div className="text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
               {t("oauth.rbac_scopes", {
                 defaultValue: "请求的管理员 RBAC 权限 Scope",
               })}
@@ -219,11 +235,11 @@ export function ConsoleOAuthAuthorizePage() {
                 {t("oauth.no_scopes", { defaultValue: "未请求额外权限" })}
               </p>
             ) : (
-              <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))] overflow-hidden">
                 {requestedScopes.map((scope) => (
                   <label
                     key={scope}
-                    className="flex items-center gap-2.5 text-sm cursor-pointer"
+                    className="flex items-center gap-2.5 px-3 py-2 text-sm cursor-pointer bg-[var(--console-surface,var(--card))] hover:bg-[var(--console-surface-hover,var(--accent))] transition-colors"
                   >
                     <Checkbox
                       checked={Boolean(selectedScopes[scope])}
@@ -231,7 +247,9 @@ export function ConsoleOAuthAuthorizePage() {
                         handleToggleScope(scope, Boolean(checked))
                       }
                     />
-                    <span className="font-mono text-xs">{scope}</span>
+                    <span className="font-mono text-xs text-foreground">
+                      {scope}
+                    </span>
                   </label>
                 ))}
               </div>
@@ -239,17 +257,20 @@ export function ConsoleOAuthAuthorizePage() {
           </div>
 
           {error && (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              role="alert"
+              className="rounded-lg border border-[var(--console-status-danger-border,var(--destructive))] bg-[var(--console-status-danger-fill,hsl(var(--destructive)/0.1))] px-3 py-2 text-sm text-[var(--console-status-danger-text,var(--destructive))]"
+            >
               {error}
             </p>
           )}
           {denied && (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-[var(--console-ink-secondary,var(--muted-foreground))]">
               {t("oauth.denied_notice", { defaultValue: "已拒绝该授权请求。" })}
             </p>
           )}
           {result && (
-            <p className="text-sm text-primary">
+            <p className="rounded-lg border border-[var(--console-status-ok-border,var(--border))] bg-[var(--console-status-ok-fill,var(--muted))] px-3 py-2 text-sm text-[var(--console-status-ok-text,var(--foreground))]">
               {t("oauth.approved_notice", {
                 defaultValue: "已批准授权，正在跳转回应用…",
               })}
@@ -257,10 +278,12 @@ export function ConsoleOAuthAuthorizePage() {
           )}
         </CardContent>
 
-        <CardFooter className="flex justify-end gap-2">
+        <CardFooter className="flex justify-end gap-2 border-t border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] py-3">
           <Button
             type="button"
+            size="sm"
             variant="outline"
+            className="h-9 px-4 console-press"
             onClick={handleDeny}
             disabled={submitting || denied}
           >
@@ -268,6 +291,8 @@ export function ConsoleOAuthAuthorizePage() {
           </Button>
           <Button
             type="button"
+            size="sm"
+            className="h-9 px-4 console-press"
             onClick={() => void handleApprove()}
             disabled={submitting || denied || !clientId}
           >

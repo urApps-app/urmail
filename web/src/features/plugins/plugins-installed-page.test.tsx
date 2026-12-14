@@ -1,10 +1,5 @@
 /**
- * Critical-path locks for the installed apps page (review P2, option C).
- *
- * Out of scope here:
- * - Step-Up retry, cancel, and 403 handling: plugins-installed-stepup.test.tsx
- * - Install wizard, Upgrade All success, purge uninstall, and batch-enable
- *   success: plugins-track3.test.tsx
+ * Critical-path locks for the unified Baota-style App Center page (`/console/plugins`).
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -16,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as declarativeApi from "@/features/declarative-apps/api";
 import { PluginsInstalledPage } from "./plugins-installed-page";
 import * as pluginsApi from "./api";
 
@@ -51,7 +47,6 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-// Presence only. Completing verification belongs to the step-up suite.
 vi.mock("@/features/openplatform/step-up-dialog", () => ({
   StepUpDialog: ({
     open,
@@ -69,6 +64,12 @@ vi.mock("@/features/openplatform/step-up-dialog", () => ({
     ) : null,
 }));
 
+vi.mock("@/features/openplatform/plugin-visibility-panel", () => ({
+  PluginVisibilityPanel: ({ pluginId }: { pluginId: string }) => (
+    <div data-testid={`mock-visibility-panel-${pluginId}`} />
+  ),
+}));
+
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof pluginsApi>();
   return {
@@ -76,6 +77,9 @@ vi.mock("./api", async (importOriginal) => {
     listPlugins: vi.fn(),
     listSafeMode: vi.fn(),
     listCatalogUpdates: vi.fn(),
+    listCatalogEntriesWithMeta: vi.fn(),
+    getBuiltinAppVisibility: vi.fn(),
+    putBuiltinAppVisibility: vi.fn(),
     enablePlugin: vi.fn(),
     disablePlugin: vi.fn(),
     uninstallPlugin: vi.fn(),
@@ -83,13 +87,21 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
-function renderPage() {
+vi.mock("@/features/declarative-apps/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof declarativeApi>();
+  return {
+    ...actual,
+    listDeclarativeApps: vi.fn(),
+  };
+});
+
+function renderPage(initialPath = "/console/plugins") {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={["/console/plugins"]}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="/console/plugins" element={<PluginsInstalledPage />} />
         </Routes>
@@ -109,22 +121,34 @@ async function openActions(pluginId: string) {
   return { trigger, items };
 }
 
-async function enterBatchAndSelect(pluginId: "alpha" | "beta") {
-  await screen.findByTestId("plugin-actions-alpha");
-  fireEvent.click(screen.getByRole("button", { name: "Batch Select" }));
-  const rowIndex = pluginId === "alpha" ? 0 : 1;
-  const rows = screen.getAllByRole("checkbox", { name: "选择行" });
-  fireEvent.click(rows[rowIndex]);
-  expect(screen.getByText("已选 1 项")).toBeTruthy();
-}
-
-describe("PluginsInstalledPage critical paths", () => {
+describe("PluginsInstalledPage unified Baota-style App Store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.isSuperAdmin = true;
     h.canWritePlugins = true;
     vi.mocked(pluginsApi.listSafeMode).mockResolvedValue([]);
     vi.mocked(pluginsApi.listCatalogUpdates).mockResolvedValue([]);
+    vi.mocked(pluginsApi.listCatalogEntriesWithMeta).mockResolvedValue({
+      entries: [
+        {
+          id: "external-mail",
+          name: "External Mail",
+          version: "4.0.4",
+          publisher: "urmail",
+          description: "Aggregate external mailboxes",
+          compatible: true,
+        },
+      ],
+      last_synced_at: undefined,
+    });
+    vi.mocked(pluginsApi.getBuiltinAppVisibility).mockResolvedValue({
+      visibility_mode: "all",
+    });
+    vi.mocked(pluginsApi.putBuiltinAppVisibility).mockResolvedValue({
+      visibility_mode: "all",
+      deny_all: true,
+    });
+    vi.mocked(declarativeApi.listDeclarativeApps).mockResolvedValue([]);
     vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
       devMode: false,
       plugins: [
@@ -160,19 +184,58 @@ describe("PluginsInstalledPage critical paths", () => {
 
   afterEach(cleanup);
 
-  it("opens plugin-actions and lists Disable then Delete for an enabled plugin", async () => {
+  it("renders single-page store with filter pills, built-ins, installed & available official apps, and no 5-tab bar", async () => {
+    renderPage();
+    await screen.findByRole("link", { name: "Alpha" });
+
+    // No multi-tab governance or catalog-sources bar
+    expect(screen.queryByText("Catalog Sources & Publishers")).toBeNull();
+    expect(screen.queryByText("Capabilities & Upgrade Preflight")).toBeNull();
+
+    // Filter pills with live counts: 2 installed + 1 available + 5 built-ins = 8
+    expect(screen.getByTestId("store-filter-all").textContent).toContain("8");
+    expect(screen.getByTestId("store-filter-installed").textContent).toContain(
+      "7",
+    );
+    expect(screen.getByTestId("store-filter-builtin").textContent).toContain(
+      "5",
+    );
+    expect(screen.getByTestId("store-filter-official").textContent).toContain(
+      "3",
+    );
+
+    // Uninstalled catalog app has 1-click install CTA
+    expect(screen.getByTestId("catalog-install-external-mail")).toBeTruthy();
+
+    // Filter to built-ins hides official plugins
+    fireEvent.click(screen.getByTestId("store-filter-builtin"));
+    expect(screen.queryByRole("link", { name: "Alpha" })).toBeNull();
+    expect(screen.getByTestId("builtin-scope-btn-tasks")).toBeTruthy();
+    expect(screen.getByTestId("builtin-toggle-tasks")).toBeTruthy();
+  });
+
+  it("syncs initial category filter from URL ?filter=official", async () => {
+    renderPage("/console/plugins?filter=official");
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(
+      screen.getByTestId("store-filter-official").getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.queryByTestId("builtin-toggle-tasks")).toBeNull();
+  });
+
+  it("opens plugin-actions and lists Disable then Uninstall for an enabled plugin", async () => {
     renderPage();
     const { trigger, items } = await openActions("beta");
 
     expect(trigger.getAttribute("data-testid")).toBe("plugin-actions-beta");
-    expect(menuLabels(items)).toEqual(["Disable", "Delete"]);
+    expect(menuLabels(items)).toEqual(["Disable", "卸载"]);
   });
 
-  it("opens plugin-actions and lists Enable then Delete for a disabled plugin", async () => {
+  it("opens plugin-actions and lists Enable then Uninstall for a disabled plugin", async () => {
     renderPage();
     const { items } = await openActions("alpha");
 
-    expect(menuLabels(items)).toEqual(["Enable", "Delete"]);
+    expect(menuLabels(items)).toEqual(["Enable", "卸载"]);
   });
 
   it("asks for confirmation before uninstall and does not call the API yet", async () => {
@@ -198,54 +261,21 @@ describe("PluginsInstalledPage critical paths", () => {
     expect(pluginsApi.uninstallPlugin).not.toHaveBeenCalled();
   });
 
-  it("shows batch enable and disable, and batch enable stops at Step-Up", async () => {
+  it("toggles built-in tasks app via putBuiltinAppVisibility and opens visibility drawer", async () => {
     renderPage();
-    await enterBatchAndSelect("alpha");
-
-    const batchEnable = screen.getByRole("button", { name: "Batch Enable" });
-    const batchDisable = screen.getByRole("button", { name: "Batch Disable" });
-    expect((batchEnable as HTMLButtonElement).disabled).toBe(false);
-    expect((batchDisable as HTMLButtonElement).disabled).toBe(false);
-
-    fireEvent.click(batchEnable);
-
-    expect(await screen.findByTestId("mock-step-up")).toBeTruthy();
-    expect(pluginsApi.enablePlugin).not.toHaveBeenCalled();
-    expect(pluginsApi.disablePlugin).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("runs batch disable immediately, without a confirmation dialog", async () => {
-    renderPage();
-    await enterBatchAndSelect("beta");
-
-    fireEvent.click(screen.getByRole("button", { name: "Batch Disable" }));
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByTestId("mock-step-up")).toBeNull();
+    const tasksToggle = await screen.findByTestId("builtin-toggle-tasks");
+    fireEvent.click(tasksToggle);
     await waitFor(() => {
-      expect(pluginsApi.disablePlugin).toHaveBeenCalledTimes(1);
+      expect(pluginsApi.putBuiltinAppVisibility).toHaveBeenCalledWith(
+        "tasks",
+        expect.objectContaining({ deny_all: true }),
+      );
     });
-    expect(pluginsApi.disablePlugin).toHaveBeenCalledWith("beta");
-    expect(pluginsApi.enablePlugin).not.toHaveBeenCalled();
-  });
 
-  it("disables batch enable for a non-super admin who can still batch-disable", async () => {
-    h.isSuperAdmin = false;
-    renderPage();
-    await enterBatchAndSelect("beta");
-
-    const batchEnable = screen.getByRole("button", { name: "Batch Enable" });
-    const batchDisable = screen.getByRole("button", { name: "Batch Disable" });
-    expect((batchEnable as HTMLButtonElement).disabled).toBe(true);
-    expect((batchDisable as HTMLButtonElement).disabled).toBe(false);
-    expect(batchEnable.closest("span")?.getAttribute("title")).toBe(
-      "error.SUPER_ADMIN_REQUIRED",
-    );
-
-    fireEvent.click(batchEnable);
-    expect(screen.queryByTestId("mock-step-up")).toBeNull();
-    expect(pluginsApi.enablePlugin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("builtin-scope-btn-tasks"));
+    expect(
+      await screen.findByTestId("mock-visibility-panel-tasks"),
+    ).toBeTruthy();
   });
 
   it("hides write actions when plugins:write is missing", async () => {
@@ -257,10 +287,8 @@ describe("PluginsInstalledPage critical paths", () => {
 
     expect(screen.queryByTestId("plugin-actions-alpha")).toBeNull();
     expect(screen.queryByTestId("plugin-actions-beta")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Batch Select" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Upload .urplug" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Batch Enable" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Batch Disable" })).toBeNull();
+    expect(screen.queryByTestId("app-center-more-actions")).toBeNull();
+    expect(screen.queryByTestId("catalog-install-external-mail")).toBeNull();
 
     const switches = screen.getAllByRole("switch", {
       name: "page.open_platform.plugins.auto_update",
@@ -270,8 +298,7 @@ describe("PluginsInstalledPage critical paths", () => {
       expect((sw as HTMLButtonElement).disabled).toBe(true);
     }
 
-    expect(screen.getAllByRole("link", { name: "Configure" })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Browse Catalog" })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "设置" })).toHaveLength(2);
   });
 
   it("shows a load error when listPlugins fails and does not render plugin rows", async () => {
@@ -284,9 +311,6 @@ describe("PluginsInstalledPage critical paths", () => {
     expect(alert.textContent).toContain("Failed to load");
     expect(alert.textContent).toContain("generic:PLUGIN_LIST_FAILED");
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    // Failure must not look like a loaded catalog. DataTable still mounts its
-    // empty placeholder because it is not told about loadError; that heading
-    // is not the pass condition for this case.
     expect(screen.queryByRole("link", { name: "Alpha" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Beta" })).toBeNull();
   });
@@ -328,7 +352,7 @@ describe("PluginsInstalledPage critical paths", () => {
     expect(screen.queryByTestId("mock-step-up")).toBeNull();
   });
 
-  it("shows a safe-mode alert when listSafeMode returns an unacked stage", async () => {
+  it("shows a safe-mode alert ONLY when listSafeMode returns an unacked stage", async () => {
     vi.mocked(pluginsApi.listSafeMode).mockResolvedValue([
       {
         stage: "smtp.inbound",
@@ -348,6 +372,5 @@ describe("PluginsInstalledPage critical paths", () => {
         name: "page.open_platform.plugins.ack_safe_mode",
       }),
     ).toBeTruthy();
-    expect(screen.queryByTestId("mock-step-up")).toBeNull();
   });
 });

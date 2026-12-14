@@ -389,11 +389,13 @@ export function MailboxListPage() {
         const dn = resolveDisplayName(m.display_name);
         return (
           <div className="min-w-0">
-            <div className="font-medium text-foreground break-all">
+            <div className="font-medium text-foreground whitespace-nowrap">
               {m.address}
             </div>
             {dn && (
-              <div className="text-xs text-muted-foreground truncate">{dn}</div>
+              <div className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] truncate">
+                {dn}
+              </div>
             )}
           </div>
         );
@@ -415,7 +417,7 @@ export function MailboxListPage() {
       id: "quota",
       header: t("page.mailboxes.quota"),
       cell: ({ row }) => (
-        <span className="text-sm tabular-nums text-muted-foreground">
+        <span className="text-sm tabular-nums whitespace-nowrap text-[var(--console-ink-secondary,var(--muted-foreground))]">
           {formatQuotaBytes(row.original.quota_bytes, t)}
         </span>
       ),
@@ -435,6 +437,7 @@ export function MailboxListPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               onClick={() => {
                 setResetTarget(m);
                 setNewPassword("");
@@ -448,7 +451,7 @@ export function MailboxListPage() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-8 w-8 p-0"
+                  className="h-8 w-8 p-0 console-press"
                   aria-label={t("common.actions", { defaultValue: "操作" })}
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -488,14 +491,19 @@ export function MailboxListPage() {
   const total = data?.total ?? mailboxes.length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("page.mailboxes.title")}
         description={t("page.mailboxes.subtitle")}
         actions={
           canWrite ? (
-            <Button size="sm" disabled={noDomains} onClick={openCreateModal}>
-              <Plus className="h-4 w-4 mr-1.5" />
+            <Button
+              size="sm"
+              className="h-8 console-press"
+              disabled={noDomains}
+              onClick={openCreateModal}
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
               {t("page.mailboxes.create")}
             </Button>
           ) : undefined
@@ -533,7 +541,7 @@ export function MailboxListPage() {
               type="button"
               variant={batchMode ? "secondary" : "outline"}
               size="sm"
-              className="h-9 shrink-0"
+              className="h-8 shrink-0 text-xs console-press"
               onClick={toggleBatchMode}
             >
               <ListChecks className="h-3.5 w-3.5 mr-1.5" />
@@ -552,7 +560,7 @@ export function MailboxListPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="h-9 w-32 text-xs">
+              <SelectTrigger className="h-8 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -596,6 +604,7 @@ export function MailboxListPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => batchMutation.mutate({ action: "enable", ids })}
               >
@@ -604,6 +613,7 @@ export function MailboxListPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => batchMutation.mutate({ action: "disable", ids })}
               >
@@ -612,6 +622,7 @@ export function MailboxListPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => {
                   setQuotaTarget(null);
@@ -626,6 +637,7 @@ export function MailboxListPage() {
               <Button
                 size="sm"
                 variant="destructive"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => setBatchDeleteIds(ids)}
               >

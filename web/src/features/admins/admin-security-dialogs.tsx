@@ -73,13 +73,15 @@ export function AdminSecurityDialogs({
           }
         }}
       >
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-sm console-modal-in">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4" />
+              <KeyRound className="h-4 w-4 text-[var(--console-ink-secondary,var(--muted-foreground))]" />
               {t("admins.reset_password", { defaultValue: "重置管理员密码" })}
             </DialogTitle>
-            <DialogDescription>{passwordTarget?.email}</DialogDescription>
+            <DialogDescription className="font-mono text-xs">
+              {passwordTarget?.email}
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <Input
@@ -95,7 +97,9 @@ export function AdminSecurityDialogs({
             <DialogFooter className="gap-2">
               <Button
                 type="button"
+                size="sm"
                 variant="outline"
+                className="h-8 console-press"
                 onClick={() => {
                   setNewPassword("");
                   onClosePassword();
@@ -103,7 +107,12 @@ export function AdminSecurityDialogs({
               >
                 {t("action.cancel")}
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button
+                type="submit"
+                size="sm"
+                className="h-8 console-press"
+                disabled={busy}
+              >
                 {t("action.confirm", { defaultValue: "确认" })}
               </Button>
             </DialogFooter>

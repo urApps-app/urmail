@@ -534,7 +534,35 @@ describe("CustomizerPage", () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回控制台" }));
     expect(screen.getByTestId("location").textContent).toBe("/console");
+  });
+
+  it("renders style variations in a 3-column grid and embeds the preview frame with embedded=1", async () => {
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue({
+      ...makeSettingsResponse(),
+      style_variations: [
+        { id: "vellum", name: "Vellum Editorial", tokens: { light: {} } },
+        { id: "inkstone", name: "Inkstone", tokens: { light: {} } },
+        { id: "mist", name: "Mist Blue", tokens: { light: {} } },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    const picker = await screen.findByTestId("style-variations-picker");
+    expect(picker.className).toContain("grid-cols-3");
+    expect(screen.getByTestId("style-variation-vellum")).toBeTruthy();
+    expect(screen.getByTestId("style-variation-inkstone")).toBeTruthy();
+    expect(screen.getByTestId("style-variation-mist")).toBeTruthy();
+
+    const iframe = screen.getByTitle("Appearance Preview") as HTMLIFrameElement;
+    expect(iframe.getAttribute("src")).toBe(
+      "/console/appearance/preview-frame?embedded=1",
+    );
   });
 });

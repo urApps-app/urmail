@@ -59,7 +59,7 @@ export function AccountPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 console-view-enter">
       <PageHeader
         title={t("console.account.title", { defaultValue: "个人账号与安全" })}
         description={t("console.account.subtitle", {
@@ -74,11 +74,13 @@ export function AccountPage() {
           defaultValue: "个人账号与安全",
         })}
       >
-        {activeTab === "tokens" ? (
-          <PersonalTokensSection authMode="panel" />
-        ) : (
-          <MfaSettingsPage section={activeTab} />
-        )}
+        <div key={activeTab} className="console-view-enter">
+          {activeTab === "tokens" ? (
+            <PersonalTokensSection authMode="panel" />
+          ) : (
+            <MfaSettingsPage section={activeTab} />
+          )}
+        </div>
       </SettingsShell>
     </div>
   );

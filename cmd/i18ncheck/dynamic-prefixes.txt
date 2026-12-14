@@ -104,6 +104,10 @@ mailbox.quota_exceeded
 workspace.notifications.mail.received
 workspace.notifications.note.comment
 workspace.notifications.security.alert
+workspace.notifications.sync.notify_failed
+workspace.notifications.sync.notify_uncertain
+workspace.notifications.sync.scheduling_locked
+workspace.notifications.sync.scheduling_unverified
 workspace.notifications.task.assigned
 workspace.notifications.task.due
 

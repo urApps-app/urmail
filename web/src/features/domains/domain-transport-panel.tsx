@@ -4,7 +4,10 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
 type Policy = {
@@ -100,44 +103,58 @@ export function DomainTransportPanel({
   }
   if (domain.status !== "active")
     return (
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="font-medium">{t("transport.title")}</h2>
-        <p className="text-sm text-muted-foreground">
+      <section className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] p-5 space-y-1.5">
+        <h2 className="text-[15px] font-semibold tracking-tight">
+          {t("transport.title")}
+        </h2>
+        <p className="text-sm text-[var(--console-ink-secondary,var(--muted-foreground))]">
           {t("transport.domain_required")}
         </p>
       </section>
     );
+  const confirmId = `transport-confirm-${domain.id}`;
   return (
     <section
-      className="rounded-lg border bg-card p-4 space-y-4"
+      className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] p-5 space-y-5"
       aria-label={t("transport.title")}
     >
-      <header className="space-y-1">
-        <h2 className="font-medium">
-          {t("transport.title")} · {domain.fqdn}
+      <header className="space-y-1 border-b border-[var(--console-border,var(--border))] pb-4">
+        <h2 className="text-[15px] font-semibold tracking-tight">
+          {t("transport.title")} ·{" "}
+          <span className="font-mono font-medium">{domain.fqdn}</span>
         </h2>
-        <p className="text-sm text-muted-foreground">{t("transport.scope")}</p>
-      </header>
-      {error && (
-        <p role="alert" className="break-words text-sm text-destructive">
-          {error}
+        <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+          {t("transport.scope")}
         </p>
-      )}
+      </header>
+      {error && <InlineAlert variant="destructive" message={error} />}
       {!policy ? (
-        <p role="status">{t("state.loading")}</p>
+        <p
+          role="status"
+          className="text-sm text-[var(--console-ink-muted,var(--muted-foreground))]"
+        >
+          {t("state.loading")}
+        </p>
       ) : (
         <>
-          <p className="text-sm">
-            {t(policy.enabled ? "transport.published" : "transport.disabled")} ·{" "}
-            {t(`transport.mode_${policy.mode}`)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant={policy.enabled ? "success" : "secondary"}>
+              {t(policy.enabled ? "transport.published" : "transport.disabled")}
+            </Badge>
+            <Badge
+              variant="outline"
+              className="border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] font-normal"
+            >
+              {t(`transport.mode_${policy.mode}`)}
+            </Badge>
+          </div>
           {canWrite && (
-            <>
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="grid gap-1 text-sm">
-                  {t("transport.mode")}
+            <div className="space-y-3 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-4">
+              <div className="flex flex-wrap items-end gap-4">
+                <label className="grid gap-1.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  <span>{t("transport.mode")}</span>
                   <select
-                    className="rounded-md border bg-background p-2"
+                    className="console-select h-9 min-w-[11rem] text-sm"
                     value={mode}
                     disabled={busy}
                     onChange={(event) => {
@@ -156,10 +173,10 @@ export function DomainTransportPanel({
                     </option>
                   </select>
                 </label>
-                <label className="grid gap-1 text-sm">
-                  {t("transport.max_age")}
+                <label className="grid gap-1.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  <span>{t("transport.max_age")}</span>
                   <Input
-                    className="w-40"
+                    className="h-9 w-40 tabular-nums bg-[var(--console-surface,var(--background))]"
                     type="number"
                     min={300}
                     max={604800}
@@ -172,25 +189,32 @@ export function DomainTransportPanel({
                   />
                 </label>
               </div>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] leading-relaxed">
                 {t("transport.transition_help")}
               </p>
-              <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1"
+              <div className="flex items-start gap-2.5 text-xs text-foreground">
+                <Checkbox
+                  id={confirmId}
+                  className="mt-0.5"
                   checked={confirm}
                   disabled={busy}
-                  onChange={(event) => setConfirm(event.target.checked)}
+                  onCheckedChange={(checked) => setConfirm(Boolean(checked))}
                 />
-                {t("transport.confirm")}
-              </label>
-            </>
+                <label
+                  htmlFor={confirmId}
+                  className="cursor-pointer leading-relaxed"
+                >
+                  {t("transport.confirm")}
+                </label>
+              </div>
+            </div>
           )}
           <div className="flex flex-wrap gap-2">
             {canWrite && (
               <>
                 <Button
+                  size="sm"
+                  className="h-8 text-xs console-press"
                   disabled={
                     busy ||
                     !confirm ||
@@ -210,14 +234,18 @@ export function DomainTransportPanel({
                   {t("transport.publish")}
                 </Button>
                 <Button
+                  size="sm"
                   variant="outline"
+                  className="h-8 text-xs console-press"
                   disabled={busy || !policy.enabled}
                   onClick={() => void action("POST", "/observe", {})}
                 >
                   {t("transport.observe")}
                 </Button>
                 <Button
+                  size="sm"
                   variant="outline"
+                  className="h-8 text-xs console-press"
                   disabled={busy || !confirm || policy.mode !== "none"}
                   onClick={() =>
                     void action("DELETE", "", {
@@ -231,7 +259,9 @@ export function DomainTransportPanel({
               </>
             )}
             <Button
+              size="sm"
               variant="ghost"
+              className="h-8 text-xs console-press"
               disabled={busy}
               onClick={() => setRevision((v) => v + 1)}
             >
@@ -239,103 +269,157 @@ export function DomainTransportPanel({
             </Button>
           </div>
           {policy.enabled && (
-            <div className="space-y-3 text-sm">
-              <p className="break-all">{policy.policy_url}</p>
-              <pre className="overflow-auto rounded border bg-muted/30 p-3 text-xs">
-                {policy.policy_body}
-              </pre>
-              <p className="break-all">
-                {t("transport.report_uri")}: {policy.report_uri}
-              </p>
-              <p>
-                {t("transport.observation")}:{" "}
-                {t(
-                  `transport.observation_${policy.observation_status ?? "unverified"}`,
-                )}
-              </p>
-              {policy.observation_detail && (
-                <ul>
-                  {Object.entries(policy.observation_detail).map(
-                    ([name, pass]) => (
-                      <li key={name}>
-                        {t(`transport.check_${name}`)}:{" "}
-                        {t(pass ? "transport.pass" : "transport.fail")}
-                      </li>
-                    ),
-                  )}
-                </ul>
-              )}
-              {policy.cache_safe_after && (
-                <p>
-                  {t("transport.cache_until", {
-                    time: formatH23DateTime(policy.cache_safe_after),
-                  })}
+            <div className="space-y-4 text-sm">
+              <div className="space-y-2">
+                <p className="break-all font-mono text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  {policy.policy_url}
                 </p>
-              )}
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <caption className="text-left py-2">
-                    {t("transport.dns_help")}
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th className="p-2">{t("transport.record_name")}</th>
-                      <th className="p-2">{t("transport.record_type")}</th>
-                      <th className="p-2">{t("transport.record_value")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {policy.dns_records?.map((record) => (
-                      <tr key={record.name}>
-                        <td className="p-2">{record.name}</td>
-                        <td className="p-2">{record.type}</td>
-                        <td className="p-2 break-all min-w-48">
-                          {record.value}
-                        </td>
+                <pre className="overflow-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3 font-mono text-xs leading-relaxed text-foreground">
+                  {policy.policy_body}
+                </pre>
+                <p className="break-all text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  {t("transport.report_uri")}:{" "}
+                  <span className="font-mono text-foreground">
+                    {policy.report_uri}
+                  </span>
+                </p>
+              </div>
+              <div className="space-y-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5">
+                <p className="text-xs font-medium text-foreground">
+                  {t("transport.observation")}:{" "}
+                  <span className="font-normal text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                    {t(
+                      `transport.observation_${policy.observation_status ?? "unverified"}`,
+                    )}
+                  </span>
+                </p>
+                {policy.observation_detail && (
+                  <ul className="grid gap-1.5 sm:grid-cols-2 text-xs">
+                    {Object.entries(policy.observation_detail).map(
+                      ([name, pass]) => (
+                        <li
+                          key={name}
+                          className="flex items-center justify-between gap-2 rounded border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-2.5 py-1.5"
+                        >
+                          <span className="text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                            {t(`transport.check_${name}`)}
+                          </span>
+                          <Badge variant={pass ? "success" : "destructive"}>
+                            {t(pass ? "transport.pass" : "transport.fail")}
+                          </Badge>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                )}
+                {policy.cache_safe_after && (
+                  <p className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums">
+                    {t("transport.cache_until", {
+                      time: formatH23DateTime(policy.cache_safe_after),
+                    })}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                  {t("transport.dns_help")}
+                </p>
+                <div className="overflow-x-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
+                  <table className="w-full min-w-[34rem] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                        <th className="p-2.5 font-medium">
+                          {t("transport.record_name")}
+                        </th>
+                        <th className="p-2.5 font-medium w-24">
+                          {t("transport.record_type")}
+                        </th>
+                        <th className="p-2.5 font-medium">
+                          {t("transport.record_value")}
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {policy.dns_records?.map((record) => (
+                        <tr
+                          key={record.name}
+                          className="border-b border-[var(--console-border,var(--border))] last:border-b-0 transition-colors hover:bg-[var(--console-surface-hover,var(--muted))]"
+                        >
+                          <td className="p-2.5 font-mono whitespace-nowrap text-foreground">
+                            {record.name}
+                          </td>
+                          <td className="p-2.5 whitespace-nowrap">
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-[10px] border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))]"
+                            >
+                              {record.type}
+                            </Badge>
+                          </td>
+                          <td className="p-2.5 font-mono break-all min-w-48 text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                            {record.value}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
         </>
       )}
-      <div className="border-t pt-3 space-y-2">
-        <h3 className="text-sm font-medium">{t("transport.reports")}</h3>
-        <p className="text-xs text-muted-foreground">
-          {t("transport.reports_unverified")}
-        </p>
+      <div className="border-t border-[var(--console-border,var(--border))] pt-4 space-y-2.5">
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-semibold tracking-tight">
+            {t("transport.reports")}
+          </h3>
+          <p className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))]">
+            {t("transport.reports_unverified")}
+          </p>
+        </div>
         {!reports.length ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="rounded-md border border-dashed border-[var(--console-border,var(--border))] px-4 py-5 text-center text-xs text-[var(--console-ink-muted,var(--muted-foreground))]">
             {t("transport.reports_empty")}
           </p>
         ) : (
-          <ul className="space-y-2">
-            {reports.map((report) => (
-              <li key={report.id} className="rounded border p-3 text-sm">
-                <p>
-                  {formatH23DateTime(report.period_start)} –{" "}
-                  {formatH23DateTime(report.period_end)}
-                </p>
-                <p>
-                  {t("transport.report_counts", {
-                    success: report.successful,
-                    failed: report.failed,
-                  })}
-                </p>
-                <ul className="text-xs">
-                  {Object.entries(report.failures ?? {}).map(
-                    ([type, count]) => (
-                      <li className="break-all" key={type}>
-                        {type}: {count}
-                      </li>
-                    ),
+          <div className="overflow-x-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
+            <ul className="divide-y divide-[var(--console-border,var(--border))]">
+              {reports.map((report) => (
+                <li
+                  key={report.id}
+                  className="p-3.5 text-xs space-y-1.5 transition-colors hover:bg-[var(--console-surface-hover,var(--muted))]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium tabular-nums text-foreground">
+                      {formatH23DateTime(report.period_start)} –{" "}
+                      {formatH23DateTime(report.period_end)}
+                    </p>
+                    <p className="tabular-nums text-[var(--console-ink-secondary,var(--muted-foreground))]">
+                      {t("transport.report_counts", {
+                        success: report.successful,
+                        failed: report.failed,
+                      })}
+                    </p>
+                  </div>
+                  {Object.keys(report.failures ?? {}).length > 0 && (
+                    <ul className="flex flex-wrap gap-1.5 pt-1">
+                      {Object.entries(report.failures ?? {}).map(
+                        ([type, count]) => (
+                          <li
+                            className="break-all rounded border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-2 py-0.5 font-mono text-[11px] tabular-nums"
+                            key={type}
+                          >
+                            {type}: {count}
+                          </li>
+                        ),
+                      )}
+                    </ul>
                   )}
-                </ul>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </section>

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Send, ShieldCheck } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface StepUpDialogProps {
   open: boolean;
@@ -171,7 +173,7 @@ export function StepUpDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md console-modal-in">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-primary" />
@@ -183,8 +185,17 @@ export function StepUpDialog({
         </DialogHeader>
 
         {loadingStatus ? (
-          <div className="py-4 text-xs text-muted-foreground">
-            {t("state.loading")}
+          <div
+            className="space-y-3 py-2"
+            aria-busy="true"
+            aria-label={t("state.loading")}
+          >
+            <Skeleton className="h-4 w-28 console-skeleton-fade" />
+            <Skeleton className="h-9 w-full console-skeleton-fade" />
+            <div className="flex justify-end gap-2 pt-2">
+              <Skeleton className="h-8 w-16 console-skeleton-fade" />
+              <Skeleton className="h-8 w-20 console-skeleton-fade" />
+            </div>
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -236,9 +247,11 @@ export function StepUpDialog({
             )}
 
             {error && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
-                {error}
-              </div>
+              <InlineAlert
+                variant="destructive"
+                message={error}
+                className="console-shake py-2.5 text-xs"
+              />
             )}
 
             {pushApprovalAvailable && (

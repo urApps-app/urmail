@@ -62,9 +62,9 @@ export function DetailDns({
     domain.status === "pending";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {isPendingDNS && (
-        <Card>
+        <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -187,7 +187,7 @@ export function DetailDns({
       />
 
       {canManage && (
-        <Card>
+        <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader className="py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -214,20 +214,10 @@ export function DetailDns({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {setupMode === "provider" && (
-                  <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => setQuickSyncOpen(true)}
-                  >
-                    {t("dns.sync.action", {
-                      defaultValue: "同步 DNS 记录",
-                    })}
-                  </Button>
-                )}
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 console-press"
                   onClick={() => setShowAutomationPanel((prev) => !prev)}
                 >
                   {showAutomationPanel ? (

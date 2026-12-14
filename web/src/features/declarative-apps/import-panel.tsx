@@ -75,11 +75,13 @@ export function ImportPanel({
   withStepUp,
   onImported,
   errorMessage,
+  embedded = false,
 }: {
   canImport: boolean;
   withStepUp: WithStepUp;
   onImported: (result: DeclarativeImportResult) => void;
   errorMessage: (err: unknown) => string;
+  embedded?: boolean;
 }) {
   const { t } = useTranslation();
   const message = errorMessage;
@@ -192,14 +194,16 @@ export function ImportPanel({
 
   return (
     <section
-      className="space-y-3 rounded-lg border p-4"
-      aria-labelledby="declarative-import-title"
+      className={embedded ? "space-y-3" : "space-y-3 rounded-lg border p-4"}
+      aria-labelledby={embedded ? undefined : "declarative-import-title"}
       data-testid="declarative-import"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="declarative-import-title" className="text-sm font-semibold">
-          {t("declarative_app.import.title")}
-        </h2>
+        {!embedded && (
+          <h2 id="declarative-import-title" className="text-sm font-semibold">
+            {t("declarative_app.import.title")}
+          </h2>
+        )}
         <div className="flex items-center gap-2">
           <input
             ref={fileInput}

@@ -337,11 +337,11 @@ export function AdminsPage() {
         const a = row.original;
         return (
           <div className="min-w-0">
-            <div className="font-medium text-foreground break-all">
+            <div className="font-medium text-foreground truncate max-w-[260px]">
               {a.email}
             </div>
             {a.display_name && (
-              <div className="text-xs text-muted-foreground truncate">
+              <div className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] truncate max-w-[260px]">
                 {a.display_name}
               </div>
             )}
@@ -408,6 +408,7 @@ export function AdminsPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               onClick={() => {
                 setEditingAdmin(a);
                 setEditorOpen(true);
@@ -420,7 +421,7 @@ export function AdminsPage() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-8 w-8 p-0"
+                  className="h-8 w-8 p-0 console-press"
                   aria-label={t("common.actions", { defaultValue: "操作" })}
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -462,7 +463,7 @@ export function AdminsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 console-view-enter">
       <PageHeader
         title={t("admins.identity_title", { defaultValue: "管理员与权限" })}
         description={t("admins.subtitle", {
@@ -472,6 +473,7 @@ export function AdminsPage() {
           activeTab === "admins" && canManage ? (
             <Button
               size="sm"
+              className="h-8 console-press"
               onClick={() => {
                 setEditingAdmin(null);
                 setEditorOpen(true);
@@ -496,8 +498,8 @@ export function AdminsPage() {
       )}
 
       {activeTab === "admins" && canAdmins && (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-5 console-view-enter">
+          <div className="grid gap-3.5 grid-cols-2 lg:grid-cols-4 console-stagger">
             <StatCard
               title={t("admins.stat_total", { defaultValue: "管理员总数" })}
               value={isLoading ? "—" : total}
@@ -513,6 +515,7 @@ export function AdminsPage() {
                     : activeCount
               }
               icon={Users}
+              status={!isLoading && activeCount > 0 ? "healthy" : "neutral"}
               hint={
                 isPartialPage
                   ? t("admins.stat_current_page", {
@@ -531,12 +534,17 @@ export function AdminsPage() {
                     : superAdminCount
               }
               icon={ShieldCheck}
+              status={
+                !isLoading && !isPartialPage && superAdminCount <= 1
+                  ? "warning"
+                  : "neutral"
+              }
               hint={
                 isPartialPage ? (
                   t("admins.stat_current_page", { defaultValue: "当前页统计" })
                 ) : superAdminCount <= 1 ? (
-                  <span className="inline-flex items-center gap-1">
-                    <ShieldAlert className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1 text-[var(--console-status-warn-text,var(--muted-foreground))]">
+                    <ShieldAlert className="h-3 w-3 shrink-0" />
                     {t("admins.min_one_super", {
                       defaultValue: "至少保留 1 名活跃超管",
                     })}
@@ -554,6 +562,15 @@ export function AdminsPage() {
                     : mfaCount
               }
               icon={UserCheck}
+              status={
+                isLoading || admins.length === 0
+                  ? "neutral"
+                  : mfaCount === 0
+                    ? "warning"
+                    : mfaCount === admins.length
+                      ? "healthy"
+                      : "neutral"
+              }
               hint={
                 isPartialPage
                   ? t("admins.stat_current_page", {
@@ -589,7 +606,7 @@ export function AdminsPage() {
                   setPage(1);
                 }}
               >
-                <SelectTrigger className="h-9 w-32 text-xs">
+                <SelectTrigger className="h-8 w-32 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -687,10 +704,14 @@ export function AdminsPage() {
             }
             busy={actionMutation.isPending}
           />
-        </>
+        </div>
       )}
 
-      {activeTab === "sso" && canSso && <SsoSection />}
+      {activeTab === "sso" && canSso && (
+        <div className="console-view-enter">
+          <SsoSection />
+        </div>
+      )}
     </div>
   );
 }

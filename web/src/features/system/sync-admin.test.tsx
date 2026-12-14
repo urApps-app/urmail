@@ -234,6 +234,18 @@ describe("SyncPolicyPanel", () => {
     });
   });
 
+  it("renders a graceful read-only notice on 404 when writable sync is disabled", async () => {
+    h.request.mockRejectedValue(
+      new ApiRequestError(404, { error: { code: "NOT_FOUND" } }),
+    );
+    wrap(<SyncPolicyPanel />);
+    expect(
+      await screen.findByText("console.sync.policy.instance_note"),
+    ).toBeTruthy();
+    expect(screen.queryByText("console.sync.policy.load_error")).toBeNull();
+    expect(screen.queryByTestId("sync-links-table")).toBeNull();
+  });
+
   it("renders nothing for non-super-admins", () => {
     h.isSuperAdmin = false;
     const { container } = wrap(<SyncPolicyPanel />);
@@ -392,6 +404,17 @@ describe("TrashBackfillPanel", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+  });
+
+  it("renders a graceful notice on 404 when trash backfill endpoint is unavailable", async () => {
+    h.request.mockRejectedValue(
+      new ApiRequestError(404, { error: { code: "NOT_FOUND" } }),
+    );
+    wrap(<TrashBackfillPanel />);
+    expect(
+      await screen.findByText("console.sync.backfill.not_started"),
+    ).toBeTruthy();
+    expect(screen.queryByText("console.sync.backfill.load_error")).toBeNull();
   });
 
   it("is hidden from non-super-admins", () => {

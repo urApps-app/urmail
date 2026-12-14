@@ -10,8 +10,8 @@ import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   isStepUpCancelled,
   useStepUpRetry,
@@ -103,7 +103,16 @@ export function SyncDiagnosticsPanel({ pluginId }: { pluginId?: string }) {
     initialPageParam: 0,
     getNextPageParam: (last) => last?.next_cursor || undefined,
     refetchOnWindowFocus: false,
+    retry: (failureCount, err) =>
+      err instanceof ApiRequestError &&
+      (err.status === 404 || err.status === 403 || err.status === 501)
+        ? false
+        : failureCount < 2,
   });
+  const unavailable =
+    query.isError &&
+    query.error instanceof ApiRequestError &&
+    (query.error.status === 404 || query.error.status === 501);
 
   const replay = useMutation({
     mutationFn: (letter: SyncDeadLetter) =>
@@ -140,7 +149,16 @@ export function SyncDiagnosticsPanel({ pluginId }: { pluginId?: string }) {
       </div>
 
       {query.isLoading ? (
-        <Skeleton className="h-16 w-full" />
+        <div
+          className="h-16 w-full rounded-md bg-[var(--console-surface-subtle,var(--muted))] console-skeleton-fade"
+          role="status"
+          aria-busy="true"
+        />
+      ) : unavailable ? (
+        <InlineAlert
+          variant="info"
+          message={t("console.sync.diag.no_breakers")}
+        />
       ) : query.isError ? (
         <InlineAlert
           variant="destructive"

@@ -10,6 +10,7 @@ import {
   Webhook,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { InlineAlert } from "@/components/console";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -231,7 +232,7 @@ export function WebhooksSection() {
   return (
     <div className="space-y-6">
       {canReadWebhooks && (
-        <Card>
+        <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
           <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -246,7 +247,7 @@ export function WebhooksSection() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs console-press"
                 onClick={() => void loadWebhooks()}
                 disabled={loadingWebhooks}
               >
@@ -257,7 +258,7 @@ export function WebhooksSection() {
               </Button>
               <Button
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs console-press"
                 onClick={() => setCreateWebhookOpen(true)}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -267,11 +268,9 @@ export function WebhooksSection() {
           </CardHeader>
           <CardContent className="space-y-4">
             {loadingWebhooks ? (
-              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-24 w-full console-skeleton-fade" />
             ) : webhooksError ? (
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                {webhooksError}
-              </div>
+              <InlineAlert variant="destructive" message={webhooksError} />
             ) : webhooks.length === 0 ? (
               <EmptyState
                 icon={<Webhook className="h-6 w-6" />}
@@ -280,117 +279,122 @@ export function WebhooksSection() {
               />
             ) : (
               <div className="space-y-3">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>
-                        {t("page.open_platform.webhooks.url")}
-                      </TableHead>
-                      <TableHead>
-                        {t("page.open_platform.webhooks.events")}
-                      </TableHead>
-                      <TableHead>
-                        {t("page.open_platform.common.status")}
-                      </TableHead>
-                      <TableHead>
-                        {t("page.open_platform.common.created_at")}
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {t("page.open_platform.common.actions")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {webhooks.map((wh) => {
-                      const isExpanded = expandedEndpointId === wh.id;
-                      return (
-                        <TableRow key={wh.id}>
-                          <TableCell className="font-mono text-xs max-w-xs truncate">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleToggleExpandDeliveries(wh.id)
-                              }
-                              className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              )}
-                              <span>{wh.url}</span>
-                            </button>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap gap-1 max-w-xs">
-                              {(wh.event_types ?? []).map((ev) => (
-                                <Badge
-                                  key={ev}
-                                  variant="secondary"
-                                  className="font-mono text-[11px]"
-                                >
-                                  {ev}
-                                </Badge>
-                              ))}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Switch
-                                checked={wh.enabled}
-                                onCheckedChange={() =>
-                                  void handleToggleWebhook(wh)
+                <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+                  <Table className="min-w-[600px]">
+                    <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                      <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                        <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                          {t("page.open_platform.webhooks.url")}
+                        </TableHead>
+                        <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                          {t("page.open_platform.webhooks.events")}
+                        </TableHead>
+                        <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                          {t("page.open_platform.common.status")}
+                        </TableHead>
+                        <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                          {t("page.open_platform.common.created_at")}
+                        </TableHead>
+                        <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                          {t("page.open_platform.common.actions")}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {webhooks.map((wh) => {
+                        const isExpanded = expandedEndpointId === wh.id;
+                        return (
+                          <TableRow
+                            key={wh.id}
+                            className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                          >
+                            <TableCell className="px-3.5 py-2.5 font-mono text-xs max-w-xs truncate whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleExpandDeliveries(wh.id)
                                 }
-                                aria-label={wh.url}
-                              />
-                              <Badge
-                                variant={wh.enabled ? "success" : "secondary"}
+                                className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
                               >
-                                {wh.enabled
-                                  ? t("status.active")
-                                  : t("status.disabled")}
-                              </Badge>
-                              {wh.consecutive_failures > 0 && (
-                                <span className="text-xs text-destructive">
-                                  ({wh.consecutive_failures})
-                                </span>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {formatH23DateTime(wh.created_at)}
-                          </TableCell>
-                          <TableCell className="text-right space-x-1">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-7 text-xs"
-                              onClick={() =>
-                                handleToggleExpandDeliveries(wh.id)
-                              }
-                            >
-                              {t("page.open_platform.webhooks.deliveries")}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-destructive hover:text-destructive"
-                              onClick={() => setDeleteTarget(wh)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5 mr-1" />
-                              {t("action.delete")}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>{wh.url}</span>
+                              </button>
+                            </TableCell>
+                            <TableCell className="px-3.5 py-2.5">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {(wh.event_types ?? []).map((ev) => (
+                                  <Badge
+                                    key={ev}
+                                    variant="secondary"
+                                    className="font-mono text-[11px]"
+                                  >
+                                    {ev}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </TableCell>
+                            <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  checked={wh.enabled}
+                                  onCheckedChange={() =>
+                                    void handleToggleWebhook(wh)
+                                  }
+                                  aria-label={wh.url}
+                                />
+                                <Badge
+                                  variant={wh.enabled ? "success" : "secondary"}
+                                >
+                                  {wh.enabled
+                                    ? t("status.active")
+                                    : t("status.disabled")}
+                                </Badge>
+                                {wh.consecutive_failures > 0 && (
+                                  <span className="text-xs text-destructive tabular-nums">
+                                    ({wh.consecutive_failures})
+                                  </span>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                              {formatH23DateTime(wh.created_at)}
+                            </TableCell>
+                            <TableCell className="px-3.5 py-2.5 text-right space-x-1 whitespace-nowrap">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs console-press"
+                                onClick={() =>
+                                  handleToggleExpandDeliveries(wh.id)
+                                }
+                              >
+                                {t("page.open_platform.webhooks.deliveries")}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-destructive hover:text-destructive"
+                                onClick={() => setDeleteTarget(wh)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                                {t("action.delete")}
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
 
                 {expandedEndpointId !== null && (
-                  <div className="rounded-md border bg-muted/20 p-3 space-y-2">
+                  <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold">
+                      <span className="text-xs font-semibold tabular-nums">
                         {t("page.open_platform.webhooks.delivery_logs_title", {
                           id: expandedEndpointId,
                         })}
@@ -398,7 +402,7 @@ export function WebhooksSection() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 text-xs"
+                        className="h-7 text-xs console-press"
                         onClick={() => void loadDeliveries(expandedEndpointId)}
                       >
                         <RefreshCw className="h-3 w-3 mr-1" />
@@ -406,84 +410,93 @@ export function WebhooksSection() {
                       </Button>
                     </div>
                     {loadingDeliveries && deliveries.length === 0 ? (
-                      <Skeleton className="h-16 w-full" />
+                      <Skeleton className="h-16 w-full console-skeleton-fade" />
                     ) : deliveries.length === 0 ? (
                       <p className="text-xs text-muted-foreground">
                         {t("page.open_platform.webhooks.no_deliveries")}
                       </p>
                     ) : (
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>ID</TableHead>
-                            <TableHead>
-                              {t("page.open_platform.webhooks.events")}
-                            </TableHead>
-                            <TableHead>
-                              {t("page.open_platform.common.status")}
-                            </TableHead>
-                            <TableHead>HTTP</TableHead>
-                            <TableHead>
-                              {t("page.open_platform.common.created_at")}
-                            </TableHead>
-                            <TableHead className="text-right">
-                              {t("page.open_platform.common.actions")}
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {deliveries.map((del) => (
-                            <TableRow key={del.id}>
-                              <TableCell className="font-mono text-xs">
-                                #{del.id}
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">
-                                {del.event_type}
-                              </TableCell>
-                              <TableCell>
-                                <Badge
-                                  variant={
-                                    del.status === "delivered"
-                                      ? "success"
-                                      : del.status === "failed"
-                                        ? "destructive"
-                                        : "secondary"
-                                  }
-                                >
-                                  {del.status}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">
-                                {del.http_status ?? "-"}
-                              </TableCell>
-                              <TableCell className="text-xs text-muted-foreground">
-                                {formatH23DateTime(del.created_at)}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-7 text-xs gap-1"
-                                  onClick={() =>
-                                    void handleReplayDelivery(del.id)
-                                  }
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  {t(
-                                    "page.open_platform.webhooks.replay_button",
-                                  )}
-                                </Button>
-                              </TableCell>
+                      <div className="rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] overflow-x-clip">
+                        <Table className="min-w-[560px]">
+                          <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                            <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                              <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                ID
+                              </TableHead>
+                              <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                {t("page.open_platform.webhooks.events")}
+                              </TableHead>
+                              <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                {t("page.open_platform.common.status")}
+                              </TableHead>
+                              <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                HTTP
+                              </TableHead>
+                              <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                {t("page.open_platform.common.created_at")}
+                              </TableHead>
+                              <TableHead className="h-8 px-3 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                                {t("page.open_platform.common.actions")}
+                              </TableHead>
                             </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
+                          </TableHeader>
+                          <TableBody>
+                            {deliveries.map((del) => (
+                              <TableRow
+                                key={del.id}
+                                className="h-10 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                              >
+                                <TableCell className="px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                                  #{del.id}
+                                </TableCell>
+                                <TableCell className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                                  {del.event_type}
+                                </TableCell>
+                                <TableCell className="px-3 py-2 whitespace-nowrap">
+                                  <Badge
+                                    variant={
+                                      del.status === "delivered"
+                                        ? "success"
+                                        : del.status === "failed"
+                                          ? "destructive"
+                                          : "secondary"
+                                    }
+                                  >
+                                    {del.status}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                                  {del.http_status ?? "-"}
+                                </TableCell>
+                                <TableCell className="px-3 py-2 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                                  {formatH23DateTime(del.created_at)}
+                                </TableCell>
+                                <TableCell className="px-3 py-2 text-right whitespace-nowrap">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-xs gap-1 console-press"
+                                    onClick={() =>
+                                      void handleReplayDelivery(del.id)
+                                    }
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    {t(
+                                      "page.open_platform.webhooks.replay_button",
+                                    )}
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
                     )}
                     {deliveriesHasMore && deliveriesNextCursor && (
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs"
+                        className="h-7 text-xs console-press"
                         onClick={() =>
                           void loadDeliveries(
                             expandedEndpointId,

@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { request } from "@/lib/api/client";
+import type { PluginVisibilityPolicy } from "@/features/openplatform/plugin-visibility-panel";
 import {
   extractCatalogPluginEntries,
   type CapabilityProviderRecord,
@@ -444,4 +445,26 @@ export async function listDomains(): Promise<DomainItem[]> {
     { cache: "no-store" },
   );
   return Array.isArray(res) ? res : (res.domains ?? []);
+}
+
+export async function getBuiltinAppVisibility(
+  builtinId: "tasks" | "notes",
+): Promise<PluginVisibilityPolicy> {
+  return request<PluginVisibilityPolicy>(
+    `/api/v1/apps/builtin/${encodeURIComponent(builtinId)}/visibility`,
+    { cache: "no-store" },
+  );
+}
+
+export async function putBuiltinAppVisibility(
+  builtinId: "tasks" | "notes",
+  policy: PluginVisibilityPolicy,
+): Promise<PluginVisibilityPolicy> {
+  return request<PluginVisibilityPolicy>(
+    `/api/v1/apps/builtin/${encodeURIComponent(builtinId)}/visibility`,
+    {
+      method: "PUT",
+      body: policy,
+    },
+  );
 }

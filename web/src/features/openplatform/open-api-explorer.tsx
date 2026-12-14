@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export interface ParsedOperation {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -103,12 +104,13 @@ export function parseOpenApiYamlOperations(
 }
 
 const METHOD_COLORS: Record<ParsedOperation["method"], string> = {
-  GET: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-  POST: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
+  GET: "bg-[var(--console-status-ok-fill)] text-[var(--console-status-ok-text)] border-[var(--console-status-ok-border)]",
+  POST: "bg-[var(--console-status-info-fill)] text-[var(--console-status-info-text)] border-[var(--console-status-info-border)]",
   PATCH:
-    "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-  PUT: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-  DELETE: "bg-destructive/15 text-destructive border-destructive/30",
+    "bg-[var(--console-status-warn-fill)] text-[var(--console-status-warn-text)] border-[var(--console-status-warn-border)]",
+  PUT: "bg-[var(--console-status-warn-fill)] text-[var(--console-status-warn-text)] border-[var(--console-status-warn-border)]",
+  DELETE:
+    "bg-[var(--console-status-danger-fill)] text-[var(--console-status-danger-text)] border-[var(--console-status-danger-border)]",
 };
 
 export function OpenApiExplorer() {
@@ -250,7 +252,7 @@ export function OpenApiExplorer() {
   };
 
   return (
-    <Card>
+    <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
       <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
         <div>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -278,10 +280,10 @@ export function OpenApiExplorer() {
               key={tag}
               type="button"
               onClick={() => setActiveTag(tag)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+              className={`console-press px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
                 activeTag === tag
                   ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-muted/40 text-muted-foreground hover:text-foreground border-transparent"
+                  : "bg-[var(--console-surface-subtle,var(--muted))] text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground hover:bg-[var(--console-surface-hover,var(--muted))] border-[var(--console-border,transparent)]"
               }`}
             >
               {tag === "ALL" ? t("page.open_platform.explorer.all_tags") : tag}
@@ -290,13 +292,27 @@ export function OpenApiExplorer() {
         </div>
 
         {loading ? (
-          <div className="text-xs text-muted-foreground py-6">
-            {t("state.loading")}
+          <div
+            className="grid gap-4 lg:grid-cols-12"
+            aria-busy="true"
+            aria-label={t("state.loading")}
+          >
+            <div className="lg:col-span-5 space-y-2 rounded-lg border border-[var(--console-border,var(--border))] p-3">
+              <Skeleton className="h-8 w-full console-skeleton-fade" />
+              <Skeleton className="h-8 w-full console-skeleton-fade" />
+              <Skeleton className="h-8 w-5/6 console-skeleton-fade" />
+              <Skeleton className="h-8 w-4/5 console-skeleton-fade" />
+            </div>
+            <div className="lg:col-span-7 space-y-3 rounded-lg border border-[var(--console-border,var(--border))] p-4">
+              <Skeleton className="h-6 w-2/3 console-skeleton-fade" />
+              <Skeleton className="h-9 w-full console-skeleton-fade" />
+              <Skeleton className="h-24 w-full console-skeleton-fade" />
+            </div>
           </div>
         ) : (
           <div className="grid gap-4 lg:grid-cols-12">
             {/* Endpoint list */}
-            <div className="lg:col-span-5 max-h-[420px] overflow-y-auto rounded-md border divide-y">
+            <div className="lg:col-span-5 max-h-[420px] overflow-y-auto rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] divide-y divide-[var(--console-border,var(--border))]">
               {filteredOps.map((op) => {
                 const isSelected =
                   selected?.method === op.method && selected?.path === op.path;
@@ -306,7 +322,9 @@ export function OpenApiExplorer() {
                     type="button"
                     onClick={() => handleSelect(op)}
                     className={`w-full text-left px-3 py-2.5 text-xs transition-colors cursor-pointer flex items-start gap-2 ${
-                      isSelected ? "bg-muted" : "hover:bg-muted/40"
+                      isSelected
+                        ? "bg-[var(--console-surface-selected,var(--muted))]"
+                        : "hover:bg-[var(--console-surface-hover,var(--muted))]"
                     }`}
                   >
                     <span
@@ -328,7 +346,7 @@ export function OpenApiExplorer() {
             </div>
 
             {/* Detail & Try-it panel */}
-            <div className="lg:col-span-7 rounded-md border p-4 space-y-4">
+            <div className="lg:col-span-7 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-4 space-y-4">
               {selected ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -384,7 +402,7 @@ export function OpenApiExplorer() {
                           rows={4}
                           value={tryBody}
                           onChange={(e) => setTryBody(e.target.value)}
-                          className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+                          className="w-full rounded-md border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--background))] p-2 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         />
                       </div>
                     )}
@@ -393,7 +411,7 @@ export function OpenApiExplorer() {
                     <Button
                       type="button"
                       size="sm"
-                      className="h-8 gap-1.5 text-xs"
+                      className="h-8 gap-1.5 text-xs console-press"
                       disabled={running}
                       onClick={() => void handleRunTryIt()}
                     >
@@ -404,7 +422,7 @@ export function OpenApiExplorer() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-8 gap-1.5 text-xs"
+                      className="h-8 gap-1.5 text-xs console-press"
                       onClick={() => void handleCopyCurl()}
                     >
                       {copiedCurl ? (
@@ -421,7 +439,7 @@ export function OpenApiExplorer() {
                     </Button>
                   </div>
 
-                  <pre className="overflow-x-auto rounded-md border bg-muted/30 p-2.5 text-[11px] font-mono">
+                  <pre className="overflow-x-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-2.5 text-[11px] font-mono">
                     <code>{curlCommand}</code>
                   </pre>
 
@@ -437,11 +455,12 @@ export function OpenApiExplorer() {
                               ? "success"
                               : "destructive"
                           }
+                          className="tabular-nums"
                         >
                           {tryResult.status}
                         </Badge>
                       </div>
-                      <pre className="max-h-56 overflow-auto rounded-md border bg-muted/40 p-2.5 text-[11px] font-mono">
+                      <pre className="max-h-56 overflow-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-2.5 text-[11px] font-mono">
                         <code>{tryResult.body || "(empty)"}</code>
                       </pre>
                     </div>

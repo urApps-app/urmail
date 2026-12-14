@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -137,14 +138,7 @@ export function QuickDNSSyncDialog({
           <DialogDescription>{t("dns.sync_modal.desc")}</DialogDescription>
         </DialogHeader>
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive break-words"
-          >
-            {error}
-          </div>
-        )}
+        {error && <InlineAlert variant="destructive" message={error} />}
 
         {loading && !plan ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
@@ -178,7 +172,7 @@ export function QuickDNSSyncDialog({
                             {t("dns.conflict.action_label")}:
                           </span>
                           <select
-                            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                            className="console-select h-8 text-xs"
                             value={resolutions[cKey] ?? ""}
                             onChange={(e) => {
                               const val = e.target.value as

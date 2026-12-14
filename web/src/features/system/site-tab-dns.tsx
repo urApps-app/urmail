@@ -165,7 +165,7 @@ export function SiteTabDNS({
   };
 
   return (
-    <Card>
+    <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
       <CardHeader>
         <CardTitle className="text-base">
           {t("site_workbench.dns_title", {
@@ -265,9 +265,9 @@ export function SiteTabDNS({
         </div>
 
         {probe && (
-          <div className="rounded-md border p-3 space-y-2 text-xs">
+          <div className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3 space-y-2 text-xs">
             {probe.matched_credential ? (
-              <Badge>
+              <Badge variant="success">
                 {t("caddy_sites.dns_matched_cred", {
                   name: probe.matched_credential.name,
                 })}{" "}
@@ -291,7 +291,7 @@ export function SiteTabDNS({
         )}
 
         {checkMsg && (
-          <div className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs">
+          <div className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3 py-2 font-mono text-xs">
             {checkMsg}
           </div>
         )}

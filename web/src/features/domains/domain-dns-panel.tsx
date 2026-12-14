@@ -77,8 +77,7 @@ type PlanActionIntent = {
   action: "confirm" | "rollback" | "reconcile" | "abandon" | "revoke";
 };
 
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
+const selectClass = "console-select h-9 w-full text-sm";
 
 const RECORD_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "CAA"];
 
@@ -469,7 +468,7 @@ export function DomainDNSPanel({
                                 {t("dns.conflict.action_label")}:
                               </span>
                               <select
-                                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                                className="console-select h-8 text-xs"
                                 value={conflictResolutions[cKey] ?? ""}
                                 onChange={(e) => {
                                   const val = e.target.value as
@@ -1219,7 +1218,7 @@ export function DomainDNSPanel({
                           <tr key={idx} className="border-b last:border-b-0">
                             <td className="p-1.5">
                               <select
-                                className="h-8 w-full rounded border border-input bg-background px-1.5 text-xs"
+                                className="console-select h-8 w-full text-xs"
                                 value={rec.type}
                                 onChange={(e) =>
                                   handleUpdateManagedRow(idx, {

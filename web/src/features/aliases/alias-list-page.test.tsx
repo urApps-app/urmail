@@ -182,3 +182,14 @@ it("does not submit an alias until a domain is chosen when the top bar is all", 
     vi.mocked(request).mock.calls.some((call) => call[1]?.method === "POST"),
   ).toBe(false);
 });
+
+it("sends search query q to /api/v1/aliases from FilterBar", async () => {
+  vi.mocked(request).mockResolvedValue({ aliases: [] });
+  renderAliases();
+  const searchInput = await screen.findByPlaceholderText("action.search");
+  fireEvent.change(searchInput, { target: { value: "billing" } });
+  await waitFor(() => {
+    const calls = vi.mocked(request).mock.calls.map((c) => String(c[0]));
+    expect(calls.some((url) => url.includes("q=billing"))).toBe(true);
+  });
+});

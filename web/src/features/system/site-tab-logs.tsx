@@ -72,10 +72,13 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
 
   const summary = logs?.summary;
 
+  const cardClass =
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
+
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
+        <Card className={cardClass}>
           <CardHeader className="pb-2">
             <CardDescription>
               {t("site_workbench.logs_total_requests")}
@@ -85,7 +88,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
             </CardTitle>
           </CardHeader>
         </Card>
-        <Card>
+        <Card className={cardClass}>
           <CardHeader className="pb-2">
             <CardDescription>
               {t("site_workbench.logs_2xx_3xx")}
@@ -95,7 +98,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
             </CardTitle>
           </CardHeader>
         </Card>
-        <Card>
+        <Card className={cardClass}>
           <CardHeader className="pb-2">
             <CardDescription>
               {t("site_workbench.logs_4xx_5xx")}
@@ -105,7 +108,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
             </CardTitle>
           </CardHeader>
         </Card>
-        <Card>
+        <Card className={cardClass}>
           <CardHeader className="pb-2">
             <CardDescription>
               {t("site_workbench.logs_total_bytes")}
@@ -117,7 +120,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         </Card>
       </div>
 
-      <Card>
+      <Card className={cardClass}>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="text-base">
@@ -129,18 +132,18 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
                 : t("site_workbench.logs_absent_desc")}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="relative w-48">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t("site_workbench.logs_search_ph")}
-                className="h-9 pl-8"
+                className="h-8 pl-8 text-xs"
               />
             </div>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-9 w-28">
+              <SelectTrigger className="h-8 w-28 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -156,6 +159,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
             <Button
               variant="outline"
               size="sm"
+              className="h-8 console-press"
               disabled={loading}
               onClick={() => void loadLogs()}
             >
@@ -165,66 +169,82 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("site_workbench.logs_col_time")}</TableHead>
-                <TableHead>{t("site_workbench.logs_col_status")}</TableHead>
-                <TableHead>{t("site_workbench.logs_col_method_uri")}</TableHead>
-                <TableHead>{t("site_workbench.logs_col_client_ip")}</TableHead>
-                <TableHead className="text-right">
-                  {t("site_workbench.logs_col_duration_size")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(logs?.entries ?? []).length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={5}
-                    className="py-6 text-center text-sm text-muted-foreground"
-                  >
-                    {t("site_workbench.logs_empty")}
-                  </TableCell>
+          <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+            <Table className="min-w-[640px]">
+              <TableHeader>
+                <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_time")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_status")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_method_uri")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_client_ip")}
+                  </TableHead>
+                  <TableHead className="text-right whitespace-nowrap">
+                    {t("site_workbench.logs_col_duration_size")}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                (logs?.entries ?? []).map((e, i) => (
-                  <TableRow key={i}>
-                    <TableCell className="font-mono text-xs">
-                      {formatH23DateTime(e.timestamp)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          e.status >= 500
-                            ? "destructive"
-                            : e.status >= 400
-                              ? "secondary"
-                              : "outline"
-                        }
-                      >
-                        {e.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs max-w-md truncate">
-                      {e.method} {e.path}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {e.remote_ip}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs">
-                      {(e.duration * 1000).toFixed(1)} ms ·{" "}
-                      {formatBytes(e.size)}
+              </TableHeader>
+              <TableBody>
+                {(logs?.entries ?? []).length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="py-6 text-center text-sm text-muted-foreground"
+                    >
+                      {t("site_workbench.logs_empty")}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                ) : (
+                  (logs?.entries ?? []).map((e, i) => (
+                    <TableRow
+                      key={i}
+                      className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                    >
+                      <TableCell className="font-mono text-xs tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(e.timestamp)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge
+                          className="tabular-nums"
+                          variant={
+                            e.status >= 500
+                              ? "destructive"
+                              : e.status >= 400
+                                ? "warning"
+                                : e.status >= 300
+                                  ? "secondary"
+                                  : "success"
+                          }
+                        >
+                          {e.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs max-w-md truncate">
+                        {e.method} {e.path}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums whitespace-nowrap">
+                        {e.remote_ip}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                        {(e.duration * 1000).toFixed(1)} ms ·{" "}
+                        {formatBytes(e.size)}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className={cardClass}>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle className="text-base">
@@ -240,6 +260,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
             type="button"
             variant="outline"
             size="sm"
+            className="h-8 console-press"
             onClick={() => void onPreview()}
           >
             {t("caddy_sites.preview_validate", {
@@ -249,7 +270,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         </CardHeader>
         <CardContent>
           <textarea
-            className="min-h-36 w-full rounded-md border bg-background px-3 py-2 font-mono text-xs"
+            className="min-h-36 w-full rounded-md border border-[var(--console-border-strong,var(--input))] bg-[var(--console-surface,var(--background))] px-3 py-2 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             value={draft.custom_directives}
             onChange={(e) =>
               onChange((p) => ({ ...p, custom_directives: e.target.value }))

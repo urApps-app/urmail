@@ -171,16 +171,28 @@ export function DeliveryPage() {
       ? t("delivery.no_terminal")
       : `${(health.acceptance_rate * 100).toFixed(2)}%`;
 
+  const acceptanceStatus =
+    health?.acceptance_rate == null
+      ? ("neutral" as const)
+      : health.acceptance_rate >= 0.98
+        ? ("healthy" as const)
+        : health.acceptance_rate >= 0.9
+          ? ("warning" as const)
+          : ("error" as const);
+
   const columns: ColumnDef<QueueEntry, unknown>[] = [
     {
       id: "queue_id",
       header: t("delivery.col_id", { defaultValue: "队列 ID" }),
       cell: ({ row }) => (
-        <div className="space-y-0.5">
+        <div className="space-y-1 whitespace-nowrap">
           <div className="font-mono text-xs font-medium text-foreground">
             {row.original.queue_id}
           </div>
-          <Badge variant="outline" className="text-[11px]">
+          <Badge
+            variant="outline"
+            className="font-mono text-[10px] border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))]"
+          >
             {row.original.queue_name}
           </Badge>
         </div>
@@ -190,7 +202,9 @@ export function DeliveryPage() {
       id: "sender",
       header: t("delivery.col_sender", { defaultValue: "发件人" }),
       cell: ({ row }) => (
-        <span className="text-sm break-all">{row.original.sender || "—"}</span>
+        <span className="text-sm break-all text-foreground">
+          {row.original.sender || "—"}
+        </span>
       ),
     },
     {
@@ -201,7 +215,7 @@ export function DeliveryPage() {
         const first = rcpts[0];
         return (
           <div className="min-w-0 space-y-0.5">
-            <div className="text-sm truncate">
+            <div className="text-sm truncate text-foreground">
               {first?.address ?? "—"}
               {rcpts.length > 1 && (
                 <Badge
@@ -213,7 +227,7 @@ export function DeliveryPage() {
               )}
             </div>
             {first?.delay_reason && (
-              <div className="text-xs text-muted-foreground truncate max-w-xs">
+              <div className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] truncate max-w-xs">
                 {first.delay_reason}
               </div>
             )}
@@ -225,7 +239,7 @@ export function DeliveryPage() {
       id: "size",
       header: t("delivery.col_size", { defaultValue: "大小" }),
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] tabular-nums whitespace-nowrap">
           {formatBytes(row.original.message_size)}
         </span>
       ),
@@ -234,7 +248,7 @@ export function DeliveryPage() {
       id: "arrival",
       header: t("delivery.col_arrival", { defaultValue: "入队时间" }),
       cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums whitespace-nowrap">
           {formatH23DateTime(row.original.arrival_time * 1000)}
         </span>
       ),
@@ -253,6 +267,7 @@ export function DeliveryPage() {
             <Button
               size="sm"
               variant="ghost"
+              className="h-8 w-8 p-0 console-press"
               aria-label={t("action.view", { defaultValue: "详情" })}
               onClick={() => setSelectedEntry(entry)}
             >
@@ -263,6 +278,7 @@ export function DeliveryPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 text-xs console-press"
                   disabled={flushMutation.isPending}
                   onClick={() => flushMutation.mutate(entry.queue_id)}
                 >
@@ -273,7 +289,7 @@ export function DeliveryPage() {
                   size="sm"
                   variant="ghost"
                   aria-label={t("action.delete")}
-                  className="text-destructive hover:bg-destructive/10"
+                  className="h-8 w-8 p-0 text-destructive hover:bg-[var(--console-status-danger-fill)] console-press"
                   onClick={() => setDeleteTarget(entry)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -292,7 +308,7 @@ export function DeliveryPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("delivery.title")}
         description={t("delivery.semantics")}
@@ -322,6 +338,7 @@ export function DeliveryPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               disabled={flushMutation.isPending}
               onClick={() => flushMutation.mutate(undefined)}
             >
@@ -339,7 +356,7 @@ export function DeliveryPage() {
         />
       )}
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-3 console-stagger">
         <StatCard
           title={t("delivery.accepted")}
           value={
@@ -364,7 +381,7 @@ export function DeliveryPage() {
           icon={SendHorizontal}
           hint={
             health ? (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 tabular-nums">
                 {["sent", "bounced", "expired", "deferred"].map((s) => (
                   <span key={s}>
                     {t(`delivery.status_${s}`)}:{" "}
@@ -379,6 +396,7 @@ export function DeliveryPage() {
           title={t("delivery.rate")}
           value={acceptanceRate}
           icon={Activity}
+          status={acceptanceStatus}
           hint={t("delivery.auto_refresh")}
         />
       </div>
@@ -386,10 +404,10 @@ export function DeliveryPage() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold tracking-tight">
+            <h2 className="text-[15px] font-semibold tracking-tight">
               {t("delivery.queue")}
             </h2>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))]">
               {t("delivery.queue_scope")}
             </p>
           </div>
@@ -407,7 +425,7 @@ export function DeliveryPage() {
           refreshing={healthQuery.isFetching || queueQuery.isFetching}
           filters={
             <Select value={windowVal} onValueChange={setWindowVal}>
-              <SelectTrigger className="h-9 w-36 text-xs">
+              <SelectTrigger className="h-8 w-36 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -422,7 +440,7 @@ export function DeliveryPage() {
         />
 
         {activeDomainFqdn && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3 py-2 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))]">
             <span>
               {t("delivery.domain_filter_active", {
                 fqdn: activeDomainFqdn,
@@ -433,7 +451,7 @@ export function DeliveryPage() {
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-6 px-2 text-xs console-press"
               onClick={() => consoleDomain?.setSelectedDomainId(null)}
             >
               {t("common.clear", { defaultValue: "清除筛选" })}
@@ -474,24 +492,46 @@ export function DeliveryPage() {
       >
         {selectedEntry && (
           <div className="space-y-4">
-            <div className="text-xs text-muted-foreground tabular-nums">
-              {t("delivery.col_size", { defaultValue: "大小" })}:{" "}
-              {formatBytes(selectedEntry.message_size)}
-            </div>
+            <dl className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 text-xs">
+              <div className="space-y-0.5">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("delivery.col_size", { defaultValue: "大小" })}
+                </dt>
+                <dd className="font-medium tabular-nums text-foreground">
+                  {formatBytes(selectedEntry.message_size)}
+                </dd>
+              </div>
+              <div className="space-y-0.5">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("delivery.col_arrival", { defaultValue: "入队时间" })}
+                </dt>
+                <dd className="font-medium tabular-nums text-foreground">
+                  {formatH23DateTime(selectedEntry.arrival_time * 1000)}
+                </dd>
+              </div>
+              <div className="col-span-2 space-y-0.5">
+                <dt className="text-[var(--console-ink-muted,var(--muted-foreground))]">
+                  {t("delivery.col_sender", { defaultValue: "发件人" })}
+                </dt>
+                <dd className="font-mono break-all text-foreground">
+                  {selectedEntry.sender || "—"}
+                </dd>
+              </div>
+            </dl>
             <div className="space-y-2">
-              <h3 className="text-sm font-medium">
+              <h3 className="text-sm font-semibold tracking-tight">
                 {t("delivery.col_recipients", {
                   defaultValue: "收件人与延迟原因",
                 })}
               </h3>
               <ul className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
                 {(selectedEntry.recipients ?? []).map((r, idx) => (
-                  <li key={`${r.address}-${idx}`} className="p-3 space-y-1">
-                    <div className="text-sm font-medium break-all">
+                  <li key={`${r.address}-${idx}`} className="p-3.5 space-y-1">
+                    <div className="text-sm font-medium break-all text-foreground">
                       {r.address}
                     </div>
                     {r.delay_reason && (
-                      <div className="text-xs text-muted-foreground break-words">
+                      <div className="text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] break-words">
                         {r.delay_reason}
                       </div>
                     )}

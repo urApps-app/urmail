@@ -75,14 +75,17 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
     void loadWafLogs();
   }, [loadWafLogs]);
 
+  const cardClass =
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
+
   return (
     <div className="space-y-4">
-      <Card>
+      <Card className={cardClass}>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
-                <Shield className="h-4 w-4" />
+                <Shield className="h-4 w-4 text-muted-foreground" />
                 {t("site_workbench.waf_title", {
                   defaultValue: "Web 应用防火墙 (Coraza OWASP CRS) 与 CC 限流",
                 })}
@@ -94,14 +97,14 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
               </CardDescription>
             </div>
             <div className="flex gap-2">
-              <Badge variant={capabilities?.coraza ? "default" : "secondary"}>
+              <Badge variant={capabilities?.coraza ? "success" : "secondary"}>
                 Coraza:{" "}
                 {capabilities?.coraza
                   ? t("site_workbench.waf_status_ready")
                   : t("site_workbench.waf_status_fallback")}
               </Badge>
               <Badge
-                variant={capabilities?.ratelimit ? "default" : "secondary"}
+                variant={capabilities?.ratelimit ? "success" : "secondary"}
               >
                 RateLimit:{" "}
                 {capabilities?.ratelimit
@@ -283,7 +286,7 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className={cardClass}>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">
             {t("site_workbench.waf_logs_title")}
@@ -291,6 +294,7 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
           <Button
             variant="outline"
             size="sm"
+            className="h-8 console-press"
             disabled={loadingLogs}
             onClick={() => void loadWafLogs()}
           >
@@ -299,46 +303,59 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
           </Button>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("site_workbench.logs_col_time")}</TableHead>
-                <TableHead>{t("site_workbench.logs_col_client_ip")}</TableHead>
-                <TableHead>{t("site_workbench.waf_col_request")}</TableHead>
-                <TableHead>{t("site_workbench.waf_col_rule_msg")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {wafLogs.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={4}
-                    className="py-6 text-center text-sm text-muted-foreground"
-                  >
-                    {t("site_workbench.waf_logs_empty")}
-                  </TableCell>
+          <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+            <Table className="min-w-[600px]">
+              <TableHeader>
+                <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_time")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.logs_col_client_ip")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.waf_col_request")}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("site_workbench.waf_col_rule_msg")}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                wafLogs.map((entry, idx) => (
-                  <TableRow key={idx}>
-                    <TableCell className="font-mono text-xs">
-                      {formatH23DateTime(entry.timestamp)}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {entry.remote_ip}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {entry.method} {entry.path}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {entry.rule_id ? `[${entry.rule_id}] ` : ""}
-                      {entry.message || "—"}
+              </TableHeader>
+              <TableBody>
+                {wafLogs.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={4}
+                      className="py-6 text-center text-sm text-muted-foreground"
+                    >
+                      {t("site_workbench.waf_logs_empty")}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                ) : (
+                  wafLogs.map((entry, idx) => (
+                    <TableRow
+                      key={idx}
+                      className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                    >
+                      <TableCell className="font-mono text-xs tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(entry.timestamp)}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums whitespace-nowrap">
+                        {entry.remote_ip}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {entry.method} {entry.path}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {entry.rule_id ? `[${entry.rule_id}] ` : ""}
+                        {entry.message || "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
     </div>

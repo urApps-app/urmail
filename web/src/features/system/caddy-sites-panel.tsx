@@ -14,15 +14,10 @@ import {
 } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -169,8 +164,9 @@ export function CaddySitesPanel() {
       return (
         <Badge
           variant={
-            days <= 7 ? "destructive" : days <= 30 ? "secondary" : "default"
+            days <= 7 ? "destructive" : days <= 30 ? "warning" : "success"
           }
+          className="tabular-nums"
         >
           {t("caddy_sites.ssl_days", {
             defaultValue: `剩余 ${days} 天`,
@@ -192,7 +188,7 @@ export function CaddySitesPanel() {
     const mode = site.waf_config?.mode ?? "off";
     if (mode === "blocking") {
       return (
-        <Badge variant="default" className="gap-1">
+        <Badge variant="success" className="gap-1">
           <Shield className="h-3 w-3" />
           {t("caddy_sites.waf_blocking", { defaultValue: "拦截" })}
         </Badge>
@@ -200,7 +196,7 @@ export function CaddySitesPanel() {
     }
     if (mode === "detection") {
       return (
-        <Badge variant="secondary" className="gap-1">
+        <Badge variant="warning" className="gap-1">
           <Shield className="h-3 w-3" />
           {t("caddy_sites.waf_detection", { defaultValue: "观察" })}
         </Badge>
@@ -215,31 +211,19 @@ export function CaddySitesPanel() {
 
   return (
     <div className="space-y-4">
-      {errorText && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          {errorText}
-        </div>
-      )}
+      {errorText && <InlineAlert variant="destructive" message={errorText} />}
 
-      <Card>
-        <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Globe className="h-4 w-4" />
-              {t("caddy_sites.title", {
-                defaultValue: "Web 站点托管（复用系统 Caddy）",
-              })}
-            </CardTitle>
-            <CardDescription>
-              {t("caddy_sites.description", {
-                defaultValue:
-                  "直接复用占用 80/443 的系统 Caddy 托管静态网站、反向代理或混合路径站点，联动平台 DNS、SSL、文件管理与 WAF。",
-              })}
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-56">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
+        <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <CardTitle className="flex items-center gap-2 text-base shrink-0">
+            <Globe className="h-4 w-4 text-muted-foreground" />
+            {t("caddy_sites.title", {
+              defaultValue: "Web 站点托管（复用系统 Caddy）",
+            })}
+          </CardTitle>
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
+            <div className="relative w-full sm:w-48 xl:w-56">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -251,14 +235,14 @@ export function CaddySitesPanel() {
                 placeholder={t("caddy_sites.search_placeholder", {
                   defaultValue: "搜索域名或备注...",
                 })}
-                className="h-9 pl-8"
+                className="h-8 pl-8 text-xs"
               />
             </div>
             <Select
               value={modeFilter}
               onValueChange={(v) => setModeFilter(v as typeof modeFilter)}
             >
-              <SelectTrigger className="h-9 w-28">
+              <SelectTrigger className="h-8 w-28 shrink-0 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -279,7 +263,7 @@ export function CaddySitesPanel() {
               value={statusFilter}
               onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
             >
-              <SelectTrigger className="h-9 w-28">
+              <SelectTrigger className="h-8 w-28 shrink-0 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -296,218 +280,242 @@ export function CaddySitesPanel() {
                 </SelectItem>
               </SelectContent>
             </Select>
-            <Button size="sm" onClick={() => setWizardOpen(true)}>
-              <Plus className="mr-1.5 h-4 w-4" />
+            <Button
+              size="sm"
+              className="h-8 shrink-0 whitespace-nowrap console-press"
+              onClick={() => setWizardOpen(true)}
+            >
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
               {t("caddy_sites.create_btn", { defaultValue: "新建站点" })}
             </Button>
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>
-                  {t("caddy_sites.col_domain", { defaultValue: "站点域名" })}
-                </TableHead>
-                <TableHead>
-                  {t("caddy_sites.col_mode", { defaultValue: "模式" })}
-                </TableHead>
-                <TableHead>
-                  {t("caddy_sites.col_ssl", { defaultValue: "SSL 证书" })}
-                </TableHead>
-                <TableHead>
-                  {t("caddy_sites.col_dns", { defaultValue: "DNS / 代理" })}
-                </TableHead>
-                <TableHead>
-                  {t("caddy_sites.col_waf", { defaultValue: "WAF" })}
-                </TableHead>
-                <TableHead>
-                  {t("caddy_sites.col_status", { defaultValue: "运行状态" })}
-                </TableHead>
-                <TableHead className="text-right">
-                  {t("common.actions", { defaultValue: "操作" })}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredSites.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={7}
-                    className="py-8 text-center text-sm text-muted-foreground"
-                  >
-                    {debouncedQuery ||
-                    modeFilter !== "all" ||
-                    statusFilter !== "all"
-                      ? t("caddy_sites.search_empty", {
-                          defaultValue: "未找到匹配的站点。",
-                        })
-                      : t("caddy_sites.empty", {
-                          defaultValue:
-                            "暂无附加站点，点击右上角「新建站点」开始配置。",
-                        })}
-                  </TableCell>
+          <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+            <Table className="min-w-[760px]">
+              <TableHeader>
+                <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_domain", { defaultValue: "站点域名" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_mode", { defaultValue: "模式" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_ssl", { defaultValue: "SSL 证书" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_dns", { defaultValue: "DNS / 代理" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_waf", { defaultValue: "WAF" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("caddy_sites.col_status", { defaultValue: "运行状态" })}
+                  </TableHead>
+                  <TableHead className="text-right whitespace-nowrap">
+                    {t("common.actions", { defaultValue: "操作" })}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                filteredSites.map((site) => {
-                  const isMixed = site.routes && site.routes.length > 0;
-                  const scheme =
-                    site.tls_mode === "http_only" ? "http" : "https";
-                  return (
-                    <TableRow key={site.id}>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            className="font-medium text-left hover:underline"
+              </TableHeader>
+              <TableBody>
+                {filteredSites.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={7}
+                      className="py-8 text-center text-sm text-muted-foreground"
+                    >
+                      {debouncedQuery ||
+                      modeFilter !== "all" ||
+                      statusFilter !== "all"
+                        ? t("caddy_sites.search_empty", {
+                            defaultValue: "未找到匹配的站点。",
+                          })
+                        : t("caddy_sites.empty", {
+                            defaultValue:
+                              "暂无附加站点，点击右上角「新建站点」开始配置。",
+                          })}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredSites.map((site) => {
+                    const isMixed = site.routes && site.routes.length > 0;
+                    const scheme =
+                      site.tls_mode === "http_only" ? "http" : "https";
+                    return (
+                      <TableRow
+                        key={site.id}
+                        className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                      >
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              className="font-medium text-left hover:underline"
+                              onClick={() =>
+                                navigate(`/console/sites/${site.id}`)
+                              }
+                            >
+                              {site.domain}
+                            </button>
+                            <a
+                              href={`${scheme}://${site.domain}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-muted-foreground hover:text-foreground"
+                              title={`${scheme}://${site.domain}`}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                            {site.site_group && (
+                              <Badge variant="outline" className="text-[11px]">
+                                {site.site_group}
+                              </Badge>
+                            )}
+                          </div>
+                          {(site.aliases?.length > 0 || site.remark) && (
+                            <div className="text-xs text-muted-foreground">
+                              {site.aliases?.length > 0
+                                ? site.aliases.join(", ")
+                                : ""}
+                              {site.aliases?.length > 0 && site.remark
+                                ? " · "
+                                : ""}
+                              {site.remark}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="outline">
+                              {site.mode === "static"
+                                ? t("caddy_sites.mode_static", {
+                                    defaultValue: "静态网站",
+                                  })
+                                : t("caddy_sites.mode_proxy", {
+                                    defaultValue: "反向代理",
+                                  })}
+                            </Badge>
+                            {isMixed && (
+                              <Badge
+                                variant="secondary"
+                                className="tabular-nums"
+                              >
+                                +{site.routes.length}
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {renderSSLBadge(site)}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <Badge
+                              variant={
+                                site.dns_health_status === "healthy"
+                                  ? "success"
+                                  : site.dns_health_status === "drifted"
+                                    ? "destructive"
+                                    : "secondary"
+                              }
+                            >
+                              {t(`domain.health.${site.dns_health_status}`, {
+                                defaultValue: site.dns_health_status,
+                              })}
+                            </Badge>
+                            {site.cloudflare_proxied && (
+                              <Badge variant="outline">CF Proxy</Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {renderWAFBadge(site)}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={site.enabled}
+                              disabled={togglingId === site.id}
+                              onCheckedChange={(v) =>
+                                void handleToggle(site, v)
+                              }
+                              aria-label={site.domain}
+                            />
+                            <span className="text-xs text-muted-foreground">
+                              {site.enabled
+                                ? t("caddy_sites.running", {
+                                    defaultValue: "运行中",
+                                  })
+                                : site.disabled_behavior === "maintenance"
+                                  ? t("caddy_sites.maintenance", {
+                                      defaultValue: "维护 503",
+                                    })
+                                  : t("caddy_sites.disabled", {
+                                      defaultValue: "已下线",
+                                    })}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right whitespace-nowrap space-x-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 console-press"
                             onClick={() =>
                               navigate(`/console/sites/${site.id}`)
                             }
                           >
-                            {site.domain}
-                          </button>
-                          <a
-                            href={`${scheme}://${site.domain}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-muted-foreground hover:text-foreground"
-                            title={`${scheme}://${site.domain}`}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                          {site.site_group && (
-                            <Badge variant="outline" className="text-[11px]">
-                              {site.site_group}
-                            </Badge>
-                          )}
-                        </div>
-                        {(site.aliases?.length > 0 || site.remark) && (
-                          <div className="text-xs text-muted-foreground">
-                            {site.aliases?.length > 0
-                              ? site.aliases.join(", ")
-                              : ""}
-                            {site.aliases?.length > 0 && site.remark
-                              ? " · "
-                              : ""}
-                            {site.remark}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline">
-                            {site.mode === "static"
-                              ? t("caddy_sites.mode_static", {
-                                  defaultValue: "静态网站",
-                                })
-                              : t("caddy_sites.mode_proxy", {
-                                  defaultValue: "反向代理",
-                                })}
-                          </Badge>
-                          {isMixed && (
-                            <Badge variant="secondary">
-                              +{site.routes.length}
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>{renderSSLBadge(site)}</TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <Badge
-                            variant={
-                              site.dns_health_status === "healthy"
-                                ? "default"
-                                : site.dns_health_status === "drifted"
-                                  ? "destructive"
-                                  : "secondary"
-                            }
-                          >
-                            {t(`domain.health.${site.dns_health_status}`, {
-                              defaultValue: site.dns_health_status,
+                            <Settings className="mr-1 h-3.5 w-3.5" />
+                            {t("caddy_sites.manage_btn", {
+                              defaultValue: "设置",
                             })}
-                          </Badge>
-                          {site.cloudflare_proxied && (
-                            <Badge variant="outline">CF Proxy</Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>{renderWAFBadge(site)}</TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            checked={site.enabled}
-                            disabled={togglingId === site.id}
-                            onCheckedChange={(v) => void handleToggle(site, v)}
-                            aria-label={site.domain}
-                          />
-                          <span className="text-xs text-muted-foreground">
-                            {site.enabled
-                              ? t("caddy_sites.running", {
-                                  defaultValue: "运行中",
-                                })
-                              : site.disabled_behavior === "maintenance"
-                                ? t("caddy_sites.maintenance", {
-                                    defaultValue: "维护 503",
-                                  })
-                                : t("caddy_sites.disabled", {
-                                    defaultValue: "已下线",
-                                  })}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right space-x-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => navigate(`/console/sites/${site.id}`)}
-                        >
-                          <Settings className="mr-1 h-3.5 w-3.5" />
-                          {t("caddy_sites.manage_btn", {
-                            defaultValue: "设置",
-                          })}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            navigate(`/console/sites/${site.id}?tab=files`)
-                          }
-                          title={t("caddy_sites.files_btn", {
-                            defaultValue: "文件管理",
-                          })}
-                        >
-                          <FolderOpen className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={checkingId === site.id}
-                          onClick={() => handleCheckDNS(site.id)}
-                          title={t("caddy_sites.check_dns", {
-                            defaultValue: "检测 DNS",
-                          })}
-                        >
-                          <RefreshCw className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setDeleteTarget(site);
-                            setCleanupDNS(false);
-                          }}
-                          title={t("common.delete", { defaultValue: "删除" })}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0 console-press"
+                            onClick={() =>
+                              navigate(`/console/sites/${site.id}?tab=files`)
+                            }
+                            title={t("caddy_sites.files_btn", {
+                              defaultValue: "文件管理",
+                            })}
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0 console-press"
+                            disabled={checkingId === site.id}
+                            onClick={() => handleCheckDNS(site.id)}
+                            title={t("caddy_sites.check_dns", {
+                              defaultValue: "检测 DNS",
+                            })}
+                          >
+                            <RefreshCw className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0 console-press"
+                            onClick={() => {
+                              setDeleteTarget(site);
+                              setCleanupDNS(false);
+                            }}
+                            title={t("common.delete", { defaultValue: "删除" })}
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
 

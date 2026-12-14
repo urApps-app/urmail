@@ -5,6 +5,7 @@ import { formatH23DateTime } from "@/lib/format-h23";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { fetchPlatformDNSCredentials } from "@/features/domains/api";
 import type { PlatformDNSCredential } from "@/features/domains/types";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -245,21 +246,13 @@ export function CertificatesAcmePanel() {
 
   return (
     <div className="space-y-6">
-      {errorText && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          {errorText}
-        </div>
-      )}
-      {feedback && (
-        <div className="rounded-md border border-[var(--console-status-ok-border)] bg-[var(--console-status-ok-fill)] px-4 py-2 text-sm text-[var(--console-status-ok-text)]">
-          {feedback}
-        </div>
-      )}
+      {errorText && <InlineAlert variant="destructive" message={errorText} />}
+      {feedback && <InlineAlert variant="success" message={feedback} />}
 
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="h-4 w-4" />
+            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
             {t("acme.title", { defaultValue: "统一 ACME 签发配置" })}
           </CardTitle>
           <CardDescription>
@@ -410,7 +403,11 @@ export function CertificatesAcmePanel() {
           </div>
 
           <div className="md:col-span-2 flex justify-end">
-            <Button onClick={handleSaveSettings} disabled={savingSettings}>
+            <Button
+              className="console-press"
+              onClick={handleSaveSettings}
+              disabled={savingSettings}
+            >
               {savingSettings
                 ? t("common.saving", { defaultValue: "保存中..." })
                 : t("acme.save_settings", { defaultValue: "保存 ACME 配置" })}
@@ -419,8 +416,8 @@ export function CertificatesAcmePanel() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
+        <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <CardTitle className="text-base">
               {t("certificates.title", { defaultValue: "TLS 证书库存" })}
@@ -432,14 +429,14 @@ export function CertificatesAcmePanel() {
               })}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Select
               value={usageFilter || "__all__"}
               onValueChange={(value) =>
                 setUsageFilter(value === "__all__" ? "" : value)
               }
             >
-              <SelectTrigger className="w-[140px]">
+              <SelectTrigger className="h-8 w-[140px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -453,140 +450,163 @@ export function CertificatesAcmePanel() {
                 <SelectItem value="custom">Custom</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" size="sm" onClick={() => void loadAll()}>
-              <RefreshCw className="mr-1.5 h-4 w-4" />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 whitespace-nowrap console-press"
+              onClick={() => void loadAll()}
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
               {t("common.refresh", { defaultValue: "刷新" })}
             </Button>
             <Button
               variant="outline"
               size="sm"
+              className="h-8 whitespace-nowrap console-press"
               onClick={() => setUploadOpen(true)}
             >
-              <Upload className="mr-1.5 h-4 w-4" />
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
               {t("certificates.upload", { defaultValue: "上传 PEM" })}
             </Button>
-            <Button size="sm" onClick={() => setIssueOpen(true)}>
-              <Plus className="mr-1.5 h-4 w-4" />
+            <Button
+              size="sm"
+              className="h-8 whitespace-nowrap console-press"
+              onClick={() => setIssueOpen(true)}
+            >
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
               {t("certificates.issue", { defaultValue: "申请证书" })}
             </Button>
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>
-                  {t("certificates.col_domain", {
-                    defaultValue: "主域名 / SAN",
-                  })}
-                </TableHead>
-                <TableHead>
-                  {t("certificates.col_usage", { defaultValue: "用途" })}
-                </TableHead>
-                <TableHead>
-                  {t("certificates.col_source", { defaultValue: "签发方式" })}
-                </TableHead>
-                <TableHead>
-                  {t("certificates.col_status", { defaultValue: "状态" })}
-                </TableHead>
-                <TableHead>
-                  {t("certificates.col_expiry", { defaultValue: "到期时间" })}
-                </TableHead>
-                <TableHead className="text-right">
-                  {t("common.actions", { defaultValue: "操作" })}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {certs.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="text-center text-sm text-muted-foreground py-8"
-                  >
-                    {t("certificates.empty", {
-                      defaultValue: "暂无托管证书，可点击右上角申请或上传。",
+          <div className="overflow-x-auto rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))]">
+            <Table className="min-w-[680px]">
+              <TableHeader>
+                <TableRow className="bg-[var(--console-surface-subtle,var(--muted))] hover:bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableHead className="whitespace-nowrap">
+                    {t("certificates.col_domain", {
+                      defaultValue: "主域名 / SAN",
                     })}
-                  </TableCell>
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("certificates.col_usage", { defaultValue: "用途" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("certificates.col_source", { defaultValue: "签发方式" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("certificates.col_status", { defaultValue: "状态" })}
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    {t("certificates.col_expiry", { defaultValue: "到期时间" })}
+                  </TableHead>
+                  <TableHead className="text-right whitespace-nowrap">
+                    {t("common.actions", { defaultValue: "操作" })}
+                  </TableHead>
                 </TableRow>
-              ) : (
-                certs.map((cert) => {
-                  const rowKey = certRowKey(cert);
-                  return (
-                    <TableRow key={rowKey}>
-                      <TableCell>
-                        <div className="font-medium">{cert.primary_domain}</div>
-                        {cert.sans && cert.sans.length > 1 && (
-                          <div className="text-xs text-muted-foreground">
-                            {cert.sans.join(", ")}
+              </TableHeader>
+              <TableBody>
+                {certs.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={6}
+                      className="text-center text-sm text-muted-foreground py-8"
+                    >
+                      {t("certificates.empty", {
+                        defaultValue: "暂无托管证书，可点击右上角申请或上传。",
+                      })}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  certs.map((cert) => {
+                    const rowKey = certRowKey(cert);
+                    return (
+                      <TableRow
+                        key={rowKey}
+                        className="hover:bg-[var(--console-surface-hover,var(--accent))]"
+                      >
+                        <TableCell>
+                          <div className="font-medium">
+                            {cert.primary_domain}
                           </div>
-                        )}
-                        {cert.issuer && (
-                          <div className="text-xs text-muted-foreground">
-                            {cert.issuer}
-                          </div>
-                        )}
-                        {cert.last_error && (
-                          <div className="text-xs text-destructive mt-0.5">
-                            {cert.last_error}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{cert.usage}</Badge>
-                      </TableCell>
-                      <TableCell className="text-sm">{cert.source}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            cert.status === "active"
-                              ? "default"
-                              : cert.status === "error" ||
-                                  cert.status === "expired"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                        >
-                          {cert.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {cert.not_after
-                          ? formatH23DateTime(cert.not_after)
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="text-right space-x-1">
-                        {cert.source !== "uploaded" && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyKey === rowKey}
-                            onClick={() => handleRenew(cert)}
-                            title={t("certificates.renew", {
-                              defaultValue: "立即续期",
-                            })}
+                          {cert.sans && cert.sans.length > 1 && (
+                            <div className="text-xs text-muted-foreground">
+                              {cert.sans.join(", ")}
+                            </div>
+                          )}
+                          {cert.issuer && (
+                            <div className="text-xs text-muted-foreground">
+                              {cert.issuer}
+                            </div>
+                          )}
+                          {cert.last_error && (
+                            <div className="text-xs text-destructive mt-0.5">
+                              {cert.last_error}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <Badge variant="outline">{cert.usage}</Badge>
+                        </TableCell>
+                        <TableCell className="text-sm font-mono whitespace-nowrap">
+                          {cert.source}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <Badge
+                            variant={
+                              cert.status === "active"
+                                ? "success"
+                                : cert.status === "error" ||
+                                    cert.status === "expired"
+                                  ? "destructive"
+                                  : "warning"
+                            }
                           >
-                            <RefreshCw className="h-4 w-4" />
-                          </Button>
-                        )}
-                        {cert.managed_by !== "system" && cert.id > 0 && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busyKey === rowKey}
-                            onClick={() => handleDelete(cert)}
-                            title={t("common.delete", { defaultValue: "删除" })}
-                          >
-                            <Trash2 className="h-4 w-4 text-destructive" />
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
+                            {cert.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground tabular-nums whitespace-nowrap">
+                          {cert.not_after
+                            ? formatH23DateTime(cert.not_after)
+                            : "—"}
+                        </TableCell>
+                        <TableCell className="text-right whitespace-nowrap space-x-1">
+                          {cert.source !== "uploaded" && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 w-8 p-0 console-press"
+                              disabled={busyKey === rowKey}
+                              onClick={() => handleRenew(cert)}
+                              title={t("certificates.renew", {
+                                defaultValue: "立即续期",
+                              })}
+                            >
+                              <RefreshCw className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {cert.managed_by !== "system" && cert.id > 0 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 w-8 p-0 console-press"
+                              disabled={busyKey === rowKey}
+                              onClick={() => handleDelete(cert)}
+                              title={t("common.delete", {
+                                defaultValue: "删除",
+                              })}
+                            >
+                              <Trash2 className="h-4 w-4 text-destructive" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
 

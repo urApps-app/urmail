@@ -7,31 +7,21 @@ import {
   useState,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { type ColumnDef } from "@tanstack/react-table";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
-  Blocks,
-  ChevronRight,
-  Eye,
-  History,
-  Info,
+  ArrowUpCircle,
+  Play,
   RefreshCw,
   RotateCcw,
-  Settings2,
-  ShieldCheck,
+  Save,
+  ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import {
-  InlineAlert,
-  PageHeader,
-  SettingsShell,
-  type SettingsShellItem,
-} from "@/components/console";
-import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
-import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
-import { formatH23DateTime } from "@/lib/format-h23";
+import { useConsoleBreadcrumb } from "@/app/console-context";
+import { InlineAlert, PageHeader } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,35 +34,32 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
+import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
+import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   isStepUpCancelled,
   useStepUpRetry,
 } from "@/features/openplatform/use-step-up-retry";
+import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import {
   disablePlugin,
   enablePlugin,
   getPluginConfig,
   invalidateConsolePluginQueries,
   listCatalogUpdates,
-  listDomains,
-  listPluginPackages,
   listPlugins,
   restorePlugin,
-  rollbackPlugin,
   runPluginAction,
   savePluginConfig,
   setPluginAutoUpdate,
-  setPluginDomainScope,
+  uninstallPlugin,
   upgradePluginFromCatalog,
 } from "./api";
-import { PluginAccessPanel } from "./plugin-detail/access-panel";
-import { PluginIntegrationPanel } from "./plugin-detail/integration-panel";
-import { PluginOverviewPanel } from "./plugin-detail/overview-panel";
-import { PluginPermissionsPanel } from "./plugin-detail/permissions-panel";
-import { PluginSettingsPanel } from "./plugin-detail/settings-panel";
-import { PluginVersionsPanel } from "./plugin-detail/versions-panel";
+import { isDeclarativePlugin } from "./app-store-rows";
 import {
   isReapprovalRequiredError,
   ReapprovalDialog,
@@ -81,25 +68,16 @@ import {
   usePluginSuperAdmin,
 } from "./plugin-lifecycle";
 import {
+  getActionButtonVariant,
   getHighRiskScopes,
-  getInstallSourceI18nKey,
   getPluginId,
   getPluginName,
   getPluginVersion,
   getRuntimeStatusVariant,
   type CatalogUpdateRecord,
-  type DomainItem,
   type ExtendedPluginRecord,
-  type PluginPackageVersion,
+  type PluginActionManifest,
 } from "./types";
-
-type DetailTab =
-  | "overview"
-  | "settings"
-  | "access"
-  | "permissions"
-  | "integration"
-  | "versions";
 
 type StepUpAction =
   | {
@@ -108,13 +86,38 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable" }
-  | { kind: "upgrade" };
+  | { kind: "upgrade" }
+  | { kind: "uninstall"; purgeData: boolean };
+
+function collectPermissionSummary(plugin: ExtendedPluginRecord): string[] {
+  const seen = new Set<string>();
+  const items: string[] = [];
+  const pushAll = (list?: string[]) => {
+    for (const item of list ?? []) {
+      const trimmed = item.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        items.push(trimmed);
+      }
+    }
+  };
+  pushAll(plugin.approved_scopes ?? plugin.manifest?.scopes);
+  pushAll(plugin.manifest?.delegated_scopes);
+  pushAll(plugin.approved_hosts ?? plugin.manifest?.allowed_hosts);
+  pushAll(
+    plugin.approved_host_capabilities ?? plugin.manifest?.host_capabilities,
+  );
+  pushAll(
+    plugin.manifest?.provides_capabilities ?? plugin.manifest?.capabilities,
+  );
+  return items;
+}
 
 export function PluginDetailPage() {
   const { pluginId, id } = useParams<{ pluginId?: string; id?: string }>();
   const rawId = pluginId ?? id;
   const pluginIdParam = rawId ? decodeURIComponent(rawId) : "";
-  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
@@ -123,8 +126,7 @@ export function PluginDetailPage() {
 
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
-  // enable / approve / auto-update / domain-scope / rollback / restore are
-  // super-admin-only on the backend (403 FORBIDDEN for other admins).
+  // enable / approve / auto-update / uninstall / upgrade / restore are super-admin-only.
   const canManageLifecycle = usePluginSuperAdmin();
   const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
   const { withStepUp, stepUpDialog } = useStepUpRetry();
@@ -135,7 +137,7 @@ export function PluginDetailPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Settings tab state
+  // Config state
   const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
   const [configSecrets, setConfigSecrets] = useState<Record<string, boolean>>(
     {},
@@ -145,48 +147,18 @@ export function PluginDetailPage() {
   const [savingConfig, setSavingConfig] = useState(false);
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
 
-  // Access / domain scope state
-  const [domains, setDomains] = useState<DomainItem[]>([]);
-  const [domainScope, setDomainScope] = useState<"all" | "selected">("all");
-  const [selectedDomainIds, setSelectedDomainIds] = useState<number[]>([]);
-  const [savingDomainScope, setSavingDomainScope] = useState(false);
-
-  // Versions tab state
-  const [packages, setPackages] = useState<PluginPackageVersion[]>([]);
-  const [loadingPackages, setLoadingPackages] = useState(false);
-  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(
-    null,
-  );
+  // Lifecycle action states
   const [upgrading, setUpgrading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [purgeData, setPurgeData] = useState(false);
 
   // Approval & Step-Up
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [approvalConfirmed, setApprovalConfirmed] = useState(false);
   const [stepUpAction, setStepUpAction] = useState<StepUpAction | null>(null);
   const [reapprovalOpen, setReapprovalOpen] = useState(false);
-
-  const rawTab = searchParams.get("tab") as DetailTab | null;
-  const activeTab: DetailTab =
-    rawTab === "overview" ||
-    rawTab === "settings" ||
-    rawTab === "access" ||
-    rawTab === "permissions" ||
-    rawTab === "integration" ||
-    rawTab === "versions"
-      ? rawTab
-      : "overview";
-
-  const handleTabChange = (next: DetailTab) => {
-    setSearchParams(
-      (prev) => {
-        const p = new URLSearchParams(prev);
-        p.set("tab", next);
-        return p;
-      },
-      { replace: false },
-    );
-  };
 
   const loadPlugin = useCallback(async () => {
     if (!pluginIdParam) {
@@ -203,10 +175,6 @@ export function PluginDetailPage() {
       const found =
         plugins.find((p) => getPluginId(p) === pluginIdParam) ?? null;
       setPlugin(found);
-      if (found) {
-        setDomainScope(found.domain_scope === "selected" ? "selected" : "all");
-        setSelectedDomainIds(found.domain_ids ?? []);
-      }
       setCatalogUpdate(updates.find((u) => u.id === pluginIdParam) ?? null);
     } catch (err: unknown) {
       setLoadError(errorMessageRef.current(err));
@@ -220,14 +188,14 @@ export function PluginDetailPage() {
   }, [loadPlugin]);
 
   useEffect(() => {
-    if (!pluginIdParam || activeTab !== "settings") return;
+    if (!pluginIdParam || !plugin) return;
     let cancelled = false;
     setConfigLoadError(null);
     setConfigDecryptionReset(false);
     getPluginConfig(pluginIdParam)
       .then((res) => {
         if (cancelled) return;
-        setConfigDraft(res.config ?? plugin?.config ?? {});
+        setConfigDraft(res.config ?? plugin.config ?? {});
         setConfigSecrets(res.configured_secrets ?? {});
         if (res.decryption_reset_required) {
           setConfigDecryptionReset(true);
@@ -240,42 +208,7 @@ export function PluginDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [pluginIdParam, activeTab, plugin?.config]);
-
-  useEffect(() => {
-    if (activeTab !== "access") return;
-    let cancelled = false;
-    listDomains()
-      .then((items) => {
-        if (!cancelled) setDomains(items);
-      })
-      .catch(() => {
-        if (!cancelled) setDomains([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab]);
-
-  const loadPackages = useCallback(async () => {
-    if (!pluginIdParam) return;
-    setLoadingPackages(true);
-    try {
-      const list = await listPluginPackages(pluginIdParam);
-      setPackages(list);
-    } catch (err: unknown) {
-      setPackages([]);
-      toast.error(errorMessageRef.current(err));
-    } finally {
-      setLoadingPackages(false);
-    }
-  }, [pluginIdParam]);
-
-  useEffect(() => {
-    if (activeTab === "versions") {
-      void loadPackages();
-    }
-  }, [activeTab, loadPackages]);
+  }, [pluginIdParam, plugin]);
 
   const pluginMeta = useMemo(() => {
     if (!plugin) return null;
@@ -295,17 +228,14 @@ export function PluginDetailPage() {
   }, [plugin, i18n?.language, t]);
 
   const displayName = pluginMeta?.name ?? pluginIdParam;
+  useConsoleBreadcrumb(displayName || null);
 
-  const refreshAfterMutation = useCallback(
-    async (includePackages = false) => {
-      await Promise.all([
-        loadPlugin(),
-        ...(includePackages ? [loadPackages()] : []),
-        invalidateConsolePluginQueries(queryClient),
-      ]);
-    },
-    [loadPlugin, loadPackages, queryClient],
-  );
+  const refreshAfterMutation = useCallback(async () => {
+    await Promise.all([
+      loadPlugin(),
+      invalidateConsolePluginQueries(queryClient),
+    ]);
+  }, [loadPlugin, queryClient]);
 
   const handleToggleEnable = async () => {
     if (!plugin) return;
@@ -315,7 +245,7 @@ export function PluginDetailPage() {
         await disablePlugin(pid);
         toast.success(
           t("page.plugins.disabled_success", {
-            defaultValue: "Plugin disabled",
+            defaultValue: "App disabled",
           }),
         );
         await refreshAfterMutation();
@@ -351,15 +281,14 @@ export function PluginDetailPage() {
     const action = stepUpAction;
     setStepUpAction(null);
     const pid = getPluginId(plugin);
-    // A non-super admin gets 403 FORBIDDEN from every action here.
-    const errorMessage = lifecycleErrorMessage;
+    const formatErr = lifecycleErrorMessage;
 
     if (action.kind === "enable") {
       try {
         await enablePlugin(pid, stepUpToken);
         await refreshAfterMutation();
       } catch (err: unknown) {
-        toast.error(errorMessage(err));
+        toast.error(formatErr(err));
       }
     } else if (action.kind === "approve") {
       try {
@@ -370,7 +299,7 @@ export function PluginDetailPage() {
         toast.success(t("page.open_platform.plugins.approve_succeeded"));
         await refreshAfterMutation();
       } catch (err: unknown) {
-        toast.error(errorMessage(err));
+        toast.error(formatErr(err));
       }
     } else if (action.kind === "upgrade") {
       setUpgrading(true);
@@ -384,11 +313,28 @@ export function PluginDetailPage() {
         } else {
           toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
         }
-        await refreshAfterMutation(true);
+        await refreshAfterMutation();
       } catch (err: unknown) {
-        toast.error(errorMessage(err));
+        toast.error(formatErr(err));
       } finally {
         setUpgrading(false);
+      }
+    } else if (action.kind === "uninstall") {
+      try {
+        await uninstallPlugin(pid, stepUpToken, action.purgeData);
+        toast.success(
+          action.purgeData
+            ? t("page.plugins.uninstalled_purged_success", {
+                defaultValue: "App uninstalled and all data purged",
+              })
+            : t("page.plugins.uninstalled_success", {
+                defaultValue: "App uninstalled",
+              }),
+        );
+        await invalidateConsolePluginQueries(queryClient);
+        navigate("/console/plugins", { replace: true });
+      } catch (err: unknown) {
+        toast.error(formatErr(err));
       }
     }
   };
@@ -396,6 +342,7 @@ export function PluginDetailPage() {
   const handleToggleAutoUpdate = async (next: boolean) => {
     if (!plugin) return;
     const pid = getPluginId(plugin);
+    setTogglingAutoUpdate(true);
     try {
       await withStepUp((stepUpToken) =>
         setPluginAutoUpdate(pid, next, stepUpToken),
@@ -404,6 +351,8 @@ export function PluginDetailPage() {
       await refreshAfterMutation();
     } catch (err: unknown) {
       if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
+    } finally {
+      setTogglingAutoUpdate(false);
     }
   };
 
@@ -450,56 +399,10 @@ export function PluginDetailPage() {
     }
   };
 
-  const handleSaveDomainScope = async () => {
-    if (!plugin) return;
-    setSavingDomainScope(true);
-    try {
-      await withStepUp((stepUpToken) =>
-        setPluginDomainScope(
-          getPluginId(plugin),
-          domainScope,
-          domainScope === "selected" ? selectedDomainIds : [],
-          stepUpToken,
-        ),
-      );
-      toast.success(t("page.open_platform.plugins.domain_scope_saved"));
-      await refreshAfterMutation();
-    } catch (err: unknown) {
-      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
-    } finally {
-      setSavingDomainScope(false);
-    }
-  };
-
-  const handleUpgrade = () => {
-    if (!plugin) return;
-    setStepUpAction({ kind: "upgrade" });
-  };
-
-  const handleRollback = async (version: string) => {
-    if (!plugin) return;
-    setRollingBackVersion(version);
-    try {
-      await withStepUp((stepUpToken) =>
-        rollbackPlugin(getPluginId(plugin), version, stepUpToken),
-      );
-      toast.success(
-        t("page.open_platform.plugins.rollback_succeeded", { version }),
-      );
-      await refreshAfterMutation(true);
-    } catch (err: unknown) {
-      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
-    } finally {
-      setRollingBackVersion(null);
-    }
-  };
-
   const runRestore = async (approveExpanded: boolean) => {
     if (!plugin) return;
     setRestoring(true);
     try {
-      // Step-Up is only demanded for some plugins (re-approval, staged
-      // upgrade, UI surface): let the backend decide and retry once.
       await withStepUp((stepUpToken) =>
         restorePlugin(getPluginId(plugin), { approveExpanded, stepUpToken }),
       );
@@ -508,7 +411,6 @@ export function PluginDetailPage() {
     } catch (err: unknown) {
       if (isStepUpCancelled(err)) return;
       if (!approveExpanded && isReapprovalRequiredError(err)) {
-        // The plugin asks for expanded permissions: make the admin confirm.
         setReapprovalOpen(true);
         return;
       }
@@ -527,165 +429,30 @@ export function PluginDetailPage() {
     await runRestore(false);
   };
 
-  const handleRollbackRef = useRef(handleRollback);
-  handleRollbackRef.current = handleRollback;
-  const activePluginVersion = plugin ? getPluginVersion(plugin) : "";
-
-  const versionColumns = useMemo<ColumnDef<PluginPackageVersion, unknown>[]>(
-    () => [
-      {
-        id: "version",
-        header: () => t("page.plugins.version", { defaultValue: "Version" }),
-        cell: ({ row }) => {
-          const pkg = row.original;
-          const isCurrent = pkg.version === activePluginVersion;
-          return (
-            <div className="font-mono text-xs flex items-center">
-              <span>v{pkg.version}</span>
-              {isCurrent && (
-                <Badge variant="success" className="ml-2 text-[10px]">
-                  {t("page.plugins.current", {
-                    defaultValue: "Current",
-                  })}
-                </Badge>
-              )}
-            </div>
-          );
-        },
-      },
-      {
-        id: "digest",
-        header: () => t("page.plugins.digest", { defaultValue: "Digest" }),
-        cell: ({ row }) => (
-          <div className="font-mono text-xs text-muted-foreground max-w-[200px] truncate">
-            {row.original.digest}
-          </div>
-        ),
-      },
-      {
-        id: "installed_at",
-        header: () =>
-          t("page.plugins.installed_at", {
-            defaultValue: "Installed",
-          }),
-        cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground">
-            {formatH23DateTime(row.original.installed_at)}
-          </span>
-        ),
-      },
-      {
-        id: "actions",
-        header: () => (
-          <div className="text-right">
-            {t("page.open_platform.plugins.actions")}
-          </div>
-        ),
-        cell: ({ row }) => {
-          const pkg = row.original;
-          const isCurrent = pkg.version === activePluginVersion;
-          return (
-            <div className="flex justify-end">
-              {!isCurrent && canWritePlugins && (
-                <SuperAdminHint allowed={canManageLifecycle}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      rollingBackVersion === pkg.version || !canManageLifecycle
-                    }
-                    onClick={() => void handleRollbackRef.current(pkg.version)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                    {rollingBackVersion === pkg.version
-                      ? t("page.plugins.rolling_back", {
-                          defaultValue: "Rolling back…",
-                        })
-                      : t("page.plugins.rollback", {
-                          defaultValue: "Rollback",
-                        })}
-                  </Button>
-                </SuperAdminHint>
-              )}
-            </div>
-          );
-        },
-      },
-    ],
-    [
-      t,
-      activePluginVersion,
-      canWritePlugins,
-      canManageLifecycle,
-      rollingBackVersion,
-    ],
-  );
-
-  const navItems: Array<SettingsShellItem<DetailTab>> = [
-    {
-      id: "overview",
-      label: t("page.plugins.tab_overview", { defaultValue: "Overview" }),
-      icon: Info,
-    },
-    {
-      id: "settings",
-      label: t("page.plugins.tab_settings", { defaultValue: "Settings" }),
-      icon: Settings2,
-    },
-    {
-      id: "access",
-      label: t("page.plugins.tab_access", { defaultValue: "Access & Domains" }),
-      icon: Eye,
-    },
-    {
-      id: "permissions",
-      label: t("page.plugins.tab_permissions", {
-        defaultValue: "Permissions & Capabilities",
-      }),
-      icon: ShieldCheck,
-    },
-    {
-      id: "integration",
-      label: t("page.plugins.tab_integration", {
-        defaultValue: "Data & Integration",
-      }),
-      icon: Blocks,
-    },
-    {
-      id: "versions",
-      label: t("page.plugins.tab_versions", { defaultValue: "Versions" }),
-      icon: History,
-      badge: catalogUpdate ? (
-        <Badge variant="default" className="text-[10px] px-1.5 py-0">
-          1
-        </Badge>
-      ) : undefined,
-    },
-  ];
-
   if (loading && !plugin) {
     return (
-      <div className="space-y-6">
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-72 w-full" />
+      <div className="max-w-[880px] space-y-5">
+        <Skeleton className="h-12 w-64 console-skeleton-fade" />
+        <Skeleton className="h-44 w-full console-skeleton-fade" />
+        <Skeleton className="h-52 w-full console-skeleton-fade" />
       </div>
     );
   }
 
   if (loadError || !plugin) {
     return (
-      <div className="space-y-4">
+      <div className="max-w-[880px] space-y-4">
         <PageHeader
           title={displayName}
           backTo="/console/plugins"
-          backLabel={t("nav.plugins", { defaultValue: "Plugins" })}
+          backLabel={t("nav.plugins", { defaultValue: "应用中心" })}
         />
         <InlineAlert
           variant="destructive"
           title={t("common.load_failed", { defaultValue: "Failed to load" })}
           message={
             loadError ??
-            t("page.plugins.not_found", { defaultValue: "Plugin not found." })
+            t("page.plugins.not_found", { defaultValue: "App not found." })
           }
           action={
             <Button
@@ -693,7 +460,7 @@ export function PluginDetailPage() {
               variant="outline"
               onClick={() => void loadPlugin()}
             >
-              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              <RefreshCw className="mr-1 h-3.5 w-3.5" />
               {t("action.retry", { defaultValue: "Retry" })}
             </Button>
           }
@@ -704,142 +471,458 @@ export function PluginDetailPage() {
 
   const pid = getPluginId(plugin);
   const version = getPluginVersion(plugin);
+  const declarative = isDeclarativePlugin(plugin);
   const runtimeStatus = plugin.incompatible_reason
     ? "incompatible"
     : (plugin.status ?? (plugin.enabled ? "running" : "stopped"));
+  const permissions = collectPermissionSummary(plugin);
+  const hasConfigSchema = Boolean(
+    plugin.manifest?.config_schema &&
+    typeof plugin.manifest.config_schema === "object" &&
+    Object.keys(
+      (
+        plugin.manifest.config_schema as {
+          properties?: Record<string, unknown>;
+        }
+      ).properties ?? {},
+    ).length > 0,
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <nav
-          aria-label="Breadcrumb"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <Link to="/console/plugins" className="hover:text-foreground">
-            {t("nav.plugins", { defaultValue: "Plugins" })}
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="text-foreground font-medium truncate">
-            {displayName}
-          </span>
-        </nav>
-
-        <PageHeader
-          title={displayName}
-          description={pluginMeta?.description}
-          badge={
-            <div className="flex items-center gap-2">
-              <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
-                {t(`page.plugins.status_${runtimeStatus}`, {
-                  defaultValue: runtimeStatus,
+    <div className="max-w-[880px] space-y-5 console-view-enter">
+      <PageHeader
+        title={displayName}
+        description={pluginMeta?.description}
+        backTo="/console/plugins"
+        backLabel={t("nav.plugins", { defaultValue: "应用中心" })}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex h-5 items-center rounded-full border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-2 font-mono text-xs text-muted-foreground">
+              v{version}
+            </span>
+            <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
+              {t(`page.plugins.status_${runtimeStatus}`, {
+                defaultValue: runtimeStatus,
+              })}
+            </Badge>
+          </div>
+        }
+        actions={
+          <div className="inline-flex items-center gap-2.5 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-1.5">
+            <span className="text-xs font-medium text-foreground">
+              {plugin.enabled
+                ? t("page.plugins.detail_enabled", { defaultValue: "已启用" })
+                : t("page.plugins.filter_disabled", { defaultValue: "已停用" })}
+            </span>
+            <SuperAdminHint allowed={canManageLifecycle || plugin.enabled}>
+              <Switch
+                checked={Boolean(plugin.enabled)}
+                disabled={
+                  !canWritePlugins || (!canManageLifecycle && !plugin.enabled)
+                }
+                aria-label={t("page.plugins.enabled_label", {
+                  defaultValue: "启用应用",
                 })}
-              </Badge>
-              <span className="font-mono text-xs text-muted-foreground">
-                v{version}
-              </span>
-              {(() => {
-                const sourceKey = getInstallSourceI18nKey(
-                  plugin.install_source,
-                );
-                return sourceKey ? (
-                  <Badge
-                    variant="outline"
-                    className="text-[11px] font-normal text-muted-foreground"
-                  >
-                    {t(sourceKey)}
-                  </Badge>
-                ) : null;
-              })()}
-            </div>
+                onCheckedChange={() => void handleToggleEnable()}
+              />
+            </SuperAdminHint>
+          </div>
+        }
+      />
+
+      {/* Conditional status alerts */}
+      {plugin.last_error && (
+        <InlineAlert
+          variant="destructive"
+          title={t("page.plugins.runtime_error", {
+            defaultValue: "Runtime Error",
+          })}
+          message={plugin.last_error}
+        />
+      )}
+
+      {plugin.incompatible_reason && (
+        <InlineAlert
+          variant="warning"
+          title={t("page.plugins.incompatible_inline", {
+            defaultValue: "Incompatible with current core version.",
+          })}
+          message={
+            plugin.incompatible_reason.failed_contracts
+              ?.map(
+                (fc) =>
+                  `${fc.kind} ${fc.id}: required ${fc.required}, actual ${fc.actual}`,
+              )
+              .join("; ") ?? ""
+          }
+          action={
+            plugin.was_enabled_before_incompat && canWritePlugins ? (
+              <SuperAdminHint allowed={canManageLifecycle}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restoring || !canManageLifecycle}
+                  onClick={() => void handleRestore()}
+                >
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                  {t("page.plugins.restore", { defaultValue: "Restore" })}
+                </Button>
+              </SuperAdminHint>
+            ) : undefined
           }
         />
+      )}
+
+      {canWritePlugins && plugin.status === "pending_reapproval" && (
+        <InlineAlert
+          variant="warning"
+          title={t("page.plugins.permission_diff_title", {
+            defaultValue: "Expanded permissions require re-approval",
+          })}
+          message={t("page.open_platform.plugins.upgrade_staged")}
+          action={
+            <SuperAdminHint allowed={canManageLifecycle}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={restoring || !canManageLifecycle}
+                onClick={() => void handleRestore()}
+              >
+                <ShieldAlert className="mr-1.5 h-3.5 w-3.5" />
+                {t("page.plugins.reapprove_restore", {
+                  defaultValue: "Approve & Restore",
+                })}
+              </Button>
+            </SuperAdminHint>
+          }
+        />
+      )}
+
+      {catalogUpdate && canWritePlugins && (
+        <InlineAlert
+          variant="info"
+          title={t("page.plugins.store_status_updatable", {
+            defaultValue: "可更新 v{{version}}",
+            version: catalogUpdate.release.version,
+          })}
+          message={t("page.plugins.update_available_inline", {
+            defaultValue: "Version {{version}} is available.",
+            version: catalogUpdate.release.version,
+          })}
+          action={
+            <SuperAdminHint allowed={canManageLifecycle}>
+              <Button
+                size="sm"
+                disabled={upgrading || !canManageLifecycle}
+                onClick={() => setStepUpAction({ kind: "upgrade" })}
+              >
+                <ArrowUpCircle className="mr-1.5 h-3.5 w-3.5" />
+                {upgrading
+                  ? t("page.plugins.updating", { defaultValue: "Updating…" })
+                  : t("page.plugins.update_now", {
+                      defaultValue: "Update now",
+                    })}
+              </Button>
+            </SuperAdminHint>
+          }
+        />
+      )}
+
+      {/* Card 1: Visibility Scope & Auto-Update */}
+      <div className="space-y-4">
+        <PluginVisibilityPanel
+          pluginId={pid}
+          pluginName={displayName}
+          canWrite={canWritePlugins}
+        />
+
+        {!declarative && (
+          <section className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <h2 className="text-sm font-semibold text-foreground">
+                  {t("page.open_platform.plugins.auto_update")}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {t("page.plugins.auto_update_desc", {
+                    defaultValue: "检测到官方签名新版本时自动升级。",
+                  })}
+                </p>
+              </div>
+              <SuperAdminHint allowed={canManageLifecycle}>
+                <Switch
+                  checked={Boolean(plugin.auto_update)}
+                  disabled={
+                    !canWritePlugins ||
+                    !canManageLifecycle ||
+                    togglingAutoUpdate
+                  }
+                  aria-label={t("page.open_platform.plugins.auto_update")}
+                  onCheckedChange={(c) => void handleToggleAutoUpdate(c)}
+                />
+              </SuperAdminHint>
+            </div>
+          </section>
+        )}
       </div>
 
-      <SettingsShell
-        items={navItems}
-        value={activeTab}
-        onChange={handleTabChange}
-        wide
-        ariaLabel={t("page.plugins.detail_tabs_aria", {
-          defaultValue: "Plugin detail sections",
-        })}
+      {/* Card 2: App Configuration Parameters */}
+      <section className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--console-border,var(--border))] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-foreground">
+            {t("page.plugins.detail_config_title", {
+              defaultValue: "应用配置参数",
+            })}
+          </h2>
+          {canWritePlugins && hasConfigSchema && (
+            <Button
+              type="submit"
+              form="plugin-config-form"
+              size="sm"
+              className="h-8 text-xs console-press"
+              disabled={savingConfig}
+            >
+              <Save className="mr-1.5 h-3.5 w-3.5" />
+              {savingConfig
+                ? t("common.saving", { defaultValue: "Saving…" })
+                : t("page.plugins.detail_save_config", {
+                    defaultValue: "保存配置",
+                  })}
+            </Button>
+          )}
+        </div>
+        <div className="space-y-4 p-5">
+          {configLoadError && (
+            <InlineAlert
+              variant="destructive"
+              title={t("page.open_platform.plugins.config_load_error")}
+              message={configLoadError}
+            />
+          )}
+          {configDecryptionReset && (
+            <InlineAlert
+              variant="warning"
+              title={t("page.plugins.decryption_reset_title", {
+                defaultValue: "Secrets need re-entry",
+              })}
+              message={t("page.plugins.decryption_reset_desc", {
+                defaultValue:
+                  "Existing encrypted secret fields could not be decrypted and must be re-entered.",
+              })}
+            />
+          )}
+
+          {hasConfigSchema ? (
+            <form
+              id="plugin-config-form"
+              onSubmit={handleSaveConfig}
+              className="space-y-4"
+            >
+              <JsonSchemaForm
+                schema={plugin.manifest?.config_schema}
+                value={configDraft}
+                configuredFields={configSecrets}
+                i18nPrefix={`plugin.${pid}.config`}
+                onChange={setConfigDraft}
+                onAction={(actionId) => void handleRunAction(actionId)}
+                runningActionId={runningActionId}
+              />
+            </form>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("page.plugins.detail_no_config", {
+                defaultValue: "此应用无需额外配置参数。",
+              })}
+            </p>
+          )}
+
+          {(plugin.manifest?.actions?.length ?? 0) > 0 && canWritePlugins && (
+            <div className="space-y-2 border-t border-[var(--console-border,var(--border))] pt-4">
+              <div className="text-xs font-medium text-muted-foreground">
+                {t("page.plugins.quick_actions", {
+                  defaultValue: "Quick Actions",
+                })}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {plugin.manifest?.actions?.map(
+                  (action: PluginActionManifest) => (
+                    <Button
+                      key={action.id}
+                      type="button"
+                      size="sm"
+                      variant={getActionButtonVariant(action.kind)}
+                      className="h-8 text-xs console-press"
+                      disabled={
+                        !plugin.enabled || runningActionId === action.id
+                      }
+                      onClick={() => void handleRunAction(action.id)}
+                    >
+                      <Play className="mr-1.5 h-3.5 w-3.5" />
+                      {t(action.label_key, { defaultValue: action.id })}
+                    </Button>
+                  ),
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Card 3: Authorized Permissions Summary */}
+      <section className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--console-border,var(--border))] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-foreground">
+            {t("page.plugins.detail_permissions_title", {
+              defaultValue: "已授权权限摘要",
+            })}
+          </h2>
+          {declarative ? (
+            <Badge variant="warning">
+              {t("declarative_app.unsigned_badge")}
+            </Badge>
+          ) : (
+            <Badge variant="success">
+              {t("page.plugins.signature_trusted", {
+                defaultValue: "官方签名验证通过",
+              })}
+            </Badge>
+          )}
+        </div>
+        <div className="p-5">
+          {permissions.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t("workspace.apps.no_scopes", {
+                defaultValue: "无需额外权限。",
+              })}
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {permissions.map((perm) => (
+                <span
+                  key={perm}
+                  className="inline-flex items-center rounded-full border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-2.5 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  {perm}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Card 4: Danger Zone — Uninstall */}
+      {canWritePlugins && (
+        <section className="rounded-lg border border-[var(--console-status-danger-border,var(--destructive))] bg-[var(--console-surface,var(--card))] px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-semibold text-[var(--console-status-danger-text,var(--destructive))]">
+                {t("page.plugins.detail_danger_title", {
+                  defaultValue: "危险操作",
+                })}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {t("page.plugins.detail_danger_desc", {
+                  defaultValue:
+                    "卸载后工作台成员将无法访问此应用；可选择同时清理应用专属数据。",
+                })}
+              </p>
+            </div>
+            <SuperAdminHint allowed={canManageLifecycle}>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="h-8 text-xs console-press"
+                disabled={!canManageLifecycle}
+                onClick={() => {
+                  setPurgeData(false);
+                  setUninstallOpen(true);
+                }}
+                data-testid="plugin-detail-uninstall"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                {t("page.plugins.detail_uninstall_btn", {
+                  defaultValue: "卸载应用",
+                })}
+              </Button>
+            </SuperAdminHint>
+          </div>
+        </section>
+      )}
+
+      {/* Safe Uninstall Confirmation Dialog */}
+      <Dialog
+        open={uninstallOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setUninstallOpen(false);
+            setPurgeData(false);
+          }
+        }}
       >
-        {activeTab === "overview" && (
-          <PluginOverviewPanel
-            plugin={plugin}
-            pluginMeta={pluginMeta}
-            pid={pid}
-            version={version}
-            canWritePlugins={canWritePlugins}
-            canManageLifecycle={canManageLifecycle}
-            restoring={restoring}
-            runningActionId={runningActionId}
-            handleRestore={handleRestore}
-            handleToggleEnable={handleToggleEnable}
-            handleToggleAutoUpdate={handleToggleAutoUpdate}
-            handleRunAction={handleRunAction}
-          />
-        )}
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-destructive" />
+              {t("page.plugins.uninstall_dialog_title", {
+                defaultValue: "Uninstall {{name}}",
+                name: displayName,
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("page.plugins.uninstall_preserve_notice", {
+                defaultValue:
+                  "Saved configuration, secrets, and user data are preserved by default (recoverable on reinstall).",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[var(--console-status-danger-border,var(--destructive))] bg-[var(--console-status-danger-fill,transparent)] p-3">
+              <Checkbox
+                checked={purgeData}
+                onCheckedChange={(c) => setPurgeData(Boolean(c))}
+              />
+              <span className="font-medium leading-relaxed text-[var(--console-status-danger-text,var(--destructive))]">
+                {t("page.plugins.uninstall_purge_data_label", {
+                  defaultValue:
+                    "Also permanently delete all configuration and user data (including secrets, bindings, and KV data; irreversible)",
+                })}
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setUninstallOpen(false);
+                setPurgeData(false);
+              }}
+            >
+              {t("action.cancel", { defaultValue: "Cancel" })}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const shouldPurge = purgeData;
+                setUninstallOpen(false);
+                setPurgeData(false);
+                setStepUpAction({
+                  kind: "uninstall",
+                  purgeData: shouldPurge,
+                });
+              }}
+            >
+              {t("page.plugins.uninstall_confirm_btn", {
+                defaultValue: "Confirm Uninstall",
+              })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-        {activeTab === "settings" && (
-          <PluginSettingsPanel
-            plugin={plugin}
-            pid={pid}
-            configDraft={configDraft}
-            configSecrets={configSecrets}
-            configLoadError={configLoadError}
-            configDecryptionReset={configDecryptionReset}
-            savingConfig={savingConfig}
-            runningActionId={runningActionId}
-            canWritePlugins={canWritePlugins}
-            setConfigDraft={setConfigDraft}
-            handleSaveConfig={handleSaveConfig}
-            handleRunAction={handleRunAction}
-          />
-        )}
-
-        {activeTab === "access" && (
-          <PluginAccessPanel
-            pid={pid}
-            displayName={displayName}
-            canWritePlugins={canWritePlugins}
-            canManageLifecycle={canManageLifecycle}
-            domains={domains}
-            domainScope={domainScope}
-            selectedDomainIds={selectedDomainIds}
-            savingDomainScope={savingDomainScope}
-            setDomainScope={setDomainScope}
-            setSelectedDomainIds={setSelectedDomainIds}
-            handleSaveDomainScope={handleSaveDomainScope}
-          />
-        )}
-
-        {activeTab === "permissions" && (
-          <PluginPermissionsPanel plugin={plugin} />
-        )}
-
-        {activeTab === "integration" && (
-          <PluginIntegrationPanel plugin={plugin} />
-        )}
-
-        {activeTab === "versions" && (
-          <PluginVersionsPanel
-            plugin={plugin}
-            catalogUpdate={catalogUpdate}
-            packages={packages}
-            loadingPackages={loadingPackages}
-            upgrading={upgrading}
-            restoring={restoring}
-            canWritePlugins={canWritePlugins}
-            canManageLifecycle={canManageLifecycle}
-            versionColumns={versionColumns}
-            handleUpgrade={handleUpgrade}
-            handleRestore={handleRestore}
-            loadPackages={loadPackages}
-          />
-        )}
-      </SettingsShell>
-
+      {/* Scope & Host Approval Dialog */}
       <Dialog open={approvalOpen} onOpenChange={setApprovalOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
@@ -871,7 +954,7 @@ export function PluginDetailPage() {
                 ).join(", ")}
               />
             )}
-            <label className="flex items-start gap-2 pt-1 cursor-pointer">
+            <label className="flex cursor-pointer items-start gap-2 pt-1">
               <Checkbox
                 checked={approvalConfirmed}
                 onCheckedChange={(c) => setApprovalConfirmed(Boolean(c))}
@@ -903,7 +986,6 @@ export function PluginDetailPage() {
         busy={restoring}
         onCancel={() => setReapprovalOpen(false)}
         onConfirm={() => {
-          // Close first: the Step-Up dialog must not stack on this one.
           setReapprovalOpen(false);
           void runRestore(true);
         }}

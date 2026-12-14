@@ -24,10 +24,10 @@ export function RecentActivity({ loading, entries }: RecentActivityProps) {
   const { t } = useTranslation();
 
   return (
-    <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+    <Card className="console-enter bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
       <CardHeader className="px-5 py-3.5 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-[15px] font-semibold tracking-tight flex items-center gap-2">
-          <ScrollText className="h-4 w-4 text-muted-foreground" />
+          <ScrollText className="h-4 w-4 text-[var(--console-ink-muted,var(--muted-foreground))]" />
           {t("page.dashboard.recent_audit", {
             defaultValue: "近期审计日志",
           })}
@@ -36,7 +36,7 @@ export function RecentActivity({ loading, entries }: RecentActivityProps) {
           asChild
           size="sm"
           variant="ghost"
-          className="group h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+          className="group console-press h-7 px-2 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground"
         >
           <Link to="/console/audit">
             {t("action.view_all", { defaultValue: "查看全部" })}
@@ -47,12 +47,12 @@ export function RecentActivity({ loading, entries }: RecentActivityProps) {
       <CardContent className="p-0">
         {loading ? (
           <div className="p-4 space-y-2">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full console-skeleton-fade" />
+            <Skeleton className="h-8 w-full console-skeleton-fade" />
+            <Skeleton className="h-8 w-full console-skeleton-fade" />
           </div>
         ) : !entries || entries.length === 0 ? (
-          <p className="text-xs text-muted-foreground px-5 py-6 text-center">
+          <p className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] px-5 py-6 text-center">
             {t("page.audit.empty", { defaultValue: "暂无审计记录" })}
           </p>
         ) : (
@@ -60,22 +60,20 @@ export function RecentActivity({ loading, entries }: RecentActivityProps) {
             {entries.map((entry) => (
               <div
                 key={entry.id}
-                className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition-colors hover:bg-muted/30"
+                className="px-5 py-2.5 grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-3 text-xs transition-colors hover:bg-[var(--console-surface-hover,var(--muted))]"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Badge
-                    variant="outline"
-                    className="font-mono text-[11px] font-normal border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))]"
-                  >
-                    {entry.action}
-                  </Badge>
-                  {entry.target_type && (
-                    <span className="text-muted-foreground truncate">
-                      {entry.target_type} {entry.target_id ?? ""}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap shrink-0">
+                <Badge
+                  variant="outline"
+                  className="w-fit font-mono text-[11px] font-normal border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] text-foreground"
+                >
+                  {entry.action}
+                </Badge>
+                <span className="text-[var(--console-ink-secondary,var(--muted-foreground))] truncate font-mono text-[11px]">
+                  {entry.target_type
+                    ? `${entry.target_type}${entry.target_id ? ` ${entry.target_id}` : ""}`
+                    : "—"}
+                </span>
+                <span className="text-[11px] text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums whitespace-nowrap sm:text-right">
                   {formatH23DateTime(entry.created_at)}
                 </span>
               </div>

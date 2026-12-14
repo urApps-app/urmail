@@ -8,6 +8,7 @@ import {
   Sun,
   Upload,
 } from "lucide-react";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,10 +100,10 @@ function VisualOptionGroup<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors cursor-pointer",
+              "console-press min-h-11 md:min-h-0 flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors cursor-pointer",
               active
-                ? "border-primary bg-primary/10 text-primary shadow-[var(--console-shadow-card,none)]"
-                : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+                ? "border-[var(--console-ink,var(--primary))] bg-[var(--console-surface-selected,var(--muted))] text-[var(--console-ink,var(--foreground))] shadow-[var(--console-shadow-card,none)]"
+                : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] text-muted-foreground hover:border-[var(--console-border-strong,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))] hover:text-foreground",
             )}
           >
             {opt.preview}
@@ -135,7 +136,7 @@ function AccordionSection({
         type="button"
         onClick={() => onToggle(id)}
         aria-expanded={isOpen}
-        className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold tracking-tight text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+        className="flex min-h-11 md:min-h-0 w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold tracking-tight text-foreground hover:bg-[var(--console-surface-hover,var(--muted))] transition-colors cursor-pointer"
       >
         <span>{title}</span>
         {isOpen ? (
@@ -217,9 +218,11 @@ export function CustomizerControls({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
       {loadError && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-          {loadError}
-        </div>
+        <InlineAlert
+          variant="destructive"
+          message={loadError}
+          className="px-3 py-2.5 text-xs"
+        />
       )}
 
       {/* Accordion Sections */}
@@ -471,7 +474,7 @@ export function CustomizerControls({
                   className="h-8 w-8 rounded border object-contain p-0.5"
                 />
               )}
-              <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
+              <label className="inline-flex min-h-11 md:min-h-0 items-center gap-1.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] px-3 py-1.5 text-xs font-medium hover:bg-[var(--console-surface-hover,var(--muted))] transition-colors cursor-pointer console-press">
                 <Upload className="h-3.5 w-3.5" />
                 <span>
                   {uploadingField === "logo"
@@ -532,7 +535,7 @@ export function CustomizerControls({
                   className="h-6 w-6 rounded border object-contain p-0.5"
                 />
               )}
-              <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
+              <label className="inline-flex min-h-11 md:min-h-0 items-center gap-1.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] px-3 py-1.5 text-xs font-medium hover:bg-[var(--console-surface-hover,var(--muted))] transition-colors cursor-pointer console-press">
                 <Upload className="h-3.5 w-3.5" />
                 <span>
                   {uploadingField === "favicon"
@@ -580,7 +583,7 @@ export function CustomizerControls({
                 />
               </div>
               <div
-                className="grid grid-cols-2 gap-2"
+                className="grid grid-cols-3 gap-2"
                 data-testid="style-variations-picker"
               >
                 {styleVariations.map((variation) => {
@@ -602,19 +605,21 @@ export function CustomizerControls({
                     <button
                       key={variation.id}
                       type="button"
+                      title={variation.name}
                       data-testid={`style-variation-${variation.id}`}
                       onClick={() => handleSelectStyleVariation(variation)}
-                      className={`flex flex-col items-start gap-1.5 rounded-md border p-2 text-left transition-colors cursor-pointer ${
+                      className={cn(
+                        "console-press min-h-11 md:min-h-0 flex flex-col items-start gap-1.5 rounded-md border p-2 text-left transition-colors cursor-pointer",
                         isActive
-                          ? "border-primary bg-primary/10"
-                          : "border-border bg-background hover:bg-muted/40"
-                      }`}
+                          ? "border-[var(--console-ink,var(--primary))] bg-[var(--console-surface-selected,var(--muted))] text-[var(--console-ink,var(--foreground))] shadow-[var(--console-shadow-card,none)]"
+                          : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] hover:bg-[var(--console-surface-hover,var(--muted))] hover:border-[var(--console-border-strong,var(--border))]",
+                      )}
                     >
                       <div className="flex items-center gap-1">
                         {swatches.map((color, idx) => (
                           <span
                             key={`${variation.id}-sw-${idx}`}
-                            className="h-4 w-4 rounded-full border border-border/60"
+                            className="h-3.5 w-3.5 rounded-full border border-[var(--console-border-strong,var(--border))]"
                             style={{ backgroundColor: color }}
                           />
                         ))}
@@ -681,7 +686,7 @@ export function CustomizerControls({
             />
           </div>
 
-          <div className="flex items-center justify-between rounded-md border p-2.5">
+          <div className="flex min-h-11 md:min-h-0 items-center justify-between rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] p-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-medium">
                 {t("appearance.customizer.color_mode_locked", {
@@ -933,7 +938,7 @@ export function CustomizerControls({
 
           {loginBg.type === "image" ? (
             <div className="space-y-1.5">
-              <label className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer">
+              <label className="inline-flex min-h-11 md:min-h-0 items-center gap-1.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] px-3 py-1.5 text-xs font-medium hover:bg-[var(--console-surface-hover,var(--muted))] transition-colors cursor-pointer console-press">
                 <Upload className="h-3.5 w-3.5" />
                 <span>
                   {uploadingField === "login_bg"
@@ -987,10 +992,10 @@ export function CustomizerControls({
                             value: preset.value,
                           })
                         }
-                        className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[10px] transition-colors cursor-pointer ${
+                        className={`console-press flex flex-col items-center gap-1 rounded-md border p-1.5 text-[10px] transition-colors cursor-pointer ${
                           selected
-                            ? "border-primary ring-1 ring-primary"
-                            : "border-border hover:border-foreground/40"
+                            ? "border-[var(--console-ink,var(--primary))] bg-[var(--console-surface-selected,var(--muted))] ring-1 ring-[var(--console-ink,var(--primary))]"
+                            : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] hover:border-[var(--console-border-strong,var(--border))]"
                         }`}
                       >
                         <span

@@ -78,7 +78,7 @@ export function BrandHostsPanel() {
 
   return (
     <>
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader>
           <CardTitle className="text-base">
             {t("page.platform.brand_hosts")}
@@ -100,10 +100,12 @@ export function BrandHostsPanel() {
                 required
                 className="flex-1 min-w-[200px]"
               />
-              <Button type="submit">{t("action.save")}</Button>
+              <Button type="submit" className="console-press">
+                {t("action.save")}
+              </Button>
             </form>
           )}
-          <div className="divide-y border rounded-lg overflow-hidden">
+          <div className="divide-y divide-[var(--console-border,var(--border))] border border-[var(--console-border,var(--border))] rounded-[var(--console-radius-md,6px)] overflow-hidden">
             {hostItems.length === 0 ? (
               <div className="p-4 text-sm text-muted-foreground">
                 {t("system.no_hosts", { defaultValue: "暂无绑定主机名" })}
@@ -112,10 +114,12 @@ export function BrandHostsPanel() {
               hostItems.map((host) => (
                 <div
                   key={host.hostname}
-                  className="flex flex-wrap items-center justify-between gap-2 p-3 hover:bg-muted/30 transition-colors"
+                  className="flex flex-wrap items-center justify-between gap-3 p-3.5 hover:bg-[var(--console-surface-hover,var(--accent))] transition-colors"
                 >
-                  <span className="font-mono text-xs">{host.hostname}</span>
-                  <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-medium">
+                    {host.hostname}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
                     <BrandHostLifecycle
                       hostname={host.hostname}
                       onChange={loadBranding}
@@ -124,6 +128,7 @@ export function BrandHostsPanel() {
                       <Button
                         variant="outline"
                         size="sm"
+                        className="h-8 console-press"
                         onClick={() => setUnbindHostTarget(host.hostname)}
                       >
                         {t("page.platform.unbind")}

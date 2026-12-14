@@ -12,6 +12,7 @@ import { getSessionToken, request } from "@/lib/api/client";
 import { useAuth } from "@/app/auth-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -231,7 +232,7 @@ export function SsoSection() {
 
   return (
     <div className="space-y-6">
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -246,7 +247,7 @@ export function SsoSection() {
             <Button
               variant="outline"
               size="sm"
-              className="h-8 gap-1.5 text-xs"
+              className="h-8 gap-1.5 text-xs console-press"
               onClick={() => void loadProviders()}
               disabled={loading}
             >
@@ -258,7 +259,7 @@ export function SsoSection() {
             {canWrite && (
               <Button
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs console-press"
                 onClick={() => setCreateOpen(true)}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -270,13 +271,11 @@ export function SsoSection() {
         <CardContent>
           {loading ? (
             <div className="space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full console-skeleton-fade" />
+              <Skeleton className="h-10 w-full console-skeleton-fade" />
             </div>
           ) : error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {error}
-            </div>
+            <InlineAlert variant="destructive" message={error} />
           ) : providers.length === 0 ? (
             <EmptyState
               icon={<Shield className="h-6 w-6" />}
@@ -284,109 +283,125 @@ export function SsoSection() {
               description={t("page.open_platform.sso.empty_desc")}
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>ID</TableHead>
-                  <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.sso.protocol")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {providers.map((provider) => (
-                  <TableRow key={provider.id}>
-                    <TableCell className="font-mono text-xs">
-                      #{provider.id}
-                    </TableCell>
-                    <TableCell className="font-medium">
-                      {provider.name}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="uppercase font-mono">
-                        {provider.protocol}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          checked={provider.enabled}
-                          onCheckedChange={() =>
-                            void handleToggleEnabled(provider)
-                          }
-                          aria-label={provider.name}
-                        />
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+              <Table className="min-w-[600px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      ID
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.name")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.sso.protocol")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.status")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {providers.map((provider) => (
+                    <TableRow
+                      key={provider.id}
+                      className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                    >
+                      <TableCell className="px-3.5 py-2.5 font-mono text-xs tabular-nums whitespace-nowrap">
+                        #{provider.id}
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 font-medium whitespace-nowrap">
+                        {provider.name}
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
                         <Badge
-                          variant={provider.enabled ? "success" : "secondary"}
-                        >
-                          {provider.enabled
-                            ? t("status.active")
-                            : t("status.disabled")}
-                        </Badge>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatH23DateTime(provider.created_at)}
-                    </TableCell>
-                    <TableCell className="text-right space-x-1">
-                      {provider.protocol === "saml" && (
-                        <Button
                           variant="outline"
-                          size="sm"
-                          className="h-7 text-xs gap-1"
-                          onClick={() =>
-                            void handleDownloadSamlMetadata(provider.id)
-                          }
+                          className="uppercase font-mono"
                         >
-                          <Download className="h-3.5 w-3.5" />
-                          {t("page.open_platform.sso.saml_metadata")}
-                        </Button>
-                      )}
-                      {provider.protocol === "ldap" && (
-                        <>
-                          {canWrite && (
+                          {provider.protocol}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={provider.enabled}
+                            onCheckedChange={() =>
+                              void handleToggleEnabled(provider)
+                            }
+                            aria-label={provider.name}
+                          />
+                          <Badge
+                            variant={provider.enabled ? "success" : "secondary"}
+                          >
+                            {provider.enabled
+                              ? t("status.active")
+                              : t("status.disabled")}
+                          </Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(provider.created_at)}
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 text-right space-x-1 whitespace-nowrap">
+                        {provider.protocol === "saml" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs gap-1 console-press"
+                            onClick={() =>
+                              void handleDownloadSamlMetadata(provider.id)
+                            }
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {t("page.open_platform.sso.saml_metadata")}
+                          </Button>
+                        )}
+                        {provider.protocol === "ldap" && (
+                          <>
+                            {canWrite && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs gap-1 console-press"
+                                onClick={() => void handleSyncLdap(provider)}
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                {t("page.open_platform.sso.sync_now")}
+                              </Button>
+                            )}
                             <Button
-                              variant="outline"
+                              variant="ghost"
                               size="sm"
                               className="h-7 text-xs gap-1"
-                              onClick={() => void handleSyncLdap(provider)}
+                              onClick={() => void handleViewSyncRuns(provider)}
                             >
-                              <RefreshCw className="h-3 w-3" />
-                              {t("page.open_platform.sso.sync_now")}
+                              <History className="h-3 w-3" />
+                              {t("page.open_platform.sso.sync_runs")}
                             </Button>
-                          )}
+                          </>
+                        )}
+                        {canWrite && (
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => void handleViewSyncRuns(provider)}
+                            className="h-7 text-xs text-destructive hover:text-destructive"
+                            onClick={() => setDeleteTarget(provider)}
                           >
-                            <History className="h-3 w-3" />
-                            {t("page.open_platform.sso.sync_runs")}
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
-                        </>
-                      )}
-                      {canWrite && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs text-destructive hover:text-destructive"
-                          onClick={() => setDeleteTarget(provider)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -475,52 +490,65 @@ export function SsoSection() {
             </DialogTitle>
           </DialogHeader>
           {loadingRuns ? (
-            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-20 w-full console-skeleton-fade" />
           ) : syncRuns.length === 0 ? (
             <p className="text-xs text-muted-foreground py-4">
               {t("page.open_platform.sso.no_sync_runs")}
             </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>+</TableHead>
-                  <TableHead>~</TableHead>
-                  <TableHead>-</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {syncRuns.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          r.status === "succeeded" ? "success" : "destructive"
-                        }
-                      >
-                        {r.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {r.users_created}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {r.users_updated}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {r.users_disabled}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatH23DateTime(r.started_at)}
-                    </TableCell>
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] overflow-x-clip">
+              <Table className="min-w-[420px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.status")}
+                    </TableHead>
+                    <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      +
+                    </TableHead>
+                    <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      ~
+                    </TableHead>
+                    <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      -
+                    </TableHead>
+                    <TableHead className="h-8 px-3 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {syncRuns.map((r) => (
+                    <TableRow
+                      key={r.id}
+                      className="h-10 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                    >
+                      <TableCell className="px-3 py-2 whitespace-nowrap">
+                        <Badge
+                          variant={
+                            r.status === "succeeded" ? "success" : "destructive"
+                          }
+                        >
+                          {r.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                        {r.users_created}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                        {r.users_updated}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                        {r.users_disabled}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(r.started_at)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </DialogContent>
       </Dialog>

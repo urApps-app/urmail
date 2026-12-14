@@ -8,6 +8,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
   isStepUpCancelled,
@@ -196,41 +203,49 @@ export function PluginPipelineExports({ pluginId }: { pluginId: string }) {
           data-testid="pipeline-export-form"
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
+            <div className="space-y-1 text-xs">
               <span className="text-muted-foreground">
                 {t("page.plugins.pipeline.export_target")}
               </span>
-              <select
-                className="h-9 w-full rounded-md border border-border bg-transparent px-2 text-sm"
+              <Select
                 value={target.target}
-                onChange={(e) => {
-                  setTargetId(e.target.value);
+                onValueChange={(value) => {
+                  setTargetId(value);
                   setFormat("");
                 }}
               >
-                {mine.map((x) => (
-                  <option key={x.target} value={x.target}>
-                    {x.target}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1 text-xs">
+                <SelectTrigger className="h-8 w-full text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {mine.map((x) => (
+                    <SelectItem key={x.target} value={x.target}>
+                      {x.target}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1 text-xs">
               <span className="text-muted-foreground">
                 {t("page.plugins.pipeline.export_format")}
               </span>
-              <select
-                className="h-9 w-full rounded-md border border-border bg-transparent px-2 text-sm"
+              <Select
                 value={format || target.formats[0]}
-                onChange={(e) => setFormat(e.target.value)}
+                onValueChange={(value) => setFormat(value)}
               >
-                {target.formats.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger className="h-8 w-full text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {target.formats.map((f) => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           <fieldset className="space-y-1.5">

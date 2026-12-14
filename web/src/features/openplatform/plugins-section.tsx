@@ -1800,7 +1800,7 @@ export function PluginsSection() {
                             {catalogUpdate && (
                               <Badge
                                 variant="outline"
-                                className="border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                                className="border-[var(--console-status-info-border)] bg-[var(--console-status-info-fill)] text-[var(--console-status-info-text)]"
                               >
                                 {t(
                                   "page.open_platform.plugins.compatible_update_badge",
@@ -2689,8 +2689,8 @@ export function PluginsSection() {
                   )}
                 </div>
 
-                <div className="rounded-md border border-blue-500/30 bg-blue-500/10 p-3 space-y-1.5">
-                  <div className="font-semibold text-blue-700 dark:text-blue-400">
+                <div className="rounded-md border border-[var(--console-status-info-border)] bg-[var(--console-status-info-fill)] p-3 space-y-1.5">
+                  <div className="font-semibold text-[var(--console-status-info-text)]">
                     {t(
                       "page.open_platform.plugins.upgrade_preflight_available_updates",
                     )}{" "}

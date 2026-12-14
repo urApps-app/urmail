@@ -5,6 +5,7 @@ import { getCSRFToken, request } from "@/lib/api/client";
 import { getMailboxToken } from "@/features/mailbox/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -261,7 +262,7 @@ export function PersonalTokensSection({
   return (
     <div className="space-y-6">
       {/* Personal Access Tokens */}
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -276,7 +277,7 @@ export function PersonalTokensSection({
             <Button
               variant="outline"
               size="sm"
-              className="h-8 gap-1.5 text-xs"
+              className="h-8 gap-1.5 text-xs console-press"
               onClick={() => void loadPats()}
               disabled={loadingPats}
             >
@@ -287,7 +288,7 @@ export function PersonalTokensSection({
             </Button>
             <Button
               size="sm"
-              className="h-8 gap-1.5 text-xs"
+              className="h-8 gap-1.5 text-xs console-press"
               onClick={() => setCreateOpen(true)}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -297,11 +298,9 @@ export function PersonalTokensSection({
         </CardHeader>
         <CardContent>
           {loadingPats ? (
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full console-skeleton-fade" />
           ) : patsError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {patsError}
-            </div>
+            <InlineAlert variant="destructive" message={patsError} />
           ) : pats.length === 0 ? (
             <EmptyState
               icon={<KeyRound className="h-6 w-6" />}
@@ -309,84 +308,99 @@ export function PersonalTokensSection({
               description={t("page.open_platform.pats.empty_desc")}
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.prefix")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pats.map((item) => {
-                  const status = patStatus(item.revoked_at, item.expires_at);
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.name}</TableCell>
-                      <TableCell>
-                        <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
-                          urp_{item.prefix}...
-                        </code>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1 max-w-xs">
-                          {(item.scopes ?? []).map((sc) => (
-                            <Badge
-                              key={sc}
-                              variant="secondary"
-                              className="font-mono text-[11px]"
-                            >
-                              {sc}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            status === "active"
-                              ? "success"
-                              : status === "revoked"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                        >
-                          {t(`page.open_platform.status.${status}`)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {formatH23DateTime(item.created_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 text-xs text-destructive hover:text-destructive"
-                          disabled={status === "revoked"}
-                          onClick={() => setRevokePatTarget(item)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 mr-1" />
-                          {t("page.open_platform.common.revoke")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+              <Table className="min-w-[600px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.name")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.prefix")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.scopes")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.status")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pats.map((item) => {
+                    const status = patStatus(item.revoked_at, item.expires_at);
+                    return (
+                      <TableRow
+                        key={item.id}
+                        className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                      >
+                        <TableCell className="px-3.5 py-2.5 font-medium whitespace-nowrap">
+                          {item.name}
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                          <code className="font-mono text-xs bg-[var(--console-surface-subtle,var(--muted))] px-1.5 py-0.5 rounded tabular-nums">
+                            urp_{item.prefix}...
+                          </code>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5">
+                          <div className="flex flex-wrap gap-1 max-w-xs">
+                            {(item.scopes ?? []).map((sc) => (
+                              <Badge
+                                key={sc}
+                                variant="secondary"
+                                className="font-mono text-[11px]"
+                              >
+                                {sc}
+                              </Badge>
+                            ))}
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                          <Badge
+                            variant={
+                              status === "active"
+                                ? "success"
+                                : status === "revoked"
+                                  ? "destructive"
+                                  : "secondary"
+                            }
+                          >
+                            {t(`page.open_platform.status.${status}`)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                          {formatH23DateTime(item.created_at)}
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 text-xs text-destructive hover:text-destructive"
+                            disabled={status === "revoked"}
+                            onClick={() => setRevokePatTarget(item)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1" />
+                            {t("page.open_platform.common.revoke")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>
 
       {/* Authorized OAuth Applications */}
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -400,7 +414,7 @@ export function PersonalTokensSection({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 text-xs"
+            className="h-8 gap-1.5 text-xs console-press"
             onClick={() => void loadAuths()}
             disabled={loadingAuths}
           >
@@ -412,7 +426,7 @@ export function PersonalTokensSection({
         </CardHeader>
         <CardContent>
           {loadingAuths ? (
-            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-20 w-full console-skeleton-fade" />
           ) : auths.length === 0 ? (
             <EmptyState
               icon={<Shield className="h-6 w-6" />}
@@ -420,59 +434,68 @@ export function PersonalTokensSection({
               description={t("page.open_platform.oauth.personal_empty_desc")}
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {auths.map((auth) => (
-                  <TableRow key={auth.client_id}>
-                    <TableCell>
-                      <div className="font-medium">{auth.client_name}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">
-                        {auth.client_id}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {(auth.scopes ?? []).map((sc) => (
-                          <Badge
-                            key={sc}
-                            variant="secondary"
-                            className="font-mono text-[11px]"
-                          >
-                            {sc}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatH23DateTime(auth.authorized_at)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 text-xs text-destructive hover:text-destructive"
-                        onClick={() => setRevokeOAuthTarget(auth)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5 mr-1" />
-                        {t("page.open_platform.common.revoke")}
-                      </Button>
-                    </TableCell>
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+              <Table className="min-w-[540px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.name")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.scopes")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {auths.map((auth) => (
+                    <TableRow
+                      key={auth.client_id}
+                      className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                    >
+                      <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                        <div className="font-medium">{auth.client_name}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {auth.client_id}
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {(auth.scopes ?? []).map((sc) => (
+                            <Badge
+                              key={sc}
+                              variant="secondary"
+                              className="font-mono text-[11px]"
+                            >
+                              {sc}
+                            </Badge>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(auth.authorized_at)}
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs text-destructive hover:text-destructive"
+                          onClick={() => setRevokeOAuthTarget(auth)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1" />
+                          {t("page.open_platform.common.revoke")}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>

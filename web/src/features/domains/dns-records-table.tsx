@@ -114,13 +114,13 @@ export function DNSRecordsTable({
     if (items.length === 0) return null;
     return (
       <div className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--console-ink-muted,var(--muted-foreground))]">
           {title}
         </h4>
-        <div className="overflow-x-auto rounded-md border">
+        <div className="overflow-x-auto rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
           <table className="w-full min-w-[40rem] text-left text-xs">
             <thead>
-              <tr className="border-b bg-muted/40 text-muted-foreground">
+              <tr className="border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] text-[var(--console-ink-secondary,var(--muted-foreground))]">
                 <th className="p-2.5 font-medium">{t("dns.check.record")}</th>
                 <th className="p-2.5 font-medium">{t("dns.check.expected")}</th>
                 <th className="p-2.5 font-medium">{t("dns.check.observed")}</th>
@@ -132,16 +132,24 @@ export function DNSRecordsTable({
             <tbody>
               {items.map((rec, idx) => {
                 const rowKey = `${groupKey}:${rec.type}:${rec.name}:${idx}`;
+                const observedList = rec.observed ?? [];
+                const isExpectedLong = rec.expected.length > 80;
+                const isObservedLong = observedList.some(
+                  (obs) => obs.length > 80,
+                );
+                const isRowLong = isExpectedLong || isObservedLong;
+                const isExpanded = Boolean(expandedKeys[rowKey]);
+                const observedCopyKey = `${rowKey}:observed`;
                 return (
                   <tr
                     key={rowKey}
-                    className="border-b last:border-b-0 align-top"
+                    className="border-b border-[var(--console-border,var(--border))] last:border-b-0 align-top transition-colors hover:bg-[var(--console-surface-hover,var(--muted))]"
                   >
                     <td className="p-2.5 font-mono whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <Badge
                           variant="outline"
-                          className="font-mono text-[10px]"
+                          className="font-mono text-[10px] border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))]"
                         >
                           {rec.type}
                         </Badge>
@@ -151,77 +159,118 @@ export function DNSRecordsTable({
                       </span>
                     </td>
                     <td className="p-2.5 font-mono max-w-80">
-                      {(() => {
-                        const isLong = rec.expected.length > 80;
-                        const isExpanded = Boolean(expandedKeys[rowKey]);
-                        return (
-                          <div className="space-y-1">
-                            <div className="flex items-start justify-between gap-1.5">
-                              <span
-                                className={
-                                  isLong && !isExpanded
-                                    ? "truncate text-foreground"
-                                    : "break-all text-foreground"
-                                }
-                                title={
-                                  isLong && !isExpanded
-                                    ? rec.expected
-                                    : undefined
-                                }
-                              >
-                                {rec.expected}
-                              </span>
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                className="h-6 w-6 shrink-0"
-                                aria-label={t("action.copy", {
-                                  defaultValue: "复制",
-                                })}
-                                onClick={() => handleCopy(rec.expected, rowKey)}
-                              >
-                                {copiedKey === rowKey ? (
-                                  <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)]" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                              </Button>
-                            </div>
-                            {isLong && (
-                              <button
-                                type="button"
-                                className="font-sans text-[11px] text-primary hover:underline"
-                                onClick={() => toggleExpanded(rowKey)}
-                              >
-                                {isExpanded
-                                  ? t("action.collapse", {
-                                      defaultValue: "收起",
-                                    })
-                                  : t("action.expand", {
-                                      defaultValue: "展开完整值",
-                                    })}
-                              </button>
+                      <div className="space-y-1">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span
+                            className={
+                              isExpectedLong && !isExpanded
+                                ? "truncate text-foreground"
+                                : "break-all text-foreground"
+                            }
+                            title={
+                              isExpectedLong && !isExpanded
+                                ? rec.expected
+                                : undefined
+                            }
+                          >
+                            {rec.expected}
+                          </span>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 shrink-0 console-press"
+                            aria-label={t("action.copy", {
+                              defaultValue: "复制",
+                            })}
+                            onClick={() => handleCopy(rec.expected, rowKey)}
+                          >
+                            {copiedKey === rowKey ? (
+                              <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)] console-check-pop" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
                             )}
-                          </div>
-                        );
-                      })()}
+                          </Button>
+                        </div>
+                        {isRowLong && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            className="font-sans text-[11px] font-medium text-foreground/80 underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
+                            onClick={() => toggleExpanded(rowKey)}
+                          >
+                            {isExpanded
+                              ? t("action.collapse", {
+                                  defaultValue: "收起",
+                                })
+                              : t("action.expand", {
+                                  defaultValue: "展开完整值",
+                                })}
+                          </button>
+                        )}
+                      </div>
                     </td>
-                    <td className="p-2.5 font-mono max-w-72">
-                      {rec.observed && rec.observed.length > 0 ? (
+                    <td className="p-2.5 font-mono max-w-80">
+                      {observedList.length > 0 ? (
                         <div className="space-y-1">
-                          {rec.observed.map((obs, obsIdx) => (
-                            <div
-                              key={`${rowKey}:obs:${obsIdx}`}
-                              className={
-                                obs.length > 80 && !expandedKeys[rowKey]
-                                  ? "truncate text-muted-foreground"
-                                  : "break-all text-muted-foreground"
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              {observedList.map((obs, obsIdx) => (
+                                <div
+                                  key={`${rowKey}:obs:${obsIdx}`}
+                                  title={
+                                    obs.length > 80 && !isExpanded
+                                      ? obs
+                                      : undefined
+                                  }
+                                  className={
+                                    obs.length > 80 && !isExpanded
+                                      ? "truncate text-[var(--console-ink-secondary,var(--muted-foreground))]"
+                                      : "break-all text-[var(--console-ink-secondary,var(--muted-foreground))]"
+                                  }
+                                >
+                                  {obs}
+                                </div>
+                              ))}
+                            </div>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 shrink-0 console-press"
+                              aria-label={t("action.copy", {
+                                defaultValue: "复制",
+                              })}
+                              onClick={() =>
+                                handleCopy(
+                                  observedList.join("\n"),
+                                  observedCopyKey,
+                                )
                               }
                             >
-                              {obs}
-                            </div>
-                          ))}
+                              {copiedKey === observedCopyKey ? (
+                                <Check className="h-3.5 w-3.5 text-[var(--console-status-ok-text)] console-check-pop" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          </div>
+                          {isObservedLong && (
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              className="font-sans text-[11px] font-medium text-foreground/80 underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
+                              onClick={() => toggleExpanded(rowKey)}
+                            >
+                              {isExpanded
+                                ? t("action.collapse", {
+                                    defaultValue: "收起",
+                                  })
+                                : t("action.expand", {
+                                    defaultValue: "展开完整值",
+                                  })}
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <span className="font-sans text-muted-foreground">
@@ -250,13 +299,15 @@ export function DNSRecordsTable({
   };
 
   return (
-    <Card>
+    <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
-            <CardTitle className="text-base">{t("dns.check.title")}</CardTitle>
+            <CardTitle className="text-[15px] font-semibold">
+              {t("dns.check.title")}
+            </CardTitle>
             {check?.checked_at && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums">
                 {t("dns.check.last_checked", {
                   time: formatH23DateTime(check.checked_at),
                 })}
@@ -268,13 +319,14 @@ export function DNSRecordsTable({
               type="button"
               size="sm"
               variant={autoPoll ? "secondary" : "outline"}
+              className="h-8 text-xs console-press"
               onClick={onToggleAutoPoll}
               aria-pressed={autoPoll}
             >
               <span
                 className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
                   autoPoll
-                    ? "bg-[var(--console-status-ok)] animate-pulse"
+                    ? "bg-[var(--console-status-ok)] console-skeleton-fade"
                     : "bg-muted-foreground/40"
                 }`}
               />
@@ -284,6 +336,7 @@ export function DNSRecordsTable({
               type="button"
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               disabled={checking}
               onClick={onCheckNow}
             >
@@ -297,6 +350,7 @@ export function DNSRecordsTable({
                 type="button"
                 size="sm"
                 variant="default"
+                className="h-8 text-xs console-press"
                 onClick={onResync}
               >
                 <Sparkles className="h-3.5 w-3.5 mr-1.5" />

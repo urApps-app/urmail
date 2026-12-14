@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginDetailPage } from "./plugin-detail-page";
 import * as pluginsApi from "./api";
 
+const breadcrumbMock = vi.hoisted(() => vi.fn());
+
 vi.mock("@/app/auth-context", () => ({
   useOptionalAuth: () => ({
     isAuthenticated: true,
@@ -12,6 +14,16 @@ vi.mock("@/app/auth-context", () => ({
     hasPermission: () => true,
     isSuperAdmin: true,
   }),
+}));
+
+vi.mock("@/app/console-context", () => ({
+  useConsoleBreadcrumb: (label?: string | null) => breadcrumbMock(label),
+}));
+
+vi.mock("@/features/openplatform/plugin-visibility-panel", () => ({
+  PluginVisibilityPanel: ({ pluginId }: { pluginId: string }) => (
+    <div data-testid={`visibility-panel-${pluginId}`} />
+  ),
 }));
 
 vi.mock("@/lib/api/use-api-error-message", () => ({
@@ -33,8 +45,6 @@ vi.mock("./api", async (importOriginal) => {
     listPlugins: vi.fn(),
     listCatalogUpdates: vi.fn(),
     getPluginConfig: vi.fn(),
-    listDomains: vi.fn(),
-    listPluginPackages: vi.fn(),
   };
 });
 
@@ -50,11 +60,13 @@ describe("PluginDetailPage", () => {
           version: "1.2.0",
           enabled: true,
           status: "running",
+          approved_by_operator: true,
           manifest: {
             id: "external-mail",
             name: "External Mail",
             version: "1.2.0",
             description: "Sync external IMAP accounts",
+            scopes: ["mail:read"],
             config_schema: {
               type: "object",
               properties: {
@@ -73,23 +85,19 @@ describe("PluginDetailPage", () => {
       config: { sync_interval: "5m" },
       configured_secrets: {},
     });
-    vi.mocked(pluginsApi.listDomains).mockResolvedValue([]);
-    vi.mocked(pluginsApi.listPluginPackages).mockResolvedValue([]);
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("renders plugin name, 5-tab navigation, and JsonSchemaForm for :pluginId route", async () => {
+  it("renders focused single-page app detail with breadcrumb hook, back link, visibility, config, permissions, and danger zone", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const { container } = render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter
-          initialEntries={["/console/plugins/external-mail?tab=settings"]}
-        >
+        <MemoryRouter initialEntries={["/console/plugins/external-mail"]}>
           <Routes>
             <Route
               path="/console/plugins/:pluginId"
@@ -106,20 +114,21 @@ describe("PluginDetailPage", () => {
       ).toBeTruthy();
     });
 
-    expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();
-    const settingsTab = screen.getByRole("tab", { name: "Settings" });
-    expect(settingsTab).toBeTruthy();
-    expect(settingsTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "Access & Domains" })).toBeTruthy();
-    expect(
-      screen.getByRole("tab", { name: "Permissions & Capabilities" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Versions" })).toBeTruthy();
+    // Sets topbar breadcrumb and does not render duplicate inline Breadcrumb nav
+    expect(breadcrumbMock).toHaveBeenCalledWith("External Mail");
+    expect(container.querySelector('nav[aria-label="Breadcrumb"]')).toBeNull();
 
+    // Back link points to /console/plugins
+    const backLink = screen.getByRole("link", { name: "应用中心" });
+    expect(backLink.getAttribute("href")).toBe("/console/plugins");
+
+    // 4 focused sections mounted directly without 6-tab SettingsShell bloat
+    expect(screen.getByTestId("visibility-panel-external-mail")).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByDisplayValue("5m")).toBeTruthy();
     });
-
+    expect(screen.getByText("mail:read")).toBeTruthy();
+    expect(screen.getByTestId("plugin-detail-uninstall")).toBeTruthy();
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 });

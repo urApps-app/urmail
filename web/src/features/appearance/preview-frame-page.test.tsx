@@ -250,4 +250,19 @@ describe("PreviewFramePage", () => {
       screen.getByTestId("preview-frame-root").getAttribute("data-view"),
     ).toBe("compose");
   });
+
+  it("hides the floating duplicate view switcher when embedded via ?embedded=1", () => {
+    const prevUrl = window.location.href;
+    window.history.replaceState(
+      {},
+      "",
+      "/console/appearance/preview-frame?embedded=1",
+    );
+    try {
+      render(<PreviewFramePage />);
+      expect(screen.queryByTestId("preview-frame-view-tabs")).toBeNull();
+    } finally {
+      window.history.replaceState({}, "", prevUrl);
+    }
+  });
 });

@@ -14,6 +14,14 @@ vi.mock("@/app/auth-context", () => ({
   }),
 }));
 
+vi.mock("@/app/console-context", () => ({
+  useConsoleBreadcrumb: () => {},
+}));
+
+vi.mock("@/features/openplatform/plugin-visibility-panel", () => ({
+  PluginVisibilityPanel: () => <div data-testid="panel-visibility" />,
+}));
+
 vi.mock("@/lib/api/use-api-error-message", () => ({
   useApiErrorMessage: () => (err: unknown) =>
     err instanceof Error ? err.message : "Error",
@@ -45,11 +53,9 @@ vi.mock("./api", async (importOriginal) => ({
   listPlugins: vi.fn(),
   listCatalogUpdates: vi.fn(),
   getPluginConfig: vi.fn(),
-  listDomains: vi.fn(),
-  listPluginPackages: vi.fn(),
 }));
 
-describe("PluginDetailPage integration tab", () => {
+describe("PluginDetailPage keeps internal governance panels hidden", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
@@ -66,18 +72,20 @@ describe("PluginDetailPage integration tab", () => {
       ],
     } as never);
     vi.mocked(pluginsApi.listCatalogUpdates).mockResolvedValue([]);
-    vi.mocked(pluginsApi.listDomains).mockResolvedValue([]);
-    vi.mocked(pluginsApi.listPluginPackages).mockResolvedValue([]);
+    vi.mocked(pluginsApi.getPluginConfig).mockResolvedValue({
+      config: {},
+      configured_secrets: {},
+    });
   });
   afterEach(cleanup);
 
-  function renderTab(tab: string) {
+  it("does not mount internal governance / runtime / collections panels on the focused detail view", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    return render(
+    render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={[`/console/plugins/demo?tab=${tab}`]}>
+        <MemoryRouter initialEntries={["/console/plugins/demo"]}>
           <Routes>
             <Route
               path="/console/plugins/:pluginId"
@@ -87,30 +95,14 @@ describe("PluginDetailPage integration tab", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-  }
 
-  it("shows collections, service grant, bindings and runtime panels on the new tab", async () => {
-    renderTab("integration");
-    const tab = await screen.findByRole("tab", { name: "Data & Integration" });
-    expect(tab.getAttribute("aria-selected")).toBe("true");
-    for (const id of [
-      "panel-collections",
-      "panel-service-grant",
-      "panel-bindings",
-      "panel-runtime",
-    ]) {
-      expect(screen.getByTestId(id)).toBeTruthy();
-    }
-  });
-
-  it("does not mount the panels (or their requests) on other tabs", async () => {
-    renderTab("overview");
     await waitFor(() =>
-      expect(
-        screen.getByRole("tab", { name: "Data & Integration" }),
-      ).toBeTruthy(),
+      expect(screen.getByRole("heading", { name: "Demo" })).toBeTruthy(),
     );
-    expect(screen.queryByTestId("plugin-integration-tab")).toBeNull();
+    expect(screen.getByTestId("panel-visibility")).toBeTruthy();
+    expect(screen.queryByTestId("panel-collections")).toBeNull();
+    expect(screen.queryByTestId("panel-service-grant")).toBeNull();
+    expect(screen.queryByTestId("panel-bindings")).toBeNull();
     expect(screen.queryByTestId("panel-runtime")).toBeNull();
   });
 });

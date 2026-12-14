@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { InlineAlert } from "@/components/console";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -78,6 +79,7 @@ export function CredentialsSection() {
   const canWrite = auth ? auth.hasPermission("open_api:write") : true;
 
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
+  const [hideRevoked, setHideRevoked] = useState(false);
   const [loadingKeys, setLoadingKeys] = useState(true);
   const [keysError, setKeysError] = useState<string | null>(null);
 
@@ -265,10 +267,30 @@ export function CredentialsSection() {
     }
   };
 
+  const revokedCount = useMemo(
+    () =>
+      apiKeys.filter(
+        (item) =>
+          credentialStatus(item.revoked_at, item.expires_at) === "revoked",
+      ).length,
+    [apiKeys],
+  );
+
+  const visibleApiKeys = useMemo(
+    () =>
+      hideRevoked
+        ? apiKeys.filter(
+            (item) =>
+              credentialStatus(item.revoked_at, item.expires_at) !== "revoked",
+          )
+        : apiKeys,
+    [apiKeys, hideRevoked],
+  );
+
   return (
     <div className="space-y-6">
       {/* API Keys (urk_) */}
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -280,10 +302,29 @@ export function CredentialsSection() {
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex h-8 items-center gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-2.5 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] cursor-pointer select-none">
+              <Switch
+                checked={hideRevoked}
+                onCheckedChange={setHideRevoked}
+                aria-label={t("page.open_platform.api_keys.hide_revoked", {
+                  defaultValue: "隐藏已吊销",
+                })}
+              />
+              <span className="whitespace-nowrap">
+                {t("page.open_platform.api_keys.hide_revoked", {
+                  defaultValue: "隐藏已吊销",
+                })}
+                {revokedCount > 0 ? (
+                  <span className="ml-1 tabular-nums text-[var(--console-ink-muted,var(--muted-foreground))]">
+                    ({revokedCount})
+                  </span>
+                ) : null}
+              </span>
+            </label>
             <Button
               variant="outline"
               size="sm"
-              className="h-8 gap-1.5 text-xs"
+              className="h-8 gap-1.5 text-xs console-press"
               onClick={() => void loadApiKeys()}
               disabled={loadingKeys}
             >
@@ -295,7 +336,7 @@ export function CredentialsSection() {
             {canWrite && (
               <Button
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs console-press"
                 onClick={() => setCreateKeyOpen(true)}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -307,101 +348,131 @@ export function CredentialsSection() {
         <CardContent>
           {loadingKeys ? (
             <div className="space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full console-skeleton-fade" />
+              <Skeleton className="h-10 w-full console-skeleton-fade" />
             </div>
           ) : keysError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {keysError}
-            </div>
+            <InlineAlert variant="destructive" message={keysError} />
           ) : apiKeys.length === 0 ? (
             <EmptyState
               icon={<KeyRound className="h-6 w-6" />}
               title={t("page.open_platform.api_keys.empty_title")}
               description={t("page.open_platform.api_keys.empty_desc")}
             />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.prefix")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.common.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {apiKeys.map((item) => {
-                  const status = credentialStatus(
-                    item.revoked_at,
-                    item.expires_at,
-                  );
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium">
-                        <div>{item.name}</div>
-                      </TableCell>
-                      <TableCell>
-                        <code className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">
-                          urk_{item.prefix}...
-                        </code>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1 max-w-xs">
-                          {(item.scopes ?? []).map((sc) => (
-                            <Badge
-                              key={sc}
-                              variant="secondary"
-                              className="font-mono text-[11px]"
-                            >
-                              {sc}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={statusBadgeVariant(status)}>
-                          {t(`page.open_platform.status.${status}`)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {formatH23DateTime(item.created_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 text-xs text-destructive hover:text-destructive"
-                          disabled={status === "revoked"}
-                          onClick={() =>
-                            setRevokeTarget({
-                              kind: "api-key",
-                              id: item.id,
-                              name: item.name,
-                            })
-                          }
-                        >
-                          <Trash2 className="h-3.5 w-3.5 mr-1" />
-                          {t("page.open_platform.common.revoke")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
+          ) : visibleApiKeys.length === 0 ? (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-4 py-6 text-xs text-muted-foreground">
+              <span>
+                {t("page.open_platform.api_keys.all_revoked_hidden", {
+                  defaultValue: "所有历史 API Key 均已吊销并已隐藏",
                 })}
-              </TableBody>
-            </Table>
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs console-press"
+                onClick={() => setHideRevoked(false)}
+              >
+                {t("page.open_platform.api_keys.show_revoked", {
+                  defaultValue: "显示已吊销",
+                })}
+              </Button>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+              <Table className="min-w-[600px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.name")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.prefix")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.scopes")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.status")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.actions")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visibleApiKeys.map((item) => {
+                    const status = credentialStatus(
+                      item.revoked_at,
+                      item.expires_at,
+                    );
+                    return (
+                      <TableRow
+                        key={item.id}
+                        className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                      >
+                        <TableCell className="px-3.5 py-2.5 font-medium whitespace-nowrap">
+                          <div>{item.name}</div>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                          <code className="font-mono text-xs bg-[var(--console-surface-subtle,var(--muted))] px-1.5 py-0.5 rounded tabular-nums">
+                            urk_{item.prefix}...
+                          </code>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5">
+                          <div className="flex flex-wrap gap-1 max-w-xs">
+                            {(item.scopes ?? []).map((sc) => (
+                              <Badge
+                                key={sc}
+                                variant="secondary"
+                                className="font-mono text-[11px]"
+                              >
+                                {sc}
+                              </Badge>
+                            ))}
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                          <Badge variant={statusBadgeVariant(status)}>
+                            {t(`page.open_platform.status.${status}`)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                          {formatH23DateTime(item.created_at)}
+                        </TableCell>
+                        <TableCell className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 text-xs text-destructive hover:text-destructive"
+                            disabled={status === "revoked"}
+                            onClick={() =>
+                              setRevokeTarget({
+                                kind: "api-key",
+                                id: item.id,
+                                name: item.name,
+                              })
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1" />
+                            {t("page.open_platform.common.revoke")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>
 
       {/* OAuth 2.1 Policy & Clients */}
-      <Card>
+      <Card className="border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]">
         <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -415,7 +486,7 @@ export function CredentialsSection() {
           <Button
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 text-xs"
+            className="h-8 gap-1.5 text-xs console-press"
             onClick={() => void loadOAuth()}
             disabled={loadingOAuth}
           >
@@ -427,7 +498,7 @@ export function CredentialsSection() {
         </CardHeader>
         <CardContent className="space-y-4">
           {oauthSettings && (
-            <div className="grid gap-3 sm:grid-cols-2 rounded-md border bg-muted/20 p-3">
+            <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-medium">
@@ -470,7 +541,7 @@ export function CredentialsSection() {
           )}
 
           {loadingOAuth ? (
-            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-20 w-full console-skeleton-fade" />
           ) : oauthClients.length === 0 ? (
             <EmptyState
               icon={<Shield className="h-6 w-6" />}
@@ -478,99 +549,110 @@ export function CredentialsSection() {
               description={t("page.open_platform.oauth.clients_empty_desc")}
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("page.open_platform.common.name")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.scopes")}</TableHead>
-                  <TableHead>{t("page.open_platform.common.status")}</TableHead>
-                  <TableHead>
-                    {t("page.open_platform.common.created_at")}
-                  </TableHead>
-                  {canWrite && (
-                    <TableHead className="text-right">
-                      {t("page.open_platform.common.actions")}
+            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-x-clip">
+              <Table className="min-w-[600px]">
+                <TableHeader className="bg-[var(--console-surface-subtle,var(--muted))]">
+                  <TableRow className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent">
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.name")}
                     </TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {oauthClients.map((cl) => (
-                  <TableRow key={cl.client_id}>
-                    <TableCell>
-                      <div className="font-medium">{cl.name}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">
-                        {cl.client_id}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1 max-w-xs">
-                        {(cl.allowed_scopes ?? []).map((sc) => (
-                          <Badge
-                            key={sc}
-                            variant="secondary"
-                            className="font-mono text-[11px]"
-                          >
-                            {sc}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {cl.revoked_at ? (
-                          <Badge variant="destructive">
-                            {t("page.open_platform.status.revoked")}
-                          </Badge>
-                        ) : cl.approved ? (
-                          <Badge variant="success">
-                            {t("page.open_platform.oauth.approved")}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline">
-                            {t("page.open_platform.plugins.pending_approval")}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatH23DateTime(cl.created_at)}
-                    </TableCell>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.scopes")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.status")}
+                    </TableHead>
+                    <TableHead className="h-9 px-3.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                      {t("page.open_platform.common.created_at")}
+                    </TableHead>
                     {canWrite && (
-                      <TableCell className="text-right space-x-1">
-                        {!cl.approved && !cl.revoked_at && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => void handleApproveClient(cl, true)}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            {t("page.open_platform.oauth.approve")}
-                          </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-xs text-destructive hover:text-destructive"
-                          disabled={Boolean(cl.revoked_at)}
-                          onClick={() =>
-                            setRevokeTarget({
-                              kind: "oauth-client",
-                              id: cl.client_id,
-                              name: cl.name,
-                            })
-                          }
-                        >
-                          <Trash2 className="h-3.5 w-3.5 mr-1" />
-                          {t("page.open_platform.common.revoke")}
-                        </Button>
-                      </TableCell>
+                      <TableHead className="h-9 px-3.5 text-right text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] whitespace-nowrap">
+                        {t("page.open_platform.common.actions")}
+                      </TableHead>
                     )}
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {oauthClients.map((cl) => (
+                    <TableRow
+                      key={cl.client_id}
+                      className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-[var(--console-surface-hover,var(--muted))]"
+                    >
+                      <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                        <div className="font-medium">{cl.name}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {cl.client_id}
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          {(cl.allowed_scopes ?? []).map((sc) => (
+                            <Badge
+                              key={sc}
+                              variant="secondary"
+                              className="font-mono text-[11px]"
+                            >
+                              {sc}
+                            </Badge>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 whitespace-nowrap">
+                        <div className="flex flex-wrap gap-1">
+                          {cl.revoked_at ? (
+                            <Badge variant="destructive">
+                              {t("page.open_platform.status.revoked")}
+                            </Badge>
+                          ) : cl.approved ? (
+                            <Badge variant="success">
+                              {t("page.open_platform.oauth.approved")}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline">
+                              {t("page.open_platform.plugins.pending_approval")}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                        {formatH23DateTime(cl.created_at)}
+                      </TableCell>
+                      {canWrite && (
+                        <TableCell className="px-3.5 py-2.5 text-right space-x-1 whitespace-nowrap">
+                          {!cl.approved && !cl.revoked_at && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1 console-press"
+                              onClick={() => void handleApproveClient(cl, true)}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {t("page.open_platform.oauth.approve")}
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs text-destructive hover:text-destructive"
+                            disabled={Boolean(cl.revoked_at)}
+                            onClick={() =>
+                              setRevokeTarget({
+                                kind: "oauth-client",
+                                id: cl.client_id,
+                                name: cl.name,
+                              })
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1" />
+                            {t("page.open_platform.common.revoke")}
+                          </Button>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>

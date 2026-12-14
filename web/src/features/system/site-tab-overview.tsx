@@ -29,9 +29,12 @@ export function SiteTabOverview({ draft, onChange }: Props) {
   const sec = defaultSecurityConfig(draft.security_config);
   const errorPages = sec.error_pages ?? {};
 
+  const cardClass =
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
+
   return (
     <div className="space-y-4">
-      <Card>
+      <Card className={cardClass}>
         <CardHeader>
           <CardTitle className="text-base">
             {t("site_workbench.overview_basic_title", {
@@ -149,7 +152,7 @@ export function SiteTabOverview({ draft, onChange }: Props) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className={cardClass}>
         <CardHeader>
           <CardTitle className="text-base">
             {t("site_workbench.static_options_title", {
@@ -238,7 +241,7 @@ export function SiteTabOverview({ draft, onChange }: Props) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className={cardClass}>
         <CardHeader>
           <CardTitle className="text-base">
             {t("site_workbench.lifecycle_title", {

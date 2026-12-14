@@ -133,3 +133,50 @@ it("shows export button only when audit:export permission is granted", async () 
   await settle();
   expect(view.getByRole("button", { name: "page.audit.export" })).toBeTruthy();
 });
+
+it("removes redundant notifications/audit tabs, fixes action header, and supports collapsible advanced filters", async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuditPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await settle();
+
+  // No NotificationsAuditTabs tablist should be rendered
+  expect(view.queryByRole("tablist")).toBeNull();
+
+  // Column header uses short common.actions rather than page.audit.filter_action
+  const headers = view.getAllByRole("columnheader").map((th) => th.textContent);
+  expect(headers).toContain("common.actions");
+  expect(headers).not.toContain("page.audit.filter_action");
+
+  // Advanced filters collapsed by default
+  expect(view.queryByLabelText("page.audit.filter_actor_user_id")).toBeNull();
+  expect(view.queryByLabelText("page.audit.filter_target_type")).toBeNull();
+
+  // Expand advanced filters and submit all remaining API filter params
+  fireEvent.click(
+    view.getByRole("button", { name: /page\.audit\.advanced_filters/ }),
+  );
+  fireEvent.change(view.getByLabelText("page.audit.filter_actor_user_id"), {
+    target: { value: "42" },
+  });
+  fireEvent.change(view.getByLabelText("page.audit.filter_target_type"), {
+    target: { value: "domain" },
+  });
+  fireEvent.change(view.getByLabelText("page.audit.filter_target_id"), {
+    target: { value: "example.test" },
+  });
+  fireEvent.click(view.getByRole("button", { name: "page.audit.apply" }));
+
+  await waitFor(() => {
+    const path = state.request.mock.calls.at(-1)?.[0] as string;
+    const params = new URL(path, "https://example.test").searchParams;
+    expect(params.get("actor_user_id")).toBe("42");
+    expect(params.get("target_type")).toBe("domain");
+    expect(params.get("target_id")).toBe("example.test");
+  });
+});

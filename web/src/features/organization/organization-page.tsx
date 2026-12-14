@@ -68,7 +68,7 @@ export function OrganizationPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("org.title", { defaultValue: "组织架构" })}
         description={t("org.subtitle", {
@@ -77,13 +77,21 @@ export function OrganizationPage() {
         })}
         actions={
           canWrite && activeTab === "departments" ? (
-            <Button onClick={() => openCreateDept.current?.()} size="sm">
-              <Plus className="h-4 w-4 mr-1.5" />
+            <Button
+              onClick={() => openCreateDept.current?.()}
+              size="sm"
+              className="h-8 console-press"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
               {t("org.departments.create", { defaultValue: "新建部门" })}
             </Button>
           ) : canWrite && activeTab === "groups" ? (
-            <Button onClick={() => openCreateGroup.current?.()} size="sm">
-              <Plus className="h-4 w-4 mr-1.5" />
+            <Button
+              onClick={() => openCreateGroup.current?.()}
+              size="sm"
+              className="h-8 console-press"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
               {t("org.groups.create", { defaultValue: "新建群组" })}
             </Button>
           ) : undefined

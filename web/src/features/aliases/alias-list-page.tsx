@@ -296,13 +296,13 @@ export function AliasListPage() {
         const a = row.original;
         return (
           <div className="min-w-0 space-y-1">
-            <div className="font-medium text-foreground break-all">
+            <div className="font-medium text-foreground whitespace-nowrap">
               {a.local_part
                 ? `${a.local_part}@${a.domain_fqdn}`
                 : `@${a.domain_fqdn} (Catchall)`}
             </div>
             {!!a.sender_logins?.length && (
-              <div className="text-xs text-muted-foreground break-all">
+              <div className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] break-all">
                 {t("page.aliases.sender_logins", {
                   logins: a.sender_logins.join(", "),
                 })}
@@ -356,6 +356,7 @@ export function AliasListPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs console-press"
               onClick={() => openEditDrawer(a)}
             >
               {t("action.edit")}
@@ -364,7 +365,7 @@ export function AliasListPage() {
               aria-label={t("action.delete")}
               size="sm"
               variant="ghost"
-              className="text-destructive hover:bg-destructive/10"
+              className="h-8 w-8 p-0 text-destructive hover:bg-[var(--console-status-danger-fill)] console-press"
               onClick={() => setDeleteTarget(a)}
             >
               <Trash2 className="h-4 w-4" />
@@ -379,14 +380,19 @@ export function AliasListPage() {
   const total = data?.total ?? aliases.length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 console-view-enter">
       <PageHeader
         title={t("page.aliases.title")}
         description={t("page.aliases.subtitle")}
         actions={
           canWrite ? (
-            <Button size="sm" disabled={noDomains} onClick={openCreateDrawer}>
-              <Plus className="h-4 w-4 mr-1.5" />
+            <Button
+              size="sm"
+              className="h-8 console-press"
+              disabled={noDomains}
+              onClick={openCreateDrawer}
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
               {t("page.aliases.add")}
             </Button>
           ) : undefined
@@ -416,7 +422,7 @@ export function AliasListPage() {
               type="button"
               variant={batchMode ? "secondary" : "outline"}
               size="sm"
-              className="h-9 shrink-0"
+              className="h-8 shrink-0 text-xs console-press"
               onClick={toggleBatchMode}
             >
               <ListChecks className="h-3.5 w-3.5 mr-1.5" />
@@ -435,7 +441,7 @@ export function AliasListPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="h-9 w-32 text-xs">
+              <SelectTrigger className="h-8 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -486,6 +492,7 @@ export function AliasListPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => batchMutation.mutate({ action: "enable", ids })}
               >
@@ -494,6 +501,7 @@ export function AliasListPage() {
               <Button
                 size="sm"
                 variant="outline"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => batchMutation.mutate({ action: "disable", ids })}
               >
@@ -502,6 +510,7 @@ export function AliasListPage() {
               <Button
                 size="sm"
                 variant="destructive"
+                className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
                 onClick={() => setBatchDeleteIds(ids)}
               >
