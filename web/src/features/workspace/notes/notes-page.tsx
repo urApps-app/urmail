@@ -44,8 +44,9 @@ import {
 import { NoteEditor } from "./note-editor";
 import { NoteLinks } from "./note-links";
 import {
-  BTN_PRIMARY,
+  BTN_PRIMARY_LG,
   BTN_SECONDARY,
+  BTN_SECONDARY_LG,
   DIALOG_CONTENT,
   DIALOG_DESC,
   DIALOG_TITLE,
@@ -603,11 +604,11 @@ function NotesPageDefault() {
         <header
           data-testid="notes-page-header"
           className={cn(
-            "shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] px-4 py-3 md:flex md:px-6",
+            "min-h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-3 md:flex md:px-6",
             mobileDetailOpen ? "hidden" : "flex",
           )}
         >
-          <h1 className="truncate text-xl font-semibold leading-tight tracking-[-0.025em] text-[var(--um-ink)]">
+          <h1 className="truncate text-[18px] font-semibold leading-[1.3] tracking-[-0.02em] text-[var(--um-ink-emphasis)]">
             {t("workspace.nav.notes")}
           </h1>
         </header>
@@ -658,10 +659,10 @@ function NotesPageDefault() {
                     className="mb-3 h-5 w-5 text-[var(--um-ink-muted)]"
                     strokeWidth={1.5}
                   />
-                  <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+                  <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)]">
                     {t("workspace.notes.empty_selection_title")}
                   </h3>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--um-ink-muted)]">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
                     {t("workspace.notes.empty_selection_desc")}
                   </p>
                   {selectedSpaceId ? (
@@ -670,7 +671,7 @@ function NotesPageDefault() {
                       size="sm"
                       disabled={creatingNote}
                       onClick={() => void handleCreateNote()}
-                      className={cn(BTN_PRIMARY, "mt-5")}
+                      className={cn(BTN_PRIMARY_LG, "mt-5")}
                     >
                       <Plus className="h-4 w-4" />
                       {t("workspace.notes.action.new_note")}
@@ -704,13 +705,6 @@ function NotesPageDefault() {
                   onSave={() => void handleSaveNote()}
                   onDelete={() => setDeleteNoteTarget(selectedNote)}
                 />
-                <NoteLinks
-                  mailboxScope={mailboxScope}
-                  draftTaskIds={draftTaskIds}
-                  draftMessageRefs={draftMessageRefs}
-                  setDraftTaskIds={setDraftTaskIds}
-                  setDraftMessageRefs={setDraftMessageRefs}
-                />
                 <NoteEditor
                   editorMode={editorMode}
                   draftTitle={draftTitle}
@@ -720,6 +714,16 @@ function NotesPageDefault() {
                   textareaRef={textareaRef}
                   onTitleChange={setDraftTitle}
                   onContentChange={setDraftContent}
+                  linksSlot={
+                    <NoteLinks
+                      mailboxScope={mailboxScope}
+                      draftTaskIds={draftTaskIds}
+                      draftMessageRefs={draftMessageRefs}
+                      setDraftTaskIds={setDraftTaskIds}
+                      setDraftMessageRefs={setDraftMessageRefs}
+                      embedded
+                    />
+                  }
                 />
               </>
             )}
@@ -774,7 +778,7 @@ function NotesPageDefault() {
                     "workspace.notes.space_dialog.name_placeholder",
                   )}
                   autoFocus
-                  className={cn(FIELD, "h-9")}
+                  className={FIELD}
                 />
               </div>
 
@@ -790,7 +794,7 @@ function NotesPageDefault() {
                 >
                   <SelectTrigger
                     data-testid="note-space-visibility-select"
-                    className={cn(FIELD, "h-9")}
+                    className={cn(FIELD, "flex items-center justify-between")}
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -816,14 +820,14 @@ function NotesPageDefault() {
                   type="button"
                   variant="outline"
                   onClick={() => setSpaceDialogOpen(false)}
-                  className={cn(BTN_SECONDARY, "h-9")}
+                  className={BTN_SECONDARY_LG}
                 >
                   {t("action.cancel")}
                 </Button>
                 <Button
                   type="submit"
                   data-testid="note-space-submit"
-                  className={cn(BTN_PRIMARY, "h-9 px-4")}
+                  className={BTN_PRIMARY_LG}
                 >
                   {t("workspace.notes.action.create_space")}
                 </Button>
@@ -869,7 +873,7 @@ function NotesPageDefault() {
                     "workspace.notes.space_dialog.name_placeholder",
                   )}
                   autoFocus
-                  className={cn(FIELD, "h-9")}
+                  className={FIELD}
                 />
               </div>
 
@@ -878,14 +882,14 @@ function NotesPageDefault() {
                   type="button"
                   variant="outline"
                   onClick={() => setRenameSpaceTarget(null)}
-                  className={cn(BTN_SECONDARY, "h-9")}
+                  className={BTN_SECONDARY_LG}
                 >
                   {t("action.cancel")}
                 </Button>
                 <Button
                   type="submit"
                   data-testid="note-space-rename-submit"
-                  className={cn(BTN_PRIMARY, "h-9 px-4")}
+                  className={BTN_PRIMARY_LG}
                 >
                   {t("action.save")}
                 </Button>

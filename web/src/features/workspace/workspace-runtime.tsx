@@ -66,10 +66,10 @@ function SafeModeBanner({
     <div
       role="status"
       data-testid="workspace-safe-mode-banner"
-      className="fixed inset-x-0 top-0 z-[90] flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 backdrop-blur dark:text-amber-200"
+      className="fixed inset-x-0 top-0 z-[90] flex items-center justify-between gap-3 border-b border-[var(--um-warning-border)] bg-[var(--um-warning-fill-soft)] px-4 py-2 text-xs text-[var(--um-warning-text)] backdrop-blur-sm"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--um-warning-text-strong)]" />
         <span className="truncate">{t(messageKey)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3">
@@ -77,7 +77,7 @@ function SafeModeBanner({
           type="button"
           data-testid="workspace-safe-mode-exit"
           onClick={() => exitSafeModeAndReload()}
-          className="font-medium underline underline-offset-2 hover:opacity-80"
+          className="rounded-[var(--um-radius-sm)] font-medium text-[var(--um-warning-text-deep)] underline underline-offset-2 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
         >
           {t("workspace.safe_mode.exit")}
         </button>
@@ -86,7 +86,7 @@ function SafeModeBanner({
           data-testid="workspace-safe-mode-dismiss"
           aria-label={t("workspace.safe_mode.dismiss")}
           onClick={onDismiss}
-          className="rounded p-0.5 hover:bg-amber-500/20"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--um-radius-sm)] text-[var(--um-warning-text)] transition-colors ws-press hover:bg-[var(--um-warning-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
         >
           <X className="h-3.5 w-3.5" />
         </button>

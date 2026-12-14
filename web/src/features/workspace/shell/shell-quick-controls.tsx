@@ -107,7 +107,7 @@ export function ShellQuickControls({
               defaultValue: "Appearance",
             })}
             data-testid="workspace-theme-segmented"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-0.5"
+            className="inline-flex h-8 items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] p-0.5"
           >
             {THEME_OPTIONS.map((opt) => {
               const ModeIcon = opt.Icon;
@@ -127,14 +127,14 @@ export function ShellQuickControls({
                   aria-label={modeLabel}
                   title={modeLabel}
                   className={[
-                    "inline-flex h-6 w-[26px] items-center justify-center rounded-md transition-colors",
+                    "inline-flex h-7 w-7 items-center justify-center rounded-[calc(var(--um-radius-md)-2px)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                     active
-                      ? "bg-[var(--um-surface)] text-[var(--um-ink)] shadow-sm"
+                      ? "bg-[var(--um-surface)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
                       : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                   ].join(" ")}
                 >
                   <ModeIcon
-                    className="h-[13px] w-[13px] shrink-0"
+                    className="h-3.5 w-3.5 shrink-0"
                     data-icon={opt.iconName}
                     aria-hidden="true"
                   />
@@ -150,7 +150,7 @@ export function ShellQuickControls({
           aria-label={localeToggleAriaLabel}
           title={localeToggleAriaLabel}
           className={[
-            "inline-flex h-6 items-center whitespace-nowrap rounded-[7px] border border-[var(--um-border)] bg-[var(--um-surface)] px-2 text-[11px] text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)]",
+            "inline-flex h-8 items-center whitespace-nowrap rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-[11.5px] font-medium text-[var(--um-ink-secondary)] transition-colors ws-press hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
             colorModeLocked ? "ml-auto" : "",
           ].join(" ")}
         >
@@ -174,7 +174,7 @@ export function ShellQuickControls({
                 data-testid="workspace-theme-toggle"
                 onClick={() => onThemeMode(nextThemeMode)}
                 aria-label={themeToggleAriaLabel}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className="flex h-8 w-8 items-center justify-center rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               >
                 <ThemeModeIcon
                   className="h-4 w-4 shrink-0"
@@ -193,7 +193,7 @@ export function ShellQuickControls({
               data-testid="workspace-locale-toggle"
               onClick={() => setLocale(nextLocale)}
               aria-label={localeToggleAriaLabel}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[11px] font-semibold text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              className="flex h-8 w-8 items-center justify-center rounded-[var(--um-radius-md)] text-[11.5px] font-semibold text-[var(--um-ink-secondary)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               {locale === "en" ? "EN" : "中文"}
             </button>
@@ -207,7 +207,7 @@ export function ShellQuickControls({
   return (
     <div
       data-testid="workspace-mobile-quick-controls"
-      className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--um-border)]"
+      className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--um-border)]"
     >
       {!colorModeLocked && (
         <div
@@ -216,7 +216,7 @@ export function ShellQuickControls({
             defaultValue: "Appearance",
           })}
           data-testid="workspace-mobile-theme-segmented"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-0.5"
+          className="inline-flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] p-0.5"
         >
           {THEME_OPTIONS.map((opt) => {
             const ModeIcon = opt.Icon;
@@ -236,9 +236,9 @@ export function ShellQuickControls({
                 aria-label={modeLabel}
                 title={modeLabel}
                 className={[
-                  "inline-flex h-8 w-9 items-center justify-center rounded-md transition-colors",
+                  "inline-flex h-10 w-11 items-center justify-center rounded-[calc(var(--um-radius-md)-2px)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                   active
-                    ? "bg-[var(--um-surface)] text-[var(--um-ink)] shadow-sm"
+                    ? "bg-[var(--um-surface)] text-[var(--um-ink-emphasis)] shadow-[var(--um-shadow-card)]"
                     : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                 ].join(" ")}
               >
@@ -259,7 +259,7 @@ export function ShellQuickControls({
         aria-label={localeToggleAriaLabel}
         title={localeToggleAriaLabel}
         className={[
-          "h-9 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] hover:border-[var(--um-border-strong)] px-3 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
+          "h-11 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] hover:border-[var(--um-border-strong)] px-3.5 text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] inline-flex items-center gap-1.5 transition-colors ws-press whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
           colorModeLocked ? "ml-auto" : "",
         ].join(" ")}
       >
@@ -305,10 +305,10 @@ export function ShellConsoleLink({
         aria-label={t("workspace.nav.console")}
         onMouseEnter={prefetchConsoleShell}
         onFocus={prefetchConsoleShell}
-        className="flex w-full items-center justify-between rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 py-[7px] text-xs text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)]"
+        className="flex h-8 w-full items-center justify-between rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-[12.5px] font-medium text-[var(--um-ink-secondary)] transition-colors ws-press hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
       >
         <span className="truncate">{t("workspace.nav.console")}</span>
-        <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       </Link>
     );
   }
@@ -324,9 +324,9 @@ export function ShellConsoleLink({
             aria-label={t("workspace.nav.console")}
             onMouseEnter={prefetchConsoleShell}
             onFocus={prefetchConsoleShell}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+            className="flex h-8 w-8 items-center justify-center rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
-            <Building2 className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+            <Building2 className="h-4 w-4 shrink-0" />
           </Link>
         </TooltipTrigger>
         <TooltipContent side="right">
@@ -342,7 +342,7 @@ export function ShellConsoleLink({
       onClick={onClick}
       onMouseEnter={prefetchConsoleShell}
       onFocus={prefetchConsoleShell}
-      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+      className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] ws-press hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
     >
       <Building2
         className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"

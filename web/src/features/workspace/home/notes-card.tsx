@@ -85,7 +85,10 @@ export function makeNotesWidget(input: {
                   <Link
                     to={`/workspace/notes?space=${note.space_id}&note=${note.id}`}
                     data-testid={`recent-note-item-${note.id}`}
-                    className={cn(rowLinkClass, "items-center gap-3")}
+                    className={cn(
+                      rowLinkClass,
+                      "items-center justify-between gap-3",
+                    )}
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="truncate text-[13.5px] font-medium text-[var(--um-ink)]">

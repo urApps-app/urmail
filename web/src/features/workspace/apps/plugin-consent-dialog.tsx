@@ -22,7 +22,12 @@ import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/mailbox/mailbox-api";
-import { vellumTag } from "@/features/workspace/components/vellum";
+import {
+  vellumTag,
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsDialogContent,
+} from "@/features/workspace/components/vellum";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";
@@ -167,7 +172,7 @@ export function PluginConsentDialog({
     >
       <DialogContent
         data-testid="plugin-consent-dialog"
-        className="gap-4 rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] p-6 shadow-[var(--um-shadow-card)] sm:rounded-xl"
+        className={cn(wsDialogContent, "ws-modal-in gap-4 p-6")}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
@@ -207,11 +212,11 @@ export function PluginConsentDialog({
           )}
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button
             type="button"
             variant="outline"
-            className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
+            className={wsBtnSecondary}
             onClick={onClose}
             disabled={grantMutation.isPending}
           >
@@ -219,7 +224,7 @@ export function PluginConsentDialog({
           </Button>
           <Button
             type="button"
-            className="h-[34px] rounded-lg px-3 text-[13px] font-medium"
+            className={wsBtnPrimary}
             onClick={() => request && grantMutation.mutate(request)}
             disabled={!request || grantMutation.isPending}
             data-testid="plugin-consent-confirm-btn"

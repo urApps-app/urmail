@@ -68,6 +68,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
+import {
+  wsDialogContent,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 
 export type HomeWidgetSize = "1x1" | "2x1";
@@ -359,14 +363,14 @@ function SortableWidgetWrapper({
         editing &&
           (widget.slot === "kpi"
             ? "pt-10 ring-1 ring-inset ring-[var(--um-border-strong)]"
-            : "rounded-xl pt-10 ring-1 ring-[var(--um-border-strong)]"),
+            : "rounded-[var(--um-radius-lg)] pt-10 ring-1 ring-[var(--um-border-strong)]"),
         isDragging && "z-30 opacity-40",
       )}
     >
       {editing && (
         <div
           data-testid={`widget-edit-toolbar-${widget.pref_id}`}
-          className="absolute right-2 top-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-0.5 shadow-sm"
+          className="absolute right-2 top-1.5 z-20 flex items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-0.5 shadow-[var(--um-shadow-card)]"
         >
           <Button
             type="button"
@@ -460,6 +464,12 @@ export function WorkspaceHomeWidgets({
   const [draftReset, setDraftReset] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [initialMount, setInitialMount] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setInitialMount(false), 520);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -809,7 +819,7 @@ export function WorkspaceHomeWidgets({
           ) : (
             <div
               data-testid="home-widgets-edit-bar"
-              className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-2.5 py-1.5 shadow-[var(--um-shadow-card)]"
+              className="flex flex-wrap items-center gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-2.5 py-1.5 shadow-[var(--um-shadow-card)]"
             >
               <Badge
                 variant="secondary"
@@ -848,7 +858,10 @@ export function WorkspaceHomeWidgets({
                     )}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuContent
+                  align="end"
+                  className={cn(wsPopoverContent, "w-64")}
+                >
                   {hiddenWidgets.length === 0 ? (
                     <DropdownMenuItem disabled>
                       {t("workspace.home.no_hidden_widgets", {
@@ -941,7 +954,7 @@ export function WorkspaceHomeWidgets({
           {visibleKpiWidgets.length === 0 ? (
             <div
               data-testid="home-kpi-empty-canvas"
-              className="rounded-lg border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-4 text-center text-xs text-[var(--um-ink-muted)]"
+              className="rounded-[var(--um-radius-md)] border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-4 text-center text-xs text-[var(--um-ink-muted)]"
             >
               {t("workspace.home.edit_empty_kpi_canvas", {
                 defaultValue:
@@ -962,7 +975,10 @@ export function WorkspaceHomeWidgets({
               >
                 <div
                   data-testid="home-kpi-widgets-grid"
-                  className="grid grid-cols-2 overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] md:grid-cols-4"
+                  className={cn(
+                    "grid grid-cols-2 overflow-hidden rounded-[var(--um-radius-lg)] border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] md:grid-cols-4",
+                    initialMount && "ws-stagger",
+                  )}
                 >
                   {visibleKpiWidgets.map((widget) => {
                     const hasConfigSchema =
@@ -984,7 +1000,7 @@ export function WorkspaceHomeWidgets({
               </SortableContext>
               <DragOverlay>
                 {activeDragWidget && activeDragWidget.slot === "kpi" ? (
-                  <Card className="w-60 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-xl">
+                  <Card className="w-60 scale-[1.015] rounded-[var(--um-radius-lg)] border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--ws-elev-popover)]">
                     <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
                       {activeDragWidget.core_def.icon ? (
                         <span className="shrink-0 text-[var(--um-ink-secondary)]">
@@ -1011,7 +1027,7 @@ export function WorkspaceHomeWidgets({
       {editing && visibleWidgets.length === 0 ? (
         <div
           data-testid="home-widgets-empty-canvas"
-          className="rounded-lg border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-8 text-center text-xs text-[var(--um-ink-muted)]"
+          className="rounded-[var(--um-radius-md)] border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-8 text-center text-xs text-[var(--um-ink-muted)]"
         >
           {t("workspace.home.edit_empty_canvas", {
             defaultValue:
@@ -1039,6 +1055,7 @@ export function WorkspaceHomeWidgets({
                   data-testid="home-widgets-col-0"
                   className={cn(
                     "min-w-0 space-y-[22px]",
+                    initialMount && "ws-stagger",
                     secondaryOverviewWidgets.length > 0
                       ? "md:col-span-7"
                       : "md:col-span-12",
@@ -1072,6 +1089,7 @@ export function WorkspaceHomeWidgets({
                   }
                   className={cn(
                     "min-w-0 space-y-[22px]",
+                    initialMount && "ws-stagger",
                     primaryOverviewWidgets.length > 0
                       ? "md:col-span-5"
                       : "md:col-span-12",
@@ -1101,7 +1119,7 @@ export function WorkspaceHomeWidgets({
 
           <DragOverlay>
             {activeDragWidget && activeDragWidget.slot !== "kpi" ? (
-              <Card className="w-72 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-xl">
+              <Card className="w-72 scale-[1.015] rounded-[var(--um-radius-lg)] border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--ws-elev-popover)]">
                 <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
                   {activeDragWidget.core_def.icon ? (
                     <span className="shrink-0 text-[var(--um-ink-secondary)]">
@@ -1130,7 +1148,7 @@ export function WorkspaceHomeWidgets({
       >
         <DialogContent
           data-testid="widget-config-dialog"
-          className="sm:max-w-md"
+          className={cn(wsDialogContent, "ws-modal-in sm:max-w-md")}
         >
           <DialogHeader>
             <DialogTitle>

@@ -1,10 +1,30 @@
 /**
- * Vellum Editorial class recipes for the calendar surface.
+ * Ink & Vellum Studio class recipes for the calendar surface.
  *
- * Everything resolves to `--um-*` tokens. Calendar colors are user data, so
- * they are only applied as a 2px accent bar and a mixed-in soft fill — never
- * as a saturated block.
+ * Consolidated onto Wave 0 `vellum.ts` recipes so Calendar shares the exact
+ * 2-tier control heights (`h-8` toolbar / `h-9` form), press feedback
+ * (`.ws-press`), popover/modal elevation, and `--um-*` token grammar as the
+ * rest of `/workspace`.
+ *
+ * Calendar colors are user data, so they are only applied as a 2px accent bar
+ * and a mixed-in soft fill — never as a saturated block.
  */
+
+import {
+  wsBtnDanger,
+  wsBtnDangerOutline,
+  wsBtnPrimary,
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsBtnSecondary,
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsIconBtn,
+  wsInput,
+  wsInputSm,
+  wsPopoverContent,
+  wsSelect,
+} from "@/features/workspace/components/vellum";
 
 /** Soft event fill: the calendar color diluted into the paper surface. */
 export function eventSoftBackground(color: string): string {
@@ -16,39 +36,48 @@ export function eventSoftBackgroundStrong(color: string): string {
   return `color-mix(in srgb, ${color} 22%, var(--um-surface))`;
 }
 
-/** Ghost toolbar button (icon or text) on canvas ground. */
-export const calGhostBtn =
-  "h-8 rounded-lg border border-transparent bg-transparent px-2.5 text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:ring-[var(--brand-primary)]";
+/** Ghost toolbar button (text) on toolbar / surface. */
+export const calGhostBtn = wsBtnQuiet;
 
-/** Secondary (hairline-strong, paper) toolbar button. */
-export const calSecondaryBtn =
-  "h-8 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-2.5 text-xs font-medium text-[var(--um-ink)] shadow-none hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] focus-visible:ring-[var(--brand-primary)]";
+/** Icon-only toolbar button with touch-target expansion. */
+export const calIconBtn = `${wsIconBtn} touch-target`;
 
-/** Primary: solid ink. */
-export const calPrimaryBtn =
-  "h-8 rounded-lg bg-[var(--um-cta)] px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] focus-visible:ring-[var(--brand-primary)]";
+/** Secondary (hairline-strong, paper) toolbar button (32px tier). */
+export const calSecondaryBtn = `${wsBtnSecondarySm} shadow-none`;
 
-/** Segmented pill group (view switcher, week start). */
-export const calSegGroup =
-  "inline-flex items-center gap-0.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5";
-export const calSegItem =
-  "h-7 rounded-full border border-transparent px-3 text-xs font-medium shadow-none transition-colors focus-visible:ring-[var(--brand-primary)]";
-export const calSegItemActive =
-  "bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--um-shadow-card)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)]";
-export const calSegItemIdle =
-  "bg-transparent text-[var(--um-ink-muted)] hover:bg-transparent hover:text-[var(--um-ink)]";
+/** Secondary (hairline-strong, paper) form/modal button (36px tier). */
+export const calSecondaryBtnLg = `${wsBtnSecondary} shadow-none`;
 
-/** Hairline input on ground. */
-export const calInput =
-  "rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] shadow-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]";
+/** Primary solid ink CTA button (32px toolbar tier). */
+export const calPrimaryBtn = `${wsBtnPrimarySm} shadow-none`;
 
-/** Dialog surface: vellum paper sheet. */
-export const calDialogContent =
-  "gap-0 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-0 text-[var(--um-ink)] shadow-[var(--um-shadow-card)]";
+/** Primary solid ink CTA button (36px form/modal tier). */
+export const calPrimaryBtnLg = wsBtnPrimary;
+
+/** Destructive subtle outline button (32px toolbar/footer tier). */
+export const calDangerOutlineBtn = `${wsBtnDangerOutline} shadow-none`;
+
+/** Destructive solid danger button (36px confirm modal tier). */
+export const calDangerBtn = wsBtnDanger;
+
+/** Hairline text input (36px form tier). */
+export const calInput = `${wsInput} shadow-none`;
+
+/** Compact hairline text input (32px toolbar/inline tier). */
+export const calInputSm = `${wsInputSm} shadow-none`;
+
+/** Native select control with single chevron (36px form tier). */
+export const calSelect = `${wsSelect} shadow-none`;
+
+/** Popover / menu surface (tier 1 popover shadow + entry animation). */
+export const calPopoverContent = `${wsPopoverContent} ws-popover-in`;
+
+/** Dialog surface: vellum paper sheet (tier 3 modal shadow). */
+export const calDialogContent = `gap-0 p-0 ${wsDialogContent}`;
 export const calDialogHeader =
   "border-b border-[var(--um-border)] px-5 py-4 text-left";
 export const calDialogTitle =
-  "text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]";
+  "text-base font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]";
 export const calDialogBody = "px-5 py-4";
 export const calDialogFooter =
   "border-t border-[var(--um-border)] px-5 py-3 sm:items-center";
@@ -58,4 +87,4 @@ export const calLabel = "text-xs font-medium text-[var(--um-ink-secondary)]";
 
 /** Section eyebrow in sidebars. */
 export const calSectionTitle =
-  "text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]";
+  "text-[11.5px] font-medium tracking-[0.03em] text-[var(--um-ink-muted)]";

@@ -7,6 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsSelect,
+} from "@/features/workspace/components/vellum";
 import {
   appLabel,
   deleteAppRule,
@@ -23,8 +30,7 @@ import {
 
 type Bundles = Record<string, Record<string, string>>;
 
-const SELECT_CLASS =
-  "h-9 w-full rounded-md border border-[var(--um-border)] bg-transparent px-2 text-sm";
+const SELECT_CLASS = wsSelect;
 
 function emptyDraft(): AppRuleDraft {
   return {
@@ -332,7 +338,7 @@ export function AppRulesSection() {
       </div>
 
       {error && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-[var(--um-danger-text)]">
           {error}
         </p>
       )}
@@ -341,7 +347,10 @@ export function AppRulesSection() {
         {rules.map((r) => (
           <li
             key={r.id}
-            className="flex items-center justify-between gap-3 rounded-md border border-[var(--um-border)] p-3"
+            className={cn(
+              vellumCard,
+              "flex items-center justify-between gap-3 p-3.5",
+            )}
             data-testid={`app-rule-${r.id}`}
           >
             <button
@@ -374,7 +383,7 @@ export function AppRulesSection() {
 
       {editing ? (
         <div
-          className="space-y-3 rounded-md border border-[var(--um-border)] p-3"
+          className={cn(vellumCard, "space-y-3 p-4")}
           data-testid="app-rule-editor"
         >
           <Input
@@ -429,6 +438,7 @@ export function AppRulesSection() {
               type="button"
               variant="outline"
               size="sm"
+              className={wsBtnSecondarySm}
               onClick={() => setEditing(null)}
             >
               {t("webmail_next.app_rules.cancel", "Cancel")}
@@ -436,6 +446,7 @@ export function AppRulesSection() {
             <Button
               type="button"
               size="sm"
+              className={wsBtnPrimarySm}
               disabled={
                 saving ||
                 editing.name.trim() === "" ||
@@ -445,7 +456,7 @@ export function AppRulesSection() {
               onClick={() => void save(editing)}
               data-testid="app-rule-save"
             >
-              <Save className="mr-1 h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5" />
               {t("webmail_next.app_rules.save", "Save")}
             </Button>
           </div>
@@ -455,11 +466,12 @@ export function AppRulesSection() {
           type="button"
           variant="outline"
           size="sm"
+          className={wsBtnSecondarySm}
           disabled={extensions.length === 0}
           onClick={() => setEditing(emptyDraft())}
           data-testid="app-rule-new"
         >
-          <Plus className="mr-1 h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" />
           {t("webmail_next.app_rules.new", "New app rule")}
         </Button>
       )}

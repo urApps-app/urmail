@@ -18,6 +18,10 @@ import {
   AlarmClock,
   Tag,
 } from "lucide-react";
+import {
+  wsPopoverContent,
+  wsSelectSm,
+} from "@/features/workspace/components/vellum";
 import { WebmailMessageRow } from "./webmail-message-row";
 import {
   useWorkspaceRowBadges,
@@ -127,8 +131,11 @@ interface WebmailMessageListProps {
   onOpenFilters?: () => void;
   onSortChange: (sort: MailboxSortKey, order: "asc" | "desc") => void;
   onRefresh?: () => void;
+  /** Hide the duplicate refresh button in the list header when the parent header already renders one. */
+  hideHeaderRefresh?: boolean;
   isRefreshing?: boolean;
   onToggleStar?: (uid: number) => void;
+  onArchiveMessage?: (uid: number) => void;
   onDeleteMessage?: (uid: number) => void;
   onToggleRead?: (uid: number) => void;
   moveFolders?: MoveFolder[];
@@ -213,8 +220,10 @@ export function WebmailMessageList({
   onSortChange,
   onOpenFilters,
   onRefresh,
+  hideHeaderRefresh = false,
   isRefreshing = false,
   onToggleStar,
+  onArchiveMessage,
   onDeleteMessage,
   onToggleRead,
   moveFolders = [],
@@ -858,6 +867,7 @@ export function WebmailMessageList({
     toggleSelect,
     onToggleStar,
     toggleThreadExpand,
+    onArchiveMessage,
     onDeleteMessage,
     onToggleRead,
     openContextMenu,
@@ -868,6 +878,7 @@ export function WebmailMessageList({
     toggleSelect,
     onToggleStar,
     toggleThreadExpand,
+    onArchiveMessage,
     onDeleteMessage,
     onToggleRead,
     openContextMenu,
@@ -889,6 +900,11 @@ export function WebmailMessageList({
     <WebmailMessageRow
       item={item}
       showArrival={shownSort === "arrival"}
+      hideFolderBadge={
+        !isCrossFolder &&
+        activeFolderEnc != null &&
+        sameMailbox(item.folderEnc ?? item.folder, activeFolderEnc)
+      }
       labels={labels}
       badges={
         item.folderEnc == null || sameMailbox(item.folderEnc, activeFolderEnc)
@@ -968,6 +984,18 @@ export function WebmailMessageList({
           item.threadGroupKey ?? String(item.threadId),
         );
       }}
+      onArchive={
+        onArchiveMessage &&
+        !isForeignRow(item, activeFolderEnc) &&
+        !isUnknownProvenance(item, isCrossFolder)
+          ? (event) => {
+              event.stopPropagation();
+              if (rowActionsRef.current.runConversationAction(item, "archive"))
+                return;
+              rowActionsRef.current.onArchiveMessage?.(item.uid);
+            }
+          : undefined
+      }
       onDelete={(event) => {
         event.stopPropagation();
         if (rowActionsRef.current.runConversationAction(item, "trash")) return;
@@ -1085,7 +1113,7 @@ export function WebmailMessageList({
   return (
     <div
       data-testid="webmail-message-list"
-      className="h-full flex flex-col bg-[var(--um-ground)] overflow-hidden select-none"
+      className="h-full flex flex-col bg-[var(--um-surface)] overflow-hidden select-none"
     >
       {catchupFailed && !nextPageFailed && items.length > 0 && (
         <div
@@ -1253,7 +1281,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
+                  className={`absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
                 >
                   {moveFolders
                     .filter(
@@ -1302,7 +1330,7 @@ export function WebmailMessageList({
                 {bulkLabelOpen && (
                   <div
                     data-testid="bulk-label-menu"
-                    className="absolute right-0 top-7 z-20 min-w-40 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
+                    className={`absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {labels.map((lbl) => (
                       <Button
@@ -1342,7 +1370,7 @@ export function WebmailMessageList({
                 {bulkSnoozeOpen && (
                   <div
                     data-testid="bulk-snooze-menu"
-                    className="absolute right-0 top-7 z-20 min-w-44 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
+                    className={`absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {[
                       {
@@ -1399,15 +1427,15 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="@container/list-header min-h-[52px] px-4 py-3 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-ground)] flex flex-wrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
-          <div className="flex flex-auto basis-max max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="@container/list-header min-h-11 max-md:min-h-10 max-md:h-10 px-3 max-md:px-2.5 py-1.5 max-md:py-0 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
+          <div className="flex flex-auto basis-max max-w-full min-w-0 flex-wrap max-md:flex-nowrap items-center gap-x-2 gap-y-0.5">
             <Button
               data-testid="select-all-button"
               type="button"
               variant="ghost"
               size="icon"
               onClick={handleToggleSelectAll}
-              className="h-7 w-7 p-1.5 rounded-lg hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
+              className="touch-target h-7 w-7 shrink-0 p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1422,13 +1450,13 @@ export function WebmailMessageList({
             </Button>
             <span
               data-testid="folder-name-header"
-              className="max-w-full text-base font-semibold tracking-[-0.02em] text-[var(--um-ink)] [overflow-wrap:anywhere]"
+              className="max-w-full truncate text-[15px] max-md:text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]"
             >
               {decodeFolderName(folderName)}
             </span>
             <span
               data-testid="loaded-range"
-              className="max-w-full text-xs text-[var(--um-ink-secondary)] [overflow-wrap:anywhere]"
+              className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums"
             >
               <span className="hidden @min-[27rem]/list-header:inline">
                 {loadedLabel}
@@ -1454,7 +1482,7 @@ export function WebmailMessageList({
                 size="icon"
                 data-testid="list-filter-button"
                 onClick={onOpenFilters}
-                className="h-7 w-7 rounded-lg p-1.5 hover:bg-[var(--um-row-hover)]"
+                className="max-md:hidden h-7 w-7 rounded-[var(--um-radius-md)] p-1.5 hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
                 aria-label={t("webmail_next.advanced_filter")}
                 title={t("webmail_next.advanced_filter")}
               >
@@ -1473,7 +1501,7 @@ export function WebmailMessageList({
                   direction as "asc" | "desc",
                 );
               }}
-              className="w-auto shrink-0 rounded-full bg-[var(--um-surface)] px-2.5 py-1 text-xs whitespace-nowrap shadow-[0_1px_2px_rgba(28,25,23,0.06)] hover:bg-[var(--um-surface-muted)]"
+              className={`${wsSelectSm} !h-7 w-auto max-md:max-w-[152px] truncate shrink-0 text-xs whitespace-nowrap hover:bg-[var(--um-row-hover)]`}
             >
               {sortFields.map((field) =>
                 (["desc", "asc"] as const).map((direction) => (
@@ -1487,14 +1515,14 @@ export function WebmailMessageList({
               )}
             </select>
 
-            {onRefresh && (
+            {onRefresh && !hideHeaderRefresh && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className={`h-7 w-7 touch-target p-1.5 rounded-lg hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
+                className={`h-7 w-7 touch-target p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press ${
                   isRefreshing ? "animate-spin" : ""
                 }`}
                 aria-label={t("webmail_next.refresh")}
@@ -1690,7 +1718,7 @@ export function WebmailMessageList({
         <div
           ref={quickRowMenuRef}
           data-testid="row-quick-action-menu"
-          className="fixed z-50 w-48 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1 text-xs"
+          className={`fixed z-50 w-48 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
           style={{ left: quickRowMenu.x, top: quickRowMenu.y }}
         >
           {quickRowMenu.type === "snooze" &&

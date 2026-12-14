@@ -18,6 +18,8 @@ import {
   type OutgoingAttachment,
 } from "@/features/mailbox/mailbox-api";
 import { loadOutgoingAttachments } from "@/features/mail/popout-draft";
+import { cn } from "@/lib/utils";
+import { wsBtnSecondarySm, wsSkeleton } from "../components/vellum";
 import type { MailOverlayComposeRequest } from "./overlay-service";
 
 interface LoadedDraft {
@@ -135,9 +137,16 @@ export function MailOverlayCompose({
     return (
       <div
         data-testid="workspace-mail-overlay-compose-loading"
-        className="flex h-full min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground"
+        className="flex h-full min-h-0 flex-1 flex-col justify-center gap-4 bg-[var(--um-surface)] px-8 py-6 text-sm text-[var(--um-ink-muted)]"
       >
-        {t("state.loading")}
+        <div className="mx-auto w-full max-w-lg space-y-3" aria-hidden="true">
+          <div className={cn(wsSkeleton, "h-8 w-2/3")} />
+          <div className={cn(wsSkeleton, "h-8 w-full")} />
+          <div className={cn(wsSkeleton, "h-36 w-full")} />
+        </div>
+        <p className="text-center text-xs text-[var(--um-ink-muted)]">
+          {t("state.loading")}
+        </p>
       </div>
     );
   }
@@ -147,13 +156,13 @@ export function MailOverlayCompose({
       <div
         data-testid="workspace-mail-overlay-compose-error"
         role="alert"
-        className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm"
+        className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[var(--um-surface)] px-6 text-center text-sm text-[var(--um-ink-secondary)]"
       >
         <p>{t("page.webmail.compose_draft_restore_failed")}</p>
         <button
           type="button"
           data-testid="workspace-mail-overlay-compose-retry"
-          className="underline"
+          className={wsBtnSecondarySm}
           onClick={() => setAttempt((n) => n + 1)}
         >
           {t("action.retry")}
@@ -163,7 +172,7 @@ export function MailOverlayCompose({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--um-surface)] text-[var(--um-ink)]">
       <ConnectedComposeDock
         isOpen
         presentation="page"

@@ -46,22 +46,22 @@ export function SettingsNav({
   return (
     <aside
       data-testid="workspace-settings-nav"
-      className="w-full shrink-0 border-b border-[var(--um-border)] bg-[var(--um-ground)] p-3 md:w-[220px] md:overflow-y-auto md:border-b-0 md:border-r md:p-4"
+      className="w-full shrink-0 border-b border-[var(--um-border)] bg-[var(--um-sidebar)] px-4 py-2 md:w-[228px] md:overflow-y-auto md:border-b-0 md:border-r md:p-4"
     >
-      <div className="mb-2 flex items-center gap-2 px-1 md:mb-4 md:px-2.5">
+      <div className="mb-4 hidden items-center gap-2 px-2.5 md:flex">
         <SettingsIcon className="h-4 w-4 text-[var(--um-ink-muted)]" />
-        <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+        <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)]">
           {t("workspace.settings.title")}
         </span>
       </div>
 
-      {/* Mobile compact tab selector (< md) */}
+      {/* Mobile compact single-row tab selector (< md) */}
       <div className="md:hidden">
         <Select value={activeTab} onValueChange={onSelect}>
           <SelectTrigger
             data-testid="workspace-settings-mobile-select"
             aria-label={t("workspace.settings.title")}
-            className="h-9 w-full rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] focus:ring-[var(--brand-primary)]"
+            className="h-9 w-full rounded-[var(--um-radius-md)] border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[13px] font-medium text-[var(--um-ink)] focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
             <SelectValue />
           </SelectTrigger>
@@ -98,10 +98,10 @@ export function SettingsNav({
         </Select>
       </div>
 
-      <nav className="hidden md:block space-y-5">
+      <nav className="hidden space-y-5 md:block">
         {navGroups.map((group) => (
           <div key={group.key}>
-            <div className="mb-1.5 px-2.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
+            <div className="mb-1.5 px-2.5 text-[11.5px] font-medium tracking-[0.03em] text-[var(--um-ink-muted)]">
               {group.label}
             </div>
             <div className="space-y-0.5">
@@ -117,7 +117,7 @@ export function SettingsNav({
                     onClick={() => onSelect(item.id)}
                     className={cn(
                       vellumNavItem,
-                      "justify-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                      "ws-press justify-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                       isActive && vellumNavItemActive,
                     )}
                   >

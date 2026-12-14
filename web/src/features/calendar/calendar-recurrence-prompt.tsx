@@ -14,7 +14,7 @@ import {
   calDialogHeader,
   calDialogTitle,
   calGhostBtn,
-  calSecondaryBtn,
+  calSecondaryBtnLg,
 } from "./calendar-styles";
 
 export type RecurrenceScope = "single" | "following" | "series";
@@ -68,7 +68,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-single"
             onClick={() => onSelect("single")}
-            className={`justify-start ${calSecondaryBtn} h-9`}
+            className={`justify-start ${calSecondaryBtnLg}`}
           >
             {t("webmail_next.calendar_recurrence_single")}
           </Button>
@@ -77,7 +77,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-following"
             onClick={() => onSelect("following")}
-            className={`justify-start ${calSecondaryBtn} h-9`}
+            className={`justify-start ${calSecondaryBtnLg}`}
           >
             {t("webmail_next.calendar_recurrence_following")}
           </Button>
@@ -86,7 +86,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-series"
             onClick={() => onSelect("series")}
-            className={`justify-start ${calSecondaryBtn} h-9`}
+            className={`justify-start ${calSecondaryBtnLg}`}
           >
             {t("webmail_next.calendar_recurrence_series")}
           </Button>

@@ -43,7 +43,7 @@ import {
 import { isSafePluginIconUrl } from "@/features/workspace/components/plugin-icon";
 import type { NormalizedWorkspaceAppItem } from "@/features/workspace/apps/workspace-apps-model";
 import { cn } from "@/lib/utils";
-import { vellumCard, vellumNavItemActive } from "../components/vellum";
+import { vellumNavItemActive, wsPopoverContent } from "../components/vellum";
 
 const APP_ICON_MAP: Record<string, { key: string; Icon: LucideIcon }> = {
   mail: { key: "mail", Icon: Mail },
@@ -364,9 +364,9 @@ export function PinnedAppsSection({
                 title={t("workspace.nav.manage_pinned", {
                   defaultValue: "Manage Pinned",
                 })}
-                className="flex h-5 w-5 items-center justify-center rounded text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className="flex h-6 w-6 items-center justify-center rounded-[var(--um-radius-sm)] text-[var(--um-ink-muted)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               >
-                <SlidersHorizontal className="h-3 w-3" />
+                <SlidersHorizontal className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
@@ -380,8 +380,8 @@ export function PinnedAppsSection({
               })}
               data-testid="workspace-manage-pinned-popover"
               className={cn(
-                vellumCard,
-                "absolute left-0 right-0 top-full z-50 mt-1 p-2 text-[var(--um-ink)] shadow-lg",
+                wsPopoverContent,
+                "ws-popover-in absolute left-0 right-0 top-full z-50 mt-1 p-2",
               )}
             >
               <div className="mb-1.5 flex items-center justify-between px-1">
@@ -487,9 +487,9 @@ export function PinnedAppsSection({
             {...workspacePrefetchHandlers("/workspace/apps")}
             aria-label={appLabel}
             className={cn(
-              "flex items-center rounded-lg text-[13px] transition-colors",
+              "flex items-center rounded-[var(--um-radius-md)] text-[13px] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
               expanded
-                ? "w-full gap-[9px] px-2.5 py-[7px]"
+                ? "w-full gap-2.5 px-2.5 py-[7px]"
                 : "h-8 w-8 justify-center",
               isPinnedActive
                 ? vellumNavItemActive

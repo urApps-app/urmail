@@ -1,10 +1,10 @@
 import { memo } from "react";
-import { Calendar, Check, Edit3, Trash2, User } from "lucide-react";
+import { Calendar, Edit3, Trash2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import {
-  vellumTag,
-  vellumTagTerracotta,
+  wsBadgeNeutral,
+  wsBadgeWarning,
 } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { TaskStatusSelect, type TaskStatusOption } from "./task-status-select";
@@ -18,6 +18,7 @@ import {
   SourceTag,
   TASK_CB,
   TASK_CB_DONE,
+  TaskCheckMark,
   type TaskTFn,
 } from "./task-item-shared";
 import type { TaskStatus, WorkspaceTask } from "./types";
@@ -60,7 +61,7 @@ const TaskListRow = memo(function TaskListRow({
     <div
       data-testid={`task-row-${task.id}`}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--um-border)] px-3 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)]",
+        "group flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--um-border)] px-3.5 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)]",
         skipOffscreen &&
           "[contain-intrinsic-size:auto_72px] [content-visibility:auto]",
       )}
@@ -73,9 +74,14 @@ const TaskListRow = memo(function TaskListRow({
           data-testid={`task-toggle-${task.id}`}
           aria-label={t("workspace.tasks.action.toggle_done")}
           onClick={() => onStatusChange(task, isDone ? "todo" : "done")}
-          className={cn(TASK_CB, "mt-0.5", isDone && TASK_CB_DONE)}
+          className={cn(
+            TASK_CB,
+            "mt-0.5",
+            isDone && TASK_CB_DONE,
+            isDone && "ws-check-pop",
+          )}
         >
-          {isDone && <Check className="h-3 w-3" strokeWidth={3} />}
+          {isDone && <TaskCheckMark animate />}
         </button>
 
         <div className="min-w-0 flex-1 space-y-1">
@@ -85,7 +91,7 @@ const TaskListRow = memo(function TaskListRow({
               data-testid={`task-title-${task.id}`}
               onClick={() => onOpen(task)}
               className={cn(
-                "rounded-sm text-left text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] hover:underline underline-offset-4",
+                "rounded-[var(--um-radius-sm)] text-left text-[13.5px] font-medium leading-[1.45] underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                 isDone
                   ? "text-[var(--um-ink-muted)] line-through"
                   : "text-[var(--um-ink)]",
@@ -96,7 +102,7 @@ const TaskListRow = memo(function TaskListRow({
 
             <PriorityTag priority={task.priority} t={t} />
 
-            <span className={vellumTag}>
+            <span className={wsBadgeNeutral}>
               {t(`workspace.tasks.scope.${task.scope_type}`)}
             </span>
 
@@ -104,30 +110,32 @@ const TaskListRow = memo(function TaskListRow({
           </div>
 
           {task.description && (
-            <p className="line-clamp-1 text-xs text-[var(--um-ink-muted)]">
+            <p className="line-clamp-1 text-xs leading-[1.45] text-[var(--um-ink-tertiary)]">
               {task.description}
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--um-ink-muted)]">
-            {task.assignee_email && (
-              <span className="inline-flex items-center gap-1">
-                <User className="h-3 w-3" />
-                {task.assignee_email}
-              </span>
-            )}
-            {dueLabel && (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 tabular-nums",
-                  overdue && vellumTagTerracotta,
-                )}
-              >
-                <Calendar className="h-3 w-3" />
-                {dueLabel}
-              </span>
-            )}
-          </div>
+          {(task.assignee_email || dueLabel) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--um-ink-muted)]">
+              {task.assignee_email && (
+                <span className="inline-flex items-center gap-1">
+                  <User className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{task.assignee_email}</span>
+                </span>
+              )}
+              {dueLabel && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 tabular-nums",
+                    overdue && wsBadgeWarning,
+                  )}
+                >
+                  <Calendar className="h-3 w-3 shrink-0" />
+                  {dueLabel}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -141,32 +149,34 @@ const TaskListRow = memo(function TaskListRow({
           options={statusOptions}
           onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
           testId={`task-row-status-${task.id}`}
-          triggerClassName={cn(QUIET_SELECT, "h-8 w-[118px]")}
+          triggerClassName={QUIET_SELECT}
           contentClassName={SELECT_CONTENT}
         />
 
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid={`task-edit-${task.id}`}
-          aria-label={t("action.edit")}
-          onClick={() => onOpen(task)}
-          className={ICON_BTN}
-        >
-          <Edit3 className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid={`task-delete-${task.id}`}
-          aria-label={t("action.delete")}
-          onClick={() => onDelete(task)}
-          className={cn(ICON_BTN, "hover:text-[var(--um-danger-strong)]")}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
+        <div className="flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-edit-${task.id}`}
+            aria-label={t("action.edit")}
+            onClick={() => onOpen(task)}
+            className={ICON_BTN}
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-delete-${task.id}`}
+            aria-label={t("action.delete")}
+            onClick={() => onDelete(task)}
+            className={cn(ICON_BTN, "hover:text-[var(--um-danger-strong)]")}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
     </div>
   );

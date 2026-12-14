@@ -25,6 +25,10 @@ import type {
   MailboxLabel,
 } from "@/features/mailbox/mailbox-api";
 import { WebmailReminderBell } from "@/features/mailbox/mailbox-reminders";
+import {
+  wsIconBtn,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 
 // Opened on demand (filter button): keep it out of the mail chunk's first eval.
 const loadAdvancedSearchPopover = () =>
@@ -114,26 +118,26 @@ export function WebmailHeader({
     <header
       data-testid="webmail-header"
       data-um-topbar=""
-      className="um-topbar h-12 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 max-md:px-2 flex items-center justify-between select-none z-30 shrink-0"
+      className="um-topbar h-[var(--ws-header-height)] max-md:h-11 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-3 max-md:px-2 flex items-center justify-between gap-2 max-md:gap-1 select-none z-30 shrink-0"
     >
-      <div className="flex items-center gap-3 w-auto">
+      <div className="flex items-center gap-2 shrink-0">
         <Button
           data-testid="rail-toggle-button"
           type="button"
           variant="ghost"
           size="icon"
           onClick={onToggleRail}
-          className="h-8 w-8 p-1.5 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] transition-colors"
+          className={`${wsIconBtn} max-md:h-11 max-md:w-11`}
           aria-label={t("webmail_next.toggle_navigation")}
           title={t("webmail_next.toggle_navigation")}
         >
-          <PanelLeft className="w-5 h-5" />
+          <PanelLeft className="w-[18px] h-[18px]" />
         </Button>
       </div>
 
-      <div className="flex-1 min-w-0 max-w-xl mx-4 max-md:mx-1.5 relative">
+      <div className="flex-1 min-w-0 max-w-xl mx-3 max-md:mx-1 relative">
         <div className="relative flex w-full min-w-0 items-center">
-          <Search className="w-4 h-4 text-[var(--um-ink-secondary)] absolute left-3 max-md:left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-[var(--um-ink-muted)] absolute left-3 max-md:left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
             ref={searchInputRef}
             data-testid="webmail-search-input"
@@ -146,12 +150,16 @@ export function WebmailHeader({
                 onSubmitSearch?.();
               }
             }}
-            placeholder={t("webmail.header.search_placeholder")}
-            className={`w-full min-w-0 h-8 pl-9 max-md:pl-8 bg-[var(--um-surface-muted)] rounded-full text-xs text-[var(--um-ink)] border border-transparent shadow-none focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 transition-all ${
+            placeholder={
+              mobileViewport
+                ? t("action.search")
+                : t("webmail.header.search_placeholder")
+            }
+            className={`w-full min-w-0 h-8 pl-8.5 max-md:pl-8 bg-[var(--um-surface-muted)] rounded-full text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] border border-transparent shadow-none focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary)] focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/20 transition-colors ${
               searchQuery.length > 0 && onOpenAdvancedSearch
                 ? "pr-16"
                 : onOpenAdvancedSearch || searchQuery.length > 0
-                  ? "pr-10"
+                  ? "pr-9"
                   : "pr-3"
             }`}
           />
@@ -165,8 +173,8 @@ export function WebmailHeader({
                 onSearchChange("");
                 searchInputRef.current?.focus();
               }}
-              className={`absolute top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] ${
-                onOpenAdvancedSearch ? "right-9" : "right-1.5"
+              className={`absolute top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] ws-press ${
+                onOpenAdvancedSearch ? "right-8" : "right-1"
               }`}
               aria-label={t("webmail_next.clear_search", "Clear search")}
               title={t("webmail_next.clear_search", "Clear search")}
@@ -182,11 +190,11 @@ export function WebmailHeader({
               onClick={onOpenAdvancedSearch}
               onPointerEnter={warmAdvancedSearchPopover}
               onFocus={warmAdvancedSearchPopover}
-              className="absolute right-0.5 top-1/2 -translate-y-1/2 flex h-8 w-8 md:h-11 md:w-11 items-center justify-center text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded"
+              className="touch-target absolute right-1 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               aria-label={t("webmail_next.advanced_filter")}
               title={t("webmail_next.advanced_filter")}
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
           )}
 
@@ -210,7 +218,7 @@ export function WebmailHeader({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 max-md:gap-0.5 shrink-0">
+      <div className="flex items-center gap-1 max-md:gap-0.5 shrink-0">
         {onRefresh && (
           <Button
             data-testid="webmail-refresh-btn"
@@ -219,13 +227,13 @@ export function WebmailHeader({
             size="icon"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className={`flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] transition-colors ${
-              isRefreshing ? "animate-spin" : ""
-            }`}
+            className={`${wsIconBtn} max-md:h-11 max-md:w-11`}
             aria-label={t("webmail_next.refresh")}
             title={t("webmail_next.refresh")}
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
+            />
           </Button>
         )}
         <div className="relative" ref={densityRef}>
@@ -237,8 +245,10 @@ export function WebmailHeader({
             aria-expanded={densityOpen}
             onClick={() => setDensityOpen((open) => !open)}
             title={mobileViewport ? densityLabel[density] : undefined}
-            className={`flex items-center text-xs rounded border border-[var(--um-border)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] transition-colors ${
-              mobileViewport ? "h-11 w-11 justify-center" : "gap-1.5 px-2 py-1"
+            className={`flex items-center text-xs rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
+              mobileViewport
+                ? "h-11 w-11 justify-center border-transparent bg-transparent"
+                : "h-8 gap-1.5 px-2.5"
             }`}
             aria-label={t("webmail_next.density_menu")}
           >
@@ -249,7 +259,7 @@ export function WebmailHeader({
             <div
               role="menu"
               data-testid="webmail-density-menu"
-              className="absolute right-0 top-8 z-40 min-w-36 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-md shadow-lg py-1"
+              className={`absolute right-0 top-9 z-40 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
             >
               {(Object.keys(densityLabel) as DensityMode[]).map((mode) => (
                 <Button
@@ -259,7 +269,7 @@ export function WebmailHeader({
                   role="menuitemradio"
                   aria-checked={density === mode}
                   data-testid={`webmail-density-${mode}`}
-                  className="w-full h-auto rounded-none font-normal flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                  className="w-full h-8 rounded-none font-normal flex items-center justify-between gap-3 px-3 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   onClick={() => {
                     onSetDensity(mode);
                     setDensityOpen(false);
@@ -279,7 +289,7 @@ export function WebmailHeader({
             variant="ghost"
             size="icon"
             onClick={onToggleDesktopLayout}
-            className="max-md:hidden flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] transition-colors"
+            className={`max-md:hidden ${wsIconBtn}`}
             aria-label={t("webmail_next.toggle_layout", "Switch Layout")}
             title={t("webmail_next.toggle_layout", "Switch Layout")}
           >
@@ -291,7 +301,9 @@ export function WebmailHeader({
           </Button>
         )}
         {onOpenCalendar && (
-          <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+          <div className="max-md:hidden">
+            <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+          </div>
         )}
         {onOpenCommands && (
           <div className="relative md:hidden" ref={moreRef}>
@@ -302,7 +314,7 @@ export function WebmailHeader({
               aria-haspopup="menu"
               aria-expanded={moreOpen}
               onClick={() => setMoreOpen((open) => !open)}
-              className="flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)] transition-colors"
+              className={`${wsIconBtn} h-11 w-11`}
               aria-label={t("webmail_next.more_actions")}
               title={t("webmail_next.more_actions")}
             >
@@ -312,14 +324,14 @@ export function WebmailHeader({
               <div
                 role="menu"
                 data-testid="webmail-more-menu"
-                className="absolute right-0 top-11 z-40 min-w-44 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-md shadow-lg py-1"
+                className={`absolute right-0 top-11 z-40 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
               >
                 <Button
                   type="button"
                   variant="ghost"
                   role="menuitem"
                   data-testid="webmail-more-commands"
-                  className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                  className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   onClick={() => {
                     setMoreOpen(false);
                     onOpenCommands();

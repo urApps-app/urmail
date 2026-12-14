@@ -265,7 +265,7 @@ export function MailReadSurface({
       data-um-workspace=""
       data-window-mode={!embedded && windowMode ? "true" : "false"}
       data-embedded={embedded ? "true" : "false"}
-      className={`flex ${rootClass} flex-col bg-background`}
+      className={`flex ${rootClass} flex-col bg-[var(--um-surface)] text-[var(--um-ink)]`}
     >
       {replyError ? (
         <p

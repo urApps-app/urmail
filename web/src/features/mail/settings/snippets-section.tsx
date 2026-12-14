@@ -9,6 +9,15 @@ import {
   deleteMailboxSnippet,
   type MailboxSnippet,
 } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsIconBtn,
+  wsInput,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import {
   FileText,
   Plus,
@@ -142,13 +151,10 @@ export function SnippetsSection({
         </div>
       )}
 
-      <form
-        onSubmit={handleSubmit}
-        className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3"
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <form onSubmit={handleSubmit} className={cn(vellumCard, "space-y-3 p-5")}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+            <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
               {t("settings.snippets.field_title", "Title")}
             </label>
             <Input
@@ -161,11 +167,11 @@ export function SnippetsSection({
                 "e.g. Support Follow-up",
               )}
               required
-              className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+              className={wsInput}
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+            <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
               {t("settings.snippets.field_shortcut", "Shortcut (optional)")}
             </label>
             <Input
@@ -174,13 +180,13 @@ export function SnippetsSection({
               value={shortcut}
               onChange={(e) => setShortcut(e.target.value)}
               placeholder="/followup"
-              className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+              className={wsInput}
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+          <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
             {t("settings.snippets.field_content", "Template Body")}
           </label>
           <textarea
@@ -193,7 +199,7 @@ export function SnippetsSection({
               "settings.snippets.content_placeholder",
               "Write reusable message text...",
             )}
-            className="w-full p-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            className="w-full rounded-[var(--um-radius-md)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-3 text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           />
         </div>
 
@@ -204,7 +210,7 @@ export function SnippetsSection({
               size="sm"
               variant="ghost"
               onClick={resetForm}
-              className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+              className={wsBtnQuiet}
             >
               {t("common.cancel", "Cancel")}
             </Button>
@@ -214,7 +220,7 @@ export function SnippetsSection({
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className={wsBtnPrimarySm}
           >
             {editingId != null ? (
               <Save className="w-3.5 h-3.5" />
@@ -231,15 +237,25 @@ export function SnippetsSection({
       </form>
 
       {loading ? (
-        <div className="p-4 text-xs text-[var(--um-ink-secondary)]">
-          {t("common.loading", "Loading...")}
+        <div className="space-y-3">
+          <div className={cn(wsSkeleton, "h-20 w-full")} />
         </div>
       ) : snippets.length === 0 ? (
-        <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] px-6 py-10 text-center text-xs text-[var(--um-ink-muted)]">
+        <div
+          className={cn(
+            vellumCard,
+            "px-6 py-10 text-center text-xs text-[var(--um-ink-muted)]",
+          )}
+        >
           {t("settings.snippets.empty", "No snippets created yet.")}
         </div>
       ) : (
-        <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
+        <div
+          className={cn(
+            vellumCard,
+            "divide-y divide-[var(--um-border)] overflow-hidden",
+          )}
+        >
           {snippets.map((item) => (
             <div
               key={item.id}
@@ -272,20 +288,23 @@ export function SnippetsSection({
                     setShortcut(item.shortcut || "");
                     setContent(item.content);
                   }}
-                  className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  className={wsIconBtn}
                   aria-label={t("action.edit", "Edit")}
                 >
-                  <Pencil className="w-3.5 h-3.5" />
+                  <Pencil className="h-3.5 w-3.5" />
                 </Button>
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   onClick={() => handleDelete(item.id)}
-                  className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
+                  className={cn(
+                    wsIconBtn,
+                    "hover:text-[var(--um-danger-text)]",
+                  )}
                   aria-label={t("common.delete", "Delete")}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>
             </div>

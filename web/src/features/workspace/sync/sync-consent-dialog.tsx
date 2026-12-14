@@ -10,6 +10,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import {
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsDialogContent,
+} from "../components/vellum";
 import { safeText } from "./sync-labels";
 
 /** 与 `SYNC_CONSENT_ITEMS` 一一对应：同意的是哪一版说明由「版本 + id 列表」的摘要记录。 */
@@ -54,7 +60,10 @@ export function SyncConsentDialog({
         }
       }}
     >
-      <DialogContent className="max-w-lg" data-testid="sync-consent-dialog">
+      <DialogContent
+        className={cn(wsDialogContent, "ws-modal-in max-w-lg")}
+        data-testid="sync-consent-dialog"
+      >
         <DialogHeader>
           <DialogTitle>
             {t("workspace.sync.consent.title", {
@@ -65,7 +74,7 @@ export function SyncConsentDialog({
             {t("workspace.sync.consent.description")}
           </DialogDescription>
         </DialogHeader>
-        <ul className="list-disc space-y-1.5 pl-5 text-[13px] text-[var(--um-ink)]">
+        <ul className="list-disc space-y-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] py-3 pl-8 pr-4 text-[13px] leading-relaxed text-[var(--um-ink)]">
           {CONSENT_ITEM_KEYS.filter(
             (key) =>
               !contacts ||
@@ -74,7 +83,7 @@ export function SyncConsentDialog({
             <li key={key}>{t(key)}</li>
           ))}
         </ul>
-        <label className="flex items-start gap-2 text-[13px] font-medium text-[var(--um-ink)]">
+        <label className="flex cursor-pointer items-start gap-2.5 text-[13px] font-medium text-[var(--um-ink)]">
           <Checkbox
             className="mt-0.5"
             checked={agreed}
@@ -86,7 +95,7 @@ export function SyncConsentDialog({
         {error && (
           <p
             role="alert"
-            className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
+            className="rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
           >
             {error}
           </p>
@@ -95,6 +104,7 @@ export function SyncConsentDialog({
           <Button
             type="button"
             variant="outline"
+            className={wsBtnSecondary}
             disabled={busy}
             onClick={() => {
               setAgreed(false);
@@ -105,6 +115,7 @@ export function SyncConsentDialog({
           </Button>
           <Button
             type="button"
+            className={wsBtnPrimary}
             disabled={!agreed || busy}
             onClick={() => {
               onConfirm();

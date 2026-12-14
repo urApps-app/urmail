@@ -1,5 +1,11 @@
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import {
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsDialogContent,
+} from "@/features/workspace/components/vellum";
+import {
   loadSourceAccounts,
   parseSourceFolder,
   sourceAccountKey,
@@ -281,6 +287,7 @@ function WebmailNextWorkbenchDefault({
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
+  const [isResizingList, setIsResizingList] = useState(false);
   const [routeParams, setRouteParams] = useRouterSearchParams();
   const activeFolder = routeParams.get("folder") ?? initialFolder;
   const setActiveFolder = useCallback(
@@ -3699,7 +3706,7 @@ function WebmailNextWorkbenchDefault({
                         ? { width: `${listWidth}px` }
                         : undefined
                     }
-                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col transition-all md:shrink-0 ${
+                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] flex flex-col md:shrink-0 ${
                       selectedUid
                         ? desktopLayout === "list"
                           ? "hidden"
@@ -3846,7 +3853,7 @@ function WebmailNextWorkbenchDefault({
                                     invalidateMailAfterMutation();
                                   });
                                 }}
-                                className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] shrink-0"
+                                className={`${wsBtnSecondarySm} h-7 text-xs shrink-0`}
                               >
                                 {t("webmail_next.snooze_wake_now", "Wake now")}
                               </button>
@@ -3948,7 +3955,7 @@ function WebmailNextWorkbenchDefault({
                                           }
                                         }
                                       }}
-                                      className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                      className={`${wsBtnSecondarySm} h-7 text-xs`}
                                     >
                                       {t(
                                         "webmail_next.reschedule",
@@ -3964,7 +3971,7 @@ function WebmailNextWorkbenchDefault({
                                           },
                                         );
                                       }}
-                                      className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                      className={`${wsBtnSecondarySm} h-7 text-xs`}
                                     >
                                       {t("common.cancel", "Cancel")}
                                     </button>
@@ -4117,11 +4124,20 @@ function WebmailNextWorkbenchDefault({
                             setSortOrder(ord);
                           }}
                           onRefresh={() => refetchMessages()}
+                          hideHeaderRefresh
                           isRefreshing={
                             (isRefetching && !isFetchingNextPage) ||
                             isListLoading
                           }
                           onToggleStar={handleToggleStar}
+                          onArchiveMessage={(uid) =>
+                            void handleMoveSpecial(
+                              "\\Archive",
+                              "Archive",
+                              "webmail_next.folder_archive",
+                              [uid],
+                            )
+                          }
                           onDeleteMessage={handleDeleteMessage}
                           onToggleRead={handleToggleRead}
                           onBulkLabel={handleBulkLabel}
@@ -4152,22 +4168,38 @@ function WebmailNextWorkbenchDefault({
                         "webmail_next.resize_list_pane",
                         "Resize list pane",
                       )}
+                      data-resizing={isResizingList ? "true" : "false"}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         const startX = e.clientX;
                         const startWidth = listWidth;
+                        setIsResizingList(true);
+                        document.body.style.cursor = "col-resize";
+                        document.body.style.userSelect = "none";
                         const onMove = (ev: MouseEvent) => {
                           setListWidth(startWidth + (ev.clientX - startX));
                         };
                         const onUp = () => {
+                          setIsResizingList(false);
+                          document.body.style.cursor = "";
+                          document.body.style.userSelect = "";
                           window.removeEventListener("mousemove", onMove);
                           window.removeEventListener("mouseup", onUp);
                         };
                         window.addEventListener("mousemove", onMove);
                         window.addEventListener("mouseup", onUp);
                       }}
-                      className="hidden md:block w-1 h-full cursor-col-resize hover:bg-[var(--um-border-strong)] transition-colors shrink-0"
-                    />
+                      className="group/splitter hidden md:flex items-center justify-center relative -ml-[3px] w-1.5 h-full cursor-col-resize shrink-0 z-10 select-none"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`block h-full transition-all duration-150 ${
+                          isResizingList
+                            ? "w-[3px] bg-[var(--brand-primary)]/60"
+                            : "w-px bg-transparent group-hover/splitter:w-[3px] group-hover/splitter:bg-[var(--um-border-strong)]"
+                        }`}
+                      />
+                    </div>
                   )}
 
                   {/* Pane 3: Reading Pane (Adaptive flex-1; full width on mobile or list mode when selected) */}
@@ -4175,6 +4207,8 @@ function WebmailNextWorkbenchDefault({
                     data-testid="webmail-reading-pane-wrapper"
                     data-um-reading-pane=""
                     className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-surface)] flex flex-col overflow-y-auto ${
+                      isResizingList ? "pointer-events-none select-none" : ""
+                    } ${
                       selectedUid
                         ? "flex"
                         : desktopLayout === "list"
@@ -4397,13 +4431,12 @@ function WebmailNextWorkbenchDefault({
             data-testid="mobile-compose-fab"
             aria-label={t("webmail_next.compose")}
             onClick={openDefaultCompose}
-            className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
+            className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] ws-press shadow-[var(--ws-elev-modal)] md:hidden"
             style={{
               bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
-              boxShadow: "var(--elev-toast)",
             }}
           >
-            <Pencil className="w-6 h-6" />
+            <Pencil className="w-5 h-5" />
           </button>
         )}
 
@@ -4433,7 +4466,7 @@ function WebmailNextWorkbenchDefault({
                     md.aiSource,
                   );
                 }}
-                className="h-9 px-3 rounded-t-lg bg-[var(--um-ink)] text-[var(--um-cta-foreground)] text-xs font-medium shadow-lg max-w-[180px] truncate"
+                className="h-9 px-3.5 rounded-t-[var(--um-radius-md)] border border-b-0 border-[var(--um-border-strong)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium shadow-[var(--ws-elev-popover)] max-w-[180px] truncate ws-press"
               >
                 {md.subject || t("webmail_next.compose")}
               </button>
@@ -4563,13 +4596,13 @@ function WebmailNextWorkbenchDefault({
           </div>
         )}
         {pendingPermanent && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30">
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35">
             <div
               role="dialog"
               data-testid="permanent-delete-dialog"
-              className="bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg p-4 w-80"
+              className={`ws-modal-in p-5 w-80 max-w-[calc(100vw-2rem)] ${wsDialogContent}`}
             >
-              <p className="text-sm text-[var(--um-ink)]">
+              <p className="text-sm leading-relaxed text-[var(--um-ink)]">
                 {t("webmail_next.permanent_delete_scoped", {
                   count: pendingPermanent.uids.length,
                   folder: getFolderDisplayName(
@@ -4583,7 +4616,7 @@ function WebmailNextWorkbenchDefault({
                 <button
                   type="button"
                   data-testid="permanent-delete-cancel"
-                  className="text-xs px-3 py-1.5"
+                  className={wsBtnQuiet}
                   onClick={() => setPendingPermanent(null)}
                 >
                   {t("webmail_next.permanent_delete_cancel")}
@@ -4591,7 +4624,7 @@ function WebmailNextWorkbenchDefault({
                 <button
                   type="button"
                   data-testid="permanent-delete-confirm"
-                  className="text-xs px-3 py-1.5 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] rounded"
+                  className={wsBtnPrimarySm}
                   onClick={() => void confirmPermanentDelete()}
                 >
                   {t("webmail_next.permanent_delete_confirm")}

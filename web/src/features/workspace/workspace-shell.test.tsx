@@ -670,7 +670,7 @@ describe("WorkspaceShell", () => {
 
       const aside = screen.getByTestId("workspace-app-rail");
       expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
-      expect(aside.className).toContain("w-[68px]");
+      expect(aside.className).toContain("w-[var(--ws-rail-width)]");
 
       const expandBtn = screen.getByTestId("workspace-sidebar-toggle");
       expect(expandBtn.getAttribute("aria-label")).toBe(
@@ -683,7 +683,7 @@ describe("WorkspaceShell", () => {
       fireEvent.click(expandBtn);
 
       expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
-      expect(aside.className).toContain("w-[224px]");
+      expect(aside.className).toContain("w-[var(--ws-sidebar-expanded)]");
       expect(
         screen
           .getByTestId("workspace-sidebar-toggle")
@@ -816,9 +816,16 @@ describe("WorkspaceShell", () => {
 
     fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
     expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+    const tempHint = screen.getByTestId("workspace-sidebar-temporary-hint");
+    expect(tempHint.textContent).toContain(
+      "workspace.nav.temporary_expand_hint",
+    );
+    // Temporary expansion hint sits below the nav stack so expanding never shifts nav items vertically.
     expect(
-      screen.getByTestId("workspace-sidebar-temporary-hint").textContent,
-    ).toContain("workspace.nav.temporary_expand_hint");
+      screen
+        .getByTestId("workspace-nav-settings")
+        .compareDocumentPosition(tempHint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     // The temporary expansion never writes the saved preference.
     expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
       "expanded",
@@ -1415,16 +1422,16 @@ describe("WorkspaceShell", () => {
       screen.getByTestId("workspace-pinned-app-app-1").className,
     ).toContain("justify-center");
 
-    // Mobile header button has 40x40 touch target and bottom bar has safe-area padding
+    // Mobile header button has 44x44 touch target and bottom bar has safe-area padding
     const headerMenuBtn = screen.getByTestId(
       "workspace-mobile-header-menu-btn",
     );
-    expect(headerMenuBtn.className).toContain("h-10");
-    expect(headerMenuBtn.className).toContain("w-10");
+    expect(headerMenuBtn.className).toContain("h-11");
+    expect(headerMenuBtn.className).toContain("w-11");
     const mobileBar = screen.getByTestId("workspace-mobile-bar");
     expect(mobileBar.className).toContain("pb-[env(safe-area-inset-bottom)]");
 
-    // Clicking mobile header hamburger opens bottom sheet with backdrop
+    // Clicking mobile header hamburger opens bottom sheet with animated slide-up and backdrop
     fireEvent.click(headerMenuBtn);
     const sheet = screen.getByTestId("workspace-mobile-menu");
     expect(sheet.getAttribute("role")).toBe("dialog");
@@ -1432,6 +1439,7 @@ describe("WorkspaceShell", () => {
     expect(sheet.className).toContain("inset-x-0");
     expect(sheet.className).toContain("bottom-0");
     expect(sheet.className).toContain("rounded-t-2xl");
+    expect(sheet.className).toContain("ws-sheet-up");
     expect(screen.getByTestId("workspace-mobile-sheet-backdrop")).toBeTruthy();
 
     // Direction 02 3-state theme selector + language pill (no duplicate switchers)

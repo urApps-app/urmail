@@ -1,5 +1,5 @@
 import { CheckSquare } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { wsSkeleton } from "@/features/workspace/components/vellum";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import { cn } from "@/lib/utils";
 import type { HomeTFn } from "./home-widget-chrome";
@@ -28,7 +28,7 @@ export function makeKpiOpenTasks(input: {
         label={t("workspace.home.kpi_open_tasks")}
       >
         {loading ? (
-          <Skeleton className="h-7 w-14" />
+          <div aria-hidden="true" className={cn(wsSkeleton, "h-7 w-14")} />
         ) : error ? (
           <span className="text-sm text-[var(--um-danger-text)]">—</span>
         ) : (
@@ -46,7 +46,7 @@ export function makeKpiOpenTasks(input: {
             {overdueCount > 0 && (
               <span
                 data-testid="kpi-overdue-badge"
-                className="rounded-full bg-[var(--um-warning-fill)] px-[7px] py-0.5 text-[11px] font-medium text-[var(--um-warning-text)]"
+                className="rounded-full bg-[var(--um-warning-fill)] px-[7px] py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--um-warning-text)]"
               >
                 {t("workspace.home.kpi_overdue_badge", {
                   count: overdueCount,

@@ -14,6 +14,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import {
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsDialogContent,
+  wsInput,
+} from "../components/vellum";
 import { changeFieldKey, safeText } from "./sync-labels";
 import type {
   SyncAck,
@@ -213,7 +220,10 @@ export function SyncConfirmDialog({
     >
       <DialogContent
         ref={contentRef}
-        className="max-h-[90vh] max-w-xl overflow-y-auto"
+        className={cn(
+          wsDialogContent,
+          "ws-modal-in max-h-[90vh] max-w-xl overflow-y-auto",
+        )}
         data-testid="sync-confirm-dialog"
         // 不给任何按钮默认焦点：焦点落在对话框容器上（仍被焦点陷阱圈住）。
         onOpenAutoFocus={(event) => {
@@ -426,7 +436,7 @@ export function SyncConfirmDialog({
                   onChange={(event) => setTyped(event.target.value)}
                   aria-invalid={typed !== "" && !typedOk}
                   aria-describedby="sync-confirm-typed-hint"
-                  className="h-9 w-32"
+                  className={cn(wsInput, "w-32 tabular-nums")}
                 />
                 <p
                   id="sync-confirm-typed-hint"
@@ -452,7 +462,7 @@ export function SyncConfirmDialog({
                   autoComplete="current-password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="h-9"
+                  className={wsInput}
                 />
               </div>
             )}
@@ -463,7 +473,7 @@ export function SyncConfirmDialog({
           <p
             role="alert"
             data-testid="sync-confirm-error"
-            className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
+            className="rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
           >
             {error}
           </p>
@@ -473,6 +483,7 @@ export function SyncConfirmDialog({
           <Button
             type="button"
             variant="outline"
+            className={wsBtnSecondary}
             disabled={submitting}
             onClick={onCancel}
             data-testid="sync-confirm-cancel"
@@ -481,6 +492,7 @@ export function SyncConfirmDialog({
           </Button>
           <Button
             type="button"
+            className={wsBtnPrimary}
             disabled={!canSubmit}
             onClick={submit}
             onKeyDown={(event) => {

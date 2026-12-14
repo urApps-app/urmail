@@ -302,6 +302,7 @@ describe("WorkspaceHomePage", () => {
     expect(screen.getByTestId("kpi-storage").getAttribute("href")).toBe(
       "/workspace/settings?tab=quota",
     );
+    expect(screen.queryByTestId("section-storage-quota")).toBeNull();
   });
 
   it("renders recent mail list and opens read popout in a new window", async () => {

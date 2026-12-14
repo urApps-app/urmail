@@ -13,10 +13,13 @@ import {
   useMailEntry,
 } from "@/features/workspace/popout-entry";
 import { listTasks } from "@/features/workspace/tasks/api";
-import { vellumTag } from "@/features/workspace/components/vellum";
+import {
+  wsBadgeNeutral,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { BTN_GHOST, BTN_SECONDARY, FIELD, ICON_GHOST } from "./notes-chrome";
+import { BTN_GHOST, BTN_SECONDARY, FIELD_SM, ICON_GHOST } from "./notes-chrome";
 import type { LinkedMessageRef } from "./types";
 
 export interface NoteLinksProps {
@@ -27,6 +30,8 @@ export interface NoteLinksProps {
   setDraftMessageRefs: (
     updater: (prev: LinkedMessageRef[]) => LinkedMessageRef[],
   ) => void;
+  /** When true, renders flush inside the unified full-width note header without a duplicate bottom divider. */
+  embedded?: boolean;
 }
 
 export function NoteLinks({
@@ -35,6 +40,7 @@ export function NoteLinks({
   draftMessageRefs,
   setDraftTaskIds,
   setDraftMessageRefs,
+  embedded = false,
 }: NoteLinksProps) {
   const { t } = useTranslation();
   const builtinAccess = useBuiltinAccess();
@@ -85,20 +91,23 @@ export function NoteLinks({
   return (
     <div
       data-testid="note-links-bar"
-      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-[var(--um-border)] px-4 py-2 text-xs md:px-6"
+      className={cn(
+        "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs",
+        !embedded && "border-b border-[var(--um-border)] px-4 py-2 md:px-6",
+      )}
     >
       {builtinAccess.tasks &&
         draftTaskIds.map((taskId) => (
           <span
             key={`task-${taskId}`}
             data-testid={`note-linked-task-${taskId}`}
-            className={cn(vellumTag, "gap-1")}
+            className={cn(wsBadgeNeutral, "gap-1")}
           >
             <Link
               to={`/workspace/tasks?task=${taskId}`}
-              className="inline-flex items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
+              className="inline-flex items-center gap-1 underline-offset-4 transition-colors hover:text-[var(--um-ink)] hover:underline"
             >
-              <CheckSquare className="h-3 w-3" />
+              <CheckSquare className="h-3 w-3 shrink-0" />
               <span>
                 {t("workspace.notes.linked_task_prefix")}#{taskId}
               </span>
@@ -109,7 +118,7 @@ export function NoteLinks({
               onClick={() =>
                 setDraftTaskIds((prev) => prev.filter((id) => id !== taskId))
               }
-              className="ml-0.5 rounded-sm text-[var(--um-ink-muted)] hover:text-[var(--um-danger-strong)]"
+              className="ml-0.5 rounded-[var(--um-radius-sm)] text-[var(--um-ink-muted)] transition-colors hover:text-[var(--um-danger-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <X className="h-3 w-3" />
             </button>
@@ -120,12 +129,12 @@ export function NoteLinks({
         <span
           key={`msg-${idx}`}
           data-testid={`note-linked-email-${idx}`}
-          className={cn(vellumTag, "max-w-[260px] gap-1")}
+          className={cn(wsBadgeNeutral, "max-w-[260px] gap-1")}
         >
           {ref.folder && ref.uid ? (
             <a
               href={mailReadEntryPath(ref.folder, ref.uid)}
-              className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:text-[var(--um-ink)] hover:underline"
+              className="inline-flex min-w-0 items-center gap-1 underline-offset-4 transition-colors hover:text-[var(--um-ink)] hover:underline"
               onClick={(event) => {
                 if (openRead(event, ref.folder!, ref.uid!) === "blocked") {
                   toast({
@@ -153,7 +162,7 @@ export function NoteLinks({
             onClick={() =>
               setDraftMessageRefs((prev) => prev.filter((_, i) => i !== idx))
             }
-            className="ml-0.5 shrink-0 rounded-sm text-[var(--um-ink-muted)] hover:text-[var(--um-danger-strong)]"
+            className="ml-0.5 shrink-0 rounded-[var(--um-radius-sm)] text-[var(--um-ink-muted)] transition-colors hover:text-[var(--um-danger-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
             <X className="h-3 w-3" />
           </button>
@@ -176,14 +185,14 @@ export function NoteLinks({
                 }
               }}
               placeholder={t("workspace.notes.link_task_placeholder")}
-              className={cn(FIELD, "h-7 w-40 px-2.5 text-xs")}
+              className={cn(FIELD_SM, "h-7 w-40 px-2.5 text-xs")}
             />
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => handleAddLinkedTask()}
-              className={cn(BTN_SECONDARY, "h-7 px-2.5")}
+              className={cn(BTN_SECONDARY, "h-7 px-2.5 text-xs")}
             >
               {t("action.add")}
             </Button>
@@ -200,7 +209,10 @@ export function NoteLinks({
             {filteredAvailableTasks.length > 0 && (
               <div
                 data-testid="note-link-task-dropdown"
-                className="absolute left-0 top-8 z-30 max-h-48 w-64 overflow-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 shadow-[var(--um-shadow-card)]"
+                className={cn(
+                  wsPopoverContent,
+                  "ws-popover-in absolute left-0 top-8 z-30 max-h-48 w-64 overflow-auto p-1",
+                )}
               >
                 {filteredAvailableTasks.map((task) => (
                   <button
@@ -208,12 +220,14 @@ export function NoteLinks({
                     type="button"
                     data-testid={`note-link-task-option-${task.id}`}
                     onClick={() => handleAddLinkedTask(task.id)}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--um-row-hover)]"
+                    className="flex w-full items-center gap-2 rounded-[var(--um-radius-sm)] px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--um-row-hover)]"
                   >
-                    <span className="shrink-0 font-mono text-[var(--um-ink-muted)]">
+                    <span className="shrink-0 font-mono tabular-nums text-[var(--um-ink-muted)]">
                       #{task.id}
                     </span>
-                    <span className="truncate">{task.title}</span>
+                    <span className="truncate text-[var(--um-ink)]">
+                      {task.title}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -226,7 +240,7 @@ export function NoteLinks({
             variant="ghost"
             data-testid="note-add-task-link-btn"
             onClick={() => setShowLinkTaskInput(true)}
-            className={cn(BTN_GHOST, "h-6 px-2 text-[11px]")}
+            className={cn(BTN_GHOST, "h-7 px-2 text-[11.5px]")}
           >
             <CheckSquare className="h-3 w-3" />
             {t("workspace.notes.action.link_task")}
@@ -249,14 +263,14 @@ export function NoteLinks({
               }
             }}
             placeholder={t("workspace.notes.link_email_placeholder")}
-            className={cn(FIELD, "h-7 w-40 px-2.5 text-xs")}
+            className={cn(FIELD_SM, "h-7 w-40 px-2.5 text-xs")}
           />
           <Button
             type="button"
             size="sm"
             variant="outline"
             onClick={handleAddLinkedEmail}
-            className={cn(BTN_SECONDARY, "h-7 px-2.5")}
+            className={cn(BTN_SECONDARY, "h-7 px-2.5 text-xs")}
           >
             {t("action.add")}
           </Button>
@@ -282,7 +296,7 @@ export function NoteLinks({
           variant="ghost"
           data-testid="note-add-email-link-btn"
           onClick={() => setShowLinkEmailInput(true)}
-          className={cn(BTN_GHOST, "h-6 px-2 text-[11px]")}
+          className={cn(BTN_GHOST, "h-7 px-2 text-[11.5px]")}
         >
           <Mail className="h-3 w-3" />
           {t("workspace.notes.action.link_email")}

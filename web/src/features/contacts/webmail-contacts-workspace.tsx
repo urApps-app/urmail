@@ -12,9 +12,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { AlertCircle, BookUser, CheckCircle2, Menu } from "lucide-react";
+import { AlertCircle, BookUser, CheckCircle2, Menu, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import {
+  wsBtnPrimarySm,
+  wsIconBtn,
+} from "@/features/workspace/components/vellum";
 import {
   isSourceWritable,
   useDAVSources,
@@ -728,33 +732,39 @@ function ContactsWorkspaceInner({
         className="flex-1 h-full flex flex-col overflow-hidden bg-[var(--um-ground)]"
       >
         {/* Mobile & Tablet Header Bar (< lg) */}
-        {!embedded && (
-          <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between gap-2 shrink-0">
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              data-testid="btn-mobile-contacts-sidebar"
-              onClick={() => setMobileSidebarOpen(true)}
-              aria-label={t("webmail_next.toggle_navigation")}
-              className="h-8 w-8 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
-            >
-              <Menu className="w-4 h-4" />
-            </Button>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink)]">
-              <BookUser className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+        <header
+          className={`flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] px-3 lg:hidden ${
+            embedded ? "bg-[var(--um-sidebar)]" : "bg-[var(--um-surface)]"
+          }`}
+        >
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid="btn-mobile-contacts-sidebar"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label={t("webmail_next.toggle_navigation")}
+            className={`${wsIconBtn} touch-target`}
+          >
+            <Menu className="h-4 w-4" />
+          </Button>
+          {!embedded && (
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink-emphasis)]">
+              <BookUser className="h-4 w-4 text-[var(--um-ink-secondary)]" />
               <span>{t("contacts.title")}</span>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleNewContact}
-              className="h-8 rounded-lg px-3 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium"
-            >
-              {t("webmail_next.contacts_add")}
-            </Button>
-          </header>
-        )}
+          )}
+          <Button
+            type="button"
+            size="sm"
+            data-testid="btn-mobile-new-contact"
+            onClick={handleNewContact}
+            className={`${wsBtnPrimarySm} touch-target shadow-none`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{t("webmail_next.contacts_add")}</span>
+          </Button>
+        </header>
 
         {/* Status Notice / Error Strip */}
         {(error || notice) && (

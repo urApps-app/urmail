@@ -65,17 +65,13 @@ export function SidebarBrandHeader({
         <div
           data-testid="sidebar-brand-mark"
           className={cn(
-            "flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--um-ink)] text-[var(--um-ground)]",
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] bg-[var(--um-ink)] text-[var(--um-ground)]",
             brandBadgeClassName,
           )}
           style={brandBadgeStyle}
         >
           {brandBadgeContent ?? (
-            <Mail
-              className="h-3.5 w-3.5"
-              strokeWidth={2.2}
-              aria-hidden="true"
-            />
+            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
           )}
         </div>
       );
@@ -98,8 +94,8 @@ export function SidebarBrandHeader({
     return (
       <div
         className={cn(
-          "flex items-center justify-center px-2 shrink-0",
-          vellum ? "h-10" : "h-12",
+          "flex items-center justify-center shrink-0",
+          vellum ? "h-10 px-1.5" : "h-12 px-2",
         )}
       >
         <div className="group relative flex h-9 w-9 items-center justify-center">
@@ -109,7 +105,8 @@ export function SidebarBrandHeader({
             title={brandName}
             aria-label={brandName}
             className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-lg transition-opacity duration-150",
+              "flex h-9 w-9 items-center justify-center transition-opacity duration-150",
+              vellum ? "rounded-[var(--um-radius-md)]" : "rounded-lg",
               showCollapseButton &&
                 "group-hover:opacity-0 group-focus-within:opacity-0",
             )}
@@ -127,7 +124,12 @@ export function SidebarBrandHeader({
                   data-testid={toggleTestId}
                   aria-label={expandLabel}
                   onClick={onToggleCollapse}
-                  className="absolute inset-0 h-9 w-9 text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
+                  className={cn(
+                    "absolute inset-0 h-9 w-9 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150",
+                    vellum
+                      ? "rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
                 >
                   <PanelLeftOpen className="h-4 w-4" />
                 </Button>
@@ -144,16 +146,13 @@ export function SidebarBrandHeader({
     <div
       className={cn(
         "flex items-center justify-between gap-2 shrink-0",
-        vellum ? "h-10 px-2" : "h-12 px-3",
+        vellum ? "h-10 px-1.5" : "h-12 px-3",
       )}
     >
       <Link
         to={to}
         onClick={onNavigate}
-        className={cn(
-          "flex items-center min-w-0",
-          vellum ? "gap-[9px]" : "gap-2",
-        )}
+        className={cn("flex items-center min-w-0", vellum ? "gap-2" : "gap-2")}
       >
         {renderBrandMark()}
         <div className="min-w-0">
@@ -161,7 +160,7 @@ export function SidebarBrandHeader({
             className={cn(
               "font-semibold leading-tight truncate",
               vellum
-                ? "text-[15px] tracking-[-0.02em] text-[var(--um-ink)]"
+                ? "text-[15px] tracking-[-0.02em] text-[var(--um-ink-emphasis)]"
                 : "text-sm text-foreground",
             )}
           >
@@ -181,7 +180,12 @@ export function SidebarBrandHeader({
           variant="ghost"
           size="icon"
           data-testid={toggleTestId}
-          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+          className={cn(
+            "shrink-0",
+            vellum
+              ? "h-8 w-8 rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press"
+              : "h-7 w-7 text-muted-foreground hover:text-foreground",
+          )}
           aria-label={collapseLabel}
           onClick={onToggleCollapse}
         >

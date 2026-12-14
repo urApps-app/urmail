@@ -1527,7 +1527,9 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
       ).toBe(true),
     );
     const row = await screen.findByTestId("mail-row-148");
-    expect(row.textContent).toContain("(2)");
+    expect(
+      row.querySelector('[data-testid^="thread-toggle-"]')?.textContent,
+    ).toContain("2");
     fireEvent.contextMenu(row);
     expect(screen.getByTestId("webmail-row-context-menu")).toBeTruthy();
   });
@@ -1543,7 +1545,9 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     } as never);
     renderWorkbench();
     const row = await screen.findByTestId("mail-row-148");
-    expect(row.textContent).toContain("(2)");
+    expect(
+      row.querySelector('[data-testid^="thread-toggle-"]')?.textContent,
+    ).toContain("2");
     fireEvent.contextMenu(row);
     expect(screen.getByTestId("webmail-row-context-menu")).toBeTruthy();
   });
@@ -2545,10 +2549,12 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
       fireEvent.change(search, { target: { value: "cross-box" } });
       fireEvent.keyDown(search, { key: "Enter" });
       // Threaded search view groups the two copies into one conversation row
-      // ("Ann (2)") — the composite dedupe must NOT have erased the INBOX
-      // row from the group (sender summary contains both copies' data).
+      // (thread pill "2") — the composite dedupe must NOT have erased the INBOX
+      // row from the group.
       const row = await screen.findByTestId("mail-row-148");
-      expect(row.textContent).toContain("(2)");
+      expect(
+        row.querySelector('[data-testid^="thread-toggle-"]')?.textContent,
+      ).toContain("2");
       // Right-click the group row while reading INBOX (contextRow resolves
       // by folder+uid) → Reply targets ann@x with the INBOX subject.
       fireEvent.contextMenu(row);

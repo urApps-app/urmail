@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ChevronDown, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { PluginConsentDialog } from "@/features/workspace/apps/plugin-consent-dialog";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
+import {
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsSelectSm,
+} from "@/features/workspace/components/vellum";
 import { mailboxRequest } from "./mailbox-api";
 
 export function plainToHTML(value: string) {
@@ -119,7 +126,13 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
         if (!ac.signal.aborted) setSaved(v?.summaries || []);
       })
       .catch((e) => {
-        if (!ac.signal.aborted) setError(explainRef.current(e));
+        if (ac.signal.aborted) return;
+        // 404 is expected when no AI provider/summaries endpoint is configured.
+        if (e instanceof ApiRequestError && e.status === 404) {
+          setSaved([]);
+          return;
+        }
+        setError(explainRef.current(e));
       })
       .finally(() => {
         if (!ac.signal.aborted) setSummariesLoading(false);
@@ -222,21 +235,33 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
   const shown = result && !(task === "summary" && saved.length > 0);
   return (
     <details
-      className="mb-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3.5 py-1 text-[13px] text-[var(--um-ink)]"
+      className="mb-2.5 rounded-[var(--um-radius-lg)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3.5 py-1.5 text-[13px] text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="cursor-pointer py-1.5 text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
-        {t("workspace.ai.title")}
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-1 text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink)] select-none [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles
+            className="h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]"
+            aria-hidden="true"
+          />
+          <span>{t("workspace.ai.title")}</span>
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--um-ink-secondary)] transition-transform duration-150 ${
+            open ? "rotate-180" : ""
+          }`}
+          aria-hidden="true"
+        />
       </summary>
       {open && (
-        <div className="space-y-2 py-2">
+        <div className="ws-popover-in space-y-2.5 border-t border-[var(--um-border-subtle)] mt-1.5 pt-2.5 pb-1">
           {choices.length > 0 && (
             <>
-              <label className="block">
-                {t("workspace.ai.task")}{" "}
+              <label className="flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
+                <span>{t("workspace.ai.task")}</span>
                 <select
-                  className="rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                  className={`${wsSelectSm} !h-7 w-auto text-xs`}
                   value={task}
                   disabled={busy}
                   onChange={(e) => {
@@ -279,6 +304,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
                 <Button
                   type="button"
                   size="sm"
+                  className={wsBtnPrimarySm}
                   disabled={
                     busy ||
                     locked ||
@@ -299,6 +325,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
                     type="button"
                     size="sm"
                     variant="outline"
+                    className={wsBtnSecondarySm}
                     disabled={busy}
                     onClick={() => void run(true)}
                   >
@@ -400,6 +427,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
                       type="button"
                       size="sm"
                       variant="ghost"
+                      className={`${wsBtnQuiet} h-7 text-xs`}
                       disabled={busy}
                       onClick={() => void changeSaved(s.operation_id, true)}
                     >
@@ -410,6 +438,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className={`${wsBtnQuiet} h-7 text-xs`}
                     disabled={busy}
                     onClick={() => void changeSaved(s.operation_id, false)}
                   >

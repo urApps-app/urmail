@@ -1,8 +1,18 @@
 import { useTranslation } from "react-i18next";
+import {
+  AlertTriangle,
+  CalendarDays,
+  RotateCcw,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { wsBtnDangerOutline, wsBtnSecondarySm } from "../components/vellum";
 import { safeText } from "../sync/sync-labels";
 import type { TrashItem } from "../sync/sync-types";
+
+const RETENTION_DAYS = 30;
 
 /** 删除者类别（`trashed_by`）。 */
 const TRASHED_BY_KEYS: Record<string, string> = {
@@ -40,74 +50,109 @@ export function TrashRow({
   const days = Math.max(0, item.days_left);
   const by = item.trashed_by ? TRASHED_BY_KEYS[item.trashed_by] : undefined;
   const expired = state?.expired === true;
+  const lowRetention = !expired && days <= 5;
+  const retentionPercent = expired
+    ? 0
+    : Math.max(4, Math.min(100, Math.round((days / RETENTION_DAYS) * 100)));
   const fmt = (iso: string) =>
     new Intl.DateTimeFormat(i18n.language, {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(new Date(iso));
+  const KindIcon = item.kind === "contact" ? UserRound : CalendarDays;
+
   return (
     <li
-      className="space-y-2 px-5 py-3.5"
+      className="space-y-2.5 px-5 py-4 transition-colors hover:bg-[var(--um-surface-subtle)]"
       data-testid={`trash-row-${item.kind}-${item.id}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
-          <p className="truncate text-[13px] font-semibold text-[var(--um-ink)]">
-            {/* 标题来自用户 / 来源内容：始终按文本渲染。 */}
-            {safeText(item.title, 160) || t("workspace.trash.untitled")}
-          </p>
-          <p className="text-xs text-[var(--um-ink-muted)]">
-            {[
-              item.collection_name ? safeText(item.collection_name, 80) : "",
-              item.source_name
-                ? t("workspace.trash.from_source", {
-                    name: safeText(item.source_name, 80),
-                  })
-                : "",
-              t("workspace.trash.deleted_at", { time: fmt(item.deleted_at) }),
-              by ? t(by) : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-          <p
-            className={cn(
-              "text-xs",
-              days <= 3
-                ? "text-[var(--um-warning-text)]"
-                : "text-[var(--um-ink-secondary)]",
-            )}
-          >
-            {expired
-              ? t("workspace.trash.expired")
-              : t("workspace.trash.days_left", { count: days })}
-          </p>
-          {item.source_name && !expired && (
-            <p className="text-xs text-[var(--um-ink-muted)]">
-              {t("workspace.trash.restore_recreates", {
-                name: safeText(item.source_name, 80),
-              })}
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]">
+            <KindIcon className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="truncate text-[13.5px] font-semibold text-[var(--um-ink-emphasis)]">
+              {/* 标题来自用户 / 来源内容：始终按文本渲染。 */}
+              {safeText(item.title, 160) || t("workspace.trash.untitled")}
             </p>
-          )}
+            <p className="text-xs text-[var(--um-ink-muted)] tabular-nums">
+              {[
+                item.collection_name ? safeText(item.collection_name, 80) : "",
+                item.source_name
+                  ? t("workspace.trash.from_source", {
+                      name: safeText(item.source_name, 80),
+                    })
+                  : "",
+                t("workspace.trash.deleted_at", { time: fmt(item.deleted_at) }),
+                by ? t(by) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <div
+                aria-hidden="true"
+                className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--um-surface-muted)]"
+              >
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-[width] duration-300",
+                    expired
+                      ? "bg-[var(--um-color-danger)]"
+                      : lowRetention
+                        ? "bg-[var(--um-color-warning)]"
+                        : "bg-[var(--um-ink-secondary)]",
+                  )}
+                  style={{ width: `${retentionPercent}%` }}
+                />
+              </div>
+              <p
+                className={cn(
+                  "text-xs tabular-nums",
+                  expired
+                    ? "font-medium text-[var(--um-danger-text)]"
+                    : lowRetention
+                      ? "font-medium text-[var(--um-warning-text)]"
+                      : "text-[var(--um-ink-secondary)]",
+                )}
+              >
+                {expired
+                  ? t("workspace.trash.expired")
+                  : t("workspace.trash.days_left", { count: days })}
+              </p>
+            </div>
+            {item.source_name && !expired && (
+              <p className="text-xs text-[var(--um-ink-muted)]">
+                {t("workspace.trash.restore_recreates", {
+                  name: safeText(item.source_name, 80),
+                })}
+              </p>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
             variant="outline"
+            className={wsBtnSecondarySm}
             disabled={busy || expired}
             onClick={() => onRestore(item, false)}
             data-testid={`trash-restore-${item.kind}-${item.id}`}
           >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             {t("workspace.trash.restore")}
           </Button>
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="outline"
+            className={wsBtnDangerOutline}
             disabled={busy}
             onClick={() => onPurge(item)}
           >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {t("workspace.trash.purge")}
           </Button>
         </div>
@@ -116,13 +161,20 @@ export function TrashRow({
         <div
           role="alert"
           data-testid={`trash-conflict-${item.kind}-${item.id}`}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] px-3 py-2 text-xs text-[var(--um-warning-text)]"
+          className="ws-view-enter flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] px-3.5 py-2.5 text-xs text-[var(--um-warning-text)]"
         >
-          <span>{t("workspace.trash.conflict")}</span>
+          <span className="flex items-center gap-2">
+            <AlertTriangle
+              className="h-3.5 w-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{t("workspace.trash.conflict")}</span>
+          </span>
           <Button
             type="button"
             size="sm"
             variant="outline"
+            className={wsBtnSecondarySm}
             disabled={busy}
             onClick={() => onRestore(item, true)}
           >

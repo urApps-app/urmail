@@ -10,6 +10,13 @@ import {
   downloadPeopleFile,
   type MetadataImportResult,
 } from "@/features/mailbox/mailbox-people-api";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsSelect,
+} from "@/features/workspace/components/vellum";
 import {
   Upload,
   Download,
@@ -178,7 +185,7 @@ export function ImportMigrationSection({
       )}
 
       {/* Quick Exports */}
-      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+      <div className={cn(vellumCard, "space-y-3 p-5")}>
         <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
           {t("settings.import.export_title", "Export Mailbox Data")}
         </h4>
@@ -190,9 +197,9 @@ export function ImportMigrationSection({
             onClick={() =>
               void exportFile("/contacts/export.vcf", "contacts.vcf")
             }
-            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
+            className={wsBtnSecondarySm}
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="h-3.5 w-3.5" />
             <span>
               {t("settings.import.export_vcf", "Export Contacts (.vcf)")}
             </span>
@@ -210,9 +217,9 @@ export function ImportMigrationSection({
                 "calendar.ics",
               );
             }}
-            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
+            className={wsBtnSecondarySm}
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="h-3.5 w-3.5" />
             <span>
               {t("settings.import.export_ics", "Export Calendar (.ics)")}
             </span>
@@ -221,14 +228,14 @@ export function ImportMigrationSection({
       </div>
 
       {/* Import Form */}
-      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+      <div className={cn(vellumCard, "space-y-3 p-5")}>
         <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
           {t("settings.import.import_title", "Import Data")}
         </h4>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+            <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
               {t("settings.import.format", "Format")}
             </label>
             <select
@@ -238,7 +245,7 @@ export function ImportMigrationSection({
                 setFormat(e.target.value as ImportFormat);
                 setPreview(null);
               }}
-              className="w-full h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className={wsSelect}
             >
               <option value="vcf">vCard (.vcf)</option>
               <option value="csv">
@@ -248,7 +255,7 @@ export function ImportMigrationSection({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+            <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
               {t("settings.import.duplicate_mode", "Duplicates")}
             </label>
             <select
@@ -259,7 +266,7 @@ export function ImportMigrationSection({
                 setPreview(null);
                 setSuccess(null);
               }}
-              className="w-full h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className={wsSelect}
             >
               <option value="skip">
                 {t("settings.import.mode_skip", "Skip duplicates")}
@@ -313,7 +320,7 @@ export function ImportMigrationSection({
             size="sm"
             disabled={busy || !content.trim()}
             onClick={handlePreview}
-            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium"
+            className={wsBtnSecondarySm}
           >
             {t("settings.import.preview_btn", "Preview")}
           </Button>
@@ -324,7 +331,7 @@ export function ImportMigrationSection({
               busy || !preview?.valid || !preview.digest || preview.committed
             }
             onClick={handleCommit}
-            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+            className={wsBtnPrimarySm}
           >
             {t("settings.import.commit_btn", "Import Now")}
           </Button>
@@ -346,7 +353,7 @@ export function ImportMigrationSection({
         </p>
       )}
       {history.length > 0 && (
-        <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-4 space-y-1">
+        <div className={cn(vellumCard, "space-y-1 p-5")}>
           <h4 className="flex items-center gap-1.5 pb-2 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
             <History className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
             <span>{t("settings.import.history_title", "Recent Imports")}</span>

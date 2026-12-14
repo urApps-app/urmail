@@ -5,7 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Building2,
+  Check,
   CheckSquare,
+  ChevronDown,
+  Copy,
   FolderTree,
   Mail,
   Search,
@@ -18,10 +21,14 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
   vellumCard,
-  vellumInput,
   vellumNavItem,
   vellumNavItemActive,
   vellumTag,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsInput,
+  wsSkeleton,
 } from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
@@ -128,6 +135,49 @@ function initialsFor(name?: string, email?: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
+/**
+ * Resolves primary display label and secondary email line so service mailboxes
+ * (where display_name is absent or duplicates the full email address) never
+ * print the identical email string on two consecutive lines.
+ */
+function resolveMemberIdentity(member: DirectoryMember): {
+  email: string;
+  primaryLabel: string;
+  secondaryEmail: string | null;
+  avatarSource: string;
+} {
+  const email = (member.email || member.address || "").trim();
+  const rawName = (member.display_name || "").trim();
+  const atIdx = email.indexOf("@");
+  const localPart = atIdx > 0 ? email.slice(0, atIdx) : "";
+
+  if (!rawName || rawName.toLowerCase() === email.toLowerCase()) {
+    if (localPart) {
+      return {
+        email,
+        primaryLabel: localPart,
+        secondaryEmail: email,
+        avatarSource: localPart,
+      };
+    }
+    return {
+      email,
+      primaryLabel: email || `#${member.mailbox_id}`,
+      secondaryEmail: null,
+      avatarSource: email,
+    };
+  }
+
+  const normalizedName = rawName.toLowerCase();
+  const normalizedEmail = email.toLowerCase();
+  return {
+    email,
+    primaryLabel: rawName,
+    secondaryEmail: email && normalizedName !== normalizedEmail ? email : null,
+    avatarSource: rawName,
+  };
+}
+
 export function OrgDirectoryView({
   initialMemberId,
   hideHeader = false,
@@ -146,13 +196,22 @@ export function OrgDirectoryView({
   const [activeMemberId, setActiveMemberId] = useState<number | undefined>(
     initialMemberId,
   );
+  const [selectedMemberId, setSelectedMemberId] = useState<number | undefined>(
+    initialMemberId,
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveMemberId(initialMemberId);
+    if (initialMemberId !== undefined) {
+      setSelectedMemberId(initialMemberId);
+    }
   }, [initialMemberId]);
 
   const handleClearMemberFilter = () => {
     setActiveMemberId(undefined);
+    setSelectedMemberId(undefined);
     onClearMemberFilter?.();
   };
 
@@ -219,6 +278,16 @@ export function OrgDirectoryView({
     [membersData?.members, activeMemberId],
   );
 
+  const selectedMember = useMemo(
+    () =>
+      selectedMemberId !== undefined
+        ? (membersData?.members ?? []).find(
+            (m) => m.mailbox_id === selectedMemberId,
+          )
+        : undefined,
+    [membersData?.members, selectedMemberId],
+  );
+
   const filteredMembers = useMemo(() => {
     const list = (membersData?.members ?? []).filter(
       (member) => !activeMemberId || member.mailbox_id === activeMemberId,
@@ -261,6 +330,7 @@ export function OrgDirectoryView({
     if (deptId !== null) {
       setSelectedGroupId(null);
     }
+    setMobileFiltersOpen(false);
   };
 
   const handleSelectGroup = (groupId: number | null) => {
@@ -268,35 +338,108 @@ export function OrgDirectoryView({
     if (groupId !== null) {
       setSelectedDeptId(null);
     }
+    setMobileFiltersOpen(false);
+  };
+
+  const activeFilterLabel = useMemo(() => {
+    if (selectedDeptId !== null) {
+      return (
+        flatDepartments.find((d) => d.id === selectedDeptId)?.name ??
+        t("workspace.directory.departments", { defaultValue: "组织部门" })
+      );
+    }
+    if (selectedGroupId !== null) {
+      return (
+        groups.find((g) => g.id === selectedGroupId)?.name ??
+        t("workspace.directory.groups", { defaultValue: "协作群组" })
+      );
+    }
+    return t("workspace.directory.all_members", { defaultValue: "全部同事" });
+  }, [selectedDeptId, selectedGroupId, flatDepartments, groups, t]);
+
+  const handleCopyEmail = async (email: string) => {
+    try {
+      await navigator.clipboard?.writeText(email);
+      setCopiedEmail(email);
+      window.setTimeout(() => setCopiedEmail(null), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
   };
 
   const sectionLabel =
-    "mb-1.5 flex items-center gap-2 px-2.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]";
+    "mb-1.5 flex items-center gap-2 px-2.5 text-[11.5px] font-medium tracking-[0.03em] text-[var(--um-ink-muted)]";
   const countText =
-    "ml-2 shrink-0 text-[11px] tabular-nums text-[var(--um-ink-muted)]";
-  const secondaryAction =
-    "h-8 flex-1 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)] sm:flex-none";
+    "ml-2 shrink-0 text-[11.5px] tabular-nums text-[var(--um-ink-muted)]";
+  const secondaryAction = cn(
+    wsBtnSecondarySm,
+    "flex-1 shadow-none sm:flex-none",
+  );
+  const avatarClass =
+    "flex shrink-0 items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] font-semibold text-[var(--um-ink-secondary)]";
+
   const searchBox = (
-    <div className="relative w-full sm:w-72">
-      <Search className="pointer-events-none absolute left-2.5 top-[9px] h-4 w-4 text-[var(--um-ink-muted)]" />
+    <div className="relative w-full sm:w-80">
+      <Search className="pointer-events-none absolute left-2.5 top-[10px] h-4 w-4 text-[var(--um-ink-muted)]" />
       <Input
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         placeholder={t("workspace.directory.search_placeholder", {
           defaultValue: "搜索姓名、邮箱、职位或部门...",
         })}
-        className={cn(vellumInput, "pl-8")}
+        className={cn(wsInput, "pl-8 pr-8 shadow-none")}
       />
+      {searchQuery && (
+        <button
+          type="button"
+          aria-label={t("action.clear")}
+          onClick={() => setSearchQuery("")}
+          className="touch-target absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
+
+  const detailMember = selectedMember ?? focusedMember;
+  const detailIdentity = detailMember
+    ? resolveMemberIdentity(detailMember)
+    : null;
 
   return (
     <div
       data-testid="workspace-org-directory"
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] lg:flex-row"
     >
+      {/* Mobile collapsible department/group bar (keeps member list above the fold on 390px) */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-sidebar)] px-3 py-2 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileFiltersOpen((open) => !open)}
+          aria-expanded={mobileFiltersOpen}
+          className="ws-press flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-[var(--um-radius-md)] px-2 text-left text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <FolderTree className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
+            <span className="truncate">{activeFilterLabel}</span>
+          </span>
+          <ChevronDown
+            className={cn(
+              "h-4 w-4 shrink-0 text-[var(--um-ink-muted)] transition-transform duration-150",
+              mobileFiltersOpen && "rotate-180",
+            )}
+          />
+        </button>
+      </div>
+
       {/* Left panel: Department Tree + Group Filter */}
-      <aside className="max-h-60 w-full shrink-0 overflow-y-auto border-b border-[var(--um-border)] bg-[var(--um-ground)] p-3 lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r lg:p-4">
+      <aside
+        className={cn(
+          "max-h-64 w-full shrink-0 overflow-y-auto border-b border-[var(--um-border)] bg-[var(--um-sidebar)] p-3 lg:block lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r lg:p-3.5",
+          mobileFiltersOpen ? "block" : "hidden",
+        )}
+      >
         <div className="space-y-5">
           <div>
             <div className={sectionLabel}>
@@ -314,6 +457,7 @@ export function OrgDirectoryView({
                 onClick={() => handleSelectDept(null)}
                 className={cn(
                   vellumNavItem,
+                  "ws-press",
                   selectedDeptId === null &&
                     selectedGroupId === null &&
                     vellumNavItemActive,
@@ -326,9 +470,10 @@ export function OrgDirectoryView({
                 </span>
               </button>
               {treeLoading ? (
-                <p className="px-2.5 py-2 text-xs text-[var(--um-ink-muted)]">
-                  {t("common.loading", { defaultValue: "加载中..." })}
-                </p>
+                <div className="space-y-1.5 px-2.5 py-2">
+                  <div className={`${wsSkeleton} h-6 w-4/5`} />
+                  <div className={`${wsSkeleton} h-6 w-3/5`} />
+                </div>
               ) : (
                 flatDepartments.map((dept) => (
                   <button
@@ -339,7 +484,7 @@ export function OrgDirectoryView({
                     style={{ paddingLeft: `${10 + dept.depth * 14}px` }}
                     className={cn(
                       vellumNavItem,
-                      "relative pl-0",
+                      "ws-press relative pl-0",
                       selectedDeptId === dept.id && vellumNavItemActive,
                     )}
                   >
@@ -361,7 +506,7 @@ export function OrgDirectoryView({
             </div>
           </div>
 
-          <div>
+          <div className="border-t border-[var(--um-border)] pt-4">
             <div className={sectionLabel}>
               <Users className="h-3.5 w-3.5" />
               <span>
@@ -369,9 +514,9 @@ export function OrgDirectoryView({
               </span>
             </div>
             {groupsLoading ? (
-              <p className="px-2.5 py-2 text-xs text-[var(--um-ink-muted)]">
-                {t("common.loading", { defaultValue: "加载中..." })}
-              </p>
+              <div className="space-y-1.5 px-2.5 py-2">
+                <div className={`${wsSkeleton} h-6 w-3/4`} />
+              </div>
             ) : groups.length === 0 ? (
               <p className="px-2.5 py-1 text-xs text-[var(--um-ink-muted)]">
                 {t("workspace.directory.no_groups", {
@@ -388,10 +533,18 @@ export function OrgDirectoryView({
                     onClick={() => handleSelectGroup(group.id)}
                     className={cn(
                       vellumNavItem,
+                      "ws-press",
                       selectedGroupId === group.id && vellumNavItemActive,
                     )}
                   >
-                    <span className="truncate">{group.name}</span>
+                    <div className="min-w-0 flex-1 text-left">
+                      <div className="truncate">{group.name}</div>
+                      {group.alias_email && (
+                        <div className="truncate font-mono text-[11px] font-normal text-[var(--um-ink-muted)]">
+                          {group.alias_email}
+                        </div>
+                      )}
+                    </div>
                     {typeof group.member_count === "number" && (
                       <span className={countText}>{group.member_count}</span>
                     )}
@@ -403,11 +556,16 @@ export function OrgDirectoryView({
         </div>
       </aside>
 
-      {/* Right panel: Search + member list */}
+      {/* Right panel: Search + member list + optional detail card */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {hideHeader ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] px-4 py-3 md:px-6">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-2.5 md:px-6">
             {searchBox}
+            {!membersLoading && (
+              <span className="hidden text-xs tabular-nums text-[var(--um-ink-muted)] sm:inline">
+                {filteredMembers.length}
+              </span>
+            )}
           </div>
         ) : (
           <WorkspacePageHeader
@@ -427,7 +585,7 @@ export function OrgDirectoryView({
               data-testid="directory-member-filter-chip"
               className="mb-4 flex flex-wrap items-center gap-2"
             >
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] py-1 pl-2.5 pr-1.5 text-xs font-medium text-[var(--um-ink)]">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] py-1 pl-2.5 pr-1.5 text-xs font-medium text-[var(--um-ink)] shadow-[var(--um-shadow-card)]">
                 <span>
                   {focusedMember?.display_name ||
                     focusedMember?.email ||
@@ -450,7 +608,7 @@ export function OrgDirectoryView({
                 variant="ghost"
                 size="sm"
                 onClick={handleClearMemberFilter}
-                className="h-7 rounded-lg px-2 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                className={wsBtnQuiet}
               >
                 {t("workspace.directory.all_members", {
                   defaultValue: "全部同事",
@@ -458,22 +616,92 @@ export function OrgDirectoryView({
               </Button>
             </div>
           )}
-          {focusedMember && (
-            <div className="mb-4 empty:hidden">
-              <WorkspaceUIActions
-                point="directory.person.card"
-                display="panel"
-                context={{
-                  email: (
-                    focusedMember.email ||
-                    focusedMember.address ||
-                    ""
-                  ).trim(),
-                  display_name: focusedMember.display_name ?? "",
-                }}
-              />
+
+          {/* Selected / Focused Member Detail Card + directory.person.card plugin slot */}
+          {detailMember && detailIdentity && (
+            <div
+              data-testid="directory-selected-member-card"
+              className={cn(
+                vellumCard,
+                "ws-view-enter mb-4 space-y-3 p-4 sm:p-5",
+              )}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <div className={cn(avatarClass, "h-12 w-12 text-sm")}>
+                    {initialsFor(
+                      detailIdentity.avatarSource,
+                      detailIdentity.email,
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate text-[15px] font-semibold text-[var(--um-ink-emphasis)]">
+                      {detailIdentity.primaryLabel}
+                    </h3>
+                    {detailIdentity.secondaryEmail && (
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--um-ink-muted)]">
+                        <span className="truncate font-mono">
+                          {detailIdentity.secondaryEmail}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyEmail(detailIdentity.email)
+                          }
+                          aria-label={t("action.copy")}
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                        >
+                          {copiedEmail === detailIdentity.email ? (
+                            <Check className="h-3 w-3 text-[var(--um-success-text)]" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                    {(detailMember.title || detailMember.department_name) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {detailMember.title && (
+                          <span className={vellumTag}>
+                            {detailMember.title}
+                          </span>
+                        )}
+                        {detailMember.department_name && (
+                          <span className={vellumTag}>
+                            {detailMember.department_name}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {activeMemberId === undefined && (
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label={t("action.close")}
+                    onClick={() => setSelectedMemberId(undefined)}
+                    className={wsIconBtn}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+
+              <div className="empty:hidden border-t border-[var(--um-border)] pt-3">
+                <WorkspaceUIActions
+                  point="directory.person.card"
+                  display="panel"
+                  context={{
+                    email: detailIdentity.email,
+                    display_name: detailMember.display_name ?? "",
+                  }}
+                />
+              </div>
             </div>
           )}
+
           {membersError ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}
@@ -486,8 +714,24 @@ export function OrgDirectoryView({
               }
             />
           ) : membersLoading ? (
-            <div className="py-12 text-center text-sm text-[var(--um-ink-muted)]">
-              {t("common.loading", { defaultValue: "加载中..." })}
+            <div
+              className={cn(
+                vellumCard,
+                "divide-y divide-[var(--um-border)] p-4",
+              )}
+            >
+              {[0, 1, 2, 3].map((row) => (
+                <div
+                  key={row}
+                  className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className={`${wsSkeleton} h-9 w-9 rounded-full`} />
+                  <div className="flex-1 space-y-2">
+                    <div className={`${wsSkeleton} h-3.5 w-36`} />
+                    <div className={`${wsSkeleton} h-3 w-48`} />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : filteredMembers.length === 0 ? (
             <EmptyState
@@ -503,27 +747,44 @@ export function OrgDirectoryView({
           ) : (
             <ul className={cn(vellumCard, "overflow-hidden")}>
               {filteredMembers.map((member) => {
-                const email = (member.email || member.address || "").trim();
-                const displayName = member.display_name || email;
+                const { email, primaryLabel, secondaryEmail, avatarSource } =
+                  resolveMemberIdentity(member);
                 const composeHref = mailComposeEntryPath({ to: email });
                 const taskHref = `/workspace/tasks?new=1&assignee=${encodeURIComponent(email)}`;
+                const isSelected =
+                  selectedMemberId !== undefined &&
+                  selectedMemberId === member.mailbox_id;
                 return (
                   <li
                     key={member.mailbox_id || email}
                     data-testid={`colleague-card-${member.mailbox_id}`}
-                    className="flex flex-col gap-3 border-b border-[var(--um-border)] px-4 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)] sm:flex-row sm:items-center"
+                    onClick={() =>
+                      setSelectedMemberId((prev) =>
+                        prev === member.mailbox_id
+                          ? undefined
+                          : member.mailbox_id,
+                      )
+                    }
+                    className={cn(
+                      "flex cursor-pointer flex-col gap-3 border-b border-[var(--um-border)] px-4 py-3 transition-colors last:border-b-0 sm:flex-row sm:items-center",
+                      isSelected
+                        ? "bg-[var(--um-surface-subtle)]"
+                        : "hover:bg-[var(--um-row-hover)]",
+                    )}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
-                        {initialsFor(member.display_name, email)}
+                      <div className={cn(avatarClass, "h-9 w-9 text-xs")}>
+                        {initialsFor(avatarSource, email)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[13.5px] font-semibold text-[var(--um-ink)]">
-                          {displayName}
+                          {primaryLabel}
                         </div>
-                        <div className="truncate text-xs text-[var(--um-ink-muted)]">
-                          {email}
-                        </div>
+                        {secondaryEmail && (
+                          <div className="truncate text-xs text-[var(--um-ink-muted)]">
+                            {secondaryEmail}
+                          </div>
+                        )}
                         {(member.title || member.department_name) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             {member.title && (
@@ -539,7 +800,10 @@ export function OrgDirectoryView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 sm:shrink-0">
+                    <div
+                      className="flex items-center gap-2 sm:shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <Button
                         asChild
                         variant="outline"
@@ -561,7 +825,7 @@ export function OrgDirectoryView({
                             }
                           }}
                         >
-                          <Mail className="mr-1.5 h-3.5 w-3.5" />
+                          <Mail className="h-3.5 w-3.5" />
                           {t("workspace.directory.send_mail", {
                             defaultValue: "发邮件",
                           })}
@@ -575,7 +839,7 @@ export function OrgDirectoryView({
                           className={secondaryAction}
                         >
                           <Link to={taskHref}>
-                            <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
+                            <CheckSquare className="h-3.5 w-3.5" />
                             {t("workspace.directory.assign_task", {
                               defaultValue: "派任务",
                             })}
@@ -595,4 +859,4 @@ export function OrgDirectoryView({
 }
 
 const directoryEmptyState =
-  "rounded-xl border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]";
+  "rounded-[var(--um-radius-lg)] border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]";

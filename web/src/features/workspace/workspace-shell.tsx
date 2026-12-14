@@ -293,7 +293,16 @@ function WorkspaceShellDefault() {
 
   const activeSectionLabel = location.pathname.startsWith("/workspace/settings")
     ? t("workspace.nav.settings")
-    : t((activeNav ?? WORKSPACE_NAV_ITEMS[0]).labelKey);
+    : location.pathname.startsWith("/workspace/trash")
+      ? t("workspace.trash.title", { defaultValue: "Trash" })
+      : location.pathname.startsWith("/workspace/notifications")
+        ? t("workspace.notifications.title", { defaultValue: "Notifications" })
+        : t((activeNav ?? WORKSPACE_NAV_ITEMS[0]).labelKey);
+
+  const routeSectionKey = useMemo(() => {
+    const trimmed = location.pathname.replace(/^\/workspace\/?/, "");
+    return trimmed ? trimmed.split("/")[0] : "home";
+  }, [location.pathname]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -441,7 +450,7 @@ function WorkspaceShellDefault() {
           >
             <main
               ref={mainRef}
-              className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
+              className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto"
             >
               {pendingDnsDomain && (
                 <div
@@ -463,7 +472,7 @@ function WorkspaceShellDefault() {
                   </div>
                   <Link
                     to={`/console/domains/${pendingDnsDomain.id}`}
-                    className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
+                    className="shrink-0 font-medium text-[var(--um-warning-text-deep)] underline underline-offset-2 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] rounded-[var(--um-radius-sm)]"
                   >
                     {t("workspace.dns_pending_cta", {
                       defaultValue: "去完成 DNS 配置",
@@ -472,7 +481,12 @@ function WorkspaceShellDefault() {
                 </div>
               )}
               {canOpenBuiltin(builtinAccess, location.pathname) ? (
-                <Outlet />
+                <div
+                  key={routeSectionKey}
+                  className="ws-view-enter flex min-w-0 min-h-0 flex-1 flex-col"
+                >
+                  <Outlet />
+                </div>
               ) : (
                 <p
                   role="status"

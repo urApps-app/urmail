@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import {
   vellumNavItem,
   vellumNavItemActive,
-  vellumTag,
+  wsBadgeNeutral,
+  wsSkeleton,
 } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { formatH23Date } from "@/lib/format-h23";
@@ -39,7 +40,7 @@ const NoteListItem = memo(function NoteListItem({
       aria-current={active ? "true" : undefined}
       onClick={() => onSelect(note)}
       className={cn(
-        "flex w-full flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+        "flex w-full flex-col gap-0.5 rounded-[var(--um-radius-md)] border px-3 py-2.5 text-left transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
         active
           ? "border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
           : "border-transparent hover:bg-[var(--um-row-hover)]",
@@ -49,8 +50,10 @@ const NoteListItem = memo(function NoteListItem({
     >
       <span
         className={cn(
-          "truncate text-[13.5px] text-[var(--um-ink)]",
-          active ? "font-semibold" : "font-medium",
+          "truncate text-[13.5px] leading-[1.4]",
+          active
+            ? "font-semibold text-[var(--um-ink-emphasis)]"
+            : "font-medium text-[var(--um-ink)]",
         )}
       >
         {note.title || untitledLabel}
@@ -104,12 +107,12 @@ export function NotesSidebar({
     <aside
       data-testid="notes-sidebar"
       className={cn(
-        "min-h-0 w-full shrink-0 flex-col bg-[var(--um-ground)] md:flex md:w-72 md:border-r md:border-[var(--um-border)]",
+        "min-h-0 w-full shrink-0 flex-col bg-[var(--um-sidebar)] md:flex md:w-[256px] md:border-r md:border-[var(--um-border)]",
         mobileDetailOpen ? "hidden" : "flex",
       )}
     >
-      <div className="flex items-center justify-between px-4 pb-1.5 pt-4">
-        <span className="text-xs font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
+      <div className="flex items-center justify-between px-3.5 pb-1.5 pt-3.5">
+        <span className="text-[12px] font-semibold tracking-[0.01em] text-[var(--um-ink-secondary)]">
           {t("workspace.notes.spaces_title")}
         </span>
         <Button
@@ -118,7 +121,7 @@ export function NotesSidebar({
           variant="ghost"
           data-testid="notes-new-space-btn"
           onClick={onNewSpace}
-          className={cn(BTN_GHOST, "h-7 px-2")}
+          className={cn(BTN_GHOST, "h-7 px-2 text-xs")}
         >
           <FolderPlus className="h-3.5 w-3.5" />
           {t("workspace.notes.action.new_space")}
@@ -130,11 +133,27 @@ export function NotesSidebar({
         className="max-h-48 space-y-0.5 overflow-auto border-b border-[var(--um-border)] px-2 pb-3"
       >
         {loadingSpaces ? (
-          <p className="px-2 py-1 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.loading_spaces")}
-          </p>
+          <div
+            aria-label={t("workspace.notes.loading_spaces")}
+            className="space-y-1.5 px-2 py-1"
+          >
+            <div
+              aria-hidden="true"
+              className={cn(
+                wsSkeleton,
+                "h-7 w-full rounded-[var(--um-radius-md)]",
+              )}
+            />
+            <div
+              aria-hidden="true"
+              className={cn(
+                wsSkeleton,
+                "h-7 w-4/5 rounded-[var(--um-radius-md)]",
+              )}
+            />
+          </div>
         ) : spaces.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-[var(--um-ink-muted)]">
+          <p className="px-2 py-1.5 text-xs text-[var(--um-ink-muted)]">
             {t("workspace.notes.empty_spaces")}
           </p>
         ) : (
@@ -153,10 +172,10 @@ export function NotesSidebar({
                   type="button"
                   data-testid={`note-space-item-${space.id}`}
                   onClick={() => onSelectSpace(space.id)}
-                  className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[var(--um-radius-sm)] py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   <span className="truncate">{space.name}</span>
-                  <span className={cn(vellumTag, "shrink-0 text-[10px]")}>
+                  <span className={cn(wsBadgeNeutral, "shrink-0")}>
                     {t(`workspace.notes.visibility.${space.visibility}`)}
                   </span>
                 </button>
@@ -169,7 +188,7 @@ export function NotesSidebar({
                     e.stopPropagation();
                     onRenameSpace(space);
                   }}
-                  className="shrink-0 rounded-md p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100"
+                  className="shrink-0 rounded-[var(--um-radius-sm)] p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Pencil className="h-3 w-3" />
                 </button>
@@ -182,7 +201,7 @@ export function NotesSidebar({
                     e.stopPropagation();
                     onDeleteSpace(space);
                   }}
-                  className="shrink-0 rounded-md p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100"
+                  className="shrink-0 rounded-[var(--um-radius-sm)] p-1.5 text-[var(--um-ink-muted)] opacity-100 transition-opacity hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -192,8 +211,8 @@ export function NotesSidebar({
         )}
       </div>
 
-      <div className="flex items-center justify-between px-4 pb-1.5 pt-3.5">
-        <span className="text-xs font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
+      <div className="flex items-center justify-between px-3.5 pb-1.5 pt-3.5">
+        <span className="text-[12px] font-semibold tracking-[0.01em] text-[var(--um-ink-secondary)]">
           {t("workspace.notes.notes_list_title")}
         </span>
         <Button
@@ -202,7 +221,7 @@ export function NotesSidebar({
           data-testid="notes-new-note-btn"
           disabled={!selectedSpaceId || creatingNote}
           onClick={onCreateNote}
-          className={cn(BTN_PRIMARY, "h-7 px-2.5")}
+          className={cn(BTN_PRIMARY, "h-7 px-2.5 text-xs")}
         >
           <Plus className="h-3.5 w-3.5" />
           {t("workspace.notes.action.new_note")}
@@ -214,9 +233,32 @@ export function NotesSidebar({
         className="flex-1 space-y-1 overflow-auto px-2 pb-4 pt-1"
       >
         {loadingNotes ? (
-          <p className="px-2 py-2 text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.notes.loading_notes")}
-          </p>
+          <div
+            aria-label={t("workspace.notes.loading_notes")}
+            className="space-y-2 px-1 py-1"
+          >
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                aria-hidden="true"
+                className="space-y-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)] p-2.5"
+              >
+                <div
+                  className={cn(
+                    wsSkeleton,
+                    "h-3.5 rounded-[var(--um-radius-sm)]",
+                    idx === 1 ? "w-2/3" : "w-4/5",
+                  )}
+                />
+                <div
+                  className={cn(
+                    wsSkeleton,
+                    "h-2.5 w-20 rounded-[var(--um-radius-sm)]",
+                  )}
+                />
+              </div>
+            ))}
+          </div>
         ) : notes.length === 0 ? (
           <p className="px-2 py-2 text-xs text-[var(--um-ink-muted)]">
             {t("workspace.notes.empty_notes")}

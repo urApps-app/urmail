@@ -27,6 +27,21 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { formatFullDate } from "../lib/format-list-date";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBadgeSuccess,
+  wsBadgeWarning,
+  wsBtnDangerOutline,
+  wsBtnPrimary,
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsIconBtn,
+  wsInput,
+  wsInputSm,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 
 export interface ForwardingSectionProps {
   hideHeader?: boolean;
@@ -281,8 +296,9 @@ export function ForwardingSection({
       )}
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
-          {t("common.loading", "Loading forwarding settings...")}
+        <div className="space-y-4">
+          <div className={cn(wsSkeleton, "h-32 w-full")} />
+          <div className={cn(wsSkeleton, "h-44 w-full")} />
         </div>
       ) : (
         <div className="space-y-6">
@@ -334,7 +350,7 @@ export function ForwardingSection({
           )}
 
           {/* Verified Forwarding Destinations */}
-          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-4 space-y-3">
+          <div className={cn(vellumCard, "space-y-3 p-5")}>
             <div>
               <h4 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                 <ShieldCheck className="w-4 h-4 text-[var(--um-ink-secondary)]" />
@@ -363,14 +379,14 @@ export function ForwardingSection({
                   "settings.forwarding.target_placeholder",
                   "backup@example.com",
                 )}
-                className="flex-1 h-8 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                className={cn(wsInputSm, "flex-1")}
               />
               <Button
                 data-testid="btn-add-forwarding-target"
                 type="submit"
                 size="sm"
                 disabled={addingTarget || !newTargetEmail.trim()}
-                className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+                className={wsBtnPrimarySm}
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("settings.forwarding.add_target", "Add")}</span>
@@ -392,11 +408,9 @@ export function ForwardingSection({
                             {item.target_email}
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium ${
-                              item.verified
-                                ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
-                                : "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
-                            }`}
+                            className={
+                              item.verified ? wsBadgeSuccess : wsBadgeWarning
+                            }
                           >
                             {item.verified
                               ? t(
@@ -440,7 +454,7 @@ export function ForwardingSection({
                             size="sm"
                             variant="outline"
                             onClick={() => setTarget(item.target_email)}
-                            className="h-auto px-2 py-1 text-[11px] font-normal border-[var(--um-border-strong)] hover:bg-[var(--um-ground)]"
+                            className={wsBtnSecondarySm}
                           >
                             {t("settings.forwarding.use_target", "Use")}
                           </Button>
@@ -450,10 +464,13 @@ export function ForwardingSection({
                           size="icon"
                           variant="ghost"
                           onClick={() => handleDeleteTarget(item.id)}
-                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
+                          className={cn(
+                            wsIconBtn,
+                            "hover:text-[var(--um-danger-text)]",
+                          )}
                           aria-label={t("common.delete", "Delete")}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -514,17 +531,17 @@ export function ForwardingSection({
               </div>
             )}
 
-            <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden">
+            <div className={cn(vellumCard, "overflow-hidden")}>
               {/* Master Toggle */}
               <div className="flex items-center justify-between gap-3 border-b border-[var(--um-border)] p-5">
                 <div>
-                  <span className="text-xs font-semibold text-[var(--um-ink)]">
+                  <span className="text-[13px] font-semibold text-[var(--um-ink)]">
                     {t(
                       "settings.forwarding.enable_toggle",
                       "Enable Automatic Forwarding",
                     )}
                   </span>
-                  <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+                  <p className="mt-0.5 text-xs text-[var(--um-ink-secondary)]">
                     {enabled
                       ? t(
                           "settings.forwarding.status_active",
@@ -536,15 +553,15 @@ export function ForwardingSection({
                         )}
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
+                <label className="relative inline-flex cursor-pointer items-center">
                   <input
                     data-testid="forwarding-switch"
                     type="checkbox"
                     checked={enabled}
                     onChange={(e) => setEnabled(e.target.checked)}
-                    className="sr-only peer"
+                    className="peer sr-only"
                   />
-                  <div className="w-11 h-6 bg-[var(--um-border-strong)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
+                  <div className="h-6 w-11 rounded-full bg-[var(--um-border-strong)] transition-colors after:absolute after:top-[2px] after:left-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-[var(--um-border)] after:bg-[var(--um-surface)] after:transition-all after:content-[''] peer-checked:bg-[var(--um-cta)] peer-checked:after:translate-x-full peer-checked:after:border-transparent peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)]" />
                 </label>
               </div>
 
@@ -570,7 +587,7 @@ export function ForwardingSection({
                       "settings.forwarding.forward_placeholder",
                       "colleague@example.com",
                     )}
-                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                    className={wsInput}
                   />
                 </div>
 
@@ -609,7 +626,7 @@ export function ForwardingSection({
               type="submit"
               size="sm"
               disabled={saving}
-              className="h-9 px-4 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+              className={wsBtnPrimary}
             >
               <Save className="w-3.5 h-3.5" />
               <span>
@@ -664,12 +681,17 @@ export function ForwardingSection({
       {showConfirmModal && (
         <div
           data-testid="forwarding-confirm-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
         >
-          <div className="bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl">
+          <div
+            className={cn(
+              wsDialogContent,
+              "ws-modal-in w-full max-w-md space-y-4 p-5",
+            )}
+          >
             <div className="flex items-center gap-2 text-[var(--um-color-danger)]">
-              <ShieldAlert className="w-5 h-5" />
-              <h4 className="text-sm font-bold text-[var(--um-ink)]">
+              <ShieldAlert className="h-5 w-5" />
+              <h4 className="text-sm font-semibold text-[var(--um-ink-emphasis)]">
                 {t(
                   "settings.forwarding.security_alert_title",
                   "Security Confirmation",
@@ -677,7 +699,7 @@ export function ForwardingSection({
               </h4>
             </div>
 
-            <p className="text-xs text-[var(--um-ink-secondary)] leading-relaxed">
+            <p className="text-xs leading-relaxed text-[var(--um-ink-secondary)]">
               {t(
                 "settings.forwarding.security_alert_text",
                 "All inbound messages will be automatically forwarded to the specified destination ({{target}}). Please confirm that this address is fully trusted and authorized by you.",
@@ -691,7 +713,7 @@ export function ForwardingSection({
                 variant="outline"
                 size="sm"
                 onClick={() => setShowConfirmModal(false)}
-                className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] border-[var(--um-border)]"
+                className={wsBtnSecondarySm}
               >
                 {t("common.cancel", "Cancel")}
               </Button>
@@ -701,7 +723,7 @@ export function ForwardingSection({
                 variant="destructive"
                 size="sm"
                 onClick={() => void executeSave()}
-                className="h-8 px-3 rounded-lg text-xs bg-[var(--um-danger-fill)] text-[var(--um-danger-text)] font-semibold border border-[var(--um-danger-border)] hover:bg-[var(--um-danger-border)]"
+                className={wsBtnDangerOutline}
               >
                 {t(
                   "settings.forwarding.confirm_btn",

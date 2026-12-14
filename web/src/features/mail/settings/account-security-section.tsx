@@ -16,6 +16,20 @@ import {
   type MailboxAppPasswordView,
 } from "@/features/mailbox/mailbox-api";
 import { formatFullDate } from "../lib/format-list-date";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBadgeDanger,
+  wsBadgeNeutral,
+  wsBadgeSuccess,
+  wsBtnDangerOutline,
+  wsBtnPrimary,
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsInput,
+  wsInputSm,
+} from "@/features/workspace/components/vellum";
 import {
   Shield,
   KeyRound,
@@ -44,6 +58,7 @@ export function AccountSecuritySection({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -209,7 +224,7 @@ export function AccountSecuritySection({
       {/* Change Password */}
       <div
         data-testid="mailbox-password-card"
-        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-4"
+        className={cn(vellumCard, "space-y-4 p-5")}
       >
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[var(--um-ink-secondary)]" />
@@ -248,7 +263,7 @@ export function AccountSecuritySection({
 
             {/* Current Password */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+              <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
                 {t("settings.security.current_password", "Current Password")}
               </label>
               <div className="relative">
@@ -258,14 +273,14 @@ export function AccountSecuritySection({
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
                   required
-                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                  className={cn(wsInput, "pr-10")}
                 />
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   onClick={() => setShowOldPassword((prev) => !prev)}
-                  className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  className="absolute right-1 top-1 h-7 w-7 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                   title={t(
                     "settings.security.toggle_visibility",
                     "Toggle visibility",
@@ -276,9 +291,9 @@ export function AccountSecuritySection({
                   )}
                 >
                   {showOldPassword ? (
-                    <EyeOff className="w-4 h-4" />
+                    <EyeOff className="h-4 w-4" />
                   ) : (
-                    <Eye className="w-4 h-4" />
+                    <Eye className="h-4 w-4" />
                   )}
                 </Button>
               </div>
@@ -286,7 +301,7 @@ export function AccountSecuritySection({
 
             {/* New Password */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+              <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
                 {t("settings.security.new_password", "New Password")}
               </label>
               <div className="relative">
@@ -296,14 +311,14 @@ export function AccountSecuritySection({
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required
-                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                  className={cn(wsInput, "pr-10")}
                 />
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   onClick={() => setShowNewPassword((prev) => !prev)}
-                  className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  className="absolute right-1 top-1 h-7 w-7 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                   title={t(
                     "settings.security.toggle_visibility",
                     "Toggle visibility",
@@ -314,9 +329,9 @@ export function AccountSecuritySection({
                   )}
                 >
                   {showNewPassword ? (
-                    <EyeOff className="w-4 h-4" />
+                    <EyeOff className="h-4 w-4" />
                   ) : (
-                    <Eye className="w-4 h-4" />
+                    <Eye className="h-4 w-4" />
                   )}
                 </Button>
               </div>
@@ -359,20 +374,43 @@ export function AccountSecuritySection({
 
             {/* Confirm Password */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+              <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
                 {t(
                   "settings.security.confirm_password",
                   "Confirm New Password",
                 )}
               </label>
-              <Input
-                data-testid="input-confirm-password"
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
-              />
+              <div className="relative">
+                <Input
+                  data-testid="input-confirm-password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  className={cn(wsInput, "pr-10")}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  className="absolute right-1 top-1 h-7 w-7 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                  aria-label={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
             </div>
 
             <Button
@@ -380,7 +418,7 @@ export function AccountSecuritySection({
               type="submit"
               size="sm"
               disabled={submitting}
-              className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+              className={wsBtnPrimary}
             >
               <Shield className="w-3.5 h-3.5" />
               <span>
@@ -396,11 +434,11 @@ export function AccountSecuritySection({
       {/* Two-Factor Authentication (TOTP) */}
       <div
         data-testid="mailbox-mfa-card"
-        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-3"
+        className={cn(vellumCard, "space-y-3 p-5")}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Smartphone className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+            <Smartphone className="h-4 w-4 text-[var(--um-ink-secondary)]" />
             <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               {t(
                 "settings.security.mfa_title",
@@ -408,13 +446,7 @@ export function AccountSecuritySection({
               )}
             </h4>
           </div>
-          <span
-            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-              mfaEnabled
-                ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
-                : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
-            }`}
-          >
+          <span className={mfaEnabled ? wsBadgeSuccess : wsBadgeNeutral}>
             {mfaEnabled
               ? t("settings.security.mfa_enabled", "Enabled")
               : t("settings.security.mfa_disabled", "Disabled")}
@@ -486,7 +518,7 @@ export function AccountSecuritySection({
                 setMfaBusy(false);
               }
             }}
-            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+            className={wsBtnPrimarySm}
           >
             {t("settings.security.mfa_enroll_btn", "Enable 2FA")}
           </Button>
@@ -515,7 +547,7 @@ export function AccountSecuritySection({
                 value={mfaVerifyCode}
                 onChange={(e) => setMfaVerifyCode(e.target.value)}
                 placeholder="123456"
-                className="w-32 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
+                className={cn(wsInputSm, "w-32 tabular-nums")}
               />
               <Button
                 type="button"
@@ -542,7 +574,7 @@ export function AccountSecuritySection({
                     setMfaBusy(false);
                   }
                 }}
-                className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+                className={wsBtnPrimarySm}
               >
                 {t("settings.security.mfa_verify_btn", "Verify & Activate")}
               </Button>
@@ -570,7 +602,7 @@ export function AccountSecuritySection({
                   "settings.security.mfa_disable_ph",
                   "6-digit code or recovery code",
                 )}
-                className="flex-1 max-w-xs h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
+                className={cn(wsInputSm, "max-w-xs flex-1 tabular-nums")}
               />
               <Button
                 type="button"
@@ -594,7 +626,7 @@ export function AccountSecuritySection({
                     setMfaBusy(false);
                   }
                 }}
-                className="px-3 h-8 border-[var(--um-danger-border)] text-[var(--um-danger-text)] text-xs font-semibold hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
+                className={wsBtnDangerOutline}
               >
                 {t("settings.security.mfa_disable_btn", "Disable 2FA")}
               </Button>
@@ -606,7 +638,7 @@ export function AccountSecuritySection({
       {/* Client App Passwords */}
       <div
         data-testid="mailbox-app-passwords-card"
-        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-3"
+        className={cn(vellumCard, "space-y-3 p-5")}
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -666,9 +698,9 @@ export function AccountSecuritySection({
                 onClick={() =>
                   void navigator.clipboard?.writeText(newAppSecret)
                 }
-                className="h-auto px-2.5 py-1 text-xs font-normal border-[var(--um-border-strong)] bg-[var(--um-surface)] gap-1"
+                className={wsBtnSecondarySm}
               >
-                <Copy className="w-3 h-3" />
+                <Copy className="h-3.5 w-3.5" />
                 <span>{t("common.copy", "Copy")}</span>
               </Button>
             </div>
@@ -705,16 +737,16 @@ export function AccountSecuritySection({
               "settings.security.app_pw_name_ph",
               "Device name (e.g. Mac Mail)",
             )}
-            className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+            className={cn(wsInputSm, "flex-1")}
           />
           <Button
             data-testid="btn-create-app-password"
             type="submit"
             size="sm"
             disabled={appBusy || !appName.trim()}
-            className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+            className={wsBtnPrimarySm}
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="h-3.5 w-3.5" />
             <span>{t("settings.security.app_pw_create", "Generate")}</span>
           </Button>
         </form>
@@ -724,26 +756,26 @@ export function AccountSecuritySection({
             {appPasswords.map((ap) => (
               <div
                 key={ap.id}
-                className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                className="flex items-center justify-between gap-3 py-3 text-xs"
               >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[var(--um-ink)]">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-[13px] font-semibold text-[var(--um-ink)]">
                       {ap.name}
                     </span>
-                    <code className="text-[11px] text-[var(--um-ink-secondary)]">
+                    <code className="inline-flex items-center rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-1.5 py-0.5 font-mono text-[11.5px] leading-4 text-[var(--um-ink-secondary)] tabular-nums">
                       {ap.prefix}...
                     </code>
                     {ap.revoked_at && (
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] text-[10px]">
+                      <span className={wsBadgeDanger}>
                         {t("settings.security.app_pw_revoked", "Revoked")}
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-[var(--um-ink-secondary)] tabular-nums">
+                  <div className="text-[11.5px] text-[var(--um-ink-muted)] tabular-nums">
                     {formatFullDate(ap.created_at, i18n.language)}
                     {ap.last_used_at
-                      ? ` • ${t("settings.security.app_pw_last_used", "Last used")}: ${formatFullDate(ap.last_used_at, i18n.language)}`
+                      ? ` · ${t("settings.security.app_pw_last_used", "Last used")}: ${formatFullDate(ap.last_used_at, i18n.language)}`
                       : ""}
                   </div>
                 </div>
@@ -756,10 +788,13 @@ export function AccountSecuritySection({
                       await revokeMailboxAppPassword(ap.id);
                       await loadSecurityExtras();
                     }}
-                    className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
+                    className={cn(
+                      wsIconBtn,
+                      "hover:text-[var(--um-danger-text)]",
+                    )}
                     aria-label={t("settings.security.app_pw_revoke", "Revoke")}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}
               </div>

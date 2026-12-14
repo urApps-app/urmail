@@ -13,12 +13,14 @@ import {
 import {
   vellumEyebrow,
   vellumPageTitle,
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsPopoverContent,
 } from "@/features/workspace/components/vellum";
 import { toast } from "@/components/ui/toast";
 import { useDismissable } from "@/hooks/use-dismissable";
 import { cn } from "@/lib/utils";
 import { POPOUT_BLOCKED_COMPOSE_KEY, useMailEntry } from "../popout-entry";
-import { btnPrimary, btnSecondary } from "./home-widget-chrome";
 
 export function HomeHeader({
   eyebrow,
@@ -44,7 +46,7 @@ export function HomeHeader({
   // trigger instead of leaving focus on <body>.
   useDismissable(newOpen, newMenuRef, () => setNewOpen(false), newTriggerRef);
   return (
-    <header className="flex flex-col gap-4 border-b border-[var(--um-border)] pb-[18px] sm:flex-row sm:items-end sm:justify-between motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200">
+    <header className="ws-enter flex flex-col gap-4 border-b border-[var(--um-border)] pb-[18px] sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         <p className={cn(vellumEyebrow, "mb-1 tabular-nums")}>{eyebrow}</p>
         <h1
@@ -55,11 +57,11 @@ export function HomeHeader({
         </h1>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
         <Link
           to="/workspace/popout/compose"
           data-testid="quick-action-compose"
-          className={btnPrimary}
+          className={wsBtnPrimary}
           onClick={(event) => {
             const result = openCompose(event);
             if (result === "blocked") {
@@ -84,7 +86,7 @@ export function HomeHeader({
             aria-expanded={newOpen}
             aria-haspopup="menu"
             onClick={() => setNewOpen((open) => !open)}
-            className={btnSecondary}
+            className={wsBtnSecondary}
           >
             <Plus className="h-3.5 w-3.5" />
             {t("workspace.home.quick_new")}
@@ -92,17 +94,21 @@ export function HomeHeader({
           <div
             role="menu"
             hidden={!newOpen}
-            className="absolute right-0 z-20 mt-1 min-w-40 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 shadow-[var(--um-shadow-card)]"
+            className={cn(
+              wsPopoverContent,
+              newOpen && "ws-popover-in",
+              "absolute right-0 z-20 mt-1.5 min-w-44 p-1",
+            )}
           >
             {canNewTask && (
               <Link
                 to="/workspace/tasks?new=1"
                 role="menuitem"
                 data-testid="quick-action-task"
-                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                className="flex items-center gap-2 rounded-[var(--um-radius-sm)] px-2.5 py-2 text-[13px] text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 onClick={() => setNewOpen(false)}
               >
-                <CheckSquare className="h-3.5 w-3.5" />
+                <CheckSquare className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
                 {t("workspace.home.quick_new_task")}
               </Link>
             )}
@@ -111,10 +117,10 @@ export function HomeHeader({
                 to="/workspace/notes?new=1"
                 role="menuitem"
                 data-testid="quick-action-note"
-                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                className="flex items-center gap-2 rounded-[var(--um-radius-sm)] px-2.5 py-2 text-[13px] text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 onClick={() => setNewOpen(false)}
               >
-                <FileText className="h-3.5 w-3.5" />
+                <FileText className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
                 {t("workspace.home.quick_new_note")}
               </Link>
             )}
@@ -122,10 +128,10 @@ export function HomeHeader({
               to="/workspace/calendar?new=1"
               role="menuitem"
               data-testid="quick-action-event"
-              className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              className="flex items-center gap-2 rounded-[var(--um-radius-sm)] px-2.5 py-2 text-[13px] text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               onClick={() => setNewOpen(false)}
             >
-              <Calendar className="h-3.5 w-3.5" />
+              <Calendar className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
               {t("workspace.home.quick_new_event")}
             </Link>
           </div>
@@ -137,7 +143,7 @@ export function HomeHeader({
           }
           aria-pressed={editing}
           onClick={onToggleEdit}
-          className={btnSecondary}
+          className={wsBtnSecondary}
         >
           {editing ? (
             <Check className="h-3.5 w-3.5" />

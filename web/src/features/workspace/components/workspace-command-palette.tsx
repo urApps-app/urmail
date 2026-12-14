@@ -61,6 +61,7 @@ import {
 } from "@/features/workspace/apps/workspace-apps-model";
 import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { cn } from "@/lib/utils";
+import { wsDialogContent } from "./vellum";
 
 export interface WorkspaceCommandPaletteProps {
   open: boolean;
@@ -528,10 +529,10 @@ export function WorkspaceCommandPalette({
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogPortal>
-          <DialogOverlay className="bg-black/40" />
+          <DialogOverlay className="bg-black/40 backdrop-blur-[1px]" />
           <DialogPrimitive.Content
             data-testid="workspace-command-palette"
-            className="fixed left-1/2 top-[14vh] z-50 w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--elev-dock)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 focus:outline-none"
+            className="fixed inset-x-3 top-[14vh] z-50 mx-auto w-[calc(100vw-1.5rem)] max-w-xl overflow-hidden rounded-[var(--um-radius-lg)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--ws-elev-modal)] ws-modal-in focus:outline-none"
             onKeyDown={handleKeyDown}
           >
             <DialogHeader className="sr-only">
@@ -558,11 +559,11 @@ export function WorkspaceCommandPalette({
                 placeholder={t("workspace.command.placeholder", {
                   defaultValue: "Search workspace",
                 })}
-                className="h-8 flex-1 border-0 bg-transparent px-0 text-base text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
+                className="h-8 flex-1 border-0 bg-transparent px-0 text-[15px] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
                 autoFocus
               />
               <DialogClose
-                className="hidden shrink-0 rounded-md border border-[var(--um-border)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] sm:inline-flex"
+                className="hidden shrink-0 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink-muted)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] sm:inline-flex"
                 aria-label={t("action.close")}
               >
                 ESC
@@ -575,12 +576,12 @@ export function WorkspaceCommandPalette({
               aria-label={t("workspace.command.results", {
                 defaultValue: "Command results",
               })}
-              className="max-h-[min(24rem,60vh)] space-y-2 overflow-y-auto p-2"
+              className="max-h-[min(24rem,60vh)] space-y-2 overflow-y-auto overscroll-contain p-2 pb-3"
             >
               {groupedSections.length > 0 ? (
                 groupedSections.map((section) => (
                   <div key={section.group} className="space-y-0.5">
-                    <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
+                    <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
                       {section.groupLabel}
                     </div>
                     {section.items.map(({ item, flatIndex }) => {
@@ -600,30 +601,42 @@ export function WorkspaceCommandPalette({
                           }}
                           onClick={() => executeItem(item)}
                           className={cn(
-                            "flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-[var(--um-ink-secondary)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                            "flex min-h-9 w-full items-center justify-between gap-2 rounded-[var(--um-radius-md)] px-2.5 py-1.5 text-left text-[13px] text-[var(--um-ink-secondary)] transition-[background-color,color] duration-[120ms] ease-[var(--ws-ease-out,cubic-bezier(0.22,1,0.36,1))] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                             isActive &&
-                              "bg-[var(--um-nav-active)] font-medium text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]",
+                              "bg-[var(--um-nav-active)] font-medium text-[var(--um-ink-emphasis)] hover:bg-[var(--um-nav-active)]",
                           )}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             {Icon ? (
-                              <Icon className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]" />
+                              <Icon
+                                className={cn(
+                                  "h-4 w-4 shrink-0 transition-colors duration-[120ms]",
+                                  isActive
+                                    ? "text-[var(--um-ink)]"
+                                    : "text-[var(--um-ink-muted)]",
+                                )}
+                              />
                             ) : (
                               <PluginIcon
                                 name={item.iconName}
                                 iconUrl={item.iconUrl}
-                                className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
+                                className={cn(
+                                  "h-4 w-4 shrink-0 transition-colors duration-[120ms]",
+                                  isActive
+                                    ? "text-[var(--um-ink)]"
+                                    : "text-[var(--um-ink-muted)]",
+                                )}
                               />
                             )}
                             <span className="truncate">{item.label}</span>
                           </span>
                           <span className="flex shrink-0 items-center gap-2">
                             {isActive ? (
-                              <span className="text-[11px] text-[var(--um-ink-muted)]">
+                              <kbd className="rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 font-sans text-[11px] leading-none text-[var(--um-ink-secondary)]">
                                 ↵
-                              </span>
+                              </kbd>
                             ) : (
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)] opacity-60" />
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)] opacity-50" />
                             )}
                           </span>
                         </button>
@@ -644,7 +657,7 @@ export function WorkspaceCommandPalette({
               {currentSearch?.pending && (
                 <div
                   role="status"
-                  className="px-2.5 text-xs text-[var(--um-ink-muted)]"
+                  className="px-2.5 py-1 text-xs text-[var(--um-ink-muted)] um-skeleton-fade"
                 >
                   {t("workspace.search.pending")}
                 </div>
@@ -655,7 +668,7 @@ export function WorkspaceCommandPalette({
                 )) && (
                 <div
                   role="status"
-                  className="px-2.5 text-xs text-[var(--um-ink-muted)]"
+                  className="px-2.5 py-1 text-xs text-[var(--um-ink-muted)]"
                 >
                   {t("workspace.search.partial")}
                 </div>
@@ -665,7 +678,7 @@ export function WorkspaceCommandPalette({
             {activeResult && (
               <div
                 data-testid="workspace-command-result-actions"
-                className="flex flex-wrap items-center gap-1.5 border-t border-[var(--um-border)] px-3 py-2 empty:hidden"
+                className="flex flex-wrap items-center gap-1.5 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2 empty:hidden"
                 onKeyDown={(event) => {
                   // Keep Enter/arrows on a plugin button from driving the list.
                   if (
@@ -682,18 +695,24 @@ export function WorkspaceCommandPalette({
                     result_type: activeResult.type,
                     result_id: activeResult.id,
                   }}
-                  buttonClassName="h-7 rounded-lg px-2.5 text-xs"
+                  buttonClassName="h-7 rounded-[var(--um-radius-md)] px-2.5 text-xs"
                 />
               </div>
             )}
 
             <div
               aria-hidden="true"
-              className="hidden items-center gap-4 border-t border-[var(--um-border)] px-4 py-2 text-[11px] text-[var(--um-ink-muted)] sm:flex"
+              className="hidden items-center gap-3 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-4 py-2 text-[11px] text-[var(--um-ink-muted)] sm:flex"
             >
-              <span>↑↓</span>
-              <span>↵</span>
-              <span>esc</span>
+              <kbd className="rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 font-sans">
+                ↑↓
+              </kbd>
+              <kbd className="rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 font-sans">
+                ↵
+              </kbd>
+              <kbd className="rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 font-sans">
+                esc
+              </kbd>
             </div>
           </DialogPrimitive.Content>
         </DialogPortal>
@@ -705,7 +724,7 @@ export function WorkspaceCommandPalette({
             if (!v) setPanelKey(undefined);
           }}
         >
-          <DialogContent>
+          <DialogContent className={cn(wsDialogContent, "ws-modal-in")}>
             <DialogHeader>
               <DialogTitle>{panel.label}</DialogTitle>
             </DialogHeader>

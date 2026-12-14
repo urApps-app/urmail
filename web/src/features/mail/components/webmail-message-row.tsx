@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Archive,
   Star,
   Paperclip,
   ChevronRight,
@@ -25,6 +26,8 @@ import { isSystemSender } from "../lib/system-sender";
 interface WebmailMessageRowProps {
   item: WebmailItem;
   showArrival?: boolean;
+  /** Hide redundant folder badge when browsing that same single folder. */
+  hideFolderBadge?: boolean;
   isSelected: boolean;
   isActive: boolean;
   density: DensityMode;
@@ -36,6 +39,7 @@ interface WebmailMessageRowProps {
   onToggleCheck: (e: React.MouseEvent) => void;
   onToggleStar: (e: React.MouseEvent) => void;
   onToggleThread?: (e: React.MouseEvent) => void;
+  onArchive?: (e: React.MouseEvent) => void;
   onDelete?: (e: React.MouseEvent) => void;
   onToggleRead?: (e: React.MouseEvent) => void;
   onSnooze?: (e: React.MouseEvent) => void;
@@ -87,6 +91,7 @@ const DENSITY = {
 function WebmailMessageRowView({
   item,
   showArrival = false,
+  hideFolderBadge = false,
   isSelected,
   isActive,
   density,
@@ -97,6 +102,7 @@ function WebmailMessageRowView({
   onToggleCheck,
   onToggleStar,
   onToggleThread,
+  onArchive,
   onDelete,
   onToggleRead,
   onSnooze,
@@ -124,7 +130,18 @@ function WebmailMessageRowView({
   const readLabel = item.isUnread
     ? t("webmail_next.mark_read")
     : t("webmail_next.mark_unread");
+  const archiveLabel = t("webmail_next.archive", "Archive");
   const deleteLabel = t("webmail_next.delete");
+  const hasQuickActions = Boolean(
+    onLabel || onSnooze || onToggleRead || onArchive || onDelete,
+  );
+  // Avoid repeating "(N)" inside the sender text when the thread pill already renders N.
+  const threadCountSuffix =
+    (item.threadCount ?? 0) > 1 ? ` (${item.threadCount})` : "";
+  const displaySender =
+    threadCountSuffix && item.sender.endsWith(threadCountSuffix)
+      ? item.sender.slice(0, -threadCountSuffix.length)
+      : item.sender;
   // Spark-style gradient: today → HH:mm, yesterday → label, older → date.
   // i18n may be absent in unit-test doubles — fall back to the browser
   // locale rather than crashing the row.
@@ -192,7 +209,7 @@ function WebmailMessageRowView({
     </p>
   );
   const quickActionClass =
-    "p-0.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]";
+    "p-1 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press";
 
   return (
     <div
@@ -231,17 +248,17 @@ function WebmailMessageRowView({
           : undefined
       }
       data-um-mail-row=""
-      className={`mail-row-item group relative flex max-h-full overflow-hidden rounded-[10px] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
+      className={`mail-row-item group relative flex max-h-full overflow-hidden rounded-[var(--um-radius-md)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
         metrics.row
       } ${
         isActive
-          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
+          ? "bg-[var(--um-row-active)] shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border)]"
           : isSelected
-            ? "bg-[var(--um-row-hover)]"
+            ? "bg-[var(--um-row-selected)]"
             : isChild
               ? "bg-[var(--um-surface-subtle)] hover:bg-[var(--um-row-hover)]"
               : "bg-transparent hover:bg-[var(--um-row-hover)]"
-      } transition-[background-color] duration-150 ease-out`}
+      } transition-[background-color,box-shadow] duration-[140ms] ease-[var(--ws-ease-out)]`}
     >
       {/* Reading indicator: the one 3px brand-blue bar (budgeted). */}
       {isActive && (
@@ -275,7 +292,7 @@ function WebmailMessageRowView({
         {item.isUnread ? (
           <div
             data-testid={`unread-dot-${item.uid}`}
-            className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
+            className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
               isSelected ? "opacity-0" : ""
             }`}
             aria-label={t("webmail_next.row_unread")}
@@ -292,7 +309,7 @@ function WebmailMessageRowView({
             event.stopPropagation();
             onToggleCheck(event);
           }}
-          className={`touch-target absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] ${
+          className={`touch-target absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] ${
             isSelected ? "opacity-100" : "opacity-0"
           }`}
         >
@@ -329,25 +346,23 @@ function WebmailMessageRowView({
               isChild ? childLine1 : metrics.line1
             } ${senderColor}`}
           >
-            {item.sender}
+            {displaySender}
           </span>
 
-          {/* Thread unread count badge pill (shown for multi-message threads or >1 unread) */}
-          {item.unreadCount != null &&
-            item.unreadCount > 0 &&
-            (item.unreadCount > 1 || (item.threadCount ?? 0) > 1) && (
-              <span
-                title={t("webmail_next.conversation_unread", {
-                  count: item.unreadCount,
-                })}
-                aria-label={t("webmail_next.conversation_unread", {
-                  count: item.unreadCount,
-                })}
-                className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] shrink-0"
-              >
-                {item.unreadCount}
-              </span>
-            )}
+          {/* Thread unread count badge pill (shown when >1 unread in thread; single unread uses blue dot) */}
+          {item.unreadCount != null && item.unreadCount > 1 && (
+            <span
+              title={t("webmail_next.conversation_unread", {
+                count: item.unreadCount,
+              })}
+              aria-label={t("webmail_next.conversation_unread", {
+                count: item.unreadCount,
+              })}
+              className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] shrink-0"
+            >
+              {item.unreadCount}
+            </span>
+          )}
           {(item.threadCount ?? 0) > 1 && (
             <button
               data-testid={`thread-toggle-${item.threadId || item.uid}`}
@@ -356,7 +371,7 @@ function WebmailMessageRowView({
               aria-expanded={
                 item.conversationId ? undefined : Boolean(item.isThreadExpanded)
               }
-              className="h-4 px-1 rounded-full text-[11px] font-[650] bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-border-strong)] flex items-center gap-0.5 shrink-0"
+              className="h-4 px-1.5 rounded-full text-[11px] font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-border-strong)]/40 inline-flex items-center gap-0.5 shrink-0 transition-colors"
               title={threadTitle}
             >
               <span>
@@ -397,10 +412,10 @@ function WebmailMessageRowView({
               {badge.label}
             </span>
           ))}
-          {item.folder ? (
+          {!hideFolderBadge && item.folder ? (
             <span
               data-testid={`mail-folder-${item.uid}`}
-              className="shrink-0 text-xs text-[var(--um-ink-secondary)]"
+              className="shrink-0 rounded-[var(--um-radius-sm)] bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] leading-none text-[var(--um-ink-secondary)]"
             >
               {decodeFolderName(item.folder)}
             </span>
@@ -425,9 +440,16 @@ function WebmailMessageRowView({
             />
           </button>
 
-          {/* Timestamp (always visible) + overflow menu trigger. */}
-          <span className="shrink-0 text-[11px] text-[var(--um-ink-muted)] flex items-center gap-1">
-            <span title={dateTitle}>
+          {/* Timestamp (fades on desktop hover when top-right quick actions reveal) + overflow trigger. */}
+          <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
+            <span
+              title={dateTitle}
+              className={
+                hasQuickActions
+                  ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 md:group-focus-within:opacity-0 [@media(hover:none)]:opacity-100"
+                  : undefined
+              }
+            >
               {dateLabel}
               {showArrival && missingSentDate
                 ? ` · ${t("webmail_next.date_missing")}`
@@ -438,7 +460,7 @@ function WebmailMessageRowView({
                 type="button"
                 aria-haspopup="menu"
                 aria-label={t("webmail_next.context_menu")}
-                className="rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 group-focus-within:w-5 group-focus-within:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100"
+                className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 group-focus-within:w-5 group-focus-within:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
                 onClick={(event) => {
                   event.stopPropagation();
                   const rect = event.currentTarget.getBoundingClientRect();
@@ -466,12 +488,18 @@ function WebmailMessageRowView({
         )}
       </div>
 
-      {/* Hover quick actions float over the snippet corner so the narrow
-          list never reflows. */}
-      {(onLabel || onSnooze || onToggleRead || onDelete) && (
+      {/* Hover quick actions anchor in the top-right meta slot (replaces timestamp on desktop hover, never obscuring subject/snippet). */}
+      {hasQuickActions && (
         <span
-          className={`absolute z-10 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] p-0.5 shadow-[var(--um-shadow-card)] ${
-            stacked ? "right-2 bottom-1.5" : "right-8 top-1/2 -translate-y-1/2"
+          data-testid={`mail-row-quick-actions-${item.uid}`}
+          className={`absolute z-10 flex [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1 py-0.5 shadow-[var(--um-shadow-card)] opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-x-0 ${
+            stacked
+              ? onContextMenu
+                ? "right-8 top-1.5"
+                : "right-2 top-1.5"
+              : onContextMenu
+                ? "right-8 top-1/2 -translate-y-1/2"
+                : "right-2 top-1/2 -translate-y-1/2"
           }`}
         >
           {onLabel && (
@@ -513,11 +541,23 @@ function WebmailMessageRowView({
               )}
             </button>
           )}
+          {onArchive && (
+            <button
+              type="button"
+              data-testid={`row-archive-${item.uid}`}
+              onClick={onArchive}
+              className={quickActionClass}
+              aria-label={archiveLabel}
+              title={archiveLabel}
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onDelete && (
             <button
               type="button"
               onClick={onDelete}
-              className="p-0.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-surface-muted)]"
+              className="p-1 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press"
               aria-label={deleteLabel}
               title={deleteLabel}
             >
@@ -543,6 +583,7 @@ export function webmailMessageRowPropsAreEqual(
     a.date === b.date &&
     a.internalDate === b.internalDate &&
     prev.showArrival === next.showArrival &&
+    prev.hideFolderBadge === next.hideFolderBadge &&
     a.snippet === b.snippet &&
     a.isUnread === b.isUnread &&
     a.isStarred === b.isStarred &&

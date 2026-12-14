@@ -129,6 +129,16 @@ describe("NotesPage", () => {
     expect(preview.textContent).toContain("Launch Plan");
     expect(preview.textContent).toContain("Verify migrations");
 
+    // Unified full-width document header contains both title and links bar above split body
+    const editorHeader = screen.getByTestId("note-editor-header");
+    expect(editorHeader.contains(screen.getByTestId("note-title-input"))).toBe(
+      true,
+    );
+    expect(editorHeader.contains(screen.getByTestId("note-links-bar"))).toBe(
+      true,
+    );
+    expect(editorHeader.contains(preview)).toBe(false);
+
     // Linked task and linked email chips
     const taskChip = screen.getByTestId("note-linked-task-42");
     expect(taskChip.textContent).toContain("#42");

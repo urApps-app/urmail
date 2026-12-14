@@ -1,6 +1,14 @@
+import type { CSSProperties } from "react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import {
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsPopoverContent,
+} from "../components/vellum";
 import type { SyncNotification } from "./sync-types";
 
 export interface SyncUndoState {
@@ -40,7 +48,18 @@ export function SyncUndoBar({
   label: string;
 }) {
   const { t } = useTranslation();
-  const remaining = state.untilMs - now;
+  const remaining = Math.max(0, state.untilMs - now);
+  const initialWindowRef = useRef<{ outboxId: number; durationMs: number }>({
+    outboxId: state.outboxId,
+    durationMs: Math.max(1000, remaining),
+  });
+  if (initialWindowRef.current.outboxId !== state.outboxId) {
+    initialWindowRef.current = {
+      outboxId: state.outboxId,
+      durationMs: Math.max(1000, remaining),
+    };
+  }
+  const undoDurationMs = initialWindowRef.current.durationMs;
   const notifies = state.recipientCount > 0;
   let message: string;
   switch (state.phase) {
@@ -74,56 +93,81 @@ export function SyncUndoBar({
       data-testid="sync-undo-bar"
       data-phase={state.phase}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-4 py-3 text-[13px] text-[var(--um-ink)] shadow-[var(--um-shadow-card)]">
-        <p role="status" className="min-w-0 flex-1">
-          {message}
-          {state.phase === "done" && !state.undoOnly && (
-            <span className="block text-xs text-[var(--um-ink-muted)]">
-              {t("workspace.sync.undo.correct_hint")}
-            </span>
+      <div
+        className={cn(
+          wsPopoverContent,
+          "ws-view-enter relative overflow-hidden border-[var(--um-border-strong)] px-4 py-3 text-[13px] text-[var(--um-ink)]",
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p role="status" className="min-w-0 flex-1">
+            {message}
+            {state.phase === "done" && !state.undoOnly && (
+              <span className="block text-xs text-[var(--um-ink-muted)]">
+                {t("workspace.sync.undo.correct_hint")}
+              </span>
+            )}
+            {state.error && (
+              <span
+                role="alert"
+                className="block text-xs text-[var(--um-danger-text)]"
+              >
+                {state.error}
+              </span>
+            )}
+          </p>
+          {(state.phase === "counting" || state.phase === "undoing") && (
+            <>
+              <span
+                role="timer"
+                aria-label={t("workspace.sync.undo.remaining_aria")}
+                className="rounded-[var(--um-radius-sm)] bg-[var(--um-surface-muted)] px-1.5 py-0.5 font-mono text-xs tabular-nums text-[var(--um-ink-secondary)]"
+                data-testid="sync-undo-countdown"
+              >
+                {formatCountdown(remaining)}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className={wsBtnSecondarySm}
+                disabled={state.phase === "undoing"}
+                onClick={onUndo}
+                data-testid="sync-undo-button"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("workspace.sync.undo.action")}
+              </Button>
+            </>
           )}
-          {state.error && (
-            <span
-              role="alert"
-              className="block text-xs text-[var(--um-danger-text)]"
-            >
-              {state.error}
-            </span>
-          )}
-        </p>
-        {(state.phase === "counting" || state.phase === "undoing") && (
-          <>
-            <span
-              role="timer"
-              aria-label={t("workspace.sync.undo.remaining_aria")}
-              className="tabular-nums text-[var(--um-ink-secondary)]"
-              data-testid="sync-undo-countdown"
-            >
-              {formatCountdown(remaining)}
-            </span>
+          {(state.phase === "done" || state.phase === "undone") && (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              disabled={state.phase === "undoing"}
-              onClick={onUndo}
-              data-testid="sync-undo-button"
+              variant="ghost"
+              className={wsIconBtn}
+              onClick={onDismiss}
+              aria-label={t("workspace.sync.undo.dismiss")}
             >
-              <Undo2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              {t("workspace.sync.undo.action")}
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
-          </>
-        )}
-        {(state.phase === "done" || state.phase === "undone") && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onDismiss}
-            aria-label={t("workspace.sync.undo.dismiss")}
+          )}
+        </div>
+        {state.phase === "counting" && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--um-surface-muted)]"
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
+            <div
+              key={state.outboxId}
+              className="ws-undo-progress h-full w-full bg-[var(--um-cta)]"
+              style={
+                {
+                  "--ws-undo-duration": `${undoDurationMs}ms`,
+                } as CSSProperties
+              }
+            />
+          </div>
         )}
       </div>
     </div>

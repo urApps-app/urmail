@@ -20,8 +20,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { vellumTag } from "@/features/workspace/components/vellum";
+import {
+  mailReadEntryPath,
+  POPOUT_BLOCKED_READ_KEY,
+  useMailEntry,
+} from "@/features/workspace/popout-entry";
+import {
+  wsBadgeNeutral,
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsDrawerContent,
+  wsInput,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import type {
   TaskPriority,
   TaskScopeType,
@@ -29,11 +42,12 @@ import type {
   WorkspaceTask,
 } from "./types";
 
-const FIELD =
-  "rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-[var(--brand-primary)]";
-const LABEL = "text-xs font-medium text-[var(--um-ink-secondary)]";
-const SELECT_CONTENT =
-  "border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)]";
+const DRAWER_LABEL = "text-xs font-medium text-[var(--um-ink-secondary)]";
+const DRAWER_INPUT = cn(wsInput, "shadow-none");
+const DRAWER_SELECT = cn(
+  wsInput,
+  "flex items-center justify-between shadow-none",
+);
 
 export interface TaskFormValues {
   title: string;
@@ -78,6 +92,7 @@ export function TaskDrawer({
   onSubmit,
 }: TaskDrawerProps) {
   const { t } = useTranslation();
+  const { openRead } = useMailEntry();
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -148,17 +163,20 @@ export function TaskDrawer({
       <SheetContent
         side="right"
         data-testid="task-dialog"
-        className="flex h-full w-[min(100vw,420px)] max-w-[420px] flex-col gap-0 overflow-hidden border-[var(--um-border)] bg-[var(--um-surface)] p-0 text-[var(--um-ink)] shadow-[var(--um-shadow-card)] sm:max-w-[420px]"
+        className={cn(
+          wsDrawerContent,
+          "flex h-full w-[min(100vw,420px)] max-w-[420px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[420px]",
+        )}
       >
         <SheetHeader className="space-y-1 border-b border-[var(--um-border)] px-6 pb-4 pt-5 pr-12 text-left">
-          <SheetTitle className="text-[17px] font-semibold leading-snug tracking-[-0.015em] text-[var(--um-ink)]">
+          <SheetTitle className="text-[17px] font-semibold leading-snug tracking-[-0.015em] text-[var(--um-ink-emphasis)]">
             {linkError
               ? t("workspace.tasks.dialog.missing_title")
               : isEdit
                 ? t("workspace.tasks.dialog.edit_title")
                 : t("workspace.tasks.dialog.create_title")}
           </SheetTitle>
-          <SheetDescription className="text-[13px] text-[var(--um-ink-muted)]">
+          <SheetDescription className="text-[13px] text-[var(--um-ink-secondary)]">
             {linkError
               ? t("workspace.tasks.dialog.missing_body")
               : isEdit
@@ -180,7 +198,7 @@ export function TaskDrawer({
                 type="button"
                 data-testid="task-dialog-retry"
                 onClick={onRetryLink}
-                className="h-9 rounded-lg bg-[var(--um-cta)] px-4 text-[13px] font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                className={wsBtnPrimary}
               >
                 {t("workspace.tasks.dialog.retry")}
               </Button>
@@ -188,7 +206,7 @@ export function TaskDrawer({
                 type="button"
                 variant="outline"
                 onClick={() => onOpenChange(false)}
-                className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3.5 text-[13px] font-medium text-[var(--um-ink)]"
+                className={wsBtnSecondary}
               >
                 {t("action.close")}
               </Button>
@@ -204,20 +222,48 @@ export function TaskDrawer({
                 {sourceSubject && (
                   <div
                     data-testid="task-dialog-source-badge"
-                    className="flex items-center gap-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2 text-xs"
+                    className="flex items-center gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2 text-xs"
                   >
                     <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
-                    <span className="text-[var(--um-ink-muted)]">
+                    <span className="shrink-0 text-[var(--um-ink-muted)]">
                       {t("workspace.tasks.source_email_label")}:
                     </span>
-                    <span className={cn(vellumTag, "max-w-[280px] truncate")}>
-                      {sourceSubject}
-                    </span>
+                    {sourceFolder && sourceMessageUid ? (
+                      <a
+                        href={mailReadEntryPath(sourceFolder, sourceMessageUid)}
+                        onClick={(event) => {
+                          if (
+                            openRead(event, sourceFolder, sourceMessageUid) ===
+                            "blocked"
+                          ) {
+                            toast({
+                              title: t(POPOUT_BLOCKED_READ_KEY, {
+                                defaultValue:
+                                  "Allow pop-up windows to open mail in a new window",
+                              }),
+                              variant: "warning",
+                            });
+                          }
+                        }}
+                        className={cn(
+                          wsBadgeNeutral,
+                          "ws-press max-w-[240px] truncate transition-colors hover:border-[var(--um-border-strong)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                        )}
+                      >
+                        <span className="truncate">{sourceSubject}</span>
+                      </a>
+                    ) : (
+                      <span
+                        className={cn(wsBadgeNeutral, "max-w-[240px] truncate")}
+                      >
+                        <span className="truncate">{sourceSubject}</span>
+                      </span>
+                    )}
                   </div>
                 )}
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="task-title-input" className={LABEL}>
+                  <Label htmlFor="task-title-input" className={DRAWER_LABEL}>
                     {t("workspace.tasks.field.title")}
                   </Label>
                   <Input
@@ -227,10 +273,10 @@ export function TaskDrawer({
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={t("workspace.tasks.field.title_placeholder")}
                     autoFocus
-                    className={cn(FIELD, "h-9")}
+                    className={DRAWER_INPUT}
                   />
                   {validationError && (
-                    <p className="text-xs text-[var(--um-danger-strong)]">
+                    <p className="text-xs text-[var(--um-danger-text)]">
                       {validationError}
                     </p>
                   )}
@@ -238,7 +284,10 @@ export function TaskDrawer({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="task-description-input" className={LABEL}>
+                    <Label
+                      htmlFor="task-description-input"
+                      className={DRAWER_LABEL}
+                    >
                       {t("workspace.tasks.field.description")}
                     </Label>
                   </div>
@@ -251,13 +300,16 @@ export function TaskDrawer({
                     placeholder={t(
                       "workspace.tasks.field.description_placeholder",
                     )}
-                    className={cn(FIELD, "min-h-0 leading-relaxed")}
+                    className={cn(
+                      DRAWER_INPUT,
+                      "h-auto min-h-[84px] py-2 leading-relaxed",
+                    )}
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label className={LABEL}>
+                    <Label className={DRAWER_LABEL}>
                       {t("workspace.tasks.field.status")}
                     </Label>
                     <Select
@@ -266,11 +318,11 @@ export function TaskDrawer({
                     >
                       <SelectTrigger
                         data-testid="task-status-select"
-                        className={cn(FIELD, "h-9")}
+                        className={DRAWER_SELECT}
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className={SELECT_CONTENT}>
+                      <SelectContent className={wsPopoverContent}>
                         <SelectItem value="todo">
                           {t("workspace.tasks.status.todo")}
                         </SelectItem>
@@ -288,7 +340,7 @@ export function TaskDrawer({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className={LABEL}>
+                    <Label className={DRAWER_LABEL}>
                       {t("workspace.tasks.field.priority")}
                     </Label>
                     <Select
@@ -297,11 +349,11 @@ export function TaskDrawer({
                     >
                       <SelectTrigger
                         data-testid="task-priority-select"
-                        className={cn(FIELD, "h-9")}
+                        className={DRAWER_SELECT}
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className={SELECT_CONTENT}>
+                      <SelectContent className={wsPopoverContent}>
                         <SelectItem value="low">
                           {t("workspace.tasks.priority.low")}
                         </SelectItem>
@@ -321,7 +373,7 @@ export function TaskDrawer({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="task-due-input" className={LABEL}>
+                    <Label htmlFor="task-due-input" className={DRAWER_LABEL}>
                       {t("workspace.tasks.field.due_date")}
                     </Label>
                     <Input
@@ -330,12 +382,12 @@ export function TaskDrawer({
                       type="date"
                       value={dueAt}
                       onChange={(e) => setDueAt(e.target.value)}
-                      className={cn(FIELD, "h-9")}
+                      className={cn(DRAWER_INPUT, "tabular-nums")}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className={LABEL}>
+                    <Label className={DRAWER_LABEL}>
                       {t("workspace.tasks.field.scope")}
                     </Label>
                     <Select
@@ -344,11 +396,11 @@ export function TaskDrawer({
                     >
                       <SelectTrigger
                         data-testid="task-scope-select"
-                        className={cn(FIELD, "h-9")}
+                        className={DRAWER_SELECT}
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className={SELECT_CONTENT}>
+                      <SelectContent className={wsPopoverContent}>
                         <SelectItem value="personal">
                           {t("workspace.tasks.scope.personal")}
                         </SelectItem>
@@ -367,7 +419,7 @@ export function TaskDrawer({
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="task-assignee-input" className={LABEL}>
+                  <Label htmlFor="task-assignee-input" className={DRAWER_LABEL}>
                     {t("workspace.tasks.field.assignee")}
                   </Label>
                   <Input
@@ -379,7 +431,7 @@ export function TaskDrawer({
                     placeholder={t(
                       "workspace.tasks.field.assignee_placeholder",
                     )}
-                    className={cn(FIELD, "h-9")}
+                    className={DRAWER_INPUT}
                   />
                 </div>
               </div>
@@ -409,7 +461,7 @@ export function TaskDrawer({
                     variant="outline"
                     onClick={() => onOpenChange(false)}
                     disabled={saving}
-                    className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3.5 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
+                    className={wsBtnSecondary}
                   >
                     {t("action.cancel")}
                   </Button>
@@ -417,7 +469,7 @@ export function TaskDrawer({
                     type="submit"
                     data-testid="task-dialog-submit"
                     disabled={saving}
-                    className="h-9 rounded-lg bg-[var(--um-cta)] px-4 text-[13px] font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                    className={wsBtnPrimary}
                   >
                     {saving
                       ? t("action.saving")

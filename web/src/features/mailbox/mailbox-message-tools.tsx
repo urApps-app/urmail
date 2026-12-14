@@ -7,6 +7,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  wsBtnSecondarySm,
+  wsDialogContent,
+} from "@/features/workspace/components/vellum";
 import { getMailboxToken, MessageDetail, formatFrom } from "./mailbox-api";
 import { sanitizeHtmlMail } from "./sanitize-html-mail";
 
@@ -164,6 +168,7 @@ export function MailboxMessageTools({
         <Button
           size="sm"
           variant="outline"
+          className={`${wsBtnSecondarySm} h-7 text-xs`}
           disabled={busy || !message.uid_validity}
           onClick={() => void read("headers")}
         >
@@ -172,6 +177,7 @@ export function MailboxMessageTools({
         <Button
           size="sm"
           variant="outline"
+          className={`${wsBtnSecondarySm} h-7 text-xs`}
           disabled={busy || !message.uid_validity}
           onClick={() => void read("download")}
         >
@@ -181,17 +187,23 @@ export function MailboxMessageTools({
           <Button
             size="sm"
             variant="outline"
+            className={`${wsBtnSecondarySm} h-7 text-xs`}
             onClick={() => controller.current?.abort()}
           >
             {t("action.cancel")}
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={print}>
+        <Button
+          size="sm"
+          variant="outline"
+          className={`${wsBtnSecondarySm} h-7 text-xs`}
+          onClick={print}
+        >
           {t("page.webmail.print_message")}
         </Button>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-[var(--um-danger-text)]">
           {t("page.webmail.message_tool_failed")}
         </p>
       )}
@@ -201,11 +213,13 @@ export function MailboxMessageTools({
           if (!open) setHeaders(null);
         }}
       >
-        <DialogContent className="max-w-3xl max-h-[85dvh] overflow-auto rounded-xl border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--elev-dock)]">
+        <DialogContent
+          className={`ws-modal-in max-w-3xl max-h-[85dvh] overflow-auto ${wsDialogContent}`}
+        >
           <DialogHeader>
             <DialogTitle>{t("page.webmail.view_headers")}</DialogTitle>
           </DialogHeader>
-          <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-3 font-mono text-xs text-[var(--um-ink-secondary)]">
+          <pre className="whitespace-pre-wrap break-all rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-ground)] p-3 font-mono text-xs text-[var(--um-ink-secondary)]">
             {headers}
           </pre>
         </DialogContent>

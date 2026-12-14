@@ -127,7 +127,13 @@ describe("TasksPage", () => {
     );
     expect(screen.queryByTestId("task-source-badge-2")).toBeNull();
 
+    // Compact status select avoids wide fixed-width gap
+    expect(screen.getByTestId("task-row-status-1").className).not.toContain(
+      "w-[118px]",
+    );
+
     // Switch to Kanban board view
+    expect(screen.getByTestId("segmented-indicator")).toBeTruthy();
     fireEvent.click(screen.getByTestId("tasks-view-board-btn"));
     expect(screen.getByTestId("tasks-board-view")).toBeTruthy();
     expect(screen.getByTestId("tasks-board-column-todo")).toBeTruthy();

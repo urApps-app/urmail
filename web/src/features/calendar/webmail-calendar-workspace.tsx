@@ -62,12 +62,14 @@ import {
 import { CalendarSidebar } from "./calendar-sidebar";
 import { CalendarToolbar } from "./calendar-toolbar";
 import {
+  calDangerBtn,
   calDialogContent,
   calDialogFooter,
   calDialogHeader,
   calDialogTitle,
   calSecondaryBtn,
 } from "./calendar-styles";
+import { useDocumentTitle } from "@/features/workspace/components/use-document-title";
 import { CalendarMonthView } from "./calendar-month-view";
 import { CalendarTimeGrid } from "./calendar-time-grid";
 import { CalendarAgendaView } from "./calendar-agenda-view";
@@ -109,6 +111,7 @@ function WebmailCalendarWorkspaceDefault({
   hideBackToMail = false,
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
+  useDocumentTitle(t("webmail_next.calendar_title"));
   const cache = useQueryClient();
   const apiError = useSyncAwareApiError();
   const locationCtx = useContext(UNSAFE_LocationContext);
@@ -1125,13 +1128,14 @@ function WebmailCalendarWorkspaceDefault({
         )}
 
         {/* Main Split: Left Sidebar + 4-View Surface */}
-        <div className="flex flex-1 flex-col md:flex-row overflow-hidden">
+        <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
           {sidebarOpen && (
             <CalendarSidebar
               selectedDate={anchorDate}
               onSelectDate={(date) => setAnchorDate(date)}
               calendars={calendars}
               visibleCalendarIds={visibleCalendarIds}
+              readOnlyCalendarIds={readOnlyCalendars}
               onToggleCalendar={handleToggleCalendar}
               onCreateCalendar={handleCreateCalendar}
               onUpdateCalendar={handleUpdateCalendar}
@@ -1143,7 +1147,10 @@ function WebmailCalendarWorkspaceDefault({
             />
           )}
 
-          <div className="flex flex-1 flex-col overflow-hidden">
+          <div
+            key={effectiveView}
+            className="ws-view-enter flex flex-1 flex-col overflow-hidden"
+          >
             {effectiveView === "month" && (
               <CalendarMonthView
                 anchorDate={anchorDate}
@@ -1296,6 +1303,7 @@ function WebmailCalendarWorkspaceDefault({
                     variant="destructive"
                     disabled={busy}
                     onClick={() => void handleConfirmNonRecurringDelete()}
+                    className={calDangerBtn}
                   >
                     {t("action.delete")}
                   </Button>

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { wsPopoverContent } from "@/features/workspace/components/vellum";
 import type { MessageDetail } from "./mailbox-api";
 
 type Props = {
@@ -98,7 +99,13 @@ export function MailboxSecurityDetails({
         aria-expanded={expanded}
         aria-controls={id}
         onClick={() => setExpanded(!expanded)}
-        className={`inline-flex items-center gap-1 rounded px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${alert ? "bg-destructive/10 text-destructive font-semibold" : record?.status === "pass" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground hover:underline"}`}
+        className={`inline-flex items-center gap-1 rounded-[var(--um-radius-sm)] px-2 py-0.5 transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
+          alert
+            ? "border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-destructive font-semibold"
+            : record?.status === "pass"
+              ? "border border-[var(--um-success-border)] bg-[var(--um-success-fill)] text-[var(--um-success-text)] font-medium"
+              : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+        }`}
       >
         {alert ? (
           <ShieldAlert className="size-3.5" aria-hidden />
@@ -107,7 +114,7 @@ export function MailboxSecurityDetails({
         ) : null}
         {label}
         <ChevronDown
-          className={`size-3 ${expanded ? "rotate-180" : ""}`}
+          className={`size-3 transition-transform duration-150 ${expanded ? "rotate-180" : ""}`}
           aria-hidden
         />
       </button>
@@ -115,7 +122,7 @@ export function MailboxSecurityDetails({
         <div
           id={id}
           data-testid="security-details-popover"
-          className="absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-lg border border-[var(--um-border,var(--border))] bg-[var(--um-surface,var(--background))] p-2.5 text-muted-foreground shadow-lg break-words"
+          className={`ws-popover-in absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 p-2.5 text-[var(--um-ink-secondary)] break-words ${wsPopoverContent}`}
         >
           {record && (
             <div>

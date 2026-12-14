@@ -23,6 +23,13 @@ import {
 } from "./mailbox-api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { isSyncConfirmCancelled } from "@/features/workspace/sync/sync-confirm-flow";
+import {
+  vellumCard,
+  wsBadgeSuccess,
+  wsBadgeWarning,
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+} from "@/features/workspace/components/vellum";
 import { rsvpPeopleEvent } from "./mailbox-people-api";
 
 export type CalendarInvitationAction =
@@ -250,30 +257,30 @@ function InvitationPanelBody(props: Props) {
     <section
       key={sourceKey}
       aria-label={t("invitation.title")}
-      className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-4 text-sm text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+      className={`space-y-3 p-4 text-sm text-[var(--um-ink)] ${vellumCard}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2.5">
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ai-accent-strong)]">
+          <span className="flex h-7 w-7 items-center justify-center rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ai-accent-strong)]">
             <Calendar className="h-4 w-4" />
           </span>
-          <h3 className="font-semibold text-[var(--um-ink)]">
+          <h3 className="font-semibold text-[var(--um-ink-emphasis)]">
             {t("invitation.title")}
           </h3>
           {data.verification === "verified" ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-2 py-0.5 text-xs font-medium text-[var(--um-success-text)]">
+            <span className={wsBadgeSuccess}>
               <ShieldCheck className="h-3 w-3 shrink-0" />
               <span>{t("invitation.verified")}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] px-2 py-0.5 text-xs font-medium text-[var(--um-warning-text)]">
+            <span className={wsBadgeWarning}>
               <AlertTriangle className="h-3 w-3 shrink-0" />
               <span>{t("invitation.unverified")}</span>
             </span>
           )}
         </div>
         <Link
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)]"
+          className={`${wsBtnSecondarySm} h-7 text-xs`}
           to={
             data.linked_event?.id && data.event?.starts_at
               ? `/workspace/calendar?event=${data.linked_event.id}&date=${encodeURIComponent(data.event.starts_at.slice(0, 10))}`
@@ -286,11 +293,11 @@ function InvitationPanelBody(props: Props) {
       </div>
 
       {data.event && (
-        <div className="space-y-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-3">
+        <div className="space-y-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3">
           <p className="break-words text-sm font-semibold text-[var(--um-ink)]">
             {data.event.summary}
           </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-secondary)]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-secondary)] tabular-nums">
             <span className="inline-flex items-center gap-1.5">
               <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]" />
               <span>
@@ -376,10 +383,10 @@ function InvitationPanelBody(props: Props) {
                 onClick={() => void apply(action)}
                 className={
                   isSelected
-                    ? "h-8 rounded-lg border-transparent bg-[var(--um-ai-accent-strong)] px-3 text-xs font-medium text-white hover:opacity-90"
+                    ? "h-8 rounded-[var(--um-radius-md)] border-transparent bg-[var(--um-ai-accent-strong)] px-3 text-xs font-medium text-white hover:opacity-90 ws-press"
                     : primary
-                      ? "h-8 rounded-lg border-transparent bg-[var(--um-cta)] px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
-                      : "h-8 rounded-lg border-[var(--um-border)] bg-[var(--um-surface-muted)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                      ? wsBtnPrimarySm
+                      : wsBtnSecondarySm
                 }
               >
                 {t(ACTION_LABEL_KEY[action])}

@@ -18,6 +18,17 @@ import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { cn } from "@/lib/utils";
 import { CheckCircle2 } from "lucide-react";
+import {
+  vellumCard,
+  wsBtnDanger,
+  wsBtnDangerOutline,
+  wsBtnQuiet,
+  wsBtnSecondary,
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsInput,
+} from "../components/vellum";
+import { WorkspaceSegmentedControl } from "../components/segmented-control";
 import { davSourcesKey, type DAVSource } from "../dav-sources";
 import {
   actOnSyncIssue,
@@ -142,6 +153,7 @@ function IssueRow({
                 type="button"
                 size="sm"
                 variant="outline"
+                className={wsBtnSecondarySm}
                 disabled={busy}
                 onClick={() => onAction(issue, "retry")}
               >
@@ -152,6 +164,7 @@ function IssueRow({
                   type="button"
                   size="sm"
                   variant="outline"
+                  className={wsBtnSecondarySm}
                   disabled={busy}
                   onClick={() => onResend(issue)}
                 >
@@ -162,6 +175,7 @@ function IssueRow({
                 type="button"
                 size="sm"
                 variant="ghost"
+                className={wsBtnQuiet}
                 disabled={busy}
                 onClick={() => onAction(issue, "dismiss")}
               >
@@ -173,6 +187,7 @@ function IssueRow({
                     type="button"
                     size="sm"
                     variant="destructive"
+                    className={wsBtnDangerOutline}
                     disabled={busy}
                     onClick={() => {
                       setDiscarding(false);
@@ -185,6 +200,7 @@ function IssueRow({
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className={wsBtnQuiet}
                     onClick={() => setDiscarding(false)}
                   >
                     {t("workspace.sync.issues.cancel")}
@@ -195,6 +211,7 @@ function IssueRow({
                   type="button"
                   size="sm"
                   variant="ghost"
+                  className={wsBtnQuiet}
                   disabled={busy}
                   onClick={() => setDiscarding(true)}
                 >
@@ -319,7 +336,10 @@ function HeldConfirmDialog({
         }
       }}
     >
-      <DialogContent className="max-w-md" data-testid="sync-held-dialog">
+      <DialogContent
+        className={cn(wsDialogContent, "ws-modal-in max-w-md")}
+        data-testid="sync-held-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("workspace.sync.issues.held_title")}</DialogTitle>
           <DialogDescription>
@@ -336,6 +356,7 @@ function HeldConfirmDialog({
             autoComplete="current-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            className={wsInput}
           />
         </div>
         {error && (
@@ -347,6 +368,7 @@ function HeldConfirmDialog({
           <Button
             type="button"
             variant="outline"
+            className={wsBtnSecondary}
             disabled={busy}
             onClick={() => {
               setPassword("");
@@ -358,6 +380,7 @@ function HeldConfirmDialog({
           <Button
             type="button"
             variant="destructive"
+            className={wsBtnDanger}
             disabled={busy}
             onClick={() => {
               const value = password;
@@ -469,57 +492,40 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
 
   return (
     <section
-      className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-5 shadow-[var(--um-shadow-card)]"
+      className={cn(vellumCard, "space-y-4 p-5")}
       data-testid="sync-issues-panel"
       aria-labelledby="sync-issues-heading"
     >
-      <div className="space-y-1">
-        <h2
-          id="sync-issues-heading"
-          className="text-sm font-semibold text-[var(--um-ink)]"
-        >
-          {t("workspace.sync.issues.title")}
-        </h2>
-        <p className="text-xs text-[var(--um-ink-muted)]">
-          {t("workspace.sync.issues.description")}
-        </p>
-      </div>
-      <div
-        role="tablist"
-        aria-label={t("workspace.sync.issues.tabs_aria")}
-        className="flex flex-wrap gap-1 border-b border-[var(--um-border)]"
-      >
-        {TABS.map((kind) => {
-          const count = countFor(kind);
-          return (
-            <button
-              key={kind}
-              type="button"
-              role="tab"
-              id={`sync-issues-tab-${kind}`}
-              aria-selected={tab === kind}
-              aria-controls="sync-issues-tabpanel"
-              tabIndex={tab === kind ? 0 : -1}
-              onClick={() => {
-                setTab(kind);
-                setError(null);
-              }}
-              className={cn(
-                "-mb-px border-b-2 px-3 py-2 text-[13px] transition-colors",
-                tab === kind
-                  ? "border-[var(--um-ink)] font-semibold text-[var(--um-ink)]"
-                  : "border-transparent text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]",
-              )}
-            >
-              {t(TAB_KEYS[kind])}
-              {count > 0 && (
-                <span className="ml-1.5 rounded-full bg-[var(--um-surface-muted)] px-1.5 text-[11px] tabular-nums">
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2
+            id="sync-issues-heading"
+            className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)]"
+          >
+            {t("workspace.sync.issues.title")}
+          </h2>
+          <p className="text-xs text-[var(--um-ink-muted)]">
+            {t("workspace.sync.issues.description")}
+          </p>
+        </div>
+        <WorkspaceSegmentedControl
+          role="tablist"
+          size="sm"
+          ariaLabel={t("workspace.sync.issues.tabs_aria")}
+          value={tab}
+          onValueChange={(next) => {
+            setTab(next);
+            setError(null);
+          }}
+          options={TABS.map((kind) => {
+            const count = countFor(kind);
+            return {
+              value: kind,
+              label: t(TAB_KEYS[kind]),
+              badge: count > 0 ? count : undefined,
+            };
+          })}
+        />
       </div>
       <div
         role="tabpanel"

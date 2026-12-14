@@ -101,7 +101,7 @@ export function makeTasksWidget(input: {
               data-testid="quick-task-add-btn"
               className={cn(
                 btnSecondary,
-                "h-[34px] shrink-0 disabled:cursor-not-allowed disabled:opacity-50",
+                "shrink-0 disabled:cursor-not-allowed",
               )}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -135,6 +135,8 @@ export function makeTasksWidget(input: {
                   dueMs >= startOfToday.getTime() &&
                   dueMs < startOfTomorrow.getTime();
 
+                const isCompleting = completingTaskId === task.id;
+
                 return (
                   <li
                     key={task.id}
@@ -145,13 +147,22 @@ export function makeTasksWidget(input: {
                       <Checkbox
                         aria-label={task.title}
                         data-testid={`home-task-checkbox-${task.id}`}
-                        checked={completingTaskId === task.id}
-                        disabled={completingTaskId === task.id}
+                        checked={isCompleting}
+                        disabled={isCompleting}
                         onCheckedChange={() => onCompleteTask(task.id)}
+                        className={cn(
+                          "transition-transform duration-150",
+                          isCompleting && "ws-check-pop",
+                        )}
                       />
                       <Link
                         to={`/workspace/tasks?task=${task.id}`}
-                        className="truncate text-[13.5px] text-[var(--um-ink)] hover:underline underline-offset-4"
+                        className={cn(
+                          "truncate text-[13.5px] transition-colors hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] rounded-[var(--um-radius-sm)]",
+                          isCompleting
+                            ? "line-through text-[var(--um-ink-muted)]"
+                            : "text-[var(--um-ink)]",
+                        )}
                       >
                         {task.title}
                       </Link>

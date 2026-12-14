@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
+import { wsIconBtn } from "./components/vellum";
 
 // Kept separate from notifications-page so the shell can render the bell
 // without pulling the whole notifications page into the first-paint bundle.
@@ -39,11 +41,11 @@ export function NotificationBell({
       }
       title={label}
       to="/workspace/notifications"
-      className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+      className={cn(wsIconBtn, "relative")}
     >
       <Bell className="h-4 w-4" aria-hidden="true" />
       {!!unread.data?.items?.length && (
-        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
+        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--um-sidebar)]" />
       )}
     </Link>
   );

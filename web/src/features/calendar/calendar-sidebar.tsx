@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Link2,
+  Lock,
   Pencil,
   Plus,
   Trash2,
@@ -22,6 +24,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  vellumCard,
+  vellumNavItem,
+  wsBadgeWarning,
+} from "@/features/workspace/components/vellum";
 import type {
   CalendarDraft,
   MailboxCalendar,
@@ -39,11 +46,13 @@ import {
   type WeekStartDay,
 } from "./calendar-utils";
 import {
+  calDangerBtn,
   calDialogContent,
   calDialogFooter,
   calDialogHeader,
   calDialogTitle,
   calInput,
+  calInputSm,
   calLabel,
   calPrimaryBtn,
   calSecondaryBtn,
@@ -55,6 +64,7 @@ interface CalendarSidebarProps {
   onSelectDate: (date: Date) => void;
   calendars: MailboxCalendar[];
   visibleCalendarIds: Set<number>;
+  readOnlyCalendarIds?: Set<number>;
   onToggleCalendar: (id: number) => void;
   onCreateCalendar: (draft: CalendarDraft) => Promise<void>;
   onUpdateCalendar: (id: number, draft: CalendarDraft) => Promise<void>;
@@ -70,6 +80,7 @@ export function CalendarSidebar({
   onSelectDate,
   calendars,
   visibleCalendarIds,
+  readOnlyCalendarIds,
   onToggleCalendar,
   onCreateCalendar,
   onUpdateCalendar,
@@ -196,12 +207,12 @@ export function CalendarSidebar({
       )}
       <aside
         data-testid="calendar-sidebar"
-        className="fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col gap-5 overflow-y-auto border-r border-[var(--um-border)] bg-[var(--um-ground)] p-4 shadow-[var(--um-shadow-card)] md:static md:w-64 md:shadow-none"
+        className="fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col gap-5 overflow-y-auto border-r border-[var(--um-border)] bg-[var(--um-sidebar)] p-3.5 shadow-[var(--ws-elev-drawer)] md:static md:w-[240px] md:shadow-none"
       >
-        {/* Mini Calendar */}
+        {/* Mini Calendar — fixed 28×28 square cells with absolute-positioned event dots */}
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
-            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)] tabular-nums">
               {miniTitle}
             </span>
             <div className="flex items-center gap-0.5">
@@ -211,7 +222,7 @@ export function CalendarSidebar({
                 variant="ghost"
                 aria-label={t("page.webmail.prev_page")}
                 onClick={() => setMiniMonth((m) => addMonthsLocal(m, -1))}
-                className="h-6 w-6 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </Button>
@@ -221,18 +232,18 @@ export function CalendarSidebar({
                 variant="ghost"
                 aria-label={t("page.webmail.next_page")}
                 onClick={() => setMiniMonth((m) => addMonthsLocal(m, 1))}
-                className="h-6 w-6 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </Button>
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-0.5 text-center">
+          <div className="grid grid-cols-7 gap-x-0.5 gap-y-1 text-center">
             {weekdayHeaderKeys.map((key) => (
               <div
                 key={key}
-                className="py-1 text-[10px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]"
+                className="flex h-6 items-center justify-center text-[11px] font-medium text-[var(--um-ink-muted)]"
               >
                 {t(key)}
               </div>
@@ -244,17 +255,16 @@ export function CalendarSidebar({
               const key = formatLocalDateKey(day);
               const hasEvents = Boolean(eventDateKeys?.has(key));
               return (
-                <Button
+                <button
                   key={key}
                   type="button"
-                  variant="ghost"
                   data-testid={`mini-day-${key}`}
                   onClick={() => onSelectDate(day)}
-                  className={`relative mx-auto flex h-7 w-7 flex-col items-center justify-center rounded-full p-0 text-xs transition-colors ${
+                  className={`ws-press relative mx-auto flex h-7 w-7 items-center justify-center rounded-full p-0 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                     isToday
-                      ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
+                      ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
                       : isSelected
-                        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]"
+                        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink-emphasis)]"
                         : inMonth
                           ? "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                           : "font-normal text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)]"
@@ -267,14 +277,16 @@ export function CalendarSidebar({
                     <span
                       aria-hidden="true"
                       data-testid={`mini-dot-${key}`}
-                      className={`mt-0.5 h-1 w-1 rounded-full ${
+                      className={`pointer-events-none absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full ${
                         isToday
                           ? "bg-[var(--um-cta-foreground)]"
-                          : "bg-[var(--um-ink-muted)]"
+                          : inMonth
+                            ? "bg-[var(--um-ink-secondary)]"
+                            : "bg-[var(--um-ink-muted)]"
                       }`}
                     />
                   )}
-                </Button>
+                </button>
               );
             })}
           </div>
@@ -294,22 +306,23 @@ export function CalendarSidebar({
               aria-label={t("webmail_next.calendar_create")}
               disabled={busy}
               onClick={openCreateModal}
-              className="h-6 w-6 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
             >
               <Plus className="h-3.5 w-3.5" />
             </Button>
           </div>
 
-          <ul className="space-y-1">
+          <ul className="space-y-0.5">
             {calendars.map((cal) => {
               const visible = visibleCalendarIds.has(cal.id);
-              const canDelete = calendars.length > 1;
+              const isReadOnly = Boolean(readOnlyCalendarIds?.has(cal.id));
+              const canDelete = calendars.length > 1 && !isReadOnly;
               const indicatorColor = cal.color || CALENDAR_COLORS[0];
               return (
                 <li
                   key={cal.id}
                   data-testid={`sidebar-calendar-${cal.id}`}
-                  className="group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--um-row-hover)]"
+                  className="group flex items-center justify-between gap-1.5 rounded-[var(--um-radius-md)] px-2 py-1.5 text-[13px] transition-colors hover:bg-[var(--um-row-hover)]"
                 >
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <Checkbox
@@ -320,7 +333,7 @@ export function CalendarSidebar({
                     />
                     <span
                       aria-hidden="true"
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors"
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors"
                       style={{
                         backgroundColor: visible
                           ? indicatorColor
@@ -335,75 +348,100 @@ export function CalendarSidebar({
                     <span className="truncate text-[var(--um-ink-secondary)] group-hover:text-[var(--um-ink)]">
                       {cal.name}
                     </span>
+                    {isReadOnly && (
+                      <span
+                        title={t("workspace.dav.read_only")}
+                        aria-label={t("workspace.dav.read_only")}
+                        className={`${wsBadgeWarning} ml-auto shrink-0 px-1 py-0`}
+                      >
+                        <Lock className="h-2.5 w-2.5" />
+                      </span>
+                    )}
                   </label>
 
-                  <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("webmail_next.calendar_edit")}
-                      onClick={() => openEditModal(cal)}
-                      className="h-5 w-5 rounded p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-border)] hover:text-[var(--um-ink)]"
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("webmail_next.calendar_delete")}
-                      disabled={!canDelete || busy}
-                      onClick={() => {
-                        setCalError("");
-                        setDeleteTarget(cal);
-                      }}
-                      className="h-5 w-5 rounded p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-border)] hover:text-[var(--um-danger-strong)]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  </div>
+                  {!isReadOnly && (
+                    <div className="flex items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 md:opacity-0 md:group-hover:opacity-100">
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("webmail_next.calendar_edit")}
+                        onClick={() => openEditModal(cal)}
+                        className="h-5 w-5 rounded-[var(--um-radius-sm)] p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-inset)] hover:text-[var(--um-ink)]"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("webmail_next.calendar_delete")}
+                        disabled={!canDelete || busy}
+                        onClick={() => {
+                          setCalError("");
+                          setDeleteTarget(cal);
+                        }}
+                        className="h-5 w-5 rounded-[var(--um-radius-sm)] p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
         </div>
 
-        {/* CalDAV Sync URL Card */}
-        <div
-          data-testid="calendar-caldav-card"
-          className="mt-auto space-y-1.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-3 text-xs shadow-[var(--um-shadow-card)]"
-        >
-          <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--um-ink)]">
-              <Link2 className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
-              <span>{t("webmail_next.calendar_caldav_title")}</span>
+        {/* Footer: Trash shortcut + CalDAV Sync URL Card */}
+        <div className="mt-auto space-y-2.5 border-t border-[var(--um-border)] pt-3">
+          <Link
+            to="/workspace/trash?kind=event"
+            data-testid="calendar-sidebar-trash-link"
+            onClick={onClose}
+            className={vellumNavItem}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
+              <span className="truncate">{t("workspace.trash.title")}</span>
             </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              data-testid="btn-copy-caldav-url"
-              aria-label={t("webmail_next.calendar_copy_url")}
-              onClick={() => void handleCopyCaldav()}
-              className="h-auto gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-            >
-              {copiedCaldav ? (
-                <>
-                  <Check className="h-3 w-3 text-[var(--um-success-text)]" />
-                  <span>{t("webmail_next.calendar_copied")}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  <span>{t("webmail_next.calendar_copy_url")}</span>
-                </>
-              )}
-            </Button>
+          </Link>
+
+          <div
+            data-testid="calendar-caldav-card"
+            className={`${vellumCard} space-y-1.5 p-3 text-xs`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--um-ink)]">
+                <Link2 className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
+                <span>{t("webmail_next.calendar_caldav_title")}</span>
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                data-testid="btn-copy-caldav-url"
+                aria-label={t("webmail_next.calendar_copy_url")}
+                onClick={() => void handleCopyCaldav()}
+                className="ws-press h-auto gap-1 rounded-[var(--um-radius-sm)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              >
+                {copiedCaldav ? (
+                  <>
+                    <Check className="h-3 w-3 text-[var(--um-success-text)]" />
+                    <span>{t("webmail_next.calendar_copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t("webmail_next.calendar_copy_url")}</span>
+                  </>
+                )}
+              </Button>
+            </div>
+            <p className="truncate rounded-[var(--um-radius-sm)] bg-[var(--um-surface-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--um-ink-muted)] select-all">
+              {caldavUrl}
+            </p>
           </div>
-          <p className="truncate font-mono text-[11px] text-[var(--um-ink-muted)]">
-            {caldavUrl}
-          </p>
         </div>
 
         {/* Create / Edit Calendar Modal */}
@@ -459,7 +497,7 @@ export function CalendarSidebar({
                         variant="ghost"
                         aria-label={swatch}
                         onClick={() => setCalColor(swatch)}
-                        className={`h-6 w-6 rounded-full border-2 p-0 transition-transform hover:bg-transparent ${
+                        className={`ws-press h-6 w-6 rounded-full border-2 p-0 transition-transform hover:bg-transparent ${
                           calColor.toLowerCase() === swatch.toLowerCase()
                             ? "scale-110 border-[var(--um-ink)]"
                             : "border-transparent"
@@ -472,7 +510,7 @@ export function CalendarSidebar({
                       value={calColor}
                       onChange={(e) => setCalColor(e.target.value)}
                       maxLength={7}
-                      className={`${calInput} h-7 w-24 font-mono text-xs`}
+                      className={`${calInputSm} w-24 font-mono text-xs`}
                     />
                   </div>
                 </div>
@@ -480,7 +518,7 @@ export function CalendarSidebar({
                 {calError && (
                   <p
                     role="alert"
-                    className="text-xs text-[var(--um-danger-text)]"
+                    className="rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
                   >
                     {calError}
                   </p>
@@ -535,7 +573,7 @@ export function CalendarSidebar({
             {calError && (
               <p
                 role="alert"
-                className="px-5 pt-3 text-xs text-[var(--um-danger-text)]"
+                className="mx-5 mt-3 rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
               >
                 {calError}
               </p>
@@ -558,6 +596,7 @@ export function CalendarSidebar({
                 variant="destructive"
                 disabled={calSaving}
                 onClick={() => void confirmDelete()}
+                className={calDangerBtn}
               >
                 {t("action.delete")}
               </Button>

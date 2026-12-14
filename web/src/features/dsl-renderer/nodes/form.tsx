@@ -22,7 +22,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_TEXT = 20000;
 
 const INPUT_CLASS =
-  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-[var(--console-status-danger-border,var(--um-danger-border))]";
+  "flex h-9 w-full rounded-[var(--um-radius-md,var(--radius-md))] border border-[var(--um-border-strong,var(--input))] bg-[var(--um-surface,var(--background))] px-3 py-1 text-[13px] text-[var(--um-ink,var(--foreground))] transition-colors placeholder:text-[var(--um-ink-muted,var(--muted-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary,var(--ring))] disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-[var(--console-status-danger-border,var(--um-danger-border))]";
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -253,7 +253,7 @@ export function FormView({ node, path }: NodeProps<FormNode>) {
                 disabled={pending || f.readonly === true}
                 value={String(value ?? "")}
                 onChange={(e) => set(f.name, e.target.value)}
-                className={INPUT_CLASS}
+                className={cn(INPUT_CLASS, "ws-select pr-8")}
               >
                 <option value="">{placeholder ?? t("dsl.form.choose")}</option>
                 {(f.options ?? []).map((o, i) => (
@@ -357,6 +357,7 @@ export function FormView({ node, path }: NodeProps<FormNode>) {
       <Button
         type="submit"
         disabled={pending}
+        className="ws-press h-9 rounded-[var(--um-radius-md,var(--radius-md))]"
         data-testid={`dsl-form-submit-${node.id}`}
       >
         {text(node.submit_label) || t("dsl.form.submit")}

@@ -9,6 +9,12 @@ import { Link } from "react-router-dom";
 import { Bell, Calendar, Clock, RefreshCw, X } from "lucide-react";
 import { getMailboxAddress } from "./mailbox-api";
 import { Button } from "@/components/ui/button";
+import {
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   acknowledgeMailboxReminder,
@@ -134,11 +140,11 @@ export function MailboxReminders({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {rows.length > 0 ? (
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)]">
-              <Bell className="h-3.5 w-3.5 animate-pulse" />
+            <span className="flex h-6 w-6 items-center justify-center rounded-[var(--um-radius-sm)] bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)]">
+              <Bell className="h-3.5 w-3.5" />
             </span>
           ) : (
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-[var(--um-radius-sm)] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]">
               <Calendar className="h-3.5 w-3.5" />
             </span>
           )}
@@ -333,13 +339,13 @@ function WebmailReminderBellInner({
           aria-label={t("webmail_next.calendar_reminders")}
           aria-expanded={open}
           onClick={() => setOpen((prev) => !prev)}
-          className="relative flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+          className={`relative ${wsIconBtn}`}
         >
           <Bell className="h-4 w-4" />
           {rows.length > 0 && (
             <span
               data-testid="webmail-reminder-badge"
-              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--um-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white"
+              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--um-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
             >
               {rows.length}
             </span>
@@ -351,7 +357,7 @@ function WebmailReminderBellInner({
             role="dialog"
             aria-label={t("webmail_next.calendar_reminders_due")}
             data-testid="webmail-reminder-popover"
-            className="absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-3 text-sm text-[var(--um-ink)] shadow-lg"
+            className={`ws-popover-in absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] p-3 text-sm text-[var(--um-ink)] ${wsPopoverContent}`}
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2">
               <div className="flex items-center gap-2">
@@ -418,7 +424,7 @@ function WebmailReminderBellInner({
                           size="sm"
                           disabled={pending.includes(item.id)}
                           onClick={() => void handleAcknowledge(item.id)}
-                          className="h-7 rounded-md bg-[var(--um-cta)] px-2.5 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                          className={`${wsBtnPrimarySm} h-7 text-xs`}
                         >
                           {t("webmail_next.calendar_reminder_ack")}
                         </Button>
@@ -430,7 +436,7 @@ function WebmailReminderBellInner({
                             setOpen(false);
                             onOpenCalendar();
                           }}
-                          className="h-7 rounded-md border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                          className={`${wsBtnSecondarySm} h-7 text-xs`}
                         >
                           {t("webmail_next.calendar_reminder_open")}
                         </Button>
@@ -456,7 +462,7 @@ function WebmailReminderBellInner({
                 key={item.id}
                 role="status"
                 data-testid={`webmail-reminder-toast-${item.id}`}
-                className="rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-3 text-sm text-[var(--um-ink)] shadow-lg"
+                className={`ws-popover-in p-3 text-sm text-[var(--um-ink)] ${wsPopoverContent}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0">

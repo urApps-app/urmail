@@ -17,6 +17,11 @@ import {
   formatLocalDateKey,
   isSameLocalDay,
 } from "./calendar-utils";
+import {
+  vellumCard,
+  vellumTag,
+  wsIconBtn,
+} from "@/features/workspace/components/vellum";
 import { calPrimaryBtn } from "./calendar-styles";
 
 interface CalendarAgendaViewProps {
@@ -153,7 +158,9 @@ export function CalendarAgendaView({
                 </h3>
               </header>
 
-              <ul className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
+              <ul
+                className={`divide-y divide-[var(--um-border)] overflow-hidden ${vellumCard}`}
+              >
                 {group.items.map((occ) => {
                   const calName = calendarsById.get(occ.calendarId)?.name;
                   const attendeeCount = occ.event.attendees?.length ?? 0;
@@ -161,7 +168,7 @@ export function CalendarAgendaView({
                     <li
                       key={occ.key}
                       data-testid={`agenda-event-${occ.event.id}`}
-                      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                      className={`group flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
                         selectedKey === occ.key
                           ? "bg-[var(--um-surface-subtle)]"
                           : "hover:bg-[var(--um-row-hover)]"
@@ -193,9 +200,7 @@ export function CalendarAgendaView({
                               {formatTimeSpan(occ)}
                             </span>
                             {calName && (
-                              <span className="rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
-                                {calName}
-                              </span>
+                              <span className={vellumTag}>{calName}</span>
                             )}
                             {occ.isRecurring && (
                               <span
@@ -230,38 +235,38 @@ export function CalendarAgendaView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex shrink-0 items-center gap-1">
                         <Button
                           type="button"
-                          size="sm"
+                          size="icon"
                           variant="ghost"
                           aria-label={t("action.edit")}
                           onClick={() =>
                             (onEditOccurrence ?? onSelectOccurrence)(occ)
                           }
-                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                          className={wsIconBtn}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           type="button"
-                          size="sm"
+                          size="icon"
                           variant="ghost"
                           aria-label={t("webmail_next.calendar_export_event")}
                           onClick={() =>
                             onExportEvent(occ.event.id, occ.summary)
                           }
-                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                          className={wsIconBtn}
                         >
                           <Download className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           type="button"
-                          size="sm"
+                          size="icon"
                           variant="ghost"
                           aria-label={t("action.delete")}
                           onClick={() => onDeleteOccurrence(occ)}
-                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
+                          className={`${wsIconBtn} hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>

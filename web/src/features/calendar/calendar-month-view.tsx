@@ -15,7 +15,7 @@ import {
   startOfDayLocal,
   type WeekStartDay,
 } from "./calendar-utils";
-import { eventSoftBackground } from "./calendar-styles";
+import { calPopoverContent, eventSoftBackground } from "./calendar-styles";
 
 interface CalendarMonthViewProps {
   anchorDate: Date;
@@ -193,11 +193,11 @@ export function CalendarMonthView({
       className="flex flex-1 flex-col overflow-hidden bg-[var(--um-surface)]"
     >
       {/* Weekday headers */}
-      <div className="grid grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface)]">
+      <div className="grid grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface-subtle)]">
         {weekdayHeaderKeys.map((key) => (
           <div
             key={key}
-            className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]"
+            className="border-r border-[var(--um-border)] px-2 py-2 text-center text-[11.5px] font-medium tracking-[0.03em] text-[var(--um-ink-muted)] last:border-r-0"
           >
             {t(key)}
           </div>
@@ -249,11 +249,11 @@ export function CalendarMonthView({
                         e.stopPropagation();
                         onDoubleClickOccurrence?.(bar.occ);
                       }}
-                      className={`pointer-events-auto mx-0.5 flex h-5 justify-start items-center gap-1 px-1.5 py-0 text-left text-[11px] font-medium text-[var(--um-ink)] truncate transition-shadow hover:text-[var(--um-ink)] ${
+                      className={`ws-press pointer-events-auto mx-0.5 flex h-5 items-center justify-start gap-1 truncate px-1.5 py-0 text-left text-[11.5px] font-medium text-[var(--um-ink)] transition-shadow hover:text-[var(--um-ink)] ${
                         bar.continuesLeft
                           ? "rounded-l-none"
-                          : "rounded-l-md border-l-2"
-                      } ${bar.continuesRight ? "rounded-r-none" : "rounded-r-md"} ${
+                          : "rounded-l-[var(--um-radius-sm)] border-l-2"
+                      } ${bar.continuesRight ? "rounded-r-none" : "rounded-r-[var(--um-radius-sm)]"} ${
                         selectedKey === bar.occ.key
                           ? "shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border-strong)]"
                           : ""
@@ -326,12 +326,12 @@ export function CalendarMonthView({
                       e.preventDefault();
                       handleDropOnDay(day);
                     }}
-                    className={`relative flex flex-col border-b border-r border-[var(--um-border)] p-1.5 transition-colors cursor-pointer ${
+                    className={`relative flex cursor-pointer flex-col border-b border-r border-[var(--um-border)] p-1.5 transition-colors last:border-r-0 ${
                       isDragOver
                         ? "bg-[var(--um-surface-muted)]"
                         : inMonth
                           ? "bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)]"
-                          : "bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)]"
+                          : "bg-[var(--um-surface-subtle)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between">
@@ -381,7 +381,7 @@ export function CalendarMonthView({
                             e.stopPropagation();
                             onDoubleClickOccurrence?.(occ);
                           }}
-                          className={`group flex h-auto w-full justify-start items-center gap-1 rounded-md border-l-2 px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--um-ink)] transition-shadow hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)] ${
+                          className={`ws-press group flex h-auto w-full items-center justify-start gap-1 rounded-[var(--um-radius-sm)] border-l-2 px-1.5 py-0.5 text-left text-[11.5px] font-normal leading-tight text-[var(--um-ink)] transition-shadow hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)] ${
                             selectedKey === occ.key
                               ? "shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border-strong)]"
                               : ""
@@ -431,7 +431,7 @@ export function CalendarMonthView({
                       <div
                         data-testid={`month-more-popover-${key}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute left-1 right-1 top-8 z-30 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-2 shadow-[var(--um-shadow-card)]"
+                        className={`absolute left-1 right-1 top-8 z-30 p-2 ${calPopoverContent}`}
                       >
                         <div className="mb-1.5 flex items-center justify-between border-b border-[var(--um-border)] pb-1">
                           <span className="text-xs font-semibold text-[var(--um-ink)]">

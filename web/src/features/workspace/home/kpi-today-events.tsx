@@ -1,5 +1,5 @@
 import { Calendar } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { wsSkeleton } from "@/features/workspace/components/vellum";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import { cn } from "@/lib/utils";
 import type { HomeTFn } from "./home-widget-chrome";
@@ -27,7 +27,7 @@ export function makeKpiTodayEvents(input: {
         label={t("workspace.home.kpi_today_events")}
       >
         {loading ? (
-          <Skeleton className="h-7 w-10" />
+          <div aria-hidden="true" className={cn(wsSkeleton, "h-7 w-10")} />
         ) : error ? (
           <span className="text-sm text-[var(--um-danger-text)]">—</span>
         ) : (

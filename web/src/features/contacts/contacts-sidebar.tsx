@@ -24,6 +24,18 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import type { PeopleGroup } from "@/features/mailbox/mailbox-people-api";
 import { useDismissable } from "@/hooks/use-dismissable";
+import {
+  vellumCard,
+  vellumNavItem,
+  vellumNavItemActive,
+  wsBadgeWarning,
+  wsBtnDanger,
+  wsBtnPrimary,
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsInputSm,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import type { ContactsViewMode } from "./contact-utils";
 
 interface ContactsSidebarProps {
@@ -86,6 +98,7 @@ export function ContactsSidebar({
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<
     number | null
   >(null);
+  const [copiedCarddav, setCopiedCarddav] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -111,20 +124,16 @@ export function ContactsSidebar({
   };
 
   const navItemClass = (active: boolean) =>
-    `w-full px-2.5 py-1.5 rounded-lg text-[13px] flex items-center justify-between gap-2 transition-colors text-left ${
-      active
-        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]"
-        : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-    }`;
+    `${vellumNavItem} ws-press text-left ${active ? `${vellumNavItemActive} hover:bg-[var(--um-nav-active)]` : ""}`;
 
   return (
     <aside
       data-testid="contacts-sidebar"
       className={`${
         mobileOpen
-          ? "fixed inset-y-0 left-0 z-50 flex shadow-[var(--um-shadow-card)]"
+          ? "fixed inset-y-0 left-0 z-50 flex shadow-[var(--ws-elev-drawer)]"
           : "hidden lg:static lg:flex"
-      } w-[220px] shrink-0 flex-col border-r border-[var(--um-border)] bg-[var(--um-ground)] overflow-y-auto`}
+      } w-[228px] shrink-0 flex-col overflow-y-auto border-r border-[var(--um-border)] bg-[var(--um-sidebar)]`}
     >
       <div className="p-3 space-y-2 border-b border-[var(--um-border)]">
         {(!hideBackToMail || (mobileOpen && onCloseMobile)) && (
@@ -165,7 +174,7 @@ export function ContactsSidebar({
             onNewContact();
             onCloseMobile?.();
           }}
-          className="w-full h-9 rounded-lg px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-[13px] font-medium gap-1.5 shadow-none"
+          className={`${wsBtnPrimary} w-full`}
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("webmail_next.contacts_add")}</span>
@@ -240,7 +249,7 @@ export function ContactsSidebar({
           {duplicateCount > 0 && (
             <span
               data-testid="duplicates-count-badge"
-              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
+              className={wsBadgeWarning}
             >
               {duplicateCount}
             </span>
@@ -302,7 +311,7 @@ export function ContactsSidebar({
               onChange={(e) => setNewGroupName(e.target.value)}
               placeholder={t("people.group_name")}
               autoFocus
-              className="h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
+              className={`${wsInputSm} w-full text-xs shadow-none`}
             />
             <div className="flex items-center justify-end gap-1">
               <Button
@@ -313,7 +322,7 @@ export function ContactsSidebar({
                   setCreatingGroup(false);
                   setNewGroupName("");
                 }}
-                className="h-auto px-2 py-0.5 text-[11px] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+                className={`${wsBtnQuiet} h-7 px-2 text-xs`}
               >
                 {t("action.cancel")}
               </Button>
@@ -322,7 +331,7 @@ export function ContactsSidebar({
                 size="sm"
                 data-testid="btn-submit-create-group"
                 disabled={busy || !newGroupName.trim()}
-                className="h-auto rounded-md px-2 py-0.5 text-[11px] font-medium bg-primary hover:bg-primary/90 text-primary-foreground"
+                className={`${wsBtnPrimarySm} h-7 px-2.5 text-xs`}
               >
                 {t("action.create")}
               </Button>
@@ -406,7 +415,7 @@ export function ContactsSidebar({
                         await onDeleteGroup(group.id);
                         setConfirmDeleteGroupId(null);
                       }}
-                      className="h-auto px-1.5 py-0.5 text-[11px] font-semibold"
+                      className={`${wsBtnDanger} h-6 px-2 text-[11px]`}
                     >
                       {t("action.delete")}
                     </Button>
@@ -522,7 +531,7 @@ export function ContactsSidebar({
             <div
               role="menu"
               data-testid="contacts-more-menu"
-              className="absolute bottom-full left-0 z-30 mb-1 w-full min-w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+              className={`ws-popover-in absolute bottom-full left-0 z-30 mb-1.5 w-full min-w-44 p-1 ${wsPopoverContent}`}
             >
               <button
                 type="button"
@@ -580,11 +589,11 @@ export function ContactsSidebar({
         {/* CardDAV Sync URL Card */}
         <div
           data-testid="contacts-carddav-card"
-          className="mt-2 space-y-1.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-2.5 shadow-[var(--um-shadow-card)]"
+          className={`${vellumCard} mt-2 space-y-1.5 p-2.5`}
         >
           <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--um-ink)]">
-              <RefreshCw className="w-3 h-3 text-[var(--um-ink-secondary)]" />
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--um-ink)]">
+              <RefreshCw className="h-3 w-3 text-[var(--um-ink-muted)]" />
               <span>{t("webmail_next.contacts_carddav_title")}</span>
             </span>
             <Button
@@ -597,16 +606,22 @@ export function ContactsSidebar({
                   typeof window !== "undefined" ? window.location.origin : "";
                 const url = `${origin}/api/v1/carddav/`;
                 void navigator.clipboard?.writeText(url);
+                setCopiedCarddav(true);
+                window.setTimeout(() => setCopiedCarddav(false), 1800);
                 toast.success(t("webmail_next.contacts_carddav_copied"));
               }}
               aria-label={t("action.copy")}
               title={t("action.copy")}
-              className="h-5 w-5 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
             >
-              <Copy className="w-3 h-3" />
+              {copiedCarddav ? (
+                <Check className="h-3 w-3 text-[var(--um-success-text)]" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
             </Button>
           </div>
-          <div className="text-[10px] font-mono text-[var(--um-ink-muted)] truncate select-all">
+          <div className="truncate rounded-[var(--um-radius-sm)] bg-[var(--um-surface-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--um-ink-muted)] select-all">
             {typeof window !== "undefined"
               ? `${window.location.origin}/api/v1/carddav/`
               : "/api/v1/carddav/"}

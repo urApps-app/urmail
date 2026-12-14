@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { wsBtnSecondarySm } from "@/features/workspace/components/vellum";
 import { ConnectedComposeDock } from "./components/connected-compose-dock";
 import {
   getMessage,
@@ -134,7 +135,7 @@ export function MailPopoutCompose() {
         data-testid="mail-popout-compose"
         data-um-workspace=""
         data-window-mode={windowMode ? "true" : "false"}
-        className={`flex ${rootClass} items-center justify-center text-sm text-muted-foreground`}
+        className={`flex ${rootClass} items-center justify-center bg-[var(--um-surface)] text-sm text-[var(--um-ink-secondary)]`}
       >
         {t("state.loading")}
       </div>
@@ -148,13 +149,13 @@ export function MailPopoutCompose() {
         data-um-workspace=""
         data-window-mode={windowMode ? "true" : "false"}
         role="alert"
-        className={`flex ${rootClass} flex-col items-center justify-center gap-3 px-6 text-center text-sm`}
+        className={`flex ${rootClass} flex-col items-center justify-center gap-3 bg-[var(--um-surface)] px-6 text-center text-sm text-[var(--um-ink)]`}
       >
         <p>{t("page.webmail.compose_draft_restore_failed")}</p>
         <button
           type="button"
           data-testid="mail-popout-compose-retry"
-          className="underline"
+          className={wsBtnSecondarySm}
           onClick={() => setAttempt((n) => n + 1)}
         >
           {t("action.retry")}

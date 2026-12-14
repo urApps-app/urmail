@@ -15,6 +15,16 @@ import {
   useWebmailPreferences,
   type UndoSendDelay,
 } from "../use-webmail-preferences";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBadgeDanger,
+  wsBadgeSuccess,
+  wsBtnPrimary,
+  wsIconBtn,
+  wsInput,
+  wsSelect,
+} from "@/features/workspace/components/vellum";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -211,7 +221,7 @@ export function RemoteImagesSection({
       </div>
 
       {/* Main Switch Card */}
-      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+      <div className={cn(vellumCard, "space-y-3 p-5")}>
         <div className="flex items-center justify-between gap-4">
           <div className="flex-1 space-y-1">
             <span
@@ -256,7 +266,7 @@ export function RemoteImagesSection({
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[var(--um-surface)] shadow-md ring-0 transition duration-200 ease-in-out ${
                 isEnabled ? "translate-x-5" : "translate-x-0"
               }`}
             />
@@ -306,12 +316,17 @@ export function RemoteImagesSection({
       </div>
 
       {/* Undo Send Window */}
-      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl flex items-center justify-between gap-4">
+      <div
+        className={cn(
+          vellumCard,
+          "flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between",
+        )}
+      >
         <div>
-          <span className="text-sm font-semibold text-[var(--um-ink)] block">
+          <span className="block text-sm font-semibold text-[var(--um-ink)]">
             {t("settings.privacy.undo_send_title", "Undo Send Delay")}
           </span>
-          <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+          <p className="mt-0.5 text-xs text-[var(--um-ink-secondary)]">
             {t(
               "settings.privacy.undo_send_desc",
               "Hold outbound messages briefly so you can cancel before delivery.",
@@ -324,7 +339,7 @@ export function RemoteImagesSection({
           onChange={(e) =>
             setUndoSendDelay(Number(e.target.value) as UndoSendDelay)
           }
-          className="h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+          className={cn(wsSelect, "w-full tabular-nums sm:w-32")}
         >
           <option value={0}>{t("settings.privacy.undo_off", "Off")}</option>
           <option value={5}>5 s</option>
@@ -334,7 +349,7 @@ export function RemoteImagesSection({
       </div>
 
       {/* Sender Allow / Block Rules */}
-      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+      <div className={cn(vellumCard, "space-y-3 p-5")}>
         <div>
           <h4 className="text-sm font-semibold text-[var(--um-ink)]">
             {t(
@@ -385,12 +400,12 @@ export function RemoteImagesSection({
               "settings.privacy.sender_rule_placeholder",
               "sender@example.com or example.com",
             )}
-            className="flex-1 min-w-[180px] h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+            className={cn(wsInput, "min-w-[180px] flex-1")}
           />
           <select
             value={ruleList}
             onChange={(e) => setRuleList(e.target.value as "allow" | "deny")}
-            className="h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            className={cn(wsSelect, "w-auto min-w-[104px]")}
           >
             <option value="allow">
               {t("settings.privacy.rule_allow", "Allow")}
@@ -403,7 +418,7 @@ export function RemoteImagesSection({
             type="submit"
             size="sm"
             disabled={savingSenderRule || !ruleValue.trim()}
-            className="px-3 h-9 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+            className={wsBtnPrimary}
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.privacy.add_rule", "Add")}</span>
@@ -421,11 +436,9 @@ export function RemoteImagesSection({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium ${
-                        rule.list === "allow"
-                          ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
-                          : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)]"
-                      }`}
+                      className={
+                        rule.list === "allow" ? wsBadgeSuccess : wsBadgeDanger
+                      }
                     >
                       {rule.list === "allow"
                         ? t("settings.privacy.rule_allow", "Allow")
@@ -450,10 +463,13 @@ export function RemoteImagesSection({
                         }));
                         setSenderRules(refreshed.rules || []);
                       }}
-                      className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
+                      className={cn(
+                        wsIconBtn,
+                        "hover:text-[var(--um-danger-text)]",
+                      )}
                       aria-label={t("common.delete", "Delete")}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   )}
                 </div>

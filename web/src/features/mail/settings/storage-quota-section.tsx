@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { getMailboxQuota } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBtnSecondarySm,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import {
   HardDrive,
   AlertTriangle,
@@ -115,11 +121,11 @@ export function StorageQuotaSection({
             variant="outline"
             onClick={fetchQuota}
             disabled={loading}
-            className="h-8 gap-1.5 rounded-lg text-xs"
+            className={wsBtnSecondarySm}
             title={t("common.refresh", "Refresh")}
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+              className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
             />
             <span>{t("common.refresh", "Refresh")}</span>
           </Button>
@@ -131,13 +137,14 @@ export function StorageQuotaSection({
           {error}
         </div>
       ) : loading ? (
-        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
-          {t("common.loading", "Loading storage statistics...")}
+        <div className="space-y-4">
+          <div className={cn(wsSkeleton, "h-32 w-full")} />
+          <div className={cn(wsSkeleton, "h-24 w-full")} />
         </div>
       ) : (
         <div className="space-y-6">
           {/* Main Progress Bar Card */}
-          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-4">
+          <div className={cn(vellumCard, "space-y-4 p-5")}>
             <div className="flex justify-between items-baseline">
               <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                 {t("settings.quota.used_label", "Used Storage")}
@@ -225,7 +232,7 @@ export function StorageQuotaSection({
           </div>
 
           {/* Attachment and Send Limits Note */}
-          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-2">
+          <div className={cn(vellumCard, "space-y-2 p-5")}>
             <h4 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               <Paperclip className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
               <span>

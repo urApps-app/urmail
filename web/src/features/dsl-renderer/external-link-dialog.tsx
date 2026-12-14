@@ -32,7 +32,10 @@ export function ExternalLinkDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-md" data-testid="dsl-external-dialog">
+      <DialogContent
+        className="ws-modal-in max-w-md rounded-[var(--um-radius-lg,var(--radius-lg))] border-[var(--um-border,var(--border))] bg-[var(--um-surface,var(--card))] shadow-[var(--ws-elev-modal)]"
+        data-testid="dsl-external-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("dsl.external.title")}</DialogTitle>
           <DialogDescription>{t("dsl.external.description")}</DialogDescription>

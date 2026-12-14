@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { wsPopoverContent } from "@/features/workspace/components/vellum";
 
 export interface FolderMenuState {
   nameEnc: string;
@@ -105,7 +106,7 @@ export function WebmailFolderContextMenu({
         ]?.focus();
       }}
       data-testid="webmail-folder-context-menu"
-      className="fixed z-50 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1 select-none"
+      className={`ws-popover-in fixed z-50 py-1 select-none ${wsPopoverContent}`}
       style={{ left: x, top: y, width: 180 }}
     >
       {onFolderAction && (

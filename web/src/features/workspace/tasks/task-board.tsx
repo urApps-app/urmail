@@ -6,8 +6,8 @@ import {
   vellumCard,
   vellumCardHead,
   vellumCardTitle,
-  vellumTag,
-  vellumTagTerracotta,
+  wsBadgeNeutral,
+  wsBadgeWarning,
 } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { TaskStatusSelect, type TaskStatusOption } from "./task-status-select";
@@ -19,6 +19,7 @@ import {
   QUIET_SELECT,
   SELECT_CONTENT,
   SourceTag,
+  STATUS_DOT_CLASS,
   type TaskTFn,
 } from "./task-item-shared";
 import type { TaskStatus, WorkspaceTask } from "./types";
@@ -45,7 +46,7 @@ interface TaskBoardCardProps {
   skipOffscreen?: boolean;
 }
 
-/** 看板卡片：同上。 */
+/** 看板卡片：memo 化，与列表行共享状态与语义配方。 */
 const TaskBoardCard = memo(function TaskBoardCard({
   task,
   t,
@@ -62,7 +63,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
     <div
       data-testid={`task-card-${task.id}`}
       className={cn(
-        "space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3",
+        "group space-y-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] p-3 transition-[border-color,box-shadow] hover:border-[var(--um-border-strong)] hover:shadow-[var(--um-shadow-card)]",
         skipOffscreen &&
           "[contain-intrinsic-size:auto_150px] [content-visibility:auto]",
       )}
@@ -73,7 +74,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
           data-testid={`task-card-title-${task.id}`}
           onClick={() => onOpen(task)}
           className={cn(
-            "rounded-sm text-left text-[13.5px] font-medium leading-snug underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+            "rounded-[var(--um-radius-sm)] text-left text-[13.5px] font-medium leading-[1.4] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
             isDone
               ? "text-[var(--um-ink-muted)] line-through"
               : "text-[var(--um-ink)]",
@@ -81,7 +82,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
         >
           {task.title}
         </button>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           <WorkspaceUIActions
             point="tasks.item.actions"
             context={{ task_id: task.id }}
@@ -93,7 +94,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
             data-testid={`task-card-edit-${task.id}`}
             aria-label={t("action.edit")}
             onClick={() => onOpen(task)}
-            className={cn(ICON_BTN, "h-6 w-6")}
+            className={cn(ICON_BTN, "h-7 w-7")}
           >
             <Edit3 className="h-3 w-3" />
           </Button>
@@ -106,7 +107,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
             onClick={() => onDelete(task)}
             className={cn(
               ICON_BTN,
-              "h-6 w-6 hover:text-[var(--um-danger-strong)]",
+              "h-7 w-7 hover:text-[var(--um-danger-strong)]",
             )}
           >
             <Trash2 className="h-3 w-3" />
@@ -115,32 +116,32 @@ const TaskBoardCard = memo(function TaskBoardCard({
       </div>
 
       {task.description && (
-        <p className="line-clamp-2 text-xs text-[var(--um-ink-muted)]">
+        <p className="line-clamp-2 text-xs leading-[1.45] text-[var(--um-ink-tertiary)]">
           {task.description}
         </p>
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         <PriorityTag priority={task.priority} t={t} />
-        <span className={vellumTag}>
+        <span className={wsBadgeNeutral}>
           {t(`workspace.tasks.scope.${task.scope_type}`)}
         </span>
         <SourceTag task={task} compact />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] pt-2 text-[11px] text-[var(--um-ink-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border-subtle)] pt-2 text-[11.5px] text-[var(--um-ink-muted)]">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {task.assignee_email && (
             <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
               <User className="h-3 w-3 shrink-0" />
-              {task.assignee_email}
+              <span className="truncate">{task.assignee_email}</span>
             </span>
           )}
           {dueLabel && (
             <span
               className={cn(
                 "inline-flex items-center gap-1 tabular-nums",
-                overdue && vellumTagTerracotta,
+                overdue && wsBadgeWarning,
               )}
             >
               <Calendar className="h-3 w-3 shrink-0" />
@@ -153,7 +154,7 @@ const TaskBoardCard = memo(function TaskBoardCard({
           value={task.status}
           options={statusOptions}
           onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
-          triggerClassName={cn(QUIET_SELECT, "h-6 w-[105px] px-2 text-[11px]")}
+          triggerClassName={cn(QUIET_SELECT, "h-7 px-2 text-[11.5px]")}
           contentClassName={SELECT_CONTENT}
         />
       </div>
@@ -183,7 +184,7 @@ export function TaskBoard({
   return (
     <div
       data-testid="tasks-board-view"
-      className="grid min-h-0 flex-1 grid-cols-1 content-start gap-4 overflow-auto pb-2 md:grid-cols-2 xl:grid-cols-4"
+      className="ws-view-enter grid min-h-0 flex-1 grid-cols-1 content-start gap-3.5 overflow-auto pb-2 md:grid-cols-2 xl:grid-cols-4"
     >
       {BOARD_COLUMNS.map((columnStatus) => {
         const colTasks = tasksByStatus[columnStatus];
@@ -193,20 +194,27 @@ export function TaskBoard({
             data-testid={`tasks-board-column-${columnStatus}`}
             className={cn(
               vellumCard,
-              "flex min-h-[200px] flex-col bg-[var(--um-surface-subtle)] px-3.5 pb-3.5 pt-3",
+              "flex min-h-[200px] flex-col bg-[var(--um-surface-subtle)] px-3 pb-3 pt-3 shadow-none",
             )}
           >
-            <div className={cn(vellumCardHead, "mb-3")}>
-              <h2 className={vellumCardTitle}>
-                {t(`workspace.tasks.status.${columnStatus}`)}
-              </h2>
-              <span className={cn(vellumTag, "tabular-nums")}>
-                {colTasks.length}
-              </span>
+            <div className={cn(vellumCardHead, "mb-2.5 pb-2.5")}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-2 w-2 shrink-0 rounded-full",
+                    STATUS_DOT_CLASS[columnStatus],
+                  )}
+                />
+                <h2 className={cn(vellumCardTitle, "truncate")}>
+                  {t(`workspace.tasks.status.${columnStatus}`)}
+                </h2>
+              </div>
+              <span className={wsBadgeNeutral}>{colTasks.length}</span>
             </div>
-            <div className="flex flex-1 flex-col gap-2.5">
+            <div className="flex flex-1 flex-col gap-2">
               {colTasks.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-[var(--um-ink-muted)]">
+                <div className="flex flex-1 items-center justify-center rounded-[var(--um-radius-md)] border border-dashed border-[var(--um-border)] p-4 text-center text-xs text-[var(--um-ink-muted)]">
                   {t("workspace.tasks.board.empty_column")}
                 </div>
               ) : (

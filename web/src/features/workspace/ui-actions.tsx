@@ -26,6 +26,8 @@ import {
   WorkspaceAppFrame,
 } from "./apps/workspace-app-frame";
 import { DeclarativeViewPanel } from "@/features/declarative-apps/declarative-view";
+import { cn } from "@/lib/utils";
+import { wsBtnSecondarySm, wsDialogContent } from "./components/vellum";
 import { useWorkspaceTheme } from "./workspace-theme-context";
 
 export interface WorkspaceUIAction {
@@ -255,7 +257,7 @@ export function WorkspaceUIActions({
           type="button"
           size="sm"
           variant="outline"
-          className={buttonClassName}
+          className={cn(wsBtnSecondarySm, buttonClassName)}
           disabled={pending === key(a)}
           onClick={async () => {
             if (a.page || a.view) {
@@ -282,7 +284,7 @@ export function WorkspaceUIActions({
             if (!v) setOpen(undefined);
           }}
         >
-          <DialogContent>
+          <DialogContent className={cn(wsDialogContent, "ws-modal-in")}>
             <DialogHeader>
               <DialogTitle>{selected.label}</DialogTitle>
             </DialogHeader>

@@ -5,10 +5,10 @@ import { Link2, Trash2 } from "lucide-react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { useWorkspaceTheme } from "../workspace-theme-context";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
 import {
   davSourcesKey,
   davSourcesPath,
@@ -16,13 +16,22 @@ import {
   type DAVSource,
   type DAVSourceKind,
 } from "../dav-sources";
-import { vellumInput } from "../components/vellum";
+import {
+  vellumCard,
+  wsBadgeNeutral,
+  wsBtnDangerOutline,
+  wsBtnPrimary,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsInput,
+  wsSelect,
+  wsSkeleton,
+} from "../components/vellum";
 import { SyncIssuesPanel } from "../sync/sync-issues-panel";
 import { SyncLinkPanel } from "../sync/sync-link-panel";
 
-const inputCls = vellumInput + " h-9 w-full text-sm";
 const alertDanger =
-  "rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]";
+  "rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3.5 py-2.5 text-xs text-[var(--um-danger-text)]";
 
 type ProviderSource = {
   plugin_id: string;
@@ -57,7 +66,11 @@ function TrashLink() {
   );
 }
 
-export function DAVSourcesSection() {
+export function DAVSourcesSection({
+  hideTrashLink = false,
+}: {
+  hideTrashLink?: boolean;
+} = {}) {
   const { t, i18n } = useTranslation();
   const [selection, setSelection] = useState("calendar");
   const safeMode = useWorkspaceTheme()?.safeMode?.active === true;
@@ -143,9 +156,13 @@ export function DAVSourcesSection() {
   return (
     <section className="space-y-5">
       {sources.isPending && (
-        <p role="status" className="text-xs text-[var(--um-ink-muted)]">
-          {t("workspace.dav.loading")}
-        </p>
+        <div
+          role="status"
+          aria-label={t("workspace.dav.loading")}
+          className="space-y-3"
+        >
+          <div className={cn(wsSkeleton, "h-16 w-full")} />
+        </div>
       )}
       {sources.isError && (
         <p role="alert" className={alertDanger}>
@@ -155,25 +172,42 @@ export function DAVSourcesSection() {
       {!sources.isPending && !sources.isError && boundSources.length === 0 && (
         <div
           data-testid="dav-sources-empty"
-          className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5"
+          className={cn(
+            vellumCard,
+            "flex flex-wrap items-center justify-between gap-3 bg-[var(--um-surface-subtle)] px-5 py-4",
+          )}
         >
-          <EmptyState
-            icon={<Link2 className="h-5 w-5" />}
-            title={t("workspace.dav.title")}
-            description={t("workspace.dav.description")}
-          />
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)]">
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[var(--um-ink)]">
+                {t("workspace.dav.caldav")} · {t("workspace.dav.carddav")}
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--um-ink-muted)]">
+                {t("workspace.dav.read_only")}
+              </p>
+            </div>
+          </div>
+          <span className={wsBadgeNeutral}>0</span>
         </div>
       )}
       {boundSources.length > 0 && (
-        <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
+        <div
+          className={cn(
+            vellumCard,
+            "divide-y divide-[var(--um-border)] overflow-hidden",
+          )}
+        >
           {boundSources.map((source) => (
             <div key={source.id} className="space-y-3 px-5 py-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-[var(--um-ink)]">
+                  <p className="text-[13.5px] font-semibold text-[var(--um-ink-emphasis)]">
                     {source.name}
                   </p>
-                  <p className="mt-0.5 text-xs text-[var(--um-ink-muted)]">
+                  <p className="mt-0.5 text-xs text-[var(--um-ink-muted)] tabular-nums">
                     {source.kind === "calendar"
                       ? t("workspace.dav.caldav")
                       : t("workspace.dav.carddav")}
@@ -194,7 +228,7 @@ export function DAVSourcesSection() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]"
+                        className={wsBtnDangerOutline}
                         disabled={manage.isPending}
                         onClick={() =>
                           manage.mutate({ id: source.id, action: "revoke" })
@@ -205,6 +239,7 @@ export function DAVSourcesSection() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        className={wsBtnQuiet}
                         onClick={() => setRevoking(null)}
                       >
                         {t("workspace.dav.cancel")}
@@ -215,6 +250,7 @@ export function DAVSourcesSection() {
                       <Button
                         variant="outline"
                         size="sm"
+                        className={wsBtnSecondarySm}
                         disabled={
                           manage.isPending ||
                           (safeMode &&
@@ -229,6 +265,7 @@ export function DAVSourcesSection() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        className={wsBtnQuiet}
                         disabled={manage.isPending}
                         onClick={() => setRevoking(source.id)}
                       >
@@ -249,7 +286,6 @@ export function DAVSourcesSection() {
           (source.sync.direction !== "pull" ||
             Object.values(source.sync.counts ?? {}).some((n) => (n ?? 0) > 0)),
       ) && <SyncIssuesPanel sources={boundSources} />}
-      <TrashLink />
       {manage.isError && (
         <p role="alert" className={alertDanger}>
           {t("workspace.dav.manage_error")}
@@ -257,13 +293,13 @@ export function DAVSourcesSection() {
       )}
       <form
         onSubmit={(event) => void bindSource(event)}
-        className="space-y-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5"
+        className={cn(vellumCard, "space-y-4 p-5")}
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-2 text-[13px] font-medium text-[var(--um-ink)]">
             {t("workspace.dav.kind")}
             <select
-              className={inputCls}
+              className={wsSelect}
               value={selectedProvider ? selection : kind}
               onChange={(event) => setSelection(event.target.value)}
             >
@@ -293,7 +329,7 @@ export function DAVSourcesSection() {
               id="dav-source-name"
               required
               maxLength={200}
-              className={inputCls}
+              className={wsInput}
             />
           </div>
           {!selectedProvider && (
@@ -311,7 +347,7 @@ export function DAVSourcesSection() {
                   type="url"
                   required
                   maxLength={2048}
-                  className={inputCls}
+                  className={wsInput}
                 />
               </div>
               <div className="grid gap-2">
@@ -326,7 +362,7 @@ export function DAVSourcesSection() {
                   id="dav-source-username"
                   autoComplete="off"
                   maxLength={512}
-                  className={inputCls}
+                  className={wsInput}
                 />
               </div>
               <div className="grid gap-2">
@@ -342,7 +378,7 @@ export function DAVSourcesSection() {
                   type="password"
                   autoComplete="new-password"
                   maxLength={4096}
-                  className={inputCls}
+                  className={wsInput}
                 />
               </div>
             </>
@@ -353,13 +389,16 @@ export function DAVSourcesSection() {
             {t("workspace.dav.bind_error")}
           </p>
         )}
-        <Button
-          type="submit"
-          disabled={bindStatus === "pending"}
-          className="h-9 rounded-lg px-4 text-[13px] font-semibold"
-        >
-          {t("workspace.dav.bind")}
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <Button
+            type="submit"
+            disabled={bindStatus === "pending"}
+            className={wsBtnPrimary}
+          >
+            {t("workspace.dav.bind")}
+          </Button>
+          {!hideTrashLink && <TrashLink />}
+        </div>
       </form>
     </section>
   );

@@ -23,6 +23,12 @@ import { useDismissable } from "../../hooks/use-dismissable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsPopoverContent,
+  wsSelectSm,
+} from "@/features/workspace/components/vellum";
 
 export interface AdvancedSearchParams {
   from?: string;
@@ -175,7 +181,7 @@ export function WebmailAdvancedSearchPopover({
           triggerRef?.current?.focus();
         }
       }}
-      className="absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl shadow-[var(--elev-dock)] z-40 p-5 space-y-4 select-none text-xs"
+      className={`ws-popover-in absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto z-40 p-5 space-y-4 select-none text-xs ${wsPopoverContent}`}
     >
       <div className="flex items-center justify-between border-b border-[var(--um-border)] pb-2">
         <div className="flex items-center gap-2 font-semibold text-[var(--um-ink)] text-sm">
@@ -276,7 +282,7 @@ export function WebmailAdvancedSearchPopover({
                 data-testid="search-select-folder"
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
-                className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                className={`${wsSelectSm} flex-1 min-w-0 w-full max-w-full truncate text-xs`}
               >
                 <option value="">
                   {t("search.all_folders", "All Mailboxes (Cross-Folder)")}
@@ -339,7 +345,7 @@ export function WebmailAdvancedSearchPopover({
                   e.target.value as "all" | "7d" | "30d" | "1y" | "custom",
                 )
               }
-              className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className={`${wsSelectSm} flex-1 min-w-0 w-full max-w-full truncate text-xs`}
             >
               <option value="all">{t("search.date_all", "Any time")}</option>
               <option value="7d">{t("search.date_7d", "Past 7 days")}</option>
@@ -414,7 +420,7 @@ export function WebmailAdvancedSearchPopover({
               data-testid="search-select-label"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              className="flex-1 h-8 px-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className={`${wsSelectSm} flex-1 text-xs`}
             >
               <option value="">{t("search.all_labels", "Any label")}</option>
               {labels.map((lbl) => (
@@ -444,7 +450,7 @@ export function WebmailAdvancedSearchPopover({
               variant="outline"
               size="sm"
               onClick={onClose}
-              className="h-8 px-3 text-xs font-medium text-[var(--um-ink)] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-surface-muted)]"
+              className={`${wsBtnSecondarySm} text-xs`}
             >
               {t("common.cancel", "Cancel")}
             </Button>
@@ -452,7 +458,7 @@ export function WebmailAdvancedSearchPopover({
               data-testid="btn-submit-advanced-search"
               type="submit"
               size="sm"
-              className="h-8 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] font-medium text-xs rounded-lg hover:bg-[var(--um-cta-hover)] flex items-center gap-1.5"
+              className={`${wsBtnPrimarySm} px-4 text-xs`}
             >
               <Search className="w-3.5 h-3.5" />
               <span>{t("search.submit_search", "Search")}</span>

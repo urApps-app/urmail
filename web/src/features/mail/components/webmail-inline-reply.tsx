@@ -10,10 +10,15 @@ import {
   ExternalLink,
   Trash2,
   FileText,
-  ChevronDown,
   Paperclip,
   X,
 } from "lucide-react";
+import {
+  wsBtnPrimarySm,
+  wsIconBtn,
+  wsPopoverContent,
+  wsSelectSm,
+} from "@/features/workspace/components/vellum";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
 import {
   WebmailEditorTiptap,
@@ -469,11 +474,11 @@ export function WebmailInlineReply({
           void handleSend();
         }
       }}
-      className="mt-4 rounded-[10px] border border-[var(--um-border-strong)] bg-[var(--um-surface)] overflow-hidden"
+      className="ws-view-enter mt-4 rounded-[var(--um-radius-lg)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden"
     >
       <div
         inert={submissionLocked || undefined}
-        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-ground)]"
+        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-surface-subtle)]"
       >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
@@ -482,7 +487,7 @@ export function WebmailInlineReply({
                 data-testid="inline-reply-from-select"
                 value={from}
                 onChange={(e) => handleSelectIdentity(e.target.value)}
-                className="appearance-none bg-[var(--um-surface)] border border-[var(--um-border)] rounded px-2 py-1 pr-6 text-xs text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className={`${wsSelectSm} !h-7 text-xs`}
               >
                 {identities.map((id) => (
                   <option key={id.address} value={id.address}>
@@ -490,7 +495,6 @@ export function WebmailInlineReply({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3 h-3 text-[var(--um-ink-secondary)] pointer-events-none -ml-5" />
             </div>
           )}
           <span className="text-xs text-[var(--um-ink-secondary)] truncate">
@@ -517,7 +521,7 @@ export function WebmailInlineReply({
                 draftSource: savedDraft.current ?? undefined,
               })
             }
-            className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+            className={`${wsIconBtn} h-7 w-7`}
             title={t("webmail_next.popout_dock", "Pop out to dock")}
             aria-label={t("webmail_next.popout_dock", "Pop out to dock")}
           >
@@ -528,7 +532,7 @@ export function WebmailInlineReply({
             variant="ghost"
             size="icon"
             onClick={handlePopOutWindow}
-            className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+            className={`${wsIconBtn} h-7 w-7`}
             title={t("webmail_next.popout_window", "Open in new window")}
             aria-label={t("webmail_next.popout_window", "Open in new window")}
           >
@@ -642,7 +646,7 @@ export function WebmailInlineReply({
         </div>
       )}
 
-      <div className="px-4 py-2 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between gap-2">
+      <div className="px-4 py-2 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
           {pendingScheduleId != null ? (
             <Button
@@ -651,9 +655,20 @@ export function WebmailInlineReply({
               size="sm"
               data-testid="inline-reply-undo-button"
               onClick={() => void handleUndo()}
-              className="h-auto px-3 py-1.5 rounded-md bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] hover:bg-[var(--um-warning-fill)] text-xs font-medium text-[var(--um-warning-text)] tabular-nums"
+              className="relative overflow-hidden h-8 px-3 rounded-[var(--um-radius-md)] bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] hover:bg-[var(--um-warning-fill)] text-xs font-medium text-[var(--um-warning-text)] tabular-nums ws-press"
             >
-              {t("webmail_next.undo_send", "Undo")} ({countdown}s)
+              <span>
+                {t("webmail_next.undo_send", "Undo")} ({countdown}s)
+              </span>
+              {undoDelaySeconds > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="ws-undo-progress absolute inset-x-0 bottom-0 h-[2px] bg-[var(--um-warning-strong)]"
+                  style={{
+                    ["--ws-undo-duration" as string]: `${undoDelaySeconds * 1000}ms`,
+                  }}
+                />
+              )}
             </Button>
           ) : (
             <Button
@@ -662,7 +677,7 @@ export function WebmailInlineReply({
               data-testid="inline-reply-send-button"
               disabled={sending || to.length === 0}
               onClick={() => void handleSend()}
-              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-semibold disabled:opacity-50"
+              className={`${wsBtnPrimarySm} px-3.5 text-xs font-semibold`}
             >
               <Send className="w-3.5 h-3.5" />
               <span>
@@ -686,7 +701,9 @@ export function WebmailInlineReply({
                 <span>{t("webmail_next.snippets", "Snippets")}</span>
               </button>
               {snippetsOpen && (
-                <div className="absolute bottom-8 left-0 z-30 w-56 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1">
+                <div
+                  className={`ws-popover-in absolute bottom-8 left-0 z-30 w-56 py-1 ${wsPopoverContent}`}
+                >
                   {snippets.map((s) => (
                     <Button
                       key={s.id}

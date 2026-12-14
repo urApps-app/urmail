@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
+import { CalendarDays, UserRound } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { WorkspaceSegmentedControl } from "../components/segmented-control";
+import { wsInput } from "../components/vellum";
 import type { TrashKind } from "../sync/sync-types";
-
-const TABS: TrashKind[] = ["event", "contact"];
 
 export const TAB_KEYS: Record<TrashKind, string> = {
   event: "workspace.trash.tab_event",
@@ -28,30 +29,25 @@ export function TrashToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div
+      <WorkspaceSegmentedControl
         role="tablist"
-        aria-label={t("workspace.trash.tabs_aria")}
-        className="flex gap-1"
-      >
-        {TABS.map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={kind === value}
-            tabIndex={kind === value ? 0 : -1}
-            onClick={() => onKindChange(value)}
-            className={cn(
-              "rounded-lg px-3 py-1.5 text-[13px] transition-colors",
-              kind === value
-                ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)]"
-                : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]",
-            )}
-          >
-            {t(TAB_KEYS[value])}
-          </button>
-        ))}
-      </div>
+        size="md"
+        ariaLabel={t("workspace.trash.tabs_aria")}
+        value={kind}
+        onValueChange={onKindChange}
+        options={[
+          {
+            value: "event",
+            label: t(TAB_KEYS.event),
+            icon: <CalendarDays className="h-3.5 w-3.5" />,
+          },
+          {
+            value: "contact",
+            label: t(TAB_KEYS.contact),
+            icon: <UserRound className="h-3.5 w-3.5" />,
+          },
+        ]}
+      />
       <Input
         type="search"
         value={search}
@@ -59,7 +55,7 @@ export function TrashToolbar({
         placeholder={t("workspace.trash.search_placeholder")}
         aria-label={t("workspace.trash.search_placeholder")}
         maxLength={200}
-        className="h-9 w-full max-w-xs"
+        className={cn(wsInput, "max-w-xs")}
       />
     </div>
   );

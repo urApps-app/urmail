@@ -26,7 +26,11 @@ import {
 import type { NormalizedWorkspaceAppItem } from "@/features/workspace/apps/workspace-apps-model";
 import type { ThemeMode } from "@/app/theme-provider";
 import { cn } from "@/lib/utils";
-import { vellumNavItem, vellumNavItemActive } from "../components/vellum";
+import {
+  vellumNavItem,
+  vellumNavItemActive,
+  wsPopoverContent,
+} from "../components/vellum";
 import type { SidebarMode } from "../workspace-storage";
 import { formatBadgeCount, isNavItemActive, type NavItem } from "./nav-items";
 import { PinnedAppsSection, userInitials } from "./pinned-apps";
@@ -105,10 +109,10 @@ export function WorkspaceSidebar({
       data-sidebar-mode={mode}
       data-sidebar-rail-forced={forcedRail ? "true" : "false"}
       className={[
-        "hidden md:flex shrink-0 border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex-col justify-between pt-4 pb-3.5 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-200 ease-out",
+        "hidden md:flex shrink-0 border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex-col justify-between pt-3.5 pb-3 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-[220ms] ease-[var(--ws-ease-out,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
         isExpanded
-          ? "w-[224px] items-stretch px-3"
-          : "w-[68px] items-center px-1",
+          ? "w-[var(--ws-sidebar-expanded)] items-stretch px-2.5"
+          : "w-[var(--ws-rail-width)] items-center px-1",
       ].join(" ")}
     >
       <div
@@ -117,7 +121,7 @@ export function WorkspaceSidebar({
           isExpanded ? "items-stretch gap-0.5" : "items-center gap-1",
         ].join(" ")}
       >
-        <div className={isExpanded ? "mb-2.5 w-full" : "mb-1.5 w-full"}>
+        <div className={isExpanded ? "mb-2 w-full" : "mb-1.5 w-full"}>
           <SidebarBrandHeader
             variant="vellum"
             to="/workspace"
@@ -133,23 +137,8 @@ export function WorkspaceSidebar({
           />
         </div>
 
-        {temporaryExpansion && (
-          <div
-            data-testid="workspace-sidebar-temporary-hint"
-            className="mb-2 flex items-start gap-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2 py-1.5 text-[11px] leading-snug text-[var(--um-ink-muted)]"
-          >
-            <Info className="mt-[1px] h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>
-              {t("workspace.nav.temporary_expand_hint", {
-                defaultValue:
-                  "Expanded for this page only — leaving it restores the rail.",
-              })}
-            </span>
-          </div>
-        )}
-
         {isExpanded ? (
-          <div className="mb-3 flex items-center gap-1">
+          <div className="mb-2.5 flex items-center gap-1">
             <button
               type="button"
               data-testid="workspace-command-trigger"
@@ -157,17 +146,17 @@ export function WorkspaceSidebar({
               aria-label={t("workspace.command.trigger_label", {
                 defaultValue: "Search workspace (⌘K)",
               })}
-              className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 py-[7px] text-xs text-[var(--um-ink-muted)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)]"
+              className="flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-[12.5px] text-[var(--um-ink-muted)] transition-colors ws-press hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <span className="flex min-w-0 items-center gap-1.5">
-                <Search className="h-[13px] w-[13px] shrink-0" />
+                <Search className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
                   {t("workspace.command.open", {
                     defaultValue: "Quick search",
                   })}
                 </span>
               </span>
-              <kbd className="shrink-0 font-sans text-[11px] text-[var(--um-ink-muted)]">
+              <kbd className="shrink-0 font-sans text-[11px] tabular-nums text-[var(--um-ink-muted)]">
                 ⌘K
               </kbd>
             </button>
@@ -189,7 +178,7 @@ export function WorkspaceSidebar({
                   aria-label={t("workspace.command.trigger_label", {
                     defaultValue: "Search workspace (⌘K)",
                   })}
-                  className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-1 text-[10px] text-[var(--um-ink-muted)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)]"
+                  className="mb-1 flex h-8 w-full items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-1 text-[10.5px] font-medium text-[var(--um-ink-muted)] transition-colors ws-press hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   <Search className="h-3 w-3 shrink-0" />
                   <span>⌘K</span>
@@ -228,22 +217,19 @@ export function WorkspaceSidebar({
                 className={() =>
                   cn(
                     vellumNavItem,
-                    "gap-[9px] py-[7px]",
+                    "gap-2.5 py-[7px] ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                     isItemActive && vellumNavItemActive,
                   )
                 }
               >
-                <span className="flex min-w-0 flex-1 items-center gap-[9px]">
-                  <Icon
-                    className="h-[15px] w-[15px] shrink-0"
-                    strokeWidth={1.9}
-                  />
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Icon className="h-[15px] w-[15px] shrink-0" />
                   <span className="truncate">{label}</span>
                 </span>
                 {showMailBadge && (
                   <span
                     data-testid="workspace-nav-mail-badge"
-                    className="text-[11px] font-medium leading-none text-[var(--um-ink-muted)] tabular-nums"
+                    className="text-[11.5px] font-medium leading-none text-[var(--um-ink-muted)] tabular-nums"
                   >
                     {formatBadgeCount(unreadMailCount)}
                   </span>
@@ -252,7 +238,7 @@ export function WorkspaceSidebar({
                   <span
                     data-testid="workspace-nav-tasks-badge"
                     className={cn(
-                      "text-[11px] font-medium leading-none tabular-nums",
+                      "text-[11.5px] font-medium leading-none tabular-nums",
                       hasOverdueTasks
                         ? "rounded-full bg-[var(--um-warning-fill)] px-1.5 py-0.5 text-[var(--um-warning-text)]"
                         : "text-[var(--um-ink-muted)]",
@@ -274,20 +260,20 @@ export function WorkspaceSidebar({
                   data-testid={`workspace-nav-${item.id}`}
                   aria-label={label}
                   className={[
-                    "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] leading-tight transition-colors",
+                    "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-0.5 py-1.5 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                     isItemActive
                       ? vellumNavItemActive
                       : "font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
                   ].join(" ")}
                 >
-                  <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                  <Icon className="h-4 w-4 shrink-0" />
                   <span className="max-w-full truncate text-center">
                     {label}
                   </span>
                   {showMailBadge && (
                     <span
                       data-testid="workspace-nav-mail-badge"
-                      className="absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
+                      className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
                     >
                       {formatBadgeCount(unreadMailCount)}
                     </span>
@@ -296,7 +282,7 @@ export function WorkspaceSidebar({
                     <span
                       data-testid="workspace-nav-tasks-badge"
                       className={[
-                        "absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+                        "absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
                         hasOverdueTasks
                           ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
                           : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
@@ -321,16 +307,13 @@ export function WorkspaceSidebar({
             className={() =>
               cn(
                 vellumNavItem,
-                "gap-[9px] py-[7px]",
+                "gap-2.5 py-[7px] ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                 isSettingsActive && vellumNavItemActive,
               )
             }
           >
-            <span className="flex min-w-0 flex-1 items-center gap-[9px]">
-              <Settings
-                className="h-[15px] w-[15px] shrink-0"
-                strokeWidth={1.9}
-              />
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <Settings className="h-[15px] w-[15px] shrink-0" />
               <span className="truncate">{t("workspace.nav.settings")}</span>
             </span>
           </NavLink>
@@ -343,13 +326,13 @@ export function WorkspaceSidebar({
                 data-testid="workspace-nav-settings"
                 aria-label={t("workspace.nav.settings")}
                 className={[
-                  "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] leading-tight transition-colors",
+                  "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-0.5 py-1.5 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                   isSettingsActive
                     ? vellumNavItemActive
                     : "font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
                 ].join(" ")}
               >
-                <Settings className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                <Settings className="h-4 w-4 shrink-0" />
                 <span className="max-w-full truncate text-center">
                   {t("workspace.nav.settings")}
                 </span>
@@ -371,110 +354,132 @@ export function WorkspaceSidebar({
         />
       </div>
 
-      <div
-        data-testid="workspace-sidebar-footer"
-        className={[
-          "flex w-full flex-col border-t border-[var(--um-border)] pt-3 pb-1",
-          isExpanded ? "items-stretch gap-2.5" : "items-center gap-1 px-0.5",
-        ].join(" ")}
-      >
-        <ShellQuickControls
-          variant={isExpanded ? "expanded" : "rail"}
-          colorModeLocked={colorModeLocked}
-          onThemeMode={onThemeMode}
-        />
-
-        {isAdmin && (
-          <ShellConsoleLink variant={isExpanded ? "expanded" : "rail"} />
+      <div className="mt-3 flex w-full flex-col gap-2">
+        {temporaryExpansion && (
+          <div
+            data-testid="workspace-sidebar-temporary-hint"
+            className="flex items-start gap-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-2 py-1.5 text-[11.5px] leading-snug text-[var(--um-ink-muted)]"
+          >
+            <Info className="mt-[2px] h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>
+              {t("workspace.nav.temporary_expand_hint", {
+                defaultValue:
+                  "Expanded for this page only — leaving it restores the rail.",
+              })}
+            </span>
+          </div>
         )}
 
-        <div className={isExpanded ? "w-full" : "flex justify-center"}>
-          <DropdownMenu open={userMenuOpen} onOpenChange={onUserMenuOpenChange}>
-            {isExpanded ? (
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-testid="workspace-user-menu-btn"
-                  aria-label={userEmail || t("workspace.nav.account_menu")}
-                  title={userEmail || t("workspace.nav.account_menu")}
-                  className="flex w-full items-center gap-[9px] rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-[var(--um-row-hover)]"
-                >
-                  <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
-                    {userInitials(userEmail, userDisplayName)}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[13px] font-semibold leading-tight text-[var(--um-ink)]">
-                      {userDisplayName ||
-                        userEmail ||
-                        t("workspace.nav.account_menu")}
-                    </span>
-                    {userDisplayName &&
-                      userEmail &&
-                      userDisplayName !== userEmail && (
-                        <span
-                          data-testid="workspace-user-subtitle"
-                          className="truncate text-[11px] leading-tight text-[var(--um-ink-muted)]"
-                        >
-                          {userEmail}
-                        </span>
-                      )}
-                  </span>
-                  <ChevronsUpDown
-                    className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                </button>
-              </DropdownMenuTrigger>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="workspace-user-menu-btn"
-                      aria-label={userEmail || t("workspace.nav.account_menu")}
-                      title={userEmail || t("workspace.nav.account_menu")}
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)] transition-opacity hover:opacity-85"
-                    >
-                      {userInitials(userEmail, userDisplayName)}
-                    </button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                  {userDisplayName ||
-                    userEmail ||
-                    t("workspace.nav.account_menu")}
-                </TooltipContent>
-              </Tooltip>
-            )}
-            <DropdownMenuContent
-              side="top"
-              align="start"
-              sideOffset={6}
-              data-testid="workspace-user-menu"
-              className="w-[220px]"
+        <div
+          data-testid="workspace-sidebar-footer"
+          className={[
+            "flex w-full flex-col border-t border-[var(--um-border)] pt-3 pb-1",
+            isExpanded ? "items-stretch gap-2" : "items-center gap-1 px-0.5",
+          ].join(" ")}
+        >
+          <ShellQuickControls
+            variant={isExpanded ? "expanded" : "rail"}
+            colorModeLocked={colorModeLocked}
+            onThemeMode={onThemeMode}
+          />
+
+          {isAdmin && (
+            <ShellConsoleLink variant={isExpanded ? "expanded" : "rail"} />
+          )}
+
+          <div className={isExpanded ? "w-full" : "flex justify-center"}>
+            <DropdownMenu
+              open={userMenuOpen}
+              onOpenChange={onUserMenuOpenChange}
             >
-              <DropdownMenuItem asChild>
-                <Link
-                  to="/guides/clients"
-                  data-testid="workspace-user-help"
-                  className="flex w-full items-center gap-2 text-xs"
-                >
-                  <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>{t("workspace.nav.help")}</span>
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                data-testid="workspace-sign-out"
-                onSelect={() => void onSignOut()}
-                className="flex w-full items-center gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
+              {isExpanded ? (
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="workspace-user-menu-btn"
+                    aria-label={userEmail || t("workspace.nav.account_menu")}
+                    title={userEmail || t("workspace.nav.account_menu")}
+                    className="flex w-full items-center gap-2 rounded-[var(--um-radius-md)] px-1.5 py-1 text-left transition-colors ws-press hover:bg-[var(--um-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                  >
+                    <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
+                      {userInitials(userEmail, userDisplayName)}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[13px] font-semibold leading-tight text-[var(--um-ink)]">
+                        {userDisplayName ||
+                          userEmail ||
+                          t("workspace.nav.account_menu")}
+                      </span>
+                      {userDisplayName &&
+                        userEmail &&
+                        userDisplayName !== userEmail && (
+                          <span
+                            data-testid="workspace-user-subtitle"
+                            className="truncate text-[11.5px] leading-tight text-[var(--um-ink-muted)]"
+                          >
+                            {userEmail}
+                          </span>
+                        )}
+                    </span>
+                    <ChevronsUpDown
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </DropdownMenuTrigger>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="workspace-user-menu-btn"
+                        aria-label={
+                          userEmail || t("workspace.nav.account_menu")
+                        }
+                        title={userEmail || t("workspace.nav.account_menu")}
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)] transition-opacity ws-press hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                      >
+                        {userInitials(userEmail, userDisplayName)}
+                      </button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">
+                    {userDisplayName ||
+                      userEmail ||
+                      t("workspace.nav.account_menu")}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              <DropdownMenuContent
+                side="top"
+                align="start"
+                sideOffset={6}
+                data-testid="workspace-user-menu"
+                className={cn(wsPopoverContent, "w-[220px]")}
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>{t("workspace.nav.sign_out")}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuItem asChild>
+                  <Link
+                    to="/guides/clients"
+                    data-testid="workspace-user-help"
+                    className="flex w-full items-center gap-2 text-xs text-[var(--um-ink)]"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
+                    <span>{t("workspace.nav.help")}</span>
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  data-testid="workspace-sign-out"
+                  onSelect={() => void onSignOut()}
+                  className="flex w-full items-center gap-2 text-xs text-[var(--um-danger-text)] focus:bg-[var(--um-danger-fill-soft)] focus:text-[var(--um-danger-text)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{t("workspace.nav.sign_out")}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
     </aside>

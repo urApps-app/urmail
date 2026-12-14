@@ -20,8 +20,13 @@ import {
   Clock,
   FileText,
   ExternalLink,
-  ChevronDown,
 } from "lucide-react";
+import {
+  wsBtnPrimarySm,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
 import {
   WebmailEditorTiptap,
@@ -1007,9 +1012,9 @@ export function WebmailComposeDock({
             void addAttachmentFiles(files);
           }
         }}
-        className={`um-compose-surface fixed z-50 transition-all duration-200 bg-[var(--um-surface)] border shadow-[var(--elev-dock)] flex flex-col ${
+        className={`um-compose-surface fixed z-50 transition-[top,right,bottom,left,width,height,border-radius,box-shadow] duration-[220ms] ease-[var(--ws-ease-out)] bg-[var(--um-surface)] border shadow-[var(--elev-dock)] flex flex-col ${
           isDragOverFiles
-            ? "border-[var(--um-ink)] ring-2 ring-[var(--um-ink)]"
+            ? "border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]/40"
             : "border-[var(--um-border-strong)]"
         } ${
           page
@@ -1017,18 +1022,18 @@ export function WebmailComposeDock({
             : popout
               ? "inset-0 h-dvh w-full max-w-none rounded-none border-0 shadow-none"
               : isMaximized
-                ? "inset-4 rounded-xl"
+                ? "inset-4 rounded-[var(--um-radius-lg)]"
                 : isMinimized
-                  ? "bottom-0 right-8 w-72 h-10 rounded-t-lg overflow-hidden"
-                  : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-xl"
+                  ? "bottom-0 right-8 w-72 h-10 rounded-t-[var(--um-radius-md)] overflow-hidden"
+                  : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-[var(--um-radius-lg)]"
         }`}
       >
         {/* Dock Header */}
-        <div className="h-10 px-4 bg-[var(--um-surface)] text-[var(--um-ink)] border-b border-[var(--um-border)] flex items-center justify-between shrink-0 select-none rounded-t-lg">
+        <div className="h-10 px-4 bg-[var(--um-surface-subtle)] text-[var(--um-ink)] border-b border-[var(--um-border)] flex items-center justify-between shrink-0 select-none rounded-t-[var(--um-radius-lg)]">
           <span className="text-[13px] font-semibold tracking-[-0.01em] truncate">
             {draft.subject || t("webmail_next.compose")}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {!chromeLess && (
               <>
                 <Button
@@ -1056,7 +1061,7 @@ export function WebmailComposeDock({
                     }
                     setIsMinimized((p) => !p);
                   }}
-                  className="h-7 w-7 p-1 rounded-md text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                  className={`${wsIconBtn} h-7 w-7`}
                   aria-label={
                     isMinimized
                       ? t("webmail_next.expand")
@@ -1076,7 +1081,7 @@ export function WebmailComposeDock({
                   size="icon"
                   data-testid="compose-popout-button"
                   onClick={openPopoutWindow}
-                  className="h-7 w-7 p-1 rounded-md text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                  className={`${wsIconBtn} h-7 w-7`}
                   aria-label={t(
                     "webmail_next.popout_window",
                     "Open in new window",
@@ -1090,7 +1095,7 @@ export function WebmailComposeDock({
                   variant="ghost"
                   size="icon"
                   onClick={() => setIsMaximized((p) => !p)}
-                  className="h-7 w-7 p-1 rounded-md text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                  className={`${wsIconBtn} h-7 w-7`}
                   aria-label={
                     isMaximized
                       ? t("webmail_next.restore")
@@ -1116,7 +1121,7 @@ export function WebmailComposeDock({
               variant="ghost"
               size="icon"
               onClick={() => handleClose.current()}
-              className="h-7 w-7 p-1 rounded-md text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              className={`${wsIconBtn} h-7 w-7`}
               aria-label={t("webmail_next.close")}
               title={t("webmail_next.close")}
             >
@@ -1137,12 +1142,12 @@ export function WebmailComposeDock({
                     <span className="w-12 text-[13px] text-[var(--um-ink-muted)] shrink-0">
                       {t("webmail_next.from_label", "From")}:
                     </span>
-                    <div className="relative flex items-center">
+                    <div className="relative flex items-center min-w-0">
                       <select
                         data-testid="compose-from-select"
                         value={from}
                         onChange={(e) => handleSelectIdentity(e.target.value)}
-                        className="appearance-none bg-transparent pr-5 text-xs font-medium text-[var(--um-ink)] focus:outline-none"
+                        className="ws-select h-7 rounded-[var(--um-radius-sm)] bg-transparent pl-1.5 pr-7 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                       >
                         {identities.map((id) => (
                           <option key={id.address} value={id.address}>
@@ -1158,7 +1163,6 @@ export function WebmailComposeDock({
                           );
                         })}
                       </select>
-                      <ChevronDown className="w-3 h-3 text-[var(--um-ink-secondary)] pointer-events-none -ml-4" />
                     </div>
                   </div>
                 )}
@@ -1242,7 +1246,7 @@ export function WebmailComposeDock({
                   {draft.attachments.map((att, idx) => (
                     <div
                       key={att.filename + idx}
-                      className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-[10px] text-[12.5px] text-[var(--um-ink-secondary)]"
+                      className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--um-surface-subtle)] border border-[var(--um-border)] rounded-[var(--um-radius-md)] text-[12.5px] text-[var(--um-ink-secondary)]"
                     >
                       <Paperclip className="w-3 h-3 text-[var(--um-ink-secondary)]" />
                       <span className="truncate max-w-[140px]">
@@ -1316,7 +1320,7 @@ export function WebmailComposeDock({
                         Boolean(attachmentError) ||
                         (undoToast.visible && undoToast.phase === "sending")
                       }
-                      className="h-8 flex items-center gap-2 px-4 rounded-lg bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-[13px] font-medium disabled:opacity-50 disabled:pointer-events-none transition-colors"
+                      className={`${wsBtnPrimarySm} px-4`}
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.send")}</span>
@@ -1330,7 +1334,7 @@ export function WebmailComposeDock({
                           draft.to.length === 0 || Boolean(attachmentError)
                         }
                         onClick={() => setScheduleOpen((o) => !o)}
-                        className="ml-1.5 h-8 px-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                        className={`ml-1.5 ${wsBtnSecondarySm} px-2`}
                         title={t("webmail_next.schedule_send", "Schedule send")}
                         aria-label={t(
                           "webmail_next.schedule_send",
@@ -1341,7 +1345,9 @@ export function WebmailComposeDock({
                       </button>
                     )}
                     {scheduleOpen && (
-                      <div className="absolute bottom-10 left-0 z-40 w-60 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] p-2 space-y-1.5 text-xs">
+                      <div
+                        className={`ws-popover-in absolute bottom-10 left-0 z-40 w-60 p-2 space-y-1.5 text-xs ${wsPopoverContent}`}
+                      >
                         {[
                           {
                             label: t(
@@ -1436,7 +1442,9 @@ export function WebmailComposeDock({
                         <FileText className="w-4 h-4" />
                       </button>
                       {snippetsOpen && (
-                        <div className="absolute bottom-10 left-0 z-40 w-56 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] p-1">
+                        <div
+                          className={`ws-popover-in absolute bottom-10 left-0 z-40 w-56 p-1 ${wsPopoverContent}`}
+                        >
                           {snippets.map((s) => (
                             <Button
                               key={s.id}
@@ -1576,8 +1584,20 @@ export function WebmailComposeDock({
       {undoToast.visible && (
         <div
           data-testid="undo-send-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] rounded-lg shadow-[var(--elev-dock)] flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
+          className="ws-popover-in fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] overflow-hidden px-4 py-2.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] rounded-[var(--um-radius-md)] shadow-[var(--ws-elev-modal)] flex items-center gap-4 text-xs font-medium tabular-nums"
         >
+          {undoToast.phase === "sending" &&
+            undoToast.countdown > 0 &&
+            undoDelaySeconds > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="undo-send-progress"
+                className="ws-undo-progress absolute inset-x-0 bottom-0 h-[2px] bg-[var(--um-cta-foreground)]/60"
+                style={{
+                  ["--ws-undo-duration" as string]: `${undoDelaySeconds * 1000}ms`,
+                }}
+              />
+            )}
           {undoToast.phase === "submissionUnconfirmed" ? (
             <span data-testid="send-unconfirmed-toast" role="alert">
               {t("error.MAILBOX_SEND_UNCERTAIN")}

@@ -73,7 +73,7 @@ function renderInline(
             key={key}
             src={safeSrc}
             alt={match[2]}
-            className="my-4 max-h-80 rounded-lg border border-[var(--um-border)] object-contain"
+            className="my-4 max-h-80 rounded-[var(--um-radius-md)] border border-[var(--um-border)] object-contain shadow-[var(--um-shadow-card)]"
           />,
         );
       } else {
@@ -99,7 +99,7 @@ function renderInline(
                   }
                 : undefined
             }
-            className="text-[var(--um-ink)] underline decoration-[var(--um-border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--um-ink)]"
+            className="text-[var(--um-ink-emphasis)] underline decoration-[var(--um-border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--um-ink)]"
           >
             {match[4]}
           </a>,
@@ -111,14 +111,17 @@ function renderInline(
       nodes.push(
         <code
           key={key}
-          className="rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--um-ink)]"
+          className="rounded-[var(--um-radius-sm)] bg-[var(--um-surface-muted)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--um-ink)]"
         >
           {match[6]}
         </code>,
       );
     } else if (match[7] !== undefined) {
       nodes.push(
-        <strong key={key} className="font-semibold text-[var(--um-ink)]">
+        <strong
+          key={key}
+          className="font-semibold text-[var(--um-ink-emphasis)]"
+        >
           {match[7]}
         </strong>,
       );
@@ -174,7 +177,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
     renderInline(text, keyPrefix, inlineOpts);
   if (!content.trim()) {
     return (
-      <p className="text-[13px] italic text-[var(--um-ink-muted)]">
+      <p className="text-[13.5px] italic leading-[1.72] text-[var(--um-ink-muted)]">
         {emptyText ?? ""}
       </p>
     );
@@ -199,7 +202,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       blocks.push(
         <pre
           key={`code-${blocks.length}`}
-          className="my-4 overflow-x-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-4 py-3.5 font-mono text-[13px] leading-[1.7] text-[var(--um-ink)]"
+          className="my-4 overflow-x-auto rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-4 py-3.5 font-mono text-[13px] leading-[1.65] text-[var(--um-ink)] first:mt-0"
         >
           <code>{codeLines.join("\n")}</code>
         </pre>,
@@ -218,7 +221,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       blocks.push(
         <hr
           key={`hr-${blocks.length}`}
-          className="my-7 border-0 border-t border-[var(--um-border-strong)]"
+          className="my-6 border-0 border-t border-[var(--um-border-strong)]"
         />,
       );
       i += 1;
@@ -236,7 +239,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           blocks.push(
             <h1
               key={key}
-              className="mb-3 mt-8 text-[22px] font-semibold leading-[1.3] tracking-[-0.02em] text-[var(--um-ink)] first:mt-0"
+              className="mb-3 mt-7 text-[21px] font-semibold leading-[1.3] tracking-[-0.02em] text-[var(--um-ink-emphasis)] first:mt-0"
             >
               {inline(text, key)}
             </h1>,
@@ -245,7 +248,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           blocks.push(
             <h2
               key={key}
-              className="mb-2.5 mt-7 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--um-ink)] first:mt-0"
+              className="mb-2.5 mt-6 text-[17px] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--um-ink-emphasis)] first:mt-0"
             >
               {inline(text, key)}
             </h2>,
@@ -254,7 +257,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           blocks.push(
             <h3
               key={key}
-              className="mb-2 mt-6 text-[15px] font-semibold leading-[1.5] tracking-[-0.01em] text-[var(--um-ink)] first:mt-0"
+              className="mb-2 mt-5 text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-[var(--um-ink-emphasis)] first:mt-0"
             >
               {inline(text, key)}
             </h3>,
@@ -276,7 +279,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       blocks.push(
         <blockquote
           key={key}
-          className="my-4 border-l-2 border-[var(--um-border-strong)] pl-4 text-[15px] leading-[1.78] text-[var(--um-ink-secondary)]"
+          className="my-4 rounded-r-[var(--um-radius-sm)] border-l-2 border-[var(--um-border-strong)] bg-[var(--um-surface-muted)]/45 py-1.5 pl-4 pr-3 text-[14.5px] leading-[1.72] text-[var(--um-ink-secondary)] first:mt-0"
         >
           {inline(quoteLines.join(" "), key)}
         </blockquote>,
@@ -299,14 +302,17 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       }
       const key = `tbl-${blocks.length}`;
       blocks.push(
-        <div key={key} className="my-4 overflow-x-auto">
-          <table className="w-full border-collapse text-[14px] leading-[1.6]">
+        <div
+          key={key}
+          className="my-4 overflow-x-auto rounded-[var(--um-radius-md)] border border-[var(--um-border)] first:mt-0"
+        >
+          <table className="w-full border-collapse text-[13.5px] leading-[1.6] tabular-nums">
             <thead>
-              <tr className="border-b border-[var(--um-border-strong)]">
+              <tr className="border-b border-[var(--um-border)] bg-[var(--um-surface-muted)]/60">
                 {header.map((cell, ci) => (
                   <th
                     key={`${key}-h-${ci}`}
-                    className="px-3 py-2 text-left font-semibold text-[var(--um-ink)]"
+                    className="px-3 py-2 text-left font-semibold text-[var(--um-ink-emphasis)]"
                   >
                     {inline(cell, `${key}-h-${ci}`)}
                   </th>
@@ -347,7 +353,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       blocks.push(
         <ul
           key={key}
-          className="my-3 list-disc space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
+          className="my-3 list-disc space-y-1.5 pl-6 text-[14.5px] leading-[1.72] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)] first:mt-0"
         >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{inline(item, `${key}-${idx}`)}</li>
@@ -368,7 +374,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
       blocks.push(
         <ol
           key={key}
-          className="my-3 list-decimal space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
+          className="my-3 list-decimal space-y-1.5 pl-6 text-[14.5px] leading-[1.72] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)] first:mt-0"
         >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{inline(item, `${key}-${idx}`)}</li>
@@ -392,7 +398,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
     blocks.push(
       <p
         key={key}
-        className="my-3 text-[15px] leading-[1.78] text-[var(--um-ink)]"
+        className="my-3 text-[14.5px] leading-[1.72] text-[var(--um-ink)] first:mt-0"
       >
         {inline(paraLines.join(" "), key)}
       </p>,

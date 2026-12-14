@@ -40,15 +40,26 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import {
   vellumCard,
   vellumTag,
   vellumTagAmber,
+  wsBadgeNeutral,
+  wsBadgeSuccess,
+  wsBadgeWarning,
+  wsBtnPrimary,
+  wsBtnPrimarySm,
+  wsBtnSecondary,
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsIconBtn,
+  wsPopoverContent,
+  wsSkeleton,
 } from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
+import { useDocumentTitle } from "@/features/workspace/components/use-document-title";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -174,21 +185,9 @@ const BUILTIN_APPS = [
   },
 ] as const;
 
-/** Compact 34px Vellum buttons: ink primary, hairline secondary, quiet ghost. */
-const btnBase = "h-[34px] rounded-lg px-3 text-[13px] font-medium";
-const btnPrimary = btnBase;
-const btnSecondary = cn(
-  btnBase,
-  "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]",
-);
-const btnGhost = cn(
-  btnBase,
-  "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
-);
 const appsEmptyState =
-  "rounded-xl border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]";
-const appsDialogContent =
-  "gap-4 rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] p-6 shadow-[var(--um-shadow-card)] sm:rounded-xl";
+  "rounded-[var(--um-radius-lg)] border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]";
+const appsDialogContent = cn(wsDialogContent, "ws-modal-in gap-4 p-6");
 
 /** 36px soft square that holds an app icon (no brand blue). */
 function AppIconTile({ children }: { children: ReactNode }) {
@@ -245,12 +244,7 @@ function AppCardMoreMenu({
   return (
     <div className="relative" ref={containerRef}>
       {/* Native trigger keeps a DOM ref for the dismiss/focus-return contract. */}
-      <Button
-        asChild
-        size="icon"
-        variant="ghost"
-        className={cn(btnGhost, "w-8 px-0")}
-      >
+      <Button asChild size="icon" variant="ghost" className={wsIconBtn}>
         <button
           ref={triggerRef}
           type="button"
@@ -266,7 +260,10 @@ function AppCardMoreMenu({
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 bottom-full z-30 mb-1 min-w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-1 text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+          className={cn(
+            wsPopoverContent,
+            "ws-popover-in absolute right-0 bottom-full z-30 mb-1 min-w-44 p-1",
+          )}
         >
           {children(() => setOpen(false))}
         </div>
@@ -347,6 +344,13 @@ export function WorkspaceAppsPage() {
     if (!activePluginId) return undefined;
     return apps.find((item) => item.plugin_id === activePluginId);
   }, [apps, activePluginId]);
+
+  const pageTitle = activePluginId
+    ? activeApp
+      ? getLocalizedAppName(activeApp, t)
+      : t(`plugin.${activePluginId}.name`, { defaultValue: activePluginId })
+    : t("workspace.apps.title");
+  useDocumentTitle(pageTitle);
 
   async function refreshGrantedApps() {
     clearApiEtagCache();
@@ -481,11 +485,11 @@ export function WorkspaceAppsPage() {
               type="button"
               variant="outline"
               size="sm"
-              className={btnSecondary}
+              className={wsBtnSecondarySm}
               onClick={() => navigate("/workspace/apps")}
               data-testid="workspace-app-back-btn"
             >
-              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" />
               {t("workspace.apps.back_to_apps")}
             </Button>
             <AppIconTile>
@@ -511,13 +515,13 @@ export function WorkspaceAppsPage() {
                 asChild
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 data-testid={`workspace-app-detail-settings-${activePluginId}`}
               >
                 <Link
                   to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${activePluginId}`)}`}
                 >
-                  <Settings className="mr-1.5 h-4 w-4" />
+                  <Settings className="h-4 w-4" />
                   {t("workspace.apps.settings_shortcut", {
                     defaultValue: t("workspace.apps.settings"),
                   })}
@@ -529,12 +533,12 @@ export function WorkspaceAppsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 disabled={revokeMutation.isPending}
                 onClick={() => setRevokeTarget(activeApp)}
                 data-testid={`workspace-app-revoke-${activeApp.plugin_id}`}
               >
-                <Unlink className="mr-1.5 h-4 w-4" />
+                <Unlink className="h-4 w-4" />
                 {t("workspace.apps.revoke_access")}
               </Button>
             )}
@@ -546,14 +550,14 @@ export function WorkspaceAppsPage() {
             data-testid="workspace-app-detail-loading"
             className="flex flex-1 flex-col gap-4 px-4 py-4 md:px-6"
           >
-            <Skeleton className="h-8 w-64" />
-            <Skeleton className="min-h-[400px] flex-1" />
+            <div className={cn(wsSkeleton, "h-8 w-64")} />
+            <div className={cn(wsSkeleton, "min-h-[400px] flex-1")} />
           </div>
         ) : needsConsent && activeApp ? (
           <div
             className={cn(
               vellumCard,
-              "mx-4 mt-8 w-auto max-w-lg self-center p-5 sm:mx-auto sm:w-full",
+              "ws-view-enter mx-4 mt-8 w-auto max-w-lg self-center p-5 sm:mx-auto sm:w-full",
             )}
           >
             <div className="space-y-1.5">
@@ -574,14 +578,14 @@ export function WorkspaceAppsPage() {
               <Button
                 type="button"
                 variant="outline"
-                className={btnSecondary}
+                className={wsBtnSecondary}
                 onClick={() => navigate("/workspace/apps")}
               >
                 {t("workspace.apps.back_to_apps")}
               </Button>
               <Button
                 type="button"
-                className={btnPrimary}
+                className={wsBtnPrimary}
                 onClick={() => setConsentTarget(activeApp)}
                 data-testid={`workspace-app-authorize-${activeApp.plugin_id}`}
               >
@@ -627,7 +631,7 @@ export function WorkspaceAppsPage() {
       data-testid="workspace-apps-view"
       className="flex flex-1 flex-col overflow-auto"
     >
-      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-8 px-4 py-5 md:px-9 md:py-8">
+      <div className="ws-view-enter mx-auto flex w-full max-w-[1080px] flex-col gap-8 px-4 py-5 md:px-9 md:py-8">
         <WorkspacePageHeader
           title={t("workspace.apps.title")}
           subtitle={t("workspace.apps.desc")}
@@ -638,7 +642,7 @@ export function WorkspaceAppsPage() {
                 asChild
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 data-testid="workspace-apps-mcp-confirmations-link"
               >
                 <Link
@@ -652,14 +656,14 @@ export function WorkspaceAppsPage() {
                       : undefined
                   }
                 >
-                  <ShieldAlert className="mr-1.5 h-4 w-4" />
+                  <ShieldAlert className="h-3.5 w-3.5" />
                   {t("workspace.mcp_confirmations.link", {
                     defaultValue: "Pending confirmations",
                   })}
                   {mcpPendingCount > 0 && (
                     <span
                       data-testid="workspace-apps-mcp-pending-count"
-                      className={cn(vellumTagAmber, "ml-1.5 tabular-nums")}
+                      className={cn(vellumTagAmber, "ml-1 tabular-nums")}
                     >
                       {mcpPendingCount}
                     </span>
@@ -670,13 +674,13 @@ export function WorkspaceAppsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 disabled={appsQuery.isFetching}
                 onClick={() => appsQuery.refetch()}
                 data-testid="workspace-apps-refresh-btn"
               >
                 <RefreshCw
-                  className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
+                  className={`h-3.5 w-3.5 ${appsQuery.isFetching ? "animate-spin" : ""}`}
                 />
                 {t("workspace.apps.refresh")}
               </Button>
@@ -761,12 +765,13 @@ export function WorkspaceAppsPage() {
                     <Button
                       asChild
                       size="sm"
-                      className={btnPrimary}
+                      variant="outline"
+                      className={wsBtnSecondary}
                       data-testid={`workspace-builtin-open-${app.id}`}
                     >
                       <Link to={app.to}>
-                        <ArrowRight className="mr-1.5 h-4 w-4" />
                         {t("workspace.apps.open")}
+                        <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     </Button>
                   </div>
@@ -808,12 +813,12 @@ export function WorkspaceAppsPage() {
               {[0, 1, 2].map((idx) => (
                 <div key={idx} className={cn(vellumCard, "space-y-3 p-4")}>
                   <div className="flex items-center gap-3">
-                    <Skeleton className="h-9 w-9 rounded-lg" />
-                    <Skeleton className="h-4 w-32" />
+                    <div className={cn(wsSkeleton, "h-9 w-9 rounded-lg")} />
+                    <div className={cn(wsSkeleton, "h-4 w-32")} />
                   </div>
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-5 w-24" />
-                  <Skeleton className="h-8 w-full" />
+                  <div className={cn(wsSkeleton, "h-4 w-full")} />
+                  <div className={cn(wsSkeleton, "h-5 w-24")} />
+                  <div className={cn(wsSkeleton, "h-8 w-full")} />
                 </div>
               ))}
             </div>
@@ -831,7 +836,7 @@ export function WorkspaceAppsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 onClick={() => appsQuery.refetch()}
               >
                 {t("workspace.apps.retry")}
@@ -847,7 +852,7 @@ export function WorkspaceAppsPage() {
           ) : (
             <div
               data-testid="workspace-apps-grid"
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3"
             >
               {apps.map((app) => {
                 const needsConsent = isConsentRequired(app);
@@ -859,9 +864,12 @@ export function WorkspaceAppsPage() {
                   <div
                     key={app.plugin_id}
                     data-testid={`workspace-app-card-${app.plugin_id}`}
-                    className={cn(vellumCard, "flex flex-col justify-between")}
+                    className={cn(
+                      vellumCard,
+                      "flex h-full flex-col justify-between",
+                    )}
                   >
-                    <div className="space-y-3 p-4">
+                    <div className="flex flex-1 flex-col gap-3 p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-start gap-3">
                           <AppIconTile>
@@ -887,8 +895,8 @@ export function WorkspaceAppsPage() {
                         </div>
                         <span
                           className={cn(
-                            needsConsent ? vellumTagAmber : vellumTag,
-                            "shrink-0 gap-1",
+                            needsConsent ? wsBadgeWarning : wsBadgeSuccess,
+                            "shrink-0",
                           )}
                         >
                           {needsConsent ? (
@@ -904,11 +912,11 @@ export function WorkspaceAppsPage() {
                           )}
                         </span>
                       </div>
-                      <p className="line-clamp-2 text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
+                      <p className="line-clamp-2 min-h-[2.6rem] text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
                         {displayDescription}
                       </p>
 
-                      <div className="space-y-1.5">
+                      <div className="mt-auto space-y-1.5 pt-1">
                         <div className="text-xs text-[var(--um-ink-muted)]">
                           {t("workspace.apps.delegated_scopes")}
                         </div>
@@ -918,7 +926,7 @@ export function WorkspaceAppsPage() {
                               <span
                                 key={scope}
                                 title={scope}
-                                className={vellumTag}
+                                className={wsBadgeNeutral}
                               >
                                 {formatScopeLabel(scope, t)}
                               </span>
@@ -937,11 +945,11 @@ export function WorkspaceAppsPage() {
                         <Button
                           type="button"
                           size="sm"
-                          className={btnPrimary}
+                          className={wsBtnPrimarySm}
                           onClick={() => handleOpenOrAdd(app)}
                           data-testid={`workspace-app-add-${app.plugin_id}`}
                         >
-                          <ShieldCheck className="mr-1.5 h-4 w-4" />
+                          <ShieldCheck className="h-3.5 w-3.5" />
                           {t("workspace.apps.add_open")}
                         </Button>
                       ) : isSettingsOnlyWorkspaceApp(app) ? (
@@ -966,13 +974,14 @@ export function WorkspaceAppsPage() {
                           <Button
                             asChild
                             size="sm"
-                            className={btnPrimary}
+                            variant="outline"
+                            className={wsBtnSecondarySm}
                             data-testid={`workspace-app-settings-${app.plugin_id}`}
                           >
                             <Link
                               to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
                             >
-                              <Settings className="mr-1.5 h-4 w-4" />
+                              <Settings className="h-3.5 w-3.5" />
                               {t("workspace.apps.manage_settings", {
                                 defaultValue: "管理设置",
                               })}
@@ -1015,12 +1024,12 @@ export function WorkspaceAppsPage() {
                           <Button
                             type="button"
                             size="sm"
-                            className={btnPrimary}
+                            className={wsBtnPrimarySm}
                             onClick={() => handleOpenOrAdd(app)}
                             data-testid={`workspace-app-open-${app.plugin_id}`}
                           >
-                            <ArrowRight className="mr-1.5 h-4 w-4" />
                             {t("workspace.apps.open")}
+                            <ArrowRight className="h-3.5 w-3.5" />
                           </Button>
                         </>
                       )}
@@ -1125,11 +1134,11 @@ function ConsentScopeDialog({
           )}
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button
             type="button"
             variant="outline"
-            className={btnSecondary}
+            className={wsBtnSecondary}
             disabled={isSubmitting}
             onClick={onClose}
             data-testid="workspace-app-consent-cancel"
@@ -1138,7 +1147,7 @@ function ConsentScopeDialog({
           </Button>
           <Button
             type="button"
-            className={btnPrimary}
+            className={wsBtnPrimary}
             disabled={!app || isSubmitting}
             onClick={() => app && onConfirm(app)}
             data-testid="workspace-app-consent-confirm"

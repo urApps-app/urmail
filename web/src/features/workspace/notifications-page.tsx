@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bell, CheckCheck, SlidersHorizontal } from "lucide-react";
+import { Bell, CheckCheck, Lock, SlidersHorizontal } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   useInfiniteQuery,
@@ -11,14 +11,20 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
-import type { ConsoleTabItem } from "@/components/console";
 import { cn } from "@/lib/utils";
 import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/mailbox/mailbox-api";
-import { vellumCard, vellumTag } from "./components/vellum";
+import {
+  vellumCard,
+  wsBadgeNeutral,
+  wsBtnSecondarySm,
+  wsSkeleton,
+} from "./components/vellum";
 import { WorkspacePageHeader } from "./components/workspace-page-header";
+import { WorkspaceSegmentedControl } from "./components/segmented-control";
+import { useDocumentTitle } from "./components/use-document-title";
 import { NotificationBell } from "./notification-bell";
 import { NotificationRow } from "./notification-row";
 
@@ -170,6 +176,12 @@ export function NotificationsPage() {
   const scope = (getMailboxAddress() || "").toLowerCase();
   const client = useQueryClient();
 
+  useDocumentTitle(
+    prefs
+      ? t("workspace.notifications.preferences")
+      : t("workspace.notifications.title"),
+  );
+
   const inbox = useInfiniteQuery({
     queryKey: ["workspace", "notification-feed", scope, unread],
     initialPageParam: 0,
@@ -234,18 +246,21 @@ export function NotificationsPage() {
       }),
   });
 
-  const tabs: ConsoleTabItem<NotificationTab>[] = [
-    {
-      id: "feed",
-      label: t("workspace.notifications.title"),
-      icon: Bell,
-    },
-    {
-      id: "preferences",
-      label: t("workspace.notifications.preferences"),
-      icon: SlidersHorizontal,
-    },
-  ];
+  const tabOptions = useMemo(
+    () => [
+      {
+        value: "feed" as NotificationTab,
+        label: t("workspace.notifications.title"),
+        icon: <Bell className="h-3.5 w-3.5" />,
+      },
+      {
+        value: "preferences" as NotificationTab,
+        label: t("workspace.notifications.preferences"),
+        icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+      },
+    ],
+    [t],
+  );
 
   const inappLabel = t("workspace.notifications.inapp");
   const matrix = useMemo(
@@ -270,92 +285,82 @@ export function NotificationsPage() {
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto w-full max-w-4xl px-4 md:px-6">
-        <WorkspacePageHeader
-          compact
-          title={t("workspace.notifications.title")}
-          className="px-0 pt-6 md:px-0 md:pt-8 [&_h1]:text-[20px]"
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="tablist"
-                aria-label={t("console.tabs_aria")}
-                className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5"
-              >
-                {tabs.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = tab.id === activeTab;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() =>
-                        navigate(
-                          tab.id === "preferences"
-                            ? "/workspace/notifications/preferences"
-                            : "/workspace/notifications",
-                        )
-                      }
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                        active
-                          ? "bg-[var(--um-surface)] font-medium text-[var(--um-ink)] shadow-[0_1px_2px_rgba(28,25,23,0.08)]"
-                          : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
-                      )}
-                    >
-                      {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
+      <WorkspacePageHeader
+        title={t("workspace.notifications.title")}
+        contentMaxWidthClass="max-w-4xl"
+        segmented={
+          <WorkspaceSegmentedControl
+            role="tablist"
+            size="sm"
+            ariaLabel={t("console.tabs_aria")}
+            value={activeTab}
+            onValueChange={(nextTab) =>
+              navigate(
+                nextTab === "preferences"
+                  ? "/workspace/notifications/preferences"
+                  : "/workspace/notifications",
+              )
+            }
+            options={tabOptions}
+          />
+        }
+        actions={
+          !prefs ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="notifications-only-unread"
+                  checked={unread}
+                  onCheckedChange={setUnread}
+                />
+                <label
+                  htmlFor="notifications-only-unread"
+                  className="cursor-pointer select-none text-[13px] text-[var(--um-ink-secondary)]"
+                >
+                  {t("workspace.notifications.only_unread")}
+                </label>
               </div>
-              {!prefs && (
-                <div className="flex items-center gap-2.5">
-                  <Switch
-                    id="notifications-only-unread"
-                    checked={unread}
-                    onCheckedChange={setUnread}
-                  />
-                  <label
-                    htmlFor="notifications-only-unread"
-                    className="cursor-pointer select-none text-[13px] text-[var(--um-ink-secondary)]"
-                  >
-                    {t("workspace.notifications.only_unread")}
-                  </label>
-                  {unreadItems.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
-                      disabled={markAll.isPending || mark.isPending}
-                      onClick={() =>
-                        markAll.mutate(unreadItems.map((item) => item.id))
-                      }
-                      data-testid="notifications-mark-all-read"
-                    >
-                      <CheckCheck className="mr-1.5 h-4 w-4" />
-                      {t("webmail_next.folder_mark_all_read")}
-                    </Button>
-                  )}
-                </div>
+              {unreadItems.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={wsBtnSecondarySm}
+                  disabled={markAll.isPending || mark.isPending}
+                  onClick={() =>
+                    markAll.mutate(unreadItems.map((item) => item.id))
+                  }
+                  data-testid="notifications-mark-all-read"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  {t("webmail_next.folder_mark_all_read")}
+                </Button>
               )}
             </div>
-          }
-        />
+          ) : undefined
+        }
+      />
 
-        <div className="space-y-4 py-4 md:py-6">
+      <div className="ws-view-enter mx-auto w-full max-w-4xl px-4 py-5 md:px-6 md:py-6">
+        <div className="space-y-4">
           {error && (
-            <p role="alert" className="text-sm text-[var(--um-danger-text)]">
+            <p
+              role="alert"
+              className="rounded-[var(--um-radius-md)] border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3.5 py-2.5 text-xs text-[var(--um-danger-text)]"
+            >
               {t("workspace.notifications.failed")}
             </p>
           )}
           {(prefs ? preferences.isLoading : inbox.isLoading) && (
-            <p role="status" className="text-sm text-[var(--um-ink-muted)]">
-              {t("common.loading")}
-            </p>
+            <div
+              role="status"
+              aria-label={t("common.loading")}
+              className={cn(vellumCard, "space-y-3 p-5")}
+            >
+              <div className={cn(wsSkeleton, "h-12 w-full")} />
+              <div className={cn(wsSkeleton, "h-12 w-full")} />
+              <div className={cn(wsSkeleton, "h-12 w-full")} />
+            </div>
           )}
 
           {prefs ? (
@@ -376,7 +381,7 @@ export function NotificationsPage() {
                         <tr className="border-b border-[var(--um-border)] bg-[var(--um-surface-subtle)]">
                           <th
                             scope="col"
-                            className="px-4 py-2.5 text-left text-xs font-medium text-[var(--um-ink-muted)]"
+                            className="px-5 py-3 text-left text-xs font-medium text-[var(--um-ink-muted)]"
                           >
                             {t("workspace.notifications.title")}
                           </th>
@@ -384,7 +389,7 @@ export function NotificationsPage() {
                             <th
                               key={col.id}
                               scope="col"
-                              className="whitespace-nowrap px-4 py-2.5 text-center text-xs font-medium text-[var(--um-ink-muted)]"
+                              className="whitespace-nowrap px-5 py-3 text-center text-xs font-medium text-[var(--um-ink-muted)]"
                             >
                               {col.label}
                             </th>
@@ -402,13 +407,17 @@ export function NotificationsPage() {
                               key={row.key}
                               className="transition-colors hover:bg-[var(--um-row-hover)]"
                             >
-                              <td className="px-4 py-3.5">
+                              <td className="px-5 py-3.5">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="text-[13.5px] font-medium text-[var(--um-ink)]">
                                     {eventLabel}
                                   </span>
                                   {row.mandatoryInapp && (
-                                    <span className={vellumTag}>
+                                    <span className={wsBadgeNeutral}>
+                                      <Lock
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
                                       {t("workspace.notifications.mandatory")}
                                     </span>
                                   )}
@@ -420,7 +429,7 @@ export function NotificationsPage() {
                                   return (
                                     <td
                                       key={col.id}
-                                      className="px-4 py-3.5 text-center text-[var(--um-ink-disabled)]"
+                                      className="px-5 py-3.5 text-center text-[var(--um-ink-disabled)]"
                                     >
                                       —
                                     </td>
@@ -431,7 +440,7 @@ export function NotificationsPage() {
                                 return (
                                   <td
                                     key={col.id}
-                                    className="px-4 py-3.5 text-center"
+                                    className="px-5 py-3.5 text-center"
                                   >
                                     <div className="inline-flex items-center justify-center">
                                       <Switch
@@ -459,7 +468,7 @@ export function NotificationsPage() {
                   </div>
                 )
               )}
-              <div className="flex items-center justify-end border-t border-[var(--um-border)] px-4 py-3">
+              <div className="flex items-center justify-end border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-5 py-3">
                 <Link
                   className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--um-ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--um-ink)] hover:underline"
                   to="/workspace/apps"
@@ -478,7 +487,7 @@ export function NotificationsPage() {
                 <EmptyState
                   icon={<Bell className="h-5 w-5" />}
                   title={t("workspace.notifications.empty")}
-                  className="rounded-xl border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
+                  className="rounded-[var(--um-radius-lg)] border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
                 />
               )}
               {items.length > 0 && (
@@ -500,14 +509,17 @@ export function NotificationsPage() {
                 </ul>
               )}
               {inbox.hasNextPage && (
-                <Button
-                  variant="outline"
-                  className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
-                  disabled={inbox.isFetchingNextPage}
-                  onClick={() => void inbox.fetchNextPage()}
-                >
-                  {t("workspace.notifications.more")}
-                </Button>
+                <div className="flex justify-center">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={wsBtnSecondarySm}
+                    disabled={inbox.isFetchingNextPage}
+                    onClick={() => void inbox.fetchNextPage()}
+                  >
+                    {t("workspace.notifications.more")}
+                  </Button>
+                </div>
               )}
             </>
           )}

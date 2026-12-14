@@ -1,4 +1,4 @@
-import { useDeferredValue, type RefObject } from "react";
+import { useDeferredValue, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +18,8 @@ export interface NoteEditorProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
+  /** Optional linked-tasks / linked-emails bar rendered inside the full-width document header. */
+  linksSlot?: ReactNode;
 }
 
 export function NoteEditor({
@@ -29,6 +31,7 @@ export function NoteEditor({
   textareaRef,
   onTitleChange,
   onContentChange,
+  linksSlot,
 }: NoteEditorProps) {
   const { t } = useTranslation();
   // 预览解析可能很重（长笔记）：用低优先级值，保证打字时输入框先响应。
@@ -47,23 +50,31 @@ export function NoteEditor({
       : "mx-auto w-full max-w-[68ch] px-5 md:px-6";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className={cn(columnCls, "shrink-0 pt-6 md:pt-8")}>
-        <Input
-          data-testid="note-title-input"
-          value={draftTitle}
-          onChange={(e) => onTitleChange(e.target.value)}
-          placeholder={t("workspace.notes.title_placeholder")}
-          className="h-auto w-full rounded-none border-0 bg-transparent p-0 text-[26px] font-semibold leading-[1.25] tracking-[-0.025em] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
-        />
-        <div className="mt-4 border-b border-[var(--um-border)]" />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-surface)]">
+      {/* Unified full-width document header spanning BOTH editor and preview columns,
+          terminated by one continuous edge-to-edge 1px hairline before the split body begins. */}
+      <div
+        data-testid="note-editor-header"
+        className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface)]"
+      >
+        <div className={cn(columnCls, "space-y-2.5 pb-3.5 pt-5 md:pt-6")}>
+          <Input
+            data-testid="note-title-input"
+            value={draftTitle}
+            onChange={(e) => onTitleChange(e.target.value)}
+            placeholder={t("workspace.notes.title_placeholder")}
+            className="h-auto w-full rounded-none border-0 bg-transparent p-0 text-[22px] font-semibold leading-[1.25] tracking-[-0.02em] text-[var(--um-ink-emphasis)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0 md:text-[24px]"
+          />
+          {linksSlot}
+        </div>
       </div>
 
+      {/* 2-column split (or single-column edit/preview) body below the continuous divider */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {(editorMode === "edit" || editorMode === "split") && (
           <div
             className={cn(
-              "flex min-h-0 flex-1 flex-col overflow-auto pb-6 pt-4",
+              "flex min-h-0 flex-1 flex-col overflow-auto bg-[var(--um-surface)] pb-8 pt-5",
               editorMode === "split" && "border-r border-[var(--um-border)]",
             )}
           >
@@ -74,7 +85,7 @@ export function NoteEditor({
                 value={draftContent}
                 onChange={(e) => onContentChange(e.target.value)}
                 placeholder={t("workspace.notes.editor_placeholder")}
-                className="h-full min-h-[240px] w-full flex-1 resize-none rounded-none border-0 bg-transparent p-0 text-[15px] leading-[1.78] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
+                className="h-full min-h-[240px] w-full flex-1 resize-none rounded-none border-0 bg-transparent p-0 text-[14.5px] leading-[1.72] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
               />
             </div>
           </div>
@@ -84,8 +95,10 @@ export function NoteEditor({
           <div
             data-testid="note-preview-pane"
             className={cn(
-              "min-h-0 flex-1 overflow-auto pb-8 pt-3",
-              editorMode === "split" && "bg-[var(--um-surface-subtle)]",
+              "min-h-0 flex-1 overflow-auto pb-8 pt-5",
+              editorMode === "split"
+                ? "bg-[var(--um-surface-subtle)]"
+                : "bg-[var(--um-surface)]",
             )}
           >
             <div className={columnCls}>

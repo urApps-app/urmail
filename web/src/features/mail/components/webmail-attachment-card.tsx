@@ -77,7 +77,7 @@ export function WebmailAttachmentCard({
     <>
       <div
         data-testid={`attachment-card-${attachment.part_id}`}
-        className="inline-flex max-w-full items-center justify-between gap-3 rounded-[10px] border border-[var(--um-border)] bg-[var(--um-ground)] py-1.5 pl-2.5 pr-1.5 text-[12.5px] text-[var(--um-ink-secondary)] hover:border-[var(--um-border-strong)] transition-colors group"
+        className="inline-flex max-w-full items-center justify-between gap-3 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] py-1.5 pl-2.5 pr-1.5 text-[12.5px] text-[var(--um-ink-secondary)] hover:border-[var(--um-border-strong)] transition-colors group"
       >
         <div className="flex items-center gap-2.5 min-w-0 pr-1">
           <div className="w-7 h-7 rounded-md bg-[var(--um-surface-muted)] flex items-center justify-center shrink-0 text-[var(--um-ink-secondary)]">
@@ -102,7 +102,7 @@ export function WebmailAttachmentCard({
               data-testid={`preview-attachment-${attachment.part_id}`}
               type="button"
               onClick={() => setPreviewOpen(true)}
-              className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] transition-colors"
+              className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded-[var(--um-radius-sm)] hover:bg-[var(--um-row-hover)] transition-colors ws-press"
               title={t("webmail_next.preview_attachment", "Preview")}
               aria-label={t("webmail_next.preview_attachment", "Preview")}
             >
@@ -114,7 +114,7 @@ export function WebmailAttachmentCard({
             type="button"
             disabled={downloading}
             onClick={() => void handleDownload()}
-            className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] transition-colors disabled:opacity-50"
+            className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded-[var(--um-radius-sm)] hover:bg-[var(--um-row-hover)] transition-colors ws-press disabled:opacity-50"
             title={t("common.download", "Download")}
             aria-label={t("common.download", "Download")}
           >

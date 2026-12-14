@@ -15,14 +15,20 @@ import {
   Forward,
   HardDrive,
   KeyRound,
+  Lock,
+  Monitor,
+  Moon,
   Palette,
   Palmtree,
   PenTool,
   Plug,
   Shield,
+  Sun,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { AppearanceControls } from "@/components/appearance-controls";
+import { useI18nLocale } from "@/app/providers";
+import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -64,7 +70,15 @@ import { SettingsNav, type SettingsNavItem } from "./settings-nav";
 import { DAVSourcesSection } from "./dav-sources-section";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
-import { vellumCard, vellumInput } from "../components/vellum";
+import {
+  vellumCard,
+  vellumInput,
+  wsBadgeNeutral,
+  wsBtnSecondarySm,
+  wsSelect,
+} from "../components/vellum";
+import { WorkspaceSegmentedControl } from "../components/segmented-control";
+import { useDocumentTitle } from "../components/use-document-title";
 
 const AccountSecuritySection = lazy(() =>
   import("@/features/mail/settings/account-security-section").then((m) => ({
@@ -119,9 +133,13 @@ const ImportMigrationSection = lazy(() =>
 
 export function WorkspaceSettingsPage() {
   const { t } = useTranslation();
+  const { locale, setLocale } = useI18nLocale();
+  const { mode, setMode } = useThemeMode();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const workspaceTheme = useWorkspaceTheme();
+
+  useDocumentTitle(t("workspace.settings.title"));
 
   const activeTab = searchParams.get("tab") || "account";
   const ruleFrom = searchParams.get("rule_from") || undefined;
@@ -475,6 +493,50 @@ export function WorkspaceSettingsPage() {
     workspaceTheme?.themeOptions?.color_mode_locked,
   );
   const colorModeDefault = workspaceTheme?.themeOptions?.color_mode_default;
+  const effectiveThemeMode: ThemeMode =
+    colorModeLocked && colorModeDefault ? colorModeDefault : mode;
+
+  const handleThemeModeChange = useCallback(
+    (nextMode: ThemeMode) => {
+      if (colorModeLocked) return;
+      setMode(nextMode);
+      workspaceTheme?.patchUserPreferences?.({ theme_mode: nextMode });
+      void mailboxRequest("/api/v1/mailbox/preferences/appearance", {
+        method: "PATCH",
+        body: { theme_mode: nextMode },
+      }).catch(() => {
+        // localStorage already persisted the choice.
+      });
+    },
+    [colorModeLocked, setMode, workspaceTheme],
+  );
+
+  const themeModeOptions = useMemo(
+    () => [
+      {
+        value: "light" as ThemeMode,
+        label: t("appearance.light"),
+        icon: <Sun className="h-3.5 w-3.5" />,
+        disabled: colorModeLocked,
+        testId: "settings-theme-mode-light",
+      },
+      {
+        value: "dark" as ThemeMode,
+        label: t("appearance.dark"),
+        icon: <Moon className="h-3.5 w-3.5" />,
+        disabled: colorModeLocked,
+        testId: "settings-theme-mode-dark",
+      },
+      {
+        value: "system" as ThemeMode,
+        label: t("appearance.system"),
+        icon: <Monitor className="h-3.5 w-3.5" />,
+        disabled: colorModeLocked,
+        testId: "settings-theme-mode-system",
+      },
+    ],
+    [colorModeLocked, t],
+  );
 
   return (
     <div
@@ -493,6 +555,14 @@ export function WorkspaceSettingsPage() {
       <SettingsContent
         title={activeTabHeader.title}
         description={activeTabHeader.description}
+        actions={
+          activeTab === "dav_sources" ? (
+            <Link to="/workspace/trash" className={wsBtnSecondarySm}>
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("workspace.sync.trash_link")}</span>
+            </Link>
+          ) : undefined
+        }
         suspenseKey={activeTab}
       >
         {activeTab === "account" && <AccountSecuritySection hideHeader />}
@@ -500,29 +570,73 @@ export function WorkspaceSettingsPage() {
         {activeTab === "appearance" && (
           <section
             data-testid="settings-appearance-section"
-            className={cn(vellumCard, "divide-y divide-[var(--um-border)]")}
+            className={cn(
+              vellumCard,
+              "ws-view-enter divide-y divide-[var(--um-border)]",
+            )}
           >
-            <div className="space-y-3 p-5">
-              <AppearanceControls
-                className="w-full max-w-sm"
-                colorModeLocked={colorModeLocked}
-                colorModeDefault={colorModeDefault}
+            <div className="flex min-w-0 flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <Label
+                htmlFor="workspace-settings-language"
+                className="text-[13px] font-medium text-[var(--um-ink)]"
+              >
+                {t("appearance.language")}
+              </Label>
+              <select
+                id="workspace-settings-language"
+                data-testid="settings-language-select"
+                className={cn(wsSelect, "w-full sm:w-52")}
+                value={locale}
+                onChange={(event) => setLocale(event.target.value)}
+              >
+                <option value="zh-CN" lang="zh-CN">
+                  简体中文
+                </option>
+                <option value="en" lang="en">
+                  English
+                </option>
+              </select>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label className="text-[13px] font-medium text-[var(--um-ink)]">
+                    {t("appearance.theme")}
+                  </Label>
+                  {colorModeLocked && (
+                    <span className={wsBadgeNeutral}>
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                {colorModeLocked && (
+                  <p
+                    data-testid="color-mode-locked-hint"
+                    className="text-xs text-[var(--um-ink-muted)]"
+                  >
+                    {t("webmail_next.appearance.color_mode_locked_hint", {
+                      defaultValue:
+                        "Color mode is locked by your administrator.",
+                    })}
+                  </p>
+                )}
+              </div>
+              <WorkspaceSegmentedControl
+                value={effectiveThemeMode}
+                onValueChange={handleThemeModeChange}
+                options={themeModeOptions}
+                size="md"
+                ariaLabel={t("appearance.theme")}
+                testId="settings-theme-mode-segmented"
+                className="w-full sm:w-auto"
+                fullWidth={false}
               />
-              {colorModeLocked && (
-                <p
-                  data-testid="color-mode-locked-hint"
-                  className="text-xs text-[var(--um-ink-muted)]"
-                >
-                  {t("webmail_next.appearance.color_mode_locked_hint", {
-                    defaultValue: "Color mode is locked by your administrator.",
-                  })}
-                </p>
-              )}
             </div>
 
             <div
               data-testid="settings-high-contrast-toggle"
-              className="flex items-center justify-between gap-3 px-5 py-3.5"
+              className="flex items-center justify-between gap-4 px-5 py-4"
             >
               <Label
                 htmlFor="workspace-settings-high-contrast"
@@ -542,7 +656,7 @@ export function WorkspaceSettingsPage() {
               />
             </div>
 
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex min-w-0 flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <Label className="text-[13px] font-medium text-[var(--um-ink)]">
                 {t("webmail_next.density_menu", {
                   defaultValue: "Display Density",
@@ -569,7 +683,7 @@ export function WorkspaceSettingsPage() {
               </Select>
             </div>
 
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex min-w-0 flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <Label className="text-[13px] font-medium text-[var(--um-ink)]">
                 {t("webmail_next.mark_read")}
               </Label>
@@ -608,7 +722,7 @@ export function WorkspaceSettingsPage() {
             <MailboxConnectedAppsSection hideHeader />
           </section>
         )}
-        {activeTab === "dav_sources" && <DAVSourcesSection />}
+        {activeTab === "dav_sources" && <DAVSourcesSection hideTrashLink />}
 
         {activeTab === "signatures" && (
           <IdentitiesSignaturesSection hideHeader />
@@ -656,7 +770,12 @@ export function WorkspaceSettingsPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardFooter>
-                    <Button asChild size="sm">
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      className={wsBtnSecondarySm}
+                    >
                       <Link to="/workspace/apps">
                         {t("workspace.settings.go_to_apps")}
                       </Link>

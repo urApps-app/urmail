@@ -32,21 +32,21 @@ export function WebmailMoveNotice({
     <div
       role="status"
       data-testid="webmail-move-notice"
-      className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] text-sm px-4 py-2 rounded-md shadow-lg"
+      className="ws-popover-in fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 overflow-hidden rounded-[var(--um-radius-md)] bg-[var(--um-cta)] px-4 py-2.5 text-[13px] text-[var(--um-cta-foreground)] shadow-[var(--ws-elev-modal)]"
     >
       <span>{message}</span>
       {onUndo && (
         <button
           type="button"
           data-testid="webmail-move-undo"
-          className="text-xs font-semibold underline hover:opacity-80"
+          className="rounded-[var(--um-radius-sm)] bg-[var(--um-cta-foreground)]/15 px-2 py-0.5 text-xs font-semibold hover:bg-[var(--um-cta-foreground)]/25 transition-colors ws-press"
           onClick={onUndo}
         >
           {t("webmail_next.undo_move")}
         </button>
       )}
       {suggestRule && onSuggestRule && (
-        <div className="flex items-center gap-2 border-l border-white/20 pl-3">
+        <div className="flex items-center gap-2 border-l border-[var(--um-cta-foreground)]/25 pl-3">
           <span className="text-xs text-[var(--um-cta-foreground)]/80">
             {t("webmail_next.suggest_sieve_rule")}
           </span>
@@ -60,6 +60,13 @@ export function WebmailMoveNotice({
           </button>
         </div>
       )}
+      <span
+        key={token}
+        aria-hidden="true"
+        data-testid="move-notice-progress"
+        className="ws-undo-progress absolute inset-x-0 bottom-0 h-[2px] bg-[var(--um-cta-foreground)]/55"
+        style={{ ["--ws-undo-duration" as string]: `${NOTICE_MS}ms` }}
+      />
     </div>
   );
 }

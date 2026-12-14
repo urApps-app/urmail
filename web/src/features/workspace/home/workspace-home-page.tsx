@@ -32,7 +32,7 @@ import type {
 import { formatH23Date } from "@/lib/format-h23";
 import { HomeHeader } from "./home-header";
 import { makeKpiOpenTasks } from "./kpi-open-tasks";
-import { makeKpiStorage, makeStorageQuotaWidget } from "./kpi-storage";
+import { makeKpiStorage } from "./kpi-storage";
 import { makeKpiTodayEvents } from "./kpi-today-events";
 import { makeKpiUnreadMail } from "./kpi-unread-mail";
 import { makeNotesWidget } from "./notes-card";
@@ -295,7 +295,6 @@ function WorkspaceHomePageDefault() {
   const refetchEvents = eventsQuery.refetch;
   const refetchTasks = tasksQuery.refetch;
   const refetchNotes = notesQuery.refetch;
-  const refetchQuota = quotaQuery.refetch;
 
   const handleQuickTaskSubmit = useCallback(
     (e: FormEvent) => {
@@ -373,13 +372,6 @@ function WorkspaceHomePageDefault() {
         onRetry: () => void refetchNotes(),
         t,
       }),
-      makeStorageQuotaWidget({
-        quota: quotaQuery.data ?? null,
-        loading: quotaQuery.isLoading,
-        error: quotaQuery.isError,
-        onRetry: () => void refetchQuota(),
-        t,
-      }),
     ],
     [
       foldersQuery.isLoading,
@@ -409,7 +401,6 @@ function WorkspaceHomePageDefault() {
       refetchEvents,
       refetchTasks,
       refetchNotes,
-      refetchQuota,
       notesQuery.data,
       notesQuery.isLoading,
       notesQuery.isError,
@@ -439,21 +430,19 @@ function WorkspaceHomePageDefault() {
       />
 
       {/* Sortable core home widgets (KPI strip + 7:5 overview). */}
-      <div className="motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200 delay-75 fill-mode-both">
-        <WorkspaceHomeWidgets
-          ref={widgetsRef}
-          externalEditTrigger
-          onEditingChange={setEditingLayout}
-          coreWidgets={coreWidgets.filter(
-            (widget) =>
-              (builtinAccess.tasks ||
-                (widget.id !== "core:kpi-open-tasks" &&
-                  widget.id !== "core:my-tasks")) &&
-              (builtinAccess.notes || widget.id !== "core:recent-notes"),
-          )}
-          mailboxScope={mailboxScope}
-        />
-      </div>
+      <WorkspaceHomeWidgets
+        ref={widgetsRef}
+        externalEditTrigger
+        onEditingChange={setEditingLayout}
+        coreWidgets={coreWidgets.filter(
+          (widget) =>
+            (builtinAccess.tasks ||
+              (widget.id !== "core:kpi-open-tasks" &&
+                widget.id !== "core:my-tasks")) &&
+            (builtinAccess.notes || widget.id !== "core:recent-notes"),
+        )}
+        mailboxScope={mailboxScope}
+      />
 
       <PluginWidgetsSection />
     </div>

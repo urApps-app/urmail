@@ -47,7 +47,14 @@ import {
   Printer,
   PanelRight,
   MoreHorizontal,
+  ChevronRight,
 } from "lucide-react";
+import {
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsPopoverContent,
+} from "@/features/workspace/components/vellum";
 import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -366,7 +373,7 @@ function SanitizedHtmlFrame({
     <div
       data-testid="mail-body-bucket"
       data-mail-body-bucket="true"
-      className={`rounded-lg p-3 sm:p-4 max-w-full ${
+      className={`rounded-[var(--um-radius-md)] p-3 sm:p-4 max-w-full ${
         paperLight ? "bg-white" : "bg-[var(--um-surface)]"
       }`}
     >
@@ -507,6 +514,7 @@ export function WebmailReadingPane({
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [messageToolsOpen, setMessageToolsOpen] = useState(false);
   const [customSnoozeAt, setCustomSnoozeAt] = useState("");
   const labelMenuRef = useRef<HTMLDivElement>(null);
   const labelButtonRef = useRef<HTMLButtonElement>(null);
@@ -604,6 +612,7 @@ export function WebmailReadingPane({
     setInlineImages(EMPTY_INLINE_IMAGES);
     setLabelMenuOpen(false);
     setSnoozeMenuOpen(false);
+    setMessageToolsOpen(false);
     setUnsubscribing(false);
     setUnsubscribedDone(false);
   }, [message?.uid, folderEnc]);
@@ -836,13 +845,13 @@ export function WebmailReadingPane({
         data-testid="webmail-reading-pane"
         className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
       >
-        <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-2">
-          <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
+        <div className="w-12 h-12 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] flex items-center justify-center mb-3">
+          <Mail className="w-5 h-5 text-[var(--um-ink-secondary)]" />
         </div>
-        <span className="text-sm font-semibold leading-[22px] text-[var(--um-ink)]">
+        <span className="text-sm font-semibold leading-[22px] text-[var(--um-ink-emphasis)]">
           {t("webmail_next.empty_reading_title")}
         </span>
-        <span className="mt-1 text-xs leading-4 text-[var(--um-ink-secondary)]">
+        <span className="mt-1 text-xs leading-4 text-[var(--um-ink-muted)]">
           {t("webmail_next.empty_reading_body")}
         </span>
       </div>
@@ -1031,12 +1040,28 @@ export function WebmailReadingPane({
           }}
         />
       )}
-      <details className="mb-2 text-xs text-[var(--um-ink-secondary)]">
-        <summary className="cursor-pointer py-1">
-          {t("page.webmail.message_actions")}
-        </summary>
-        <MailboxMessageTools folder={folderEnc} message={message} />
-      </details>
+      <div className="mb-2">
+        <button
+          type="button"
+          data-testid="reading-message-tools-toggle"
+          aria-expanded={messageToolsOpen}
+          onClick={() => setMessageToolsOpen((open) => !open)}
+          className={`${wsBtnQuiet} h-7 px-2 text-xs font-normal text-[var(--um-ink-secondary)]`}
+        >
+          <ChevronRight
+            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+              messageToolsOpen ? "rotate-90" : ""
+            }`}
+            aria-hidden="true"
+          />
+          <span>{t("page.webmail.message_actions")}</span>
+        </button>
+        {messageToolsOpen && (
+          <div className="ws-popover-in mt-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-2.5">
+            <MailboxMessageTools folder={folderEnc} message={message} />
+          </div>
+        )}
+      </div>
 
       {messageBannerSlot}
       <WorkspaceUIActions
@@ -1052,7 +1077,7 @@ export function WebmailReadingPane({
       {hasBlockedImages && (
         <div
           data-testid="remote-images-banner"
-          className="mb-3 p-3 bg-[var(--um-warning-fill)] border border-[var(--um-warning-border)] rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--um-warning-text)]"
+          className="mb-3 p-3 bg-[var(--um-warning-fill)] border border-[var(--um-warning-border)] rounded-[var(--um-radius-md)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--um-warning-text)]"
         >
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert className="w-4 h-4 text-[var(--um-warning-strong)] shrink-0" />
@@ -1067,7 +1092,7 @@ export function WebmailReadingPane({
               variant="outline"
               size="sm"
               onClick={handleShowImages}
-              className="h-auto px-2 py-1 bg-[var(--um-surface)] border-[var(--um-warning-strong)]/30 text-xs text-[var(--um-warning-text)] font-medium rounded hover:bg-[var(--um-warning-fill)] hover:text-[var(--um-warning-text)] transition-colors"
+              className="h-7 px-2.5 bg-[var(--um-surface)] border-[var(--um-warning-strong)]/30 text-xs text-[var(--um-warning-text)] font-medium rounded-[var(--um-radius-sm)] hover:bg-[var(--um-warning-fill)] hover:text-[var(--um-warning-text)] ws-press transition-colors"
             >
               {t("webmail_next.show_images")}
             </Button>
@@ -1077,7 +1102,7 @@ export function WebmailReadingPane({
               variant="link"
               size="sm"
               onClick={handleAlwaysTrust}
-              className="h-auto px-2 py-1 text-xs font-normal text-[var(--um-warning-text)] hover:underline transition-colors"
+              className="h-7 px-2 text-xs font-normal text-[var(--um-warning-text)] hover:underline transition-colors"
             >
               {t("webmail_next.always_trust_images")}
             </Button>
@@ -1267,7 +1292,7 @@ export function WebmailReadingPane({
         {/* 1. Header Toolbar — single non-wrapping row */}
         <div
           data-testid="reading-toolbar"
-          className="@container sticky top-0 z-10 h-[50px] px-2.5 sm:px-6 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-1.5 sm:gap-2 min-w-0 flex-nowrap shrink-0"
+          className="@container sticky top-0 z-10 h-[var(--ws-header-height)] px-2.5 sm:px-5 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-1.5 sm:gap-2 min-w-0 flex-nowrap shrink-0"
         >
           <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
             {onBack && (
@@ -1277,7 +1302,7 @@ export function WebmailReadingPane({
                 variant="ghost"
                 size="icon"
                 onClick={onBack}
-                className="h-7 w-7 md:hidden p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] shrink-0"
+                className={`${wsIconBtn} md:hidden h-10 w-10`}
                 aria-label={t("webmail_next.back_to_list")}
                 title={t("webmail_next.back_to_list")}
               >
@@ -1292,7 +1317,7 @@ export function WebmailReadingPane({
               onClick={() => onReply?.(message)}
               aria-label={t("webmail_next.reply")}
               title={t("webmail_next.reply")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
+              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
             >
               <Reply className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1306,7 +1331,7 @@ export function WebmailReadingPane({
               onClick={() => onReplyAll?.(message)}
               aria-label={t("webmail_next.reply_all")}
               title={t("webmail_next.reply_all")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
+              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
             >
               <ReplyAll className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1320,7 +1345,7 @@ export function WebmailReadingPane({
               onClick={() => onForward?.(message)}
               aria-label={t("webmail_next.forward")}
               title={t("webmail_next.forward")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
+              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
             >
               <Forward className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1378,7 +1403,7 @@ export function WebmailReadingPane({
                 {moveMenuOpen && (
                   <div
                     data-testid="reading-move-menu"
-                    className="absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1"
+                    className={`absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {folders
                       .filter((f) => f.name_enc !== folderEnc)
@@ -1420,7 +1445,7 @@ export function WebmailReadingPane({
                 {labelMenuOpen && (
                   <div
                     data-testid="reading-labels-menu"
-                    className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1"
+                    className={`absolute right-0 top-9 z-30 w-44 py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {labels.map((lbl) => {
                       const active = (message.flags || []).includes(
@@ -1476,7 +1501,7 @@ export function WebmailReadingPane({
                 {snoozeMenuOpen && (
                   <div
                     data-testid="reading-snooze-menu"
-                    className="absolute right-0 top-9 z-30 w-56 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1 text-xs"
+                    className={`absolute right-0 top-9 z-30 w-56 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
                   >
                     {[
                       {
@@ -1768,13 +1793,16 @@ export function WebmailReadingPane({
           readable-measure cap applies to plain-text paragraphs only, never
           to the body container itself. */}
         <div
-          className={`px-4 sm:px-9 pt-6 sm:pt-8 pb-8 w-full mx-auto space-y-4 motion-safe:animate-in motion-safe:fade-in-0 duration-200 ${
+          className={`px-4 sm:px-9 pt-6 sm:pt-8 pb-8 w-full mx-auto space-y-4 ${
             message.html ? "max-w-[860px]" : "max-w-[68ch]"
           }`}
         >
           {/* Subject & Security */}
-          <div>
-            <h1 className="text-[21px] font-semibold leading-[1.35] tracking-[-0.025em] text-[var(--um-ink)] break-words">
+          <div
+            key={`${folderEnc}:${message.uid_validity ?? ""}:${message.uid}`}
+            className="ws-view-enter"
+          >
+            <h1 className="text-[20px] font-semibold leading-[1.35] tracking-[-0.02em] text-[var(--um-ink-emphasis)] break-words">
               {message.subject || t("webmail_next.no_subject", "(No subject)")}
             </h1>
             {labels.some((lbl) =>
@@ -1798,7 +1826,7 @@ export function WebmailReadingPane({
                 message.list_unsubscribe.mailto) && (
                 <div
                   data-testid="list-unsubscribe-banner"
-                  className="mt-2.5 px-3 py-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] flex items-center justify-between gap-2 text-xs"
+                  className="mt-2.5 px-3 py-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] flex items-center justify-between gap-2 text-xs"
                 >
                   <span className="flex items-center gap-2 text-[var(--um-ink-secondary)]">
                     <BellOff className="w-3.5 h-3.5 shrink-0" />
@@ -1841,7 +1869,7 @@ export function WebmailReadingPane({
                             setUnsubscribedDone(true);
                           }
                         }}
-                        className="h-auto px-2.5 py-1 rounded border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] disabled:opacity-50"
+                        className={`${wsBtnSecondarySm} h-7 text-xs`}
                       >
                         {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
                       </Button>
@@ -1959,7 +1987,7 @@ export function WebmailReadingPane({
         <div
           data-testid="contact-saved-toast"
           role="status"
-          className="fixed bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg flex items-center gap-3 text-xs text-[var(--um-ink)]"
+          className={`fixed bottom-4 right-4 z-50 px-3.5 py-2.5 flex items-center gap-3 text-xs text-[var(--um-ink)] ws-popover-in ${wsPopoverContent}`}
         >
           <Check className="w-4 h-4 text-[var(--um-success-text)] shrink-0" />
           <span>{t("webmail_next.contacts_saved_edit")}</span>

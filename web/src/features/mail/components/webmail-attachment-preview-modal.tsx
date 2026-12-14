@@ -2,6 +2,11 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X, Download, Loader2 } from "lucide-react";
 import {
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsIconBtn,
+} from "@/features/workspace/components/vellum";
+import {
   downloadAttachment,
   fetchAttachmentBlob,
   type AttachmentMeta,
@@ -110,7 +115,9 @@ export function WebmailAttachmentPreviewModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[88vh] rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] flex flex-col overflow-hidden shadow-[var(--elev-dock)]">
+      <div
+        className={`ws-modal-in w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden ${wsDialogContent}`}
+      >
         <div className="h-12 px-4 border-b border-[var(--um-border)] flex items-center justify-between gap-3 shrink-0">
           <span className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
             {attachment.filename}
@@ -127,7 +134,7 @@ export function WebmailAttachmentPreviewModal({
                   uidValidity,
                 )
               }
-              className="h-8 px-3 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] flex items-center gap-1.5"
+              className={wsBtnSecondarySm}
             >
               <Download className="w-3.5 h-3.5" />
               <span>{t("common.download", "Download")}</span>
@@ -135,7 +142,7 @@ export function WebmailAttachmentPreviewModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className={wsIconBtn}
               aria-label={t("common.close", "Close")}
             >
               <X className="w-4 h-4" />

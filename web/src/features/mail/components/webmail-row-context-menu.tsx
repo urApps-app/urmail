@@ -22,6 +22,7 @@ import type {
 } from "../hooks/use-mailbox-bulk-actions";
 import { decodeFolderName, sameMailbox } from "../lib/folder-names";
 import { Button } from "@/components/ui/button";
+import { wsPopoverContent } from "@/features/workspace/components/vellum";
 
 export interface ContextMenuFolder {
   name: string;
@@ -223,7 +224,7 @@ export function WebmailRowContextMenu({
       }}
       aria-label={t("webmail_next.context_menu")}
       data-testid="webmail-row-context-menu"
-      className="fixed z-50 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1 select-none"
+      className={`ws-popover-in fixed z-50 py-1 select-none ${wsPopoverContent}`}
       style={{ left: pos.x, top: pos.y, width: MENU_WIDTH }}
     >
       {!single && (

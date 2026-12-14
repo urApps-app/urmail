@@ -28,8 +28,8 @@ describe("theme-default tokens", () => {
     const spec = {
       "--um-brand-strong": "#1d4ed8",
       "--um-brand-soft": "#eff6ff",
-      "--um-ink-disabled": "#d6d3d1",
-      "--um-surface-muted": "#f2efe9",
+      "--um-ink-disabled": "#c7c1b8",
+      "--um-surface-muted": "#efebe2",
       "--um-warning-strong": "#d97706",
       "--um-ai-accent": "#d97706",
       "--um-ai-accent-strong": "#b45309",
@@ -62,7 +62,7 @@ describe("theme-default tokens", () => {
     );
     const spec = {
       "--um-cta": "--um-cta: var(--um-ink);",
-      "--um-cta-hover": "--um-cta-hover: var(--um-ink-hover);",
+      "--um-cta-hover": "--um-cta-hover: #302c28;",
       "--um-cta-foreground": "--um-cta-foreground: #ffffff;",
       "--um-ai-accent-soft": "--um-ai-accent-soft: #fdf3e7;",
     };
@@ -74,15 +74,61 @@ describe("theme-default tokens", () => {
   it("bridges shadcn surfaces via the .um-shell scope (D3)", () => {
     const block = css.slice(css.indexOf(".um-shell"));
     const spec = {
-      "--background": "--background: #f9f7f3;",
+      "--background": "--background: #f7f4ee;",
       "--card": "--card: #ffffff;",
-      "--muted": "--muted: #f2efe9;",
-      "--border": "--border: rgba(28, 25, 23, 0.08);",
+      "--muted": "--muted: #efebe2;",
+      "--border": "--border: rgba(28, 25, 23, 0.085);",
       "--primary": "--primary: #1c1917;",
+      "--console-sidebar": "--console-sidebar: #f1ede4;",
     };
     for (const [token, needle] of Object.entries(spec)) {
       expect(block, `um-shell missing ${token}`).toContain(needle);
     }
+  });
+
+  it("defines calibrated Ink & Vellum Studio light/dark surface and portal bridge tokens", () => {
+    const rootBlock = css.slice(
+      css.indexOf(":root"),
+      css.indexOf("}", css.indexOf(":root")),
+    );
+    const lightSpec = {
+      "--um-ground": "#f7f4ee",
+      "--um-surface": "#ffffff",
+      "--um-surface-subtle": "#faf8f4",
+      "--um-sidebar": "#f1ede4",
+      "--um-nav-active": "#e6e0d4",
+      "--um-ink": "#1c1917",
+      "--um-ink-secondary": "#57534e",
+      "--um-ink-tertiary": "#6b655e",
+      "--um-border": "rgba\\(28,\\s*25,\\s*23,\\s*0\\.085\\)",
+      "--um-border-strong": "rgba\\(28,\\s*25,\\s*23,\\s*0\\.165\\)",
+    };
+    for (const [token, pattern] of Object.entries(lightSpec)) {
+      expect(rootBlock, `missing light ${token}`).toMatch(
+        new RegExp(`${token}:\\s*${pattern}\\s*;`, "i"),
+      );
+    }
+
+    const darkStart = css.indexOf(":root.dark,");
+    const darkBlock = css.slice(darkStart, css.indexOf("}", darkStart));
+    const darkSpec = {
+      "--um-ground": "#151412",
+      "--um-surface": "#1d1b18",
+      "--um-sidebar": "#11100e",
+      "--um-nav-active": "#2a2722",
+      "--um-ink": "#ede9e2",
+      "--um-ink-secondary": "#b7b1a6",
+      "--um-ink-tertiary": "#a39c90",
+      "--um-cta-foreground": "#151412",
+    };
+    for (const [token, value] of Object.entries(darkSpec)) {
+      expect(darkBlock, `missing dark ${token}`).toMatch(
+        new RegExp(`${token}:\\s*${value}\\s*;`, "i"),
+      );
+    }
+
+    expect(css).toContain("html[data-ws-surface]");
+    expect(css).toContain("html[data-ws-surface].dark");
   });
 
   it("retires the batch-2 merge targets (info token removed, values confirmed)", () => {
@@ -92,9 +138,9 @@ describe("theme-default tokens", () => {
     );
     // --um-color-info 已删除（无消费方，归并 warning/danger）。
     expect(rootBlock).not.toMatch(/--um-color-info/);
-    // Vellum Editorial 暖纸行悬停值
+    // Ink & Vellum Studio 暖纸行悬停值
     expect(rootBlock).toMatch(
-      /--um-row-hover:\s*rgba\(28,\s*25,\s*23,\s*0\.04\)\s*;/i,
+      /--um-row-hover:\s*rgba\(28,\s*25,\s*23,\s*0\.042\)\s*;/i,
     );
     // #3F3F46 归并 ink-secondary（ink-read 不再独立取色）。
     expect(rootBlock).toMatch(

@@ -29,7 +29,9 @@ import {
   extractMeetingUrl,
   formatInclusiveAllDayRange,
 } from "./calendar-utils";
+import { vellumTag } from "@/features/workspace/components/vellum";
 import {
+  calDangerOutlineBtn,
   calDialogContent,
   calDialogFooter,
   calDialogHeader,
@@ -165,14 +167,14 @@ export function CalendarEventPreview({
               style={{ backgroundColor: occurrence.color }}
             />
             {calendarName && (
-              <span className="inline-flex items-center rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
-                <Calendar className="mr-1 h-3 w-3" />
+              <span className={`${vellumTag} gap-1`}>
+                <Calendar className="h-3 w-3" />
                 {calendarName}
               </span>
             )}
             {occurrence.isRecurring && (
-              <span className="inline-flex items-center rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
-                <Repeat className="mr-1 h-3 w-3" />
+              <span className={`${vellumTag} gap-1`}>
+                <Repeat className="h-3 w-3" />
                 {t("people.repeat")}
               </span>
             )}
@@ -201,16 +203,16 @@ export function CalendarEventPreview({
 
           {/* Meeting URL */}
           {meetingUrl && (
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--um-surface-muted)] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-2.5 py-2">
               <a
                 href={meetingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--um-ink)] underline-offset-4 hover:underline"
               >
-                <Video className="h-3.5 w-3.5 shrink-0" />
+                <Video className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
                 <span className="truncate">{meetingUrl}</span>
-                <ExternalLink className="h-3 w-3 shrink-0" />
+                <ExternalLink className="h-3 w-3 shrink-0 text-[var(--um-ink-muted)]" />
               </a>
               <Button
                 type="button"
@@ -219,7 +221,7 @@ export function CalendarEventPreview({
                 data-testid="btn-preview-copy-url"
                 aria-label={t("webmail_next.calendar_copy_url")}
                 onClick={() => void handleCopyUrl()}
-                className="h-6 px-2 text-[11px] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+                className="ws-press h-6 px-2 text-[11.5px] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 {copiedUrl ? (
                   <Check className="h-3 w-3 text-[var(--um-success-text)]" />
@@ -274,10 +276,10 @@ export function CalendarEventPreview({
                     aria-pressed={currentPartstat === "accepted"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "accepted")}
-                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                    className={`ws-press h-7 rounded-full px-3 text-[11.5px] shadow-none ${
                       currentPartstat === "accepted"
                         ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
-                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     {t("invitation.action.accept")}
@@ -289,10 +291,10 @@ export function CalendarEventPreview({
                     aria-pressed={currentPartstat === "tentative"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "tentative")}
-                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                    className={`ws-press h-7 rounded-full px-3 text-[11.5px] shadow-none ${
                       currentPartstat === "tentative"
                         ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
-                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     {t("invitation.action.tentative")}
@@ -304,10 +306,10 @@ export function CalendarEventPreview({
                     aria-pressed={currentPartstat === "declined"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "declined")}
-                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                    className={`ws-press h-7 rounded-full px-3 text-[11.5px] shadow-none ${
                       currentPartstat === "declined"
                         ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
-                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     {t("invitation.action.decline")}
@@ -361,9 +363,9 @@ export function CalendarEventPreview({
                   onClose();
                   onDelete(occurrence);
                 }}
-                className="h-8 rounded-lg border-[var(--um-danger-border)] bg-[var(--um-surface)] text-xs text-[var(--um-danger-text)] shadow-none hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
+                className={calDangerOutlineBtn}
               >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" />
                 {t("action.delete")}
               </Button>
             )}

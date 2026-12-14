@@ -9,6 +9,13 @@ import {
   type MailboxRulesView,
   type MailboxVacation,
 } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBtnPrimary,
+  wsInput,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import {
   Palmtree,
   Calendar,
@@ -166,8 +173,8 @@ export function VacationSection({
       )}
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
-          {t("common.loading", "Loading autoresponder settings...")}
+        <div className="space-y-3">
+          <div className={cn(wsSkeleton, "h-56 w-full")} />
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-5">
@@ -190,17 +197,17 @@ export function VacationSection({
             </div>
           )}
 
-          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden">
+          <div className={cn(vellumCard, "overflow-hidden")}>
             {/* Master Toggle */}
             <div className="flex items-center justify-between gap-3 border-b border-[var(--um-border)] p-5">
               <div>
-                <span className="text-xs font-semibold text-[var(--um-ink)]">
+                <span className="text-[13px] font-semibold text-[var(--um-ink)]">
                   {t(
                     "settings.vacation.enable_toggle",
                     "Enable Vacation Autoresponder",
                   )}
                 </span>
-                <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+                <p className="mt-0.5 text-xs text-[var(--um-ink-secondary)]">
                   {enabled
                     ? t(
                         "settings.vacation.status_active",
@@ -212,15 +219,15 @@ export function VacationSection({
                       )}
                 </p>
               </div>
-              <label className="relative inline-flex items-center cursor-pointer">
+              <label className="relative inline-flex cursor-pointer items-center">
                 <input
                   data-testid="vacation-switch"
                   type="checkbox"
                   checked={enabled}
                   onChange={(e) => setEnabled(e.target.checked)}
-                  className="sr-only peer"
+                  className="peer sr-only"
                 />
-                <div className="w-11 h-6 bg-[var(--um-border-strong)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
+                <div className="h-6 w-11 rounded-full bg-[var(--um-border-strong)] transition-colors after:absolute after:top-[2px] after:left-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-[var(--um-border)] after:bg-[var(--um-surface)] after:transition-all after:content-[''] peer-checked:bg-[var(--um-cta)] peer-checked:after:translate-x-full peer-checked:after:border-transparent peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)]" />
               </label>
             </div>
 
@@ -259,13 +266,13 @@ export function VacationSection({
                       type="date"
                       value={from}
                       onChange={(e) => setFrom(e.target.value)}
-                      className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                      className={wsInput}
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                    <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[var(--um-ink-emphasis)]">
+                      <Calendar className="h-3.5 w-3.5 text-[var(--um-ink-secondary)]" />
                       <span>{t("settings.vacation.end_date", "End Date")}</span>
                     </label>
                     <Input
@@ -273,7 +280,7 @@ export function VacationSection({
                       type="date"
                       value={until}
                       onChange={(e) => setUntil(e.target.value)}
-                      className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                      className={wsInput}
                     />
                   </div>
                 </div>
@@ -281,7 +288,7 @@ export function VacationSection({
 
               {/* Response Subject */}
               <div>
-                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
                   {t("settings.vacation.subject", "Response Subject")}
                 </label>
                 <Input
@@ -293,13 +300,13 @@ export function VacationSection({
                     "settings.vacation.default_subject",
                     "Out of Office: Thank you for your email",
                   )}
-                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                  className={wsInput}
                 />
               </div>
 
               {/* Message Body */}
               <div>
-                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
                   {t("settings.vacation.message", "Auto-reply Message")}
                 </label>
                 <textarea
@@ -311,14 +318,14 @@ export function VacationSection({
                     "settings.vacation.default_message",
                     "I am out of the office with limited access to email. I will respond to your message upon my return.",
                   )}
-                  className="w-full p-3 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  className="w-full rounded-[var(--um-radius-md)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-3 text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 />
               </div>
 
               {/* Response Frequency (days) */}
               <div>
-                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[var(--um-ink-emphasis)]">
+                  <Clock className="h-3.5 w-3.5 text-[var(--um-ink-secondary)]" />
                   <span>
                     {t(
                       "settings.vacation.days_interval",
@@ -333,7 +340,7 @@ export function VacationSection({
                   max={30}
                   value={days}
                   onChange={(e) => setDays(Number(e.target.value))}
-                  className="w-24 h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
+                  className={cn(wsInput, "w-24 tabular-nums")}
                 />
                 <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
                   {t(
@@ -350,7 +357,7 @@ export function VacationSection({
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-9 px-4 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className={wsBtnPrimary}
           >
             <Save className="w-3.5 h-3.5" />
             <span>

@@ -21,14 +21,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
   vellumCard,
-  vellumTag,
-  vellumTagAmber,
+  wsBadgeDanger,
+  wsBadgeNeutral,
+  wsBadgeWarning,
+  wsBtnDanger,
+  wsBtnSecondary,
+  wsBtnSecondarySm,
+  wsDialogContent,
+  wsSkeleton,
 } from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
+import { useDocumentTitle } from "@/features/workspace/components/use-document-title";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -54,12 +60,6 @@ import {
 } from "./use-mcp-confirmations";
 
 const POLL_INTERVAL_MS = 10_000;
-
-const btnBase = "h-[34px] rounded-lg px-3 text-[13px] font-medium";
-const btnSecondary = cn(
-  btnBase,
-  "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]",
-);
 
 /** Re-render once per second so the expiry countdowns stay live. */
 function useNow(intervalMs = 1000): number {
@@ -158,7 +158,7 @@ function PendingCard({
             >
               {displayName(item.tool_id)}
             </span>
-            <span className={cn(vellumTagAmber, "gap-1")}>
+            <span className={wsBadgeDanger}>
               <AlertTriangle className="h-3 w-3" aria-hidden="true" />
               {t("workspace.mcp_confirmations.risk_destructive", {
                 defaultValue: "Destructive",
@@ -177,8 +177,8 @@ function PendingCard({
         </div>
         <span
           className={cn(
-            expired ? vellumTag : vellumTagAmber,
-            "shrink-0 gap-1 tabular-nums",
+            expired ? wsBadgeNeutral : wsBadgeWarning,
+            "shrink-0 tabular-nums",
           )}
           data-testid={`mcp-confirmation-countdown-${id}`}
         >
@@ -252,7 +252,7 @@ function PendingCard({
               type="button"
               variant="outline"
               size="sm"
-              className={btnSecondary}
+              className={wsBtnSecondarySm}
               disabled={busy || !decidable}
               onClick={() => onDeny(item)}
               data-testid={`mcp-confirmation-deny-${id}`}
@@ -263,7 +263,7 @@ function PendingCard({
               type="button"
               variant="destructive"
               size="sm"
-              className={btnBase}
+              className={cn(wsBtnDanger, "h-8 px-3")}
               disabled={busy || !decidable}
               onClick={() => onApprove(item)}
               data-testid={`mcp-confirmation-approve-${id}`}
@@ -295,7 +295,10 @@ function ApproveDialog({
 }) {
   return (
     <Dialog open={Boolean(item)} onOpenChange={(o) => !o && onCancel()}>
-      <DialogContent className="max-w-lg" data-testid="mcp-approve-dialog">
+      <DialogContent
+        className={cn(wsDialogContent, "ws-modal-in max-w-lg")}
+        data-testid="mcp-approve-dialog"
+      >
         {item && (
           <ApproveDialogBody
             // The acknowledgement must never carry over between requests.
@@ -397,10 +400,11 @@ function ApproveDialogBody({
           </label>
         )}
       </div>
-      <DialogFooter>
+      <DialogFooter className="gap-2 sm:gap-2">
         <Button
           type="button"
           variant="outline"
+          className={wsBtnSecondary}
           onClick={onCancel}
           disabled={busy}
         >
@@ -409,6 +413,7 @@ function ApproveDialogBody({
         <Button
           type="button"
           variant="destructive"
+          className={wsBtnDanger}
           disabled={busy || expired || !ack}
           onClick={() => onConfirm(item)}
           data-testid="mcp-approve-confirm"
@@ -433,6 +438,12 @@ export function McpConfirmationsPage() {
   const [target, setTarget] = useState<McpConfirmation | null>(null);
   const items = query.data ?? [];
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+
+  useDocumentTitle(
+    t("workspace.mcp_confirmations.title", {
+      defaultValue: "Pending MCP tool calls",
+    }),
+  );
 
   const refresh = async () => {
     clearApiEtagCache();
@@ -494,7 +505,7 @@ export function McpConfirmationsPage() {
       data-testid="workspace-mcp-confirmations-view"
       className="flex flex-1 flex-col overflow-auto"
     >
-      <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5 px-4 py-5 md:px-9 md:py-8">
+      <div className="ws-view-enter mx-auto flex w-full max-w-[860px] flex-col gap-5 px-4 py-5 md:px-9 md:py-8">
         <WorkspacePageHeader
           title={t("workspace.mcp_confirmations.title", {
             defaultValue: "Pending MCP tool calls",
@@ -503,18 +514,17 @@ export function McpConfirmationsPage() {
             defaultValue:
               "An external AI client asked an app to run a destructive action. Nothing runs until you approve it here.",
           })}
-          className="px-0 pb-3 pt-0 md:px-0"
-          borderless
+          className="px-0 pb-4 pt-0 md:px-0"
           actions={
             <>
               <Button
                 asChild
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
               >
                 <Link to="/workspace/apps">
-                  <ArrowLeft className="mr-1.5 h-4 w-4" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
                   {t("workspace.apps.back_to_apps", {
                     defaultValue: "Back to apps",
                   })}
@@ -524,14 +534,14 @@ export function McpConfirmationsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className={btnSecondary}
+                className={wsBtnSecondarySm}
                 disabled={query.isFetching}
                 onClick={() => void refresh()}
                 data-testid="mcp-confirmations-refresh"
               >
                 <RefreshCw
                   className={cn(
-                    "mr-1.5 h-4 w-4",
+                    "h-3.5 w-3.5",
                     query.isFetching && "animate-spin",
                   )}
                 />
@@ -543,8 +553,18 @@ export function McpConfirmationsPage() {
 
         {query.isLoading ? (
           <div data-testid="mcp-confirmations-loading" className="space-y-3">
-            <Skeleton className="h-32 w-full rounded-xl" />
-            <Skeleton className="h-32 w-full rounded-xl" />
+            <div
+              className={cn(
+                wsSkeleton,
+                "h-32 w-full rounded-[var(--um-radius-lg)]",
+              )}
+            />
+            <div
+              className={cn(
+                wsSkeleton,
+                "h-32 w-full rounded-[var(--um-radius-lg)]",
+              )}
+            />
           </div>
         ) : query.isError ? (
           <div
@@ -564,7 +584,7 @@ export function McpConfirmationsPage() {
               type="button"
               variant="outline"
               size="sm"
-              className={btnSecondary}
+              className={wsBtnSecondarySm}
               onClick={() => void query.refetch()}
             >
               {t("workspace.apps.retry", { defaultValue: "Retry" })}

@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
+import { cn } from "@/lib/utils";
 import { PluginIcon } from "../components/plugin-icon";
+import { wsIconBtn, wsSkeleton } from "../components/vellum";
 import { useWorkspaceTheme } from "../workspace-theme-context";
 import type {
   CoreHomeWidgetDefinition,
@@ -60,18 +61,29 @@ function ProviderWidgetCard({
         <h3 className="flex-1 truncate text-xs font-medium text-[var(--um-ink-muted)]">
           {data?.title || widget.name || widget.id}
         </h3>
-        <Button
-          variant="ghost"
-          size="icon"
+        <button
+          type="button"
           aria-label={t("action.refresh")}
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
+          className={cn(wsIconBtn, "h-7 w-7")}
         >
-          <RefreshCw className="h-4 w-4" />
-        </Button>
+          <RefreshCw
+            className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")}
+          />
+        </button>
       </header>
-      {query.isPending && <p role="status">{t("common.loading")}</p>}
-      {query.isError && <p role="alert">{t("error.PLUGIN_REQUEST_FAILED")}</p>}
+      {query.isPending && (
+        <div role="status" className="mt-2 space-y-1.5">
+          <div aria-hidden="true" className={cn(wsSkeleton, "h-6 w-16")} />
+          <span className="sr-only">{t("common.loading")}</span>
+        </div>
+      )}
+      {query.isError && (
+        <p role="alert" className="mt-2 text-xs text-[var(--um-danger-text)]">
+          {t("error.PLUGIN_REQUEST_FAILED")}
+        </p>
+      )}
       {data?.count !== undefined && (
         <p className="mt-1.5 text-2xl font-semibold leading-tight tracking-[-0.02em] tabular-nums">
           {data.count}
@@ -84,15 +96,19 @@ function ProviderWidgetCard({
               {item.icon && <PluginIcon name={item.icon} />}
               {item.link ? (
                 <Link
-                  className="flex-1 underline underline-offset-4"
+                  className="flex-1 truncate text-[var(--um-ink)] underline underline-offset-4 hover:text-[var(--um-ink-emphasis)]"
                   to={item.link}
                 >
                   {item.title}
                 </Link>
               ) : (
-                <span className="flex-1">{item.title}</span>
+                <span className="flex-1 truncate">{item.title}</span>
               )}
-              {item.count !== undefined && <span>{item.count}</span>}
+              {item.count !== undefined && (
+                <span className="shrink-0 text-xs tabular-nums text-[var(--um-ink-muted)]">
+                  {item.count}
+                </span>
+              )}
             </li>
           ))}
         </ul>

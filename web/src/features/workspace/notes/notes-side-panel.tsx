@@ -3,11 +3,16 @@ import { useTranslation } from "react-i18next";
 import { RotateCcw, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { vellumTag } from "@/features/workspace/components/vellum";
+import {
+  wsBadgeNeutral,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import {
+  BTN_PRIMARY,
   BTN_SECONDARY,
-  FIELD,
+  DRAWER_SURFACE,
+  FIELD_SM,
   ICON_GHOST,
   type SidePanel,
 } from "./notes-chrome";
@@ -49,11 +54,15 @@ export function NotesSidePanel({
         onClick={onClose}
       />
       <aside
+        key={sidePanel}
         data-testid={`notes-panel-${sidePanel}`}
-        className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] shrink-0 flex-col border-l border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] xl:static xl:z-auto xl:shadow-none"
+        className={cn(
+          DRAWER_SURFACE,
+          "ws-drawer-slide fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] shrink-0 flex-col border-l xl:static xl:z-auto xl:w-[280px] xl:shadow-none",
+        )}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] px-4 py-3">
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] px-4">
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)]">
             {sidePanel === "revisions"
               ? t("workspace.notes.revisions.title")
               : t("workspace.notes.comments.title")}
@@ -73,9 +82,27 @@ export function NotesSidePanel({
         {sidePanel === "revisions" ? (
           <div className="flex-1 overflow-auto px-4 py-1">
             {loadingRevisions ? (
-              <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                {t("workspace.notes.revisions.loading")}
-              </p>
+              <div
+                aria-label={t("workspace.notes.revisions.loading")}
+                className="space-y-3 py-3"
+              >
+                {[0, 1].map((idx) => (
+                  <div key={idx} aria-hidden="true" className="space-y-1.5">
+                    <div
+                      className={cn(
+                        wsSkeleton,
+                        "h-4 w-12 rounded-[var(--um-radius-sm)]",
+                      )}
+                    />
+                    <div
+                      className={cn(
+                        wsSkeleton,
+                        "h-3.5 w-4/5 rounded-[var(--um-radius-sm)]",
+                      )}
+                    />
+                  </div>
+                ))}
+              </div>
             ) : revisions.length === 0 ? (
               <p className="py-3 text-xs text-[var(--um-ink-muted)]">
                 {t("workspace.notes.revisions.empty")}
@@ -88,16 +115,14 @@ export function NotesSidePanel({
                   className="space-y-1.5 border-b border-[var(--um-border)] py-3 last:border-b-0"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cn(vellumTag, "tabular-nums")}>
-                      v{rev.version}
-                    </span>
+                    <span className={wsBadgeNeutral}>v{rev.version}</span>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       data-testid={`note-restore-revision-${rev.id}`}
                       onClick={() => void onRestore(rev.id)}
-                      className={cn(BTN_SECONDARY, "h-7 px-2.5 text-[11px]")}
+                      className={cn(BTN_SECONDARY, "h-7 px-2.5 text-[11.5px]")}
                     >
                       <RotateCcw className="h-3 w-3" />
                       {t("workspace.notes.revisions.restore")}
@@ -119,9 +144,27 @@ export function NotesSidePanel({
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex-1 overflow-auto px-4 py-1">
               {loadingComments ? (
-                <p className="py-3 text-xs text-[var(--um-ink-muted)]">
-                  {t("workspace.notes.comments.loading")}
-                </p>
+                <div
+                  aria-label={t("workspace.notes.comments.loading")}
+                  className="space-y-3 py-3"
+                >
+                  {[0, 1].map((idx) => (
+                    <div key={idx} aria-hidden="true" className="space-y-1.5">
+                      <div
+                        className={cn(
+                          wsSkeleton,
+                          "h-3 w-28 rounded-[var(--um-radius-sm)]",
+                        )}
+                      />
+                      <div
+                        className={cn(
+                          wsSkeleton,
+                          "h-3.5 w-full rounded-[var(--um-radius-sm)]",
+                        )}
+                      />
+                    </div>
+                  ))}
+                </div>
               ) : comments.length === 0 ? (
                 <p className="py-3 text-xs text-[var(--um-ink-muted)]">
                   {t("workspace.notes.comments.empty")}
@@ -131,10 +174,10 @@ export function NotesSidePanel({
                   <div
                     key={comment.id}
                     data-testid={`note-comment-${comment.id}`}
-                    className="space-y-1 border-b border-[var(--um-border)] py-3 last:border-b-0"
+                    className="group space-y-1 border-b border-[var(--um-border)] py-3 last:border-b-0"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[11.5px] font-medium text-[var(--um-ink-muted)]">
+                      <span className="truncate text-[11.5px] font-medium text-[var(--um-ink-secondary)]">
                         {comment.author_email ||
                           t("workspace.notes.comments.anonymous")}
                       </span>
@@ -163,21 +206,21 @@ export function NotesSidePanel({
 
             <form
               onSubmit={(e) => void onAddComment(e)}
-              className="flex items-center gap-1.5 border-t border-[var(--um-border)] p-3"
+              className="flex items-center gap-1.5 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3"
             >
               <Input
                 data-testid="note-comment-input"
                 value={commentBody}
                 onChange={(e) => onCommentBody(e.target.value)}
                 placeholder={t("workspace.notes.comments.placeholder")}
-                className={cn(FIELD, "h-8 flex-1 text-xs")}
+                className={cn(FIELD_SM, "flex-1 text-xs")}
               />
               <Button
                 type="submit"
                 size="icon"
                 data-testid="note-comment-submit"
                 aria-label={t("workspace.notes.comments.send")}
-                className="h-8 w-8 shrink-0 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                className={cn(BTN_PRIMARY, "h-8 w-8 shrink-0 px-0")}
               >
                 <Send className="h-3.5 w-3.5" />
               </Button>

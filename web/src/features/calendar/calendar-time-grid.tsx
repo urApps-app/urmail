@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Repeat } from "lucide-react";
+import { Repeat, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   addDaysLocal,
@@ -344,7 +344,7 @@ export function CalendarTimeGrid({
         }`}
       >
         {/* Column Day Headers + All-Day Strip */}
-        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface)]">
+        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface-subtle)]">
           <div className="flex">
             <div className="w-14 shrink-0 border-r border-[var(--um-border)]" />
             <div
@@ -359,7 +359,7 @@ export function CalendarTimeGrid({
                 return (
                   <div
                     key={key}
-                    className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center"
+                    className="border-r border-[var(--um-border)] px-2 py-2 text-center last:border-r-0"
                   >
                     <span
                       className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs tabular-nums ${
@@ -378,7 +378,7 @@ export function CalendarTimeGrid({
 
           {/* All-day strip (always interactive) */}
           <div className="flex border-t border-[var(--um-border)] bg-[var(--um-surface)]">
-            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--um-border)] pr-2 text-[10px] font-medium text-[var(--um-ink-muted)]">
+            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--um-border)] pr-2 text-[11px] font-medium text-[var(--um-ink-muted)]">
               {t("people.all_day")}
             </div>
             <div
@@ -559,7 +559,7 @@ export function CalendarTimeGrid({
                     {Array.from({ length: 24 }, (_, hour) => (
                       <div
                         key={hour}
-                        className="border-b border-[var(--um-border)]"
+                        className="border-b border-[var(--um-border-subtle)]"
                         style={{ height: `${HOUR_HEIGHT}px` }}
                       />
                     ))}
@@ -571,8 +571,8 @@ export function CalendarTimeGrid({
                         className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
                         style={{ top: `${currentTimePct}%` }}
                       >
-                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--um-warning-strong)]" />
-                        <span className="h-[1.5px] flex-1 bg-[var(--um-warning-strong)]" />
+                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--um-danger-strong)]" />
+                        <span className="h-[1.5px] flex-1 bg-[var(--um-danger-strong)]" />
                       </div>
                     )}
 
@@ -723,19 +723,22 @@ export function CalendarTimeGrid({
 
                           <div className="min-w-0 flex-1 overflow-hidden">
                             <div className="flex items-center gap-1">
-                              <span className="truncate text-[11px] font-medium text-[var(--um-ink)]">
+                              <span className="truncate text-[11.5px] font-medium text-[var(--um-ink)]">
                                 {occ.summary}
                               </span>
                               {occ.isRecurring && (
                                 <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--um-ink-secondary)]" />
                               )}
+                              {(occ.event.attendees?.length ?? 0) > 0 && (
+                                <Users className="h-2.5 w-2.5 shrink-0 text-[var(--um-ink-muted)]" />
+                              )}
                             </div>
-                            <div className="truncate text-[10px] tabular-nums text-[var(--um-ink-secondary)]">
+                            <div className="truncate text-[11px] tabular-nums text-[var(--um-ink-secondary)]">
                               {formatTimeShort(occ.startMs)} –{" "}
                               {formatTimeShort(occ.endMs)}
                             </div>
                             {occ.location && (
-                              <div className="truncate text-[10px] text-[var(--um-ink-secondary)]">
+                              <div className="truncate text-[11px] text-[var(--um-ink-muted)]">
                                 {occ.location}
                               </div>
                             )}

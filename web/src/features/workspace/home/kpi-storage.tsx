@@ -1,5 +1,5 @@
 import { HardDrive } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { wsSkeleton } from "@/features/workspace/components/vellum";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import { formatBytes } from "@/lib/format-bytes";
 import { cn } from "@/lib/utils";
@@ -41,7 +41,7 @@ export function makeKpiStorage(input: {
           label={t("workspace.home.kpi_storage")}
         >
           {loading ? (
-            <Skeleton className="h-7 w-20" />
+            <div aria-hidden="true" className={cn(wsSkeleton, "h-7 w-20")} />
           ) : error ? (
             <span className="text-sm text-[var(--um-danger-text)]">—</span>
           ) : quota && quota.quota_bytes > 0 ? (
@@ -63,11 +63,11 @@ export function makeKpiStorage(input: {
                 </span>
               </div>
               <div
-                className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--um-surface-subtle)]"
+                className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--um-surface-muted)]"
                 aria-hidden="true"
               >
                 <div
-                  className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-[width]"
+                  className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-[width] duration-300"
                   style={{
                     width: `${Math.max(usedPercent, quota.used_bytes > 0 ? 3 : 0)}%`,
                   }}
@@ -125,7 +125,7 @@ export function makeStorageQuotaWidget(input: {
       >
         <div className="pt-3">
           {loading ? (
-            <Skeleton className="h-10 w-full" />
+            <div aria-hidden="true" className={cn(wsSkeleton, "h-10 w-full")} />
           ) : error ? (
             <SectionError testId="storage-quota-error" onRetry={onRetry} />
           ) : quota && quota.quota_bytes > 0 ? (

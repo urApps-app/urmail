@@ -5,9 +5,13 @@ import { useNavigate } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import type { Tone } from "@urmail/dsl";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { DslView, type DslComposerDraft } from "@/features/dsl-renderer";
+import {
+  wsBtnSecondarySm,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
+import { cn } from "@/lib/utils";
 import { executeWorkspaceFrameAction } from "@/features/workspace/apps/workspace-app-frame";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
@@ -105,8 +109,8 @@ export function useWorkspaceDslHost(
 export function DeclarativeViewSkeleton() {
   return (
     <div className="space-y-3" data-testid="declarative-view-loading">
-      <Skeleton className="h-6 w-48" />
-      <Skeleton className="h-32 w-full" />
+      <div className={cn(wsSkeleton, "h-6 w-48")} />
+      <div className={cn(wsSkeleton, "h-32 w-full")} />
     </div>
   );
 }
@@ -124,11 +128,17 @@ export function DeclarativeViewError({
     <div
       role="alert"
       data-testid="declarative-view-error"
-      className="flex items-center justify-between gap-3 rounded-md border border-[var(--console-status-danger-border)] bg-[var(--console-status-danger-fill)] px-3 py-2 text-sm text-[var(--console-status-danger-text)]"
+      className="flex items-center justify-between gap-3 rounded-[var(--um-radius-md)] border border-[var(--um-danger-border,var(--console-status-danger-border))] bg-[var(--um-danger-fill-soft,var(--console-status-danger-fill))] px-3.5 py-2.5 text-sm text-[var(--um-danger-text,var(--console-status-danger-text))]"
     >
       <span>{message(error)}</span>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-        <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={wsBtnSecondarySm}
+        onClick={onRetry}
+      >
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         {t("action.retry")}
       </Button>
     </div>

@@ -24,11 +24,12 @@ interface TaskStatusSelectProps {
 }
 
 /**
- * 与 `SelectTrigger`（components/ui/select.tsx）保持一致的类名。
- * 仅用于占位按钮；真正的 Radix Select 在首次交互时才挂载。
+ * Compact trigger recipe matching the activated Radix `SelectTrigger` so there
+ * is no wide gap between the status label and chevron, and zero layout shift
+ * when the real Radix Select mounts on first interaction.
  */
 const TRIGGER_BASE =
-  "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1";
+  "inline-flex h-8 w-auto min-w-0 items-center justify-between gap-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-2.5 py-0 text-[12px] font-medium text-[var(--um-ink-secondary)] whitespace-nowrap shadow-none transition-colors hover:border-[var(--um-border-strong)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1";
 
 const OPEN_KEYS = new Set([" ", "Enter", "ArrowDown", "ArrowUp"]);
 
@@ -51,7 +52,13 @@ function TaskStatusSelectImpl({
   if (activated) {
     return (
       <Select defaultOpen value={value} onValueChange={onValueChange}>
-        <SelectTrigger data-testid={testId} className={triggerClassName}>
+        <SelectTrigger
+          data-testid={testId}
+          className={cn(
+            "h-8 w-auto min-w-0 gap-1.5 rounded-[var(--um-radius-md)] border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-2.5 py-0 text-[12px] font-medium text-[var(--um-ink-secondary)] shadow-none hover:border-[var(--um-border-strong)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] focus-visible:ring-[var(--brand-primary)] [&_svg]:h-3.5 [&_svg]:w-3.5",
+            triggerClassName,
+          )}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent className={contentClassName}>
@@ -90,7 +97,10 @@ function TaskStatusSelectImpl({
       }}
     >
       <span style={{ pointerEvents: "none" }}>{current?.label}</span>
-      <ChevronDown className="h-4 w-4 shrink-0 opacity-60" aria-hidden="true" />
+      <ChevronDown
+        className="h-3.5 w-3.5 shrink-0 opacity-60"
+        aria-hidden="true"
+      />
     </button>
   );
 }

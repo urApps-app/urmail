@@ -1,6 +1,8 @@
 import {
   vellumNavItem,
   vellumNavItemActive,
+  wsBtnPrimarySm,
+  wsBtnQuiet,
 } from "@/features/workspace/components/vellum";
 import {
   getAccountColorClass,
@@ -430,11 +432,11 @@ export function WebmailNavigationRail({
         data-testid="webmail-navigation-rail"
         data-collapsed={isCollapsed ? "true" : "false"}
         data-um-sidebar=""
-        className={`um-sidebar border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
-          isCollapsed ? "w-16 items-center" : "w-[186px]"
+        className={`um-sidebar border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex flex-col justify-between transition-[width] duration-[220ms] ease-[var(--ws-ease-out)] shrink-0 select-none ${
+          isCollapsed ? "w-16 items-center" : "w-[var(--ws-subnav-width)]"
         }`}
       >
-        <div className="px-2.5 pt-4 pb-0 w-full shrink-0">
+        <div className="px-3 pt-3 pb-1 w-full shrink-0">
           <CollapsedTooltip
             enabled={isCollapsed}
             label={t("webmail_next.compose")}
@@ -443,15 +445,15 @@ export function WebmailNavigationRail({
               data-testid="webmail-compose-button"
               type="button"
               onClick={onCompose}
-              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] font-medium rounded-lg active:brightness-95 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
-                isCollapsed ? "h-9 px-0" : "h-9 px-4"
+              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] font-medium rounded-[var(--um-radius-md)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--um-sidebar)] ${
+                isCollapsed ? "h-9 px-0" : "h-9 px-3.5"
               }`}
               aria-label={t("webmail_next.compose")}
               title={t("webmail_next.compose")}
             >
               <SquarePen className="w-4 h-4 shrink-0" />
               {!isCollapsed && (
-                <span className="text-sm font-semibold">
+                <span className="text-[13px] font-semibold tracking-[-0.01em]">
                   {t("webmail_next.compose")}
                 </span>
               )}
@@ -947,7 +949,7 @@ export function WebmailNavigationRail({
 
                     {labelFormOpen && onCreateLabel && (
                       <form
-                        className="p-2 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
+                        className="ws-popover-in p-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2 shadow-[var(--um-shadow-card)]"
                         onSubmit={(e) => {
                           e.preventDefault();
                           const name = newLabelName.trim();
@@ -965,7 +967,7 @@ export function WebmailNavigationRail({
                             "webmail_next.label_name_ph",
                             "Label name",
                           )}
-                          className="w-full h-7 px-2 rounded border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
+                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                         />
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1">
@@ -988,7 +990,7 @@ export function WebmailNavigationRail({
                           <Button
                             type="submit"
                             size="sm"
-                            className="h-auto px-2 py-0.5 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium"
+                            className={`${wsBtnPrimarySm} h-6 px-2 text-xs`}
                           >
                             {t("webmail_next.label_add", "Add")}
                           </Button>
@@ -1049,14 +1051,14 @@ export function WebmailNavigationRail({
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => setEditingLabelId(null)}
-                                className="h-auto px-1.5 py-0.5 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                                className={`${wsBtnQuiet} h-6 px-1.5 text-xs font-normal`}
                               >
                                 {t("action.cancel")}
                               </Button>
                               <Button
                                 type="submit"
                                 size="sm"
-                                className="h-auto px-2 py-0.5 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium"
+                                className={`${wsBtnPrimarySm} h-6 px-2 text-xs`}
                               >
                                 {t("action.save", "Save")}
                               </Button>
@@ -1130,9 +1132,9 @@ export function WebmailNavigationRail({
         {showQuota && !activeSourceAccount && !isCollapsed && (
           <div
             data-testid="webmail-quota-bar"
-            className="p-4 border-t border-[var(--um-border)] bg-[var(--um-ground)]"
+            className="px-3.5 py-3 border-t border-[var(--um-border)] bg-[var(--um-sidebar)]"
           >
-            <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)] mb-1.5 font-medium">
+            <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)] mb-1.5 font-medium tabular-nums">
               <span>{t("webmail_next.storage")}</span>
               <span>{quotaPercent}%</span>
             </div>
@@ -1150,7 +1152,7 @@ export function WebmailNavigationRail({
                 }}
               />
             </div>
-            <div className="mt-1 text-xs text-[var(--um-ink-secondary)] truncate">
+            <div className="mt-1 text-[11.5px] text-[var(--um-ink-muted)] truncate tabular-nums">
               {quotaText}
             </div>
           </div>

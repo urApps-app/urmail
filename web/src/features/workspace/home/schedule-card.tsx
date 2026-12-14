@@ -115,32 +115,48 @@ export function makeScheduleWidget(input: {
             />
           ) : (
             <ul>
-              {items.map((ev) => (
-                <li
-                  key={ev.id}
-                  className="border-b border-[var(--um-border)] last:border-b-0"
-                >
-                  <Link
-                    to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
-                    data-testid={`schedule-event-item-${ev.id}`}
-                    className={cn(rowLinkClass, "gap-3.5")}
+              {items.map((ev) => {
+                const startMs = new Date(ev.starts_at).getTime();
+                const isToday =
+                  !Number.isNaN(startMs) &&
+                  startMs >= startOfToday.getTime() &&
+                  startMs < startOfTomorrow.getTime();
+                return (
+                  <li
+                    key={ev.id}
+                    className="border-b border-[var(--um-border)] last:border-b-0"
                   >
-                    <span className="w-[84px] shrink-0 pt-px text-xs tabular-nums text-[var(--um-ink-muted)]">
-                      {formatEventDayLabel(ev.starts_at)}{" "}
-                      {formatH23TimeShort(ev.starts_at)}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13.5px] font-medium text-[var(--um-ink)]">
-                        {ev.summary}
-                      </p>
-                      <p className="mt-0.5 text-xs tabular-nums text-[var(--um-ink-muted)]">
-                        {formatH23TimeShort(ev.starts_at)} –{" "}
-                        {formatH23TimeShort(ev.ends_at)}
-                      </p>
-                    </div>
-                  </Link>
-                </li>
-              ))}
+                    <Link
+                      to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
+                      data-testid={`schedule-event-item-${ev.id}`}
+                      className={cn(rowLinkClass, "items-stretch gap-3")}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "my-0.5 w-[2.5px] shrink-0 rounded-full",
+                          isToday
+                            ? "bg-[var(--um-ink)]"
+                            : "bg-[var(--um-border-strong)]",
+                        )}
+                      />
+                      <span className="w-[82px] shrink-0 pt-px text-xs tabular-nums text-[var(--um-ink-muted)]">
+                        {formatEventDayLabel(ev.starts_at)}{" "}
+                        {formatH23TimeShort(ev.starts_at)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13.5px] font-medium text-[var(--um-ink)]">
+                          {ev.summary}
+                        </p>
+                        <p className="mt-0.5 text-xs tabular-nums text-[var(--um-ink-muted)]">
+                          {formatH23TimeShort(ev.starts_at)} –{" "}
+                          {formatH23TimeShort(ev.ends_at)}
+                        </p>
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </PaperCard>

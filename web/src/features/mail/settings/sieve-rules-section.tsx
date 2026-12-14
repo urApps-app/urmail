@@ -37,6 +37,19 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  wsBadgeNeutral,
+  wsBadgeSuccess,
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsIconBtn,
+  wsInputSm,
+  wsSelectSm,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 
 interface SieveRulesSectionProps {
   initialRuleDraft?: {
@@ -493,9 +506,9 @@ export function SieveRulesSection({
             size="sm"
             disabled={applying || saving}
             onClick={handleApplyExisting}
-            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium hover:bg-[var(--um-ground)] gap-1.5"
+            className={wsBtnSecondarySm}
           >
-            <Play className="w-3.5 h-3.5" />
+            <Play className="h-3.5 w-3.5" />
             <span>
               {applying
                 ? t("settings.rules.applying", "Applying...")
@@ -508,7 +521,7 @@ export function SieveRulesSection({
           type="button"
           size="sm"
           onClick={() => setShowNewForm(!showNewForm)}
-          className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+          className={wsBtnPrimarySm}
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("settings.rules.new_rule", "Add Filter")}</span>
@@ -557,8 +570,8 @@ export function SieveRulesSection({
       )}
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
-          {t("common.loading", "Loading filter rules...")}
+        <div className="space-y-3">
+          <div className={cn(wsSkeleton, "h-24 w-full")} />
         </div>
       ) : (
         <div className="space-y-4">
@@ -715,7 +728,7 @@ export function SieveRulesSection({
                         match_type: e.target.value as "all" | "any",
                       })
                     }
-                    className="h-7 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                    className={wsSelectSm}
                   >
                     <option value="all">
                       {t("settings.rules.match_all", "All conditions (AND)")}
@@ -741,7 +754,7 @@ export function SieveRulesSection({
                           header: e.target.value as RuleHeader,
                         })
                       }
-                      className="sm:col-span-3 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                      className={cn(wsSelectSm, "sm:col-span-3")}
                     >
                       <option value="from">
                         {t("settings.rules.header_from", "From")}
@@ -788,7 +801,7 @@ export function SieveRulesSection({
                               match: e.target.value as RuleMatchOperator,
                             })
                           }
-                          className="sm:col-span-3 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                          className={cn(wsSelectSm, "sm:col-span-3")}
                         >
                           {cond.header === "size" ? (
                             <>
@@ -848,7 +861,7 @@ export function SieveRulesSection({
                               )
                         }
                         required
-                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                        className={cn(wsInputSm, "sm:col-span-5")}
                       />
                     ) : (
                       <span className="sm:col-span-8 text-xs text-[var(--um-ink-secondary)] px-1">
@@ -927,7 +940,7 @@ export function SieveRulesSection({
                           type: e.target.value as DraftAction["type"],
                         })
                       }
-                      className="sm:col-span-5 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                      className={cn(wsSelectSm, "sm:col-span-5")}
                     >
                       <option value="fileinto">
                         {t("settings.rules.action_fileinto", "Move to Folder")}
@@ -959,7 +972,7 @@ export function SieveRulesSection({
                         onChange={(e) =>
                           updateDraftAction(aIdx, { folder: e.target.value })
                         }
-                        className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                        className={cn(wsSelectSm, "sm:col-span-6")}
                       >
                         <option value="INBOX">INBOX</option>
                         {folders
@@ -978,7 +991,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { keyword: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                          className={cn(wsSelectSm, "sm:col-span-6")}
                         >
                           {labels.map((lbl) => (
                             <option key={lbl.id} value={lbl.keyword}>
@@ -1006,7 +1019,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { target: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
+                          className={cn(wsSelectSm, "sm:col-span-6")}
                         >
                           {forwardingTargets.map((ft) => (
                             <option key={ft.id} value={ft.target_email}>
@@ -1090,7 +1103,7 @@ export function SieveRulesSection({
                   variant="ghost"
                   size="sm"
                   onClick={() => setShowNewForm(false)}
-                  className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  className={wsBtnQuiet}
                 >
                   {t("common.cancel", "Cancel")}
                 </Button>
@@ -1099,9 +1112,9 @@ export function SieveRulesSection({
                   type="submit"
                   size="sm"
                   disabled={saving}
-                  className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+                  className={wsBtnPrimarySm}
                 >
-                  <Save className="w-3.5 h-3.5" />
+                  <Save className="h-3.5 w-3.5" />
                   <span>{t("settings.rules.save_rule", "Save Rule")}</span>
                 </Button>
               </div>
@@ -1110,14 +1123,24 @@ export function SieveRulesSection({
 
           {/* Rules List */}
           {localRules.length === 0 ? (
-            <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-6 py-10 text-center text-xs text-[var(--um-ink-muted)] shadow-[var(--um-shadow-card)]">
+            <div
+              className={cn(
+                vellumCard,
+                "px-6 py-10 text-center text-xs text-[var(--um-ink-muted)]",
+              )}
+            >
               {t(
                 "settings.rules.empty",
                 "No filter rules configured yet. Create a rule to automate sorting.",
               )}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
+            <div
+              className={cn(
+                vellumCard,
+                "divide-y divide-[var(--um-border)] overflow-hidden",
+              )}
+            >
               {localRules.map((rule, idx) => {
                 const conds = rule.conditions || [
                   { header: rule.header, match: rule.match, value: rule.value },
@@ -1227,11 +1250,10 @@ export function SieveRulesSection({
                           size="sm"
                           variant="ghost"
                           onClick={() => handleToggleRuleDisabled(idx)}
-                          className={`h-auto px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-wider transition-colors ${
-                            rule.disabled
-                              ? "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
-                              : "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
-                          }`}
+                          className={cn(
+                            "h-auto px-2 py-0.5 ws-press",
+                            rule.disabled ? wsBadgeNeutral : wsBadgeSuccess,
+                          )}
                           title={
                             rule.disabled
                               ? t("settings.rules.enable", "Enable")
@@ -1248,10 +1270,10 @@ export function SieveRulesSection({
                           variant="ghost"
                           disabled={idx === 0}
                           onClick={() => handleMoveRule(idx, -1)}
-                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                          className={wsIconBtn}
                           aria-label={t("settings.rules.move_up", "Move up")}
                         >
-                          <ArrowUp className="w-3.5 h-3.5" />
+                          <ArrowUp className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           type="button"
@@ -1259,13 +1281,13 @@ export function SieveRulesSection({
                           variant="ghost"
                           disabled={idx === localRules.length - 1}
                           onClick={() => handleMoveRule(idx, 1)}
-                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                          className={wsIconBtn}
                           aria-label={t(
                             "settings.rules.move_down",
                             "Move down",
                           )}
                         >
-                          <ArrowDown className="w-3.5 h-3.5" />
+                          <ArrowDown className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           data-testid={`btn-delete-rule-${idx}`}
@@ -1273,10 +1295,13 @@ export function SieveRulesSection({
                           size="icon"
                           variant="ghost"
                           onClick={() => handleDeleteRule(idx)}
-                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
+                          className={cn(
+                            wsIconBtn,
+                            "hover:text-[var(--um-danger-text)]",
+                          )}
                           aria-label={t("common.delete", "Delete")}
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     )}

@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { cn } from "@/lib/utils";
+import { wsBadgeNeutral, wsIconBtn } from "./components/vellum";
 
 export interface NotificationFeedItem {
   id: number;
@@ -52,7 +53,12 @@ export function NotificationRow({
     : "";
 
   return (
-    <li className="flex items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--um-row-hover)]">
+    <li
+      className={cn(
+        "group flex items-start justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[var(--um-row-hover)]",
+        !item.read_unix && "bg-[var(--um-surface-subtle)]",
+      )}
+    >
       <div className="flex min-w-0 items-start gap-3">
         <span
           aria-hidden="true"
@@ -64,18 +70,18 @@ export function NotificationRow({
             item.read_unix ? "bg-transparent" : "bg-[var(--brand-primary)]",
           )}
         />
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           <div
             className={
               item.read_unix
-                ? "text-[13.5px] text-[var(--um-ink-secondary)]"
-                : "text-[13.5px] font-semibold text-[var(--um-ink)]"
+                ? "text-[13.5px] leading-snug text-[var(--um-ink-secondary)]"
+                : "text-[13.5px] font-semibold leading-snug text-[var(--um-ink-emphasis)]"
             }
           >
             {item.link ? (
               <Link
                 to={item.link}
-                className="hover:underline"
+                className="underline-offset-4 hover:underline"
                 onClick={() => {
                   if (!item.read_unix) onMark(item.id);
                 }}
@@ -92,34 +98,36 @@ export function NotificationRow({
               })
             )}
           </div>
-          {item.source_app && (
-            <p
-              data-testid={`notification-source-${item.id}`}
-              className="mt-0.5 text-xs text-[var(--um-ink-muted)]"
-            >
-              {t("workspace.notifications.source_from", {
-                source: sourceName,
-              })}
-            </p>
-          )}
           {item.body_key && (
-            <p className="mt-0.5 text-[13px] text-[var(--um-ink-secondary)]">
+            <p className="text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
               {t(item.body_key, { replace: item.params })}
             </p>
           )}
-          <time
-            dateTime={new Date(item.created_unix * 1000).toISOString()}
-            className="mt-1 block text-xs tabular-nums text-[var(--um-ink-muted)]"
-          >
-            {formatH23DateTime(item.created_unix)}
-          </time>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {item.source_app && (
+              <span
+                data-testid={`notification-source-${item.id}`}
+                className={wsBadgeNeutral}
+              >
+                {t("workspace.notifications.source_from", {
+                  source: sourceName,
+                })}
+              </span>
+            )}
+            <time
+              dateTime={new Date(item.created_unix * 1000).toISOString()}
+              className="text-xs tabular-nums text-[var(--um-ink-muted)]"
+            >
+              {formatH23DateTime(item.created_unix)}
+            </time>
+          </div>
         </div>
       </div>
       {!item.read_unix && (
         <Button
           variant="ghost"
           size="sm"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg p-0 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+          className={cn(wsIconBtn, "h-9 w-9 p-0")}
           aria-label={t("workspace.notifications.mark")}
           title={t("workspace.notifications.mark")}
           onClick={() => onMark(item.id)}

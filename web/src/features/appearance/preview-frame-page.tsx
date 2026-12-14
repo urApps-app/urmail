@@ -104,7 +104,7 @@ function getRadiusValue(radius?: RadiusPreset): string {
     case "rounded":
       return "12px";
     default:
-      return "6px";
+      return "8px";
   }
 }
 
@@ -544,7 +544,7 @@ export function PreviewFramePage() {
             } w-14 items-center`}
             style={{
               borderColor: "var(--um-border)",
-              backgroundColor: "var(--um-surface-muted)",
+              backgroundColor: "var(--um-sidebar)",
               borderRadius: sidebarMode === "floating" ? radiusCss : undefined,
             }}
           >
@@ -634,10 +634,10 @@ export function PreviewFramePage() {
                   style={{
                     borderRadius: radiusCss,
                     backgroundColor: isCurrent
-                      ? "var(--um-brand-soft)"
+                      ? "var(--um-nav-active)"
                       : "transparent",
                     color: isCurrent
-                      ? "var(--brand-primary)"
+                      ? "var(--um-ink-emphasis)"
                       : "var(--um-ink-secondary)",
                   }}
                 >
@@ -666,7 +666,7 @@ export function PreviewFramePage() {
               }`}
               style={{
                 borderColor: "var(--um-border)",
-                backgroundColor: "var(--um-surface-muted)",
+                backgroundColor: "var(--um-sidebar)",
                 borderRadius:
                   sidebarMode === "floating" ? radiusCss : undefined,
               }}
@@ -702,9 +702,11 @@ export function PreviewFramePage() {
                       style={{
                         borderRadius: radiusCss,
                         backgroundColor: active
-                          ? "var(--um-brand-soft)"
+                          ? "var(--um-nav-active)"
                           : "transparent",
-                        color: active ? "var(--brand-primary)" : "inherit",
+                        color: active
+                          ? "var(--um-ink-emphasis)"
+                          : "var(--um-ink-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">

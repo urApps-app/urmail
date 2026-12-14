@@ -77,6 +77,8 @@ export function WorkspaceMobileChrome({
     pathname.startsWith("/workspace/directory") ||
     pathname.startsWith("/workspace/apps") ||
     pathname.startsWith("/workspace/mcp-confirmations") ||
+    pathname.startsWith("/workspace/trash") ||
+    pathname.startsWith("/workspace/notifications") ||
     pathname.startsWith("/workspace/settings");
 
   useEffect(() => {
@@ -176,9 +178,9 @@ export function MobileHeader({
   return (
     <header
       data-testid="workspace-mobile-header"
-      className="md:hidden flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-sidebar)] px-2 select-none z-40"
+      className="md:hidden flex h-[var(--ws-mobile-header-height)] shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-sidebar)] px-1.5 select-none z-40"
     >
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1">
         <button
           ref={menuButtonRef}
           type="button"
@@ -187,7 +189,7 @@ export function MobileHeader({
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
           aria-label={t("workspace.nav.account_menu")}
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] text-[var(--um-ink-secondary)] transition-colors ws-press hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -201,19 +203,19 @@ export function MobileHeader({
           ) : (
             <span
               aria-hidden="true"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--um-ink)] text-[11px] font-bold text-[var(--um-ground)]"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--um-radius-md)] bg-[var(--um-ink)] text-[11px] font-bold text-[var(--um-ground)]"
             >
               {brandName.charAt(0).toUpperCase()}
             </span>
           )}
-          <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-[var(--um-ink)]">
+          <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-[var(--um-ink-emphasis)]">
             {brandName}
           </span>
         </div>
       </div>
       <div
         data-testid="workspace-mobile-notifications"
-        className="flex min-h-10 min-w-10 shrink-0 items-center justify-center"
+        className="flex h-11 w-11 shrink-0 items-center justify-center"
       >
         {notificationBell}
       </div>
@@ -247,7 +249,7 @@ export function MobileBottomBar({
     <nav
       data-testid="workspace-mobile-bar"
       aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
-      className="md:hidden relative shrink-0 border-t border-[var(--um-border)] bg-[var(--um-sidebar)] flex items-center justify-around px-1 pt-1 min-h-14 pb-[env(safe-area-inset-bottom)] select-none z-40"
+      className="md:hidden relative shrink-0 border-t border-[var(--um-border)] bg-[var(--um-sidebar)] flex items-center justify-around px-1 pt-1 min-h-[var(--ws-mobile-bottom-height)] pb-[env(safe-area-inset-bottom)] select-none z-40"
     >
       {navItems.slice(0, 5).map((item) => {
         const Icon = item.icon;
@@ -264,19 +266,19 @@ export function MobileBottomBar({
             aria-label={label}
             className={() =>
               [
-                "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] leading-tight transition-colors",
+                "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-1 py-1 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
                 isItemActive
                   ? vellumNavItemActive
                   : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
               ].join(" ")
             }
           >
-            <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+            <Icon className="h-4 w-4 shrink-0" />
             <span className="truncate max-w-full">{label}</span>
             {showMailBadge && (
               <span
                 data-testid="workspace-mobile-nav-mail-badge"
-                className="absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[9px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
+                className="absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
               >
                 {formatBadgeCount(unreadMailCount)}
               </span>
@@ -285,7 +287,7 @@ export function MobileBottomBar({
               <span
                 data-testid="workspace-mobile-nav-tasks-badge"
                 className={[
-                  "absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                  "absolute right-1.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
                   hasOverdueTasks
                     ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
                     : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
@@ -308,13 +310,13 @@ export function MobileBottomBar({
           aria-expanded={menuOpen}
           aria-label={t("workspace.nav.account_menu")}
           className={[
-            "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10px] leading-tight transition-colors",
+            "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-2 py-1 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
             moreActive
               ? vellumNavItemActive
               : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
           ].join(" ")}
         >
-          <MoreHorizontal className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+          <MoreHorizontal className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("workspace.nav.more", "More")}</span>
         </button>
       </div>
@@ -357,7 +359,7 @@ export function MobileSheet({
         data-testid="workspace-mobile-sheet-backdrop"
         aria-hidden="true"
         onClick={onClose}
-        className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px]"
+        className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-200 motion-reduce:animate-none"
       />
       <div
         ref={menuRef}
@@ -366,21 +368,21 @@ export function MobileSheet({
         aria-label={t("workspace.nav.account_menu")}
         data-testid="workspace-mobile-menu"
         data-anchor={menuAnchor}
-        className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-[var(--um-border)] bg-[var(--um-surface)] shadow-2xl max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]"
+        className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--ws-elev-modal)] max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))] ws-sheet-up"
       >
         <div
-          className="mx-auto my-2 h-1 w-10 rounded-full bg-[var(--um-border-strong)]"
+          className="mx-auto mt-2.5 mb-1.5 h-1 w-9 rounded-full bg-[var(--um-border-strong)]"
           aria-hidden="true"
         />
 
         <div className="space-y-3 px-4 pt-1 pb-2">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-[var(--um-radius-lg)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
                 {userInitials(userEmail, userDisplayName)}
               </span>
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold leading-tight text-[var(--um-ink)]">
+                <div className="truncate text-sm font-semibold leading-tight text-[var(--um-ink-emphasis)]">
                   {userDisplayName ||
                     userEmail ||
                     t("workspace.nav.account_menu")}
@@ -401,7 +403,7 @@ export function MobileSheet({
                 onClose();
                 void onSignOut();
               }}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 transition-colors"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--um-radius-md)] px-2.5 text-xs font-medium text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t("workspace.nav.sign_out")}</span>
@@ -415,7 +417,7 @@ export function MobileSheet({
               onClose();
               onOpenCommandPalette();
             }}
-            className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-xs text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors"
+            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-[13px] text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
             <span className="flex items-center gap-2">
               <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -425,7 +427,7 @@ export function MobileSheet({
                 })}
               </span>
             </span>
-            <kbd className="font-sans text-[11px] text-[var(--um-ink-muted)]">
+            <kbd className="font-sans text-[11px] tabular-nums text-[var(--um-ink-muted)]">
               ⌘K
             </kbd>
           </button>
@@ -442,7 +444,7 @@ export function MobileSheet({
                   to={item.to}
                   {...workspacePrefetchHandlers(item.to)}
                   onClick={onClose}
-                  className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   <Icon
                     className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
@@ -458,7 +460,7 @@ export function MobileSheet({
                   to="/workspace/apps"
                   {...workspacePrefetchHandlers("/workspace/apps")}
                   onClick={onClose}
-                  className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   <Blocks
                     className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
@@ -471,7 +473,7 @@ export function MobileSheet({
               to="/workspace/settings"
               {...workspacePrefetchHandlers("/workspace/settings")}
               onClick={onClose}
-              className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+              className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <Settings
                 className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
@@ -486,7 +488,7 @@ export function MobileSheet({
               to="/guides/clients"
               data-testid="workspace-mobile-help"
               onClick={onClose}
-              className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+              className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <HelpCircle
                 className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
@@ -499,9 +501,9 @@ export function MobileSheet({
           {pinnedApps.length > 0 && (
             <div
               data-testid="workspace-mobile-apps-section"
-              className="space-y-2 pt-1 border-t border-[var(--um-border)]"
+              className="space-y-2 pt-2 border-t border-[var(--um-border)]"
             >
-              <div className="px-0.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
+              <div className="px-0.5 text-[11.5px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
                 {t("workspace.nav.pinned_apps", {
                   defaultValue: "Pinned Apps",
                 })}
@@ -513,7 +515,7 @@ export function MobileSheet({
                     data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
                     to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
                     onClick={onClose}
-                    className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                    className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                   >
                     <PinnedAppIcon
                       app={app}

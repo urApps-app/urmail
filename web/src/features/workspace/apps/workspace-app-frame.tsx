@@ -6,13 +6,16 @@ import i18n from "i18next";
 import { useOptionalAuth } from "@/app/auth-context";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/mailbox/mailbox-api";
-import { vellumCard } from "@/features/workspace/components/vellum";
+import {
+  vellumCard,
+  wsBtnSecondary,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import { popoutComposePath } from "@/features/mail/popout-url";
 import {
   getMailOverlayService,
@@ -931,18 +934,18 @@ export function WorkspaceAppFrame({
               asChild
               size="sm"
               variant="outline"
-              className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
+              className={wsBtnSecondary}
             >
               {inRouter ? (
                 <Link to={settingsHref}>
-                  <Settings className="mr-1.5 h-4 w-4" />
+                  <Settings className="h-4 w-4" />
                   {t("workspace.apps.open_settings", {
                     defaultValue: "Open Plugin Settings",
                   })}
                 </Link>
               ) : (
                 <a href={settingsHref}>
-                  <Settings className="mr-1.5 h-4 w-4" />
+                  <Settings className="h-4 w-4" />
                   {t("workspace.apps.open_settings", {
                     defaultValue: "Open Plugin Settings",
                   })}
@@ -977,12 +980,13 @@ export function WorkspaceAppFrame({
         </a>
       )}
       {!iframeReady && (
-        <Skeleton
+        <div
           aria-hidden="true"
           data-testid={`workspace-app-iframe-skeleton-${pluginId}`}
           className={cn(
+            wsSkeleton,
             "absolute inset-0 h-full w-full",
-            borderless ? "rounded-none" : "rounded-xl",
+            borderless ? "rounded-none" : "rounded-[var(--um-radius-lg)]",
           )}
         />
       )}

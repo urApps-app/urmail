@@ -16,7 +16,16 @@ import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useToast } from "@/components/ui/toast";
 import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { vellumCard } from "@/features/workspace/components/vellum";
+import {
+  WorkspaceSegmentedControl,
+  type WorkspaceSegmentedOption,
+} from "@/features/workspace/components/segmented-control";
+import {
+  vellumCard,
+  wsBtnPrimary,
+  wsBtnSecondary,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
@@ -58,16 +67,6 @@ function stripTaskOverlay(params: URLSearchParams): URLSearchParams {
 const LONG_LIST_THRESHOLD = 60;
 
 const TASK_STATUSES: TaskStatus[] = ["todo", "in_progress", "done", "archived"];
-
-/** Ink-on-paper primary / secondary buttons (explicit tokens: dialogs portal outside .um-shell). */
-const BTN_PRIMARY =
-  "h-9 gap-1.5 rounded-lg bg-[var(--um-cta)] px-3.5 text-[13px] font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]";
-const BTN_SECONDARY =
-  "h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3.5 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]";
-const SEGMENT_BASE =
-  "h-7 gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]";
-const SEGMENT_ACTIVE =
-  "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]";
 
 export function TasksPageDefault() {
   const { t } = useTranslation();
@@ -416,6 +415,24 @@ export function TasksPageDefault() {
     [t],
   );
 
+  const viewOptions = useMemo<readonly WorkspaceSegmentedOption<ViewMode>[]>(
+    () => [
+      {
+        value: "list",
+        label: t("workspace.tasks.view.list"),
+        icon: <List className="h-3.5 w-3.5" />,
+        testId: "tasks-view-list-btn",
+      },
+      {
+        value: "board",
+        label: t("workspace.tasks.view.board"),
+        icon: <Kanban className="h-3.5 w-3.5" />,
+        testId: "tasks-view-board-btn",
+      },
+    ],
+    [t],
+  );
+
   const handleConfirmDeleteTask = async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
@@ -536,61 +553,31 @@ export function TasksPageDefault() {
         data-testid="workspace-tasks-page"
         className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
-        <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6 md:py-5">
           <WorkspacePageHeader
             title={t("workspace.tasks.title")}
             subtitle={t("workspace.tasks.subtitle")}
-            className="px-0 pb-5 pt-0 md:px-0"
+            className="px-0 pb-4 pt-0 md:px-0"
+            segmented={
+              <WorkspaceSegmentedControl
+                value={viewMode}
+                onValueChange={setViewMode}
+                options={viewOptions}
+                size="sm"
+                ariaLabel={t("workspace.tasks.view_mode_label")}
+              />
+            }
             actions={
-              <>
-                <div
-                  role="group"
-                  aria-label={t("workspace.tasks.view_mode_label")}
-                  className="inline-flex rounded-full border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-0.5"
-                >
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-pressed={viewMode === "list"}
-                    data-testid="tasks-view-list-btn"
-                    onClick={() => setViewMode("list")}
-                    className={cn(
-                      SEGMENT_BASE,
-                      viewMode === "list" && SEGMENT_ACTIVE,
-                    )}
-                  >
-                    <List className="h-3.5 w-3.5" />
-                    {t("workspace.tasks.view.list")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-pressed={viewMode === "board"}
-                    data-testid="tasks-view-board-btn"
-                    onClick={() => setViewMode("board")}
-                    className={cn(
-                      SEGMENT_BASE,
-                      viewMode === "board" && SEGMENT_ACTIVE,
-                    )}
-                  >
-                    <Kanban className="h-3.5 w-3.5" />
-                    {t("workspace.tasks.view.board")}
-                  </Button>
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  data-testid="tasks-new-btn"
-                  onClick={openCreateDialog}
-                  className={BTN_PRIMARY}
-                >
-                  <Plus className="h-4 w-4" />
-                  {t("workspace.tasks.action.create")}
-                </Button>
-              </>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="tasks-new-btn"
+                onClick={openCreateDialog}
+                className={wsBtnPrimary}
+              >
+                <Plus className="h-4 w-4" />
+                {t("workspace.tasks.action.create")}
+              </Button>
             }
           />
 
@@ -617,21 +604,59 @@ export function TasksPageDefault() {
           {loading ? (
             <div
               data-testid="tasks-loading"
-              className="flex flex-1 items-center justify-center text-[13px] text-[var(--um-ink-muted)]"
+              aria-label={t("workspace.tasks.loading")}
+              className={cn(vellumCard, "divide-y divide-[var(--um-border)]")}
             >
-              {t("workspace.tasks.loading")}
+              <span className="sr-only">{t("workspace.tasks.loading")}</span>
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  aria-hidden="true"
+                  className="flex items-center justify-between gap-4 px-4 py-3.5"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div
+                      className={cn(
+                        wsSkeleton,
+                        "h-4 w-4 shrink-0 rounded-[var(--um-radius-sm)]",
+                      )}
+                    />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div
+                        className={cn(
+                          wsSkeleton,
+                          "h-3.5 rounded-[var(--um-radius-sm)]",
+                          idx % 2 === 0 ? "w-56" : "w-44",
+                        )}
+                      />
+                      <div
+                        className={cn(
+                          wsSkeleton,
+                          "h-3 w-32 rounded-[var(--um-radius-sm)]",
+                        )}
+                      />
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      wsSkeleton,
+                      "h-7 w-20 shrink-0 rounded-[var(--um-radius-md)]",
+                    )}
+                  />
+                </div>
+              ))}
             </div>
           ) : filteredTasks.length === 0 ? (
             <div
               className={cn(
                 vellumCard,
-                "flex flex-col items-center justify-center px-6 py-14 text-center",
+                "ws-view-enter flex flex-col items-center justify-center px-6 py-14 text-center",
               )}
             >
-              <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+              <h3 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink-emphasis)]">
                 {t("workspace.tasks.empty_title")}
               </h3>
-              <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[var(--um-ink-muted)]">
+              <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[var(--um-ink-secondary)]">
                 {t("workspace.tasks.empty_desc")}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -642,7 +667,7 @@ export function TasksPageDefault() {
                     variant="outline"
                     data-testid="tasks-clear-filters-btn"
                     onClick={clearFilters}
-                    className={BTN_SECONDARY}
+                    className={wsBtnSecondary}
                   >
                     {t("search.clear_all")}
                   </Button>
@@ -651,7 +676,7 @@ export function TasksPageDefault() {
                   type="button"
                   size="sm"
                   onClick={openCreateDialog}
-                  className={BTN_PRIMARY}
+                  className={wsBtnPrimary}
                 >
                   <Plus className="h-4 w-4" />
                   {t("workspace.tasks.action.create")}
@@ -659,10 +684,13 @@ export function TasksPageDefault() {
               </div>
             </div>
           ) : viewMode === "list" ? (
-            <div className="min-h-0 flex-1 overflow-auto pb-2">
+            <div
+              key="list"
+              className="ws-view-enter min-h-0 flex-1 overflow-auto pb-2"
+            >
               <div
                 data-testid="tasks-list-view"
-                className={cn(vellumCard, "flex flex-col overflow-hidden px-1")}
+                className={cn(vellumCard, "flex flex-col overflow-hidden")}
               >
                 <TaskList
                   tasks={filteredTasks}
@@ -677,6 +705,7 @@ export function TasksPageDefault() {
             </div>
           ) : (
             <TaskBoard
+              key="board"
               tasks={filteredTasks}
               t={t}
               statusOptions={statusOptions}

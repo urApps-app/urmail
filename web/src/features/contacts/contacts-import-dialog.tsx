@@ -26,6 +26,12 @@ import {
   type PeopleGroup,
 } from "@/features/mailbox/mailbox-people-api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  wsBtnPrimarySm,
+  wsBtnQuiet,
+  wsBtnSecondarySm,
+  wsDialogContent,
+} from "@/features/workspace/components/vellum";
 
 const MAX_IMPORT_BYTES = 1024 * 1024; // 1 MB
 
@@ -185,7 +191,7 @@ export function ContactsImportDialog({
     >
       <DialogContent
         data-testid="contacts-import-dialog"
-        className="max-w-md rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--um-shadow-card)] p-0 overflow-hidden gap-0"
+        className={`${wsDialogContent} max-w-md gap-0 overflow-hidden p-0`}
       >
         <DialogHeader className="px-5 py-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] text-left">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
@@ -407,14 +413,14 @@ export function ContactsImportDialog({
           )}
         </div>
 
-        <DialogFooter className="px-5 py-3 border-t border-[var(--um-border)] bg-[var(--um-surface)] flex-row items-center justify-end gap-2">
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-[var(--um-border)] bg-[var(--um-surface)] px-5 py-3">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             data-testid="contacts-import-cancel-btn"
             onClick={resetAndClose}
-            className="h-8 rounded-lg px-3 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+            className={wsBtnQuiet}
           >
             {t("action.cancel")}
           </Button>
@@ -425,7 +431,7 @@ export function ContactsImportDialog({
             data-testid="contacts-import-preview-btn"
             disabled={busy || !content.trim()}
             onClick={() => void handlePreview()}
-            className="h-8 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] shadow-none hover:bg-[var(--um-surface-muted)]"
+            className={`${wsBtnSecondarySm} shadow-none`}
           >
             {t("people.preview_import")}
           </Button>
@@ -441,7 +447,7 @@ export function ContactsImportDialog({
               !confirmed
             }
             onClick={() => void handleCommit()}
-            className="h-8 rounded-lg bg-primary hover:bg-primary/90 px-3 text-primary-foreground text-xs font-medium"
+            className={`${wsBtnPrimarySm} shadow-none`}
           >
             {t("people.commit_import")}
           </Button>

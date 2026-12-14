@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { wsDialogContent } from "../components/vellum";
 import { MailOverlayCompose } from "./mail-overlay-compose";
 import { MailOverlayRead } from "./mail-overlay-read";
 import {
@@ -105,7 +106,8 @@ export function MailOverlayProvider({
               if (isCompose) event.preventDefault();
             }}
             className={cn(
-              "flex h-[min(90dvh,900px)] w-[min(96vw,1180px)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-xl",
+              wsDialogContent,
+              "flex h-[min(90dvh,900px)] w-[min(96vw,1180px)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-[var(--um-radius-lg)]",
               // Mobile: the overlay becomes a full-screen sheet (the base
               // DialogContent centres itself, so every anchor is reset).
               "max-md:left-0 max-md:top-0 max-md:h-dvh max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0",

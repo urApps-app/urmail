@@ -183,7 +183,7 @@ export function CardView({ node, path }: NodeProps<CardNode>) {
     <section
       data-dsl="card"
       aria-label={title || undefined}
-      className="rounded-lg border border-border bg-card p-4 text-card-foreground"
+      className="rounded-[var(--um-radius-lg,var(--radius-lg))] border border-[var(--um-border,var(--border))] bg-[var(--um-surface,var(--card))] p-4 text-[var(--um-ink,var(--card-foreground))] shadow-[var(--um-shadow-card)]"
     >
       {(title || subtitle || node.actions?.length) && (
         <header className="mb-3 flex items-start justify-between gap-3">

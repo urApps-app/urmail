@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { cn } from "@/lib/utils";
+import { wsBtnQuiet, wsBtnSecondarySm, wsSelectSm } from "../components/vellum";
 import { davSourcesKey, type DAVSource } from "../dav-sources";
 import { SyncConsentDialog } from "./sync-consent-dialog";
 import {
@@ -113,8 +115,16 @@ function LayerIcon({ status }: { status: LayerStatus }) {
   }
 }
 
-const selectCls =
-  "h-8 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-2 text-xs text-[var(--um-ink)]";
+const selectCls = wsSelectSm;
+
+const LAYER_CELL_STYLES: Record<LayerStatus, string> = {
+  ok: "border-[var(--um-success-border)] bg-[var(--um-success-fill)] text-[var(--um-success-text)]",
+  blocked:
+    "border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)]",
+  pending:
+    "border-[var(--um-border)] bg-[var(--um-surface-subtle)] text-[var(--um-ink-secondary)]",
+  na: "border-[var(--um-border-subtle)] bg-[var(--um-surface-muted)] text-[var(--um-ink-muted)]",
+};
 
 const DIRECTION_KEYS: Record<Exclude<SyncDirection, "pull">, string> = {
   both: "workspace.sync.advanced.direction_both",
@@ -224,14 +234,14 @@ export function SyncLinkPanel({
             </span>
           )}
           {sync.last_pull_at && (
-            <span className="text-xs text-[var(--um-ink-muted)]">
+            <span className="text-xs text-[var(--um-ink-muted)] tabular-nums">
               {t("workspace.sync.last_pull", {
                 time: formatH23DateTime(sync.last_pull_at),
               })}
             </span>
           )}
           {sync.last_push_at && enabled && (
-            <span className="text-xs text-[var(--um-ink-muted)]">
+            <span className="text-xs text-[var(--um-ink-muted)] tabular-nums">
               {t("workspace.sync.last_push", {
                 time: formatH23DateTime(sync.last_push_at),
               })}
@@ -244,6 +254,7 @@ export function SyncLinkPanel({
               type="button"
               size="sm"
               variant="outline"
+              className={wsBtnSecondarySm}
               disabled={busy || safeMode || sync.state === "suspended"}
               onClick={() => action.mutate("run")}
               data-testid={`sync-run-${source.id}`}
@@ -255,6 +266,7 @@ export function SyncLinkPanel({
                 type="button"
                 size="sm"
                 variant="outline"
+                className={wsBtnSecondarySm}
                 disabled={busy || safeMode}
                 onClick={() => action.mutate("resume")}
               >
@@ -265,6 +277,7 @@ export function SyncLinkPanel({
                 type="button"
                 size="sm"
                 variant="ghost"
+                className={wsBtnQuiet}
                 disabled={busy || safeMode || sync.state === "suspended"}
                 onClick={() => action.mutate("pause")}
               >
@@ -334,22 +347,31 @@ export function SyncLinkPanel({
 
       <ol
         aria-label={t("workspace.sync.layer.heading")}
-        className="grid gap-1 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
         data-testid={`sync-layers-${source.id}`}
       >
-        {LAYERS.map((layer) => (
-          <li
-            key={layer}
-            className="flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]"
-          >
-            <LayerIcon status={layers[layer]} />
-            <span>
-              {t(LAYER_LABEL_KEYS[layer])}
-              {" · "}
-              {t(LAYER_STATUS_KEYS[layers[layer]])}
-            </span>
-          </li>
-        ))}
+        {LAYERS.map((layer, index) => {
+          const status = layers[layer];
+          return (
+            <li
+              key={layer}
+              className={cn(
+                "flex items-center gap-2 rounded-[var(--um-radius-md)] border px-2.5 py-2 text-xs transition-colors",
+                LAYER_CELL_STYLES[status],
+              )}
+            >
+              <LayerIcon status={status} />
+              <span className="min-w-0 truncate font-medium">
+                <span className="mr-1 opacity-60 tabular-nums">
+                  {index + 1}.
+                </span>
+                {t(LAYER_LABEL_KEYS[layer])}
+                {" · "}
+                {t(LAYER_STATUS_KEYS[status])}
+              </span>
+            </li>
+          );
+        })}
       </ol>
       <p className="text-xs text-[var(--um-ink-muted)]">
         {t("workspace.sync.layer.admin_note")}

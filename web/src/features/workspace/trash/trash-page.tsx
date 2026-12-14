@@ -12,7 +12,13 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { toast } from "@/components/ui/toast";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { vellumCard } from "@/features/workspace/components/vellum";
+import { useDocumentTitle } from "@/features/workspace/components/use-document-title";
+import {
+  vellumCard,
+  wsBtnDangerOutline,
+  wsBtnSecondarySm,
+  wsSkeleton,
+} from "@/features/workspace/components/vellum";
 import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -51,6 +57,8 @@ export function TrashPage() {
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [emptyOpen, setEmptyOpen] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null);
+
+  useDocumentTitle(t("workspace.trash.title"));
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -167,25 +175,30 @@ export function TrashPage() {
     (purgeTarget?.title ?? "").trim() || t("workspace.trash.untitled");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="trash-page">
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      data-testid="trash-page"
+    >
       <WorkspacePageHeader
         eyebrow={t("workspace.trash.eyebrow")}
         title={t("workspace.trash.title")}
+        contentMaxWidthClass="max-w-3xl"
         actions={
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className={wsBtnDangerOutline}
             disabled={busy || items.length === 0}
             onClick={() => setEmptyOpen(true)}
             data-testid="trash-empty-button"
           >
-            <Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {t("workspace.trash.empty_action")}
           </Button>
         }
       />
-      <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-5 md:px-6">
+      <div className="ws-view-enter mx-auto w-full max-w-3xl space-y-4 px-4 py-5 md:px-6">
         <TrashToolbar
           kind={kind}
           onKindChange={(value) => {
@@ -199,9 +212,14 @@ export function TrashPage() {
           onSearchChange={setSearch}
         />
         {list.isPending && (
-          <p role="status" className="text-xs text-[var(--um-ink-muted)]">
-            {t("workspace.trash.loading")}
-          </p>
+          <div
+            role="status"
+            aria-label={t("workspace.trash.loading")}
+            className={cn(vellumCard, "space-y-3 p-5")}
+          >
+            <div className={cn(wsSkeleton, "h-12 w-full")} />
+            <div className={cn(wsSkeleton, "h-12 w-full")} />
+          </div>
         )}
         {list.isError && (
           <p role="alert" className="text-xs text-[var(--um-danger-text)]">
@@ -247,6 +265,7 @@ export function TrashPage() {
               type="button"
               variant="outline"
               size="sm"
+              className={wsBtnSecondarySm}
               disabled={list.isFetchingNextPage}
               onClick={() => void list.fetchNextPage()}
             >

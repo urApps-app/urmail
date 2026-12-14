@@ -29,9 +29,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { vellumCard } from "../components/vellum";
+import {
+  vellumCard,
+  wsBadgeNeutral,
+  wsBadgeSuccess,
+  wsBtnDangerOutline,
+  wsBtnPrimary,
+  wsBtnSecondarySm,
+  wsInput,
+  wsSkeleton,
+} from "../components/vellum";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
@@ -41,8 +49,7 @@ import {
   type PluginConsentRequest,
 } from "@/features/workspace/apps/plugin-consent-dialog";
 
-const dangerSoft =
-  "border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]";
+const dangerSoft = wsBtnDangerOutline;
 
 export interface VisibleWhenRule {
   field: string;
@@ -804,7 +811,7 @@ export function PluginSchemaSettings({
             <SelectTrigger
               id={fieldId}
               data-testid={`plugin-schema-field-${key}`}
-              className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px]"
+              className={wsInput}
             >
               <SelectValue />
             </SelectTrigger>
@@ -880,7 +887,7 @@ export function PluginSchemaSettings({
             setDirty(true);
           }}
           data-testid={`plugin-schema-field-${key}`}
-          className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px]"
+          className={wsInput}
         />
         {fieldDesc && (
           <p className="text-xs text-[var(--um-ink-muted)]">{fieldDesc}</p>
@@ -896,8 +903,8 @@ export function PluginSchemaSettings({
         data-testid={`plugin-schema-settings-loading-${pluginId}`}
         className="space-y-4"
       >
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-24 w-full" />
+        <div className={cn(wsSkeleton, "h-32 w-full")} />
+        <div className={cn(wsSkeleton, "h-24 w-full")} />
       </div>
     );
   }
@@ -928,6 +935,7 @@ export function PluginSchemaSettings({
               type="button"
               size="sm"
               variant="outline"
+              className={wsBtnSecondarySm}
               onClick={() => void settingsQuery.refetch()}
             >
               <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
@@ -1027,10 +1035,10 @@ export function PluginSchemaSettings({
                 )}
               </div>
               {statusQuery.isLoading ? (
-                <Skeleton className="h-5 w-20" />
+                <div className={cn(wsSkeleton, "h-5 w-20")} />
               ) : (
-                <Badge
-                  variant={isConfigured ? "default" : "secondary"}
+                <span
+                  className={isConfigured ? wsBadgeSuccess : wsBadgeNeutral}
                   data-testid={`plugin-schema-status-badge-${pluginId}`}
                 >
                   {isConfigured
@@ -1040,7 +1048,7 @@ export function PluginSchemaSettings({
                     : t("workspace.settings.plugin_status_unconfigured", {
                         defaultValue: "未配置",
                       })}
-                </Badge>
+                </span>
               )}
             </div>
           </CardHeader>
@@ -1057,6 +1065,11 @@ export function PluginSchemaSettings({
                       ? `@${rawUsername.trim().replace(/^@/, "")}`
                       : "";
                   const subjectId = link.external_subject ?? "";
+                  const fallbackIdLabel = linkId
+                    ? `${t("workspace.settings.plugin_status_title", {
+                        defaultValue: "Linked Account",
+                      })} #${linkId}`
+                    : `#${idx + 1}`;
                   const displayLabel =
                     username ||
                     (typeof link.label === "string" && link.label.trim()) ||
@@ -1064,8 +1077,7 @@ export function PluginSchemaSettings({
                       link.display_name.trim()) ||
                     (typeof link.name === "string" && link.name.trim()) ||
                     subjectId ||
-                    linkId ||
-                    `#${idx + 1}`;
+                    fallbackIdLabel;
 
                   return (
                     <li
@@ -1269,6 +1281,7 @@ export function PluginSchemaSettings({
           <Button
             type="button"
             size="sm"
+            className={wsBtnPrimary}
             disabled={saveMutation.isPending || !dirty}
             onClick={() => saveMutation.mutate(formValues)}
             data-testid={`plugin-schema-save-${pluginId}`}

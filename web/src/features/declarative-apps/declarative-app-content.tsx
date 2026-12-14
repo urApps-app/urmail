@@ -2,6 +2,10 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
+import {
+  vellumNavItem,
+  vellumNavItemActive,
+} from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 import {
   DeclarativeViewBody,
@@ -67,7 +71,7 @@ export function DeclarativeAppContent({
   const response = query.data;
   return (
     <div
-      className="flex flex-1 flex-col gap-4 px-4 py-4 md:px-6"
+      className="ws-view-enter flex flex-1 flex-col gap-4 px-4 py-4 md:px-6"
       data-testid="declarative-app-content"
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -89,10 +93,9 @@ export function DeclarativeAppContent({
                   to={appViewHref(appId, item.view)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "rounded-md px-3 py-1.5 text-sm transition-colors",
-                    active
-                      ? "bg-[var(--um-surface-muted)] font-medium text-[var(--um-ink)]"
-                      : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]",
+                    vellumNavItem,
+                    "ws-press w-auto px-3 py-1.5",
+                    active && vellumNavItemActive,
                   )}
                 >
                   {item.label}
