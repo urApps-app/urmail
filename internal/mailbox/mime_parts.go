@@ -43,6 +43,36 @@ type mimeLeaf struct {
 	body                      []byte
 }
 
+// mimeBase64WhitespaceStripReader strips ASCII whitespace (SP, HTAB, CR, LF)
+// from Content-Transfer-Encoding: base64 streams before handing bytes to
+// encoding/base64, which only ignores CR and LF. Non-whitespace invalid bytes
+// still fail with ErrInvalidMIME.
+type mimeBase64WhitespaceStripReader struct {
+	r io.Reader
+}
+
+func (s *mimeBase64WhitespaceStripReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		n, err := s.r.Read(p)
+		w := 0
+		for i := 0; i < n; i++ {
+			switch p[i] {
+			case ' ', '\t', '\r', '\n':
+				continue
+			default:
+				p[w] = p[i]
+				w++
+			}
+		}
+		if w > 0 || err != nil {
+			return w, err
+		}
+	}
+}
+
 // visitMIME walks nested multipart structures using the same part identifiers
 // for the message view, attachment download, and scheduled-draft reconstruction.
 func visitMIME(raw []byte, visit func(mimeLeaf) error) error {
@@ -76,7 +106,7 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	decoded := body
 	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
 	case "base64":
-		decoded = base64.NewDecoder(base64.StdEncoding, body)
+		decoded = base64.NewDecoder(base64.StdEncoding, &mimeBase64WhitespaceStripReader{r: body})
 	case "quoted-printable":
 		decoded = quotedprintable.NewReader(body)
 	case "", "7bit", "8bit", "binary":

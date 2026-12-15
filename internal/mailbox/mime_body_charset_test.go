@@ -105,3 +105,26 @@ func TestMIMETextInvalidTransferRefused(t *testing.T) {
 		t.Fatalf("bad transfer data: got %v, want ErrInvalidMIME", err)
 	}
 }
+
+func TestMIMEBase64IgnoresASCIIWhitespace(t *testing.T) {
+	htmlPayload := "<html><body><p>开发者周报 261215</p></body></html>"
+	encoded := base64.StdEncoding.EncodeToString([]byte(htmlPayload))
+	// Simulate real-world mailers that insert spaces and tabs inside base64 lines.
+	spaced := "  " + encoded[:8] + " \t " + encoded[8:20] + " \r\n\t" + encoded[20:] + "  "
+	raw := []byte("MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/alternative; boundary=b1\r\n\r\n" +
+		"--b1\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString([]byte("plain fallback")) + "\r\n" +
+		"--b1\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		spaced + "\r\n--b1--\r\n")
+	text, html, _, err := parseMIMEBodyStrict(raw)
+	if err != nil {
+		t.Fatalf("parseMIMEBodyStrict failed on base64 with ASCII whitespace: %v", err)
+	}
+	if text != "plain fallback" {
+		t.Fatalf("text = %q, want %q", text, "plain fallback")
+	}
+	if html != htmlPayload {
+		t.Fatalf("html = %q, want %q", html, htmlPayload)
+	}
+}

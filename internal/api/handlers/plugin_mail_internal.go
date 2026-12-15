@@ -502,7 +502,18 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	defer func() { _ = client.Close() }()
 
 	m, err := client.GetMessage(c.Request.Context(), folder, uint32(uid))
-	if err != nil || m == nil {
+	if err != nil {
+		switch {
+		case errors.Is(err, mailbox.ErrMessageNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
+		case errors.Is(err, mailbox.ErrInvalidMIME):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		default:
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		}
+		return
+	}
+	if m == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "message not found"})
 		return
 	}
