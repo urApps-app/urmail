@@ -20,7 +20,7 @@ import (
 const maxServerThreadFolderMessages = 2000
 
 // Previews are optional. A cold message store must not hold the entire page.
-const listPreviewBudget = 650 * time.Millisecond
+const listPreviewBudget = 2500 * time.Millisecond
 
 // ListMessages SELECTs the folder, computes the ordered UID sequence, then
 // FETCHes one cursor-anchored page.
@@ -200,7 +200,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 			return ListResult{}, err
 		}
 		if previewErr != nil {
-			if time.Now().Before(deadline) {
+			if !isPreviewTimeout(previewErr, deadline) {
 				return ListResult{}, previewErr
 			}
 			previewTimedOut = true

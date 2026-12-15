@@ -4,6 +4,11 @@ import {
 } from "@/features/workspace/ui-actions";
 import { decodeFolderName } from "../lib/folder-names";
 import { MailboxAIPanel } from "@/features/mailbox/mailbox-ai-panel";
+import {
+  useMessageAISummaries,
+  useWorkspaceAITasks,
+} from "@/features/mailbox/use-mailbox-ai";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import { useBuiltinAccess } from "@/features/workspace/builtin-access";
 import {
   useState,
@@ -91,7 +96,6 @@ import {
   fetchAttachmentBlob,
   getMailboxToken,
   hasMailboxSession,
-  mailboxRequest,
   unsubscribeMessage,
   type MailboxAddress,
   type MailboxLabel,
@@ -114,7 +118,6 @@ import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 
 const EMPTY_INLINE_IMAGES: Record<string, string> = {};
-const EMPTY_SAVED_SUMMARY: string[] = [];
 
 function formatLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -634,9 +637,32 @@ export function WebmailReadingPane({
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
-  const [savedSummaryBullets, setSavedSummaryBullets] =
-    useState<string[]>(EMPTY_SAVED_SUMMARY);
-  const aiPanelHostRef = useRef<HTMLDivElement | null>(null);
+  const [aiPanelMounted, setAiPanelMounted] = useState(false);
+  const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const aiSessionReady = hasMailboxSession();
+  const aiTasks = useWorkspaceAITasks(!safeMode && aiSessionReady);
+  const aiMessageRef = useMemo(
+    () =>
+      message?.uid && message?.uid_validity && folderEnc
+        ? {
+            folder: decodeFolderName(folderEnc),
+            uid: message.uid,
+            uid_validity: message.uid_validity,
+          }
+        : undefined,
+    [folderEnc, message?.uid, message?.uid_validity],
+  );
+  const aiSummaries = useMessageAISummaries(aiMessageRef, aiSessionReady);
+  const savedSummaryBullets = useMemo(() => {
+    const list = aiSummaries.summaries;
+    if (!list.length) return [];
+    const preferred = list.find((s) => s.is_default) ?? list[0];
+    return (preferred?.result?.bullets ?? []).filter(Boolean);
+  }, [aiSummaries.summaries]);
+  const canShowAI = Boolean(
+    aiMessageRef &&
+    ((aiTasks.hasReadingTasks && !safeMode) || savedSummaryBullets.length > 0),
+  );
   const [rawHeaders, setRawHeaders] = useState<string | null>(null);
   const [rawToolBusy, setRawToolBusy] = useState(false);
   const [rawToolError, setRawToolError] = useState(false);
@@ -762,9 +788,7 @@ export function WebmailReadingPane({
     setSnoozeMenuOpen(false);
     setMoveMenuOpen(false);
     setAiPanelOpen(false);
-    setSavedSummaryBullets((prev) =>
-      prev.length === 0 ? prev : EMPTY_SAVED_SUMMARY,
-    );
+    setAiPanelMounted(false);
     setRawHeaders(null);
     setRawToolError(false);
     rawControllerRef.current?.abort();
@@ -780,65 +804,6 @@ export function WebmailReadingPane({
       }
     };
   }, []);
-
-  // Auto-surface a slim AI summary card only when a saved summary already exists.
-  useEffect(() => {
-    if (
-      !message?.uid ||
-      !message?.uid_validity ||
-      !folderEnc ||
-      !hasMailboxSession()
-    ) {
-      setSavedSummaryBullets((prev) =>
-        prev.length === 0 ? prev : EMPTY_SAVED_SUMMARY,
-      );
-      return;
-    }
-    const ac = new AbortController();
-    void mailboxRequest<{
-      summaries?: {
-        result?: { bullets?: string[] };
-        is_default?: boolean;
-      }[];
-    }>("/api/v1/mailbox/workspace/ai/summaries", {
-      method: "POST",
-      body: {
-        folder: decodeFolderName(folderEnc),
-        uid: message.uid,
-        uid_validity: message.uid_validity,
-      },
-      signal: ac.signal,
-    })
-      .then((res) => {
-        if (ac.signal.aborted) return;
-        const list = res?.summaries ?? [];
-        const preferred = list.find((s) => s.is_default) ?? list[0];
-        const bullets = preferred?.result?.bullets ?? [];
-        setSavedSummaryBullets(bullets.filter(Boolean));
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) setSavedSummaryBullets([]);
-      });
-    return () => ac.abort();
-  }, [folderEnc, message?.uid, message?.uid_validity]);
-
-  // Expand the MailboxAIPanel <details> on toggle so clicking the toolbar
-  // Sparkle icon opens the AI controls immediately without a second click.
-  useEffect(() => {
-    if (!aiPanelOpen || !aiPanelHostRef.current) return;
-    const host = aiPanelHostRef.current;
-    const openDetails = () => {
-      const details = host.querySelector("details");
-      if (details && !details.open) {
-        details.querySelector("summary")?.click();
-      }
-    };
-    openDetails();
-    if (typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(openDetails);
-    observer.observe(host, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [aiPanelOpen]);
 
   useEffect(() => {
     const email = message?.from?.[0]?.email?.trim() || "";
@@ -1135,17 +1100,39 @@ export function WebmailReadingPane({
       <div
         key="reading-empty"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col items-center justify-center ws-mail-canvas text-xs text-[var(--um-ink-secondary)]"
+        className="flex-1 h-full flex flex-col items-center justify-center ws-mail-canvas px-6 text-xs text-[var(--um-ink-secondary)]"
       >
-        <div className="w-12 h-12 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-center mb-3 shadow-[var(--um-shadow-card)]">
-          <Mail className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+        <div className="ws-mail-card rounded-2xl px-8 py-9 max-w-sm w-full flex flex-col items-center text-center">
+          <div className="w-11 h-11 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-subtle)] flex items-center justify-center mb-3.5">
+            <Mail className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+          </div>
+          <span className="text-[14px] font-semibold leading-5 text-[var(--um-ink-emphasis)]">
+            {t("webmail_next.empty_reading_title")}
+          </span>
+          <span className="mt-1.5 text-xs leading-relaxed text-[var(--um-ink-muted)]">
+            {t("webmail_next.empty_reading_body")}
+          </span>
+          <div className="mt-5 pt-4 w-full border-t border-[var(--um-border-subtle)] flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[var(--um-ink-muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="rounded border border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                J / K
+              </kbd>
+              <span>{t("webmail_next.shortcut_move")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="rounded border border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                C
+              </kbd>
+              <span>{t("webmail_next.shortcut_compose")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="rounded border border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                /
+              </kbd>
+              <span>{t("webmail_next.shortcut_search")}</span>
+            </span>
+          </div>
         </div>
-        <span className="text-sm font-semibold leading-[22px] text-[var(--um-ink-emphasis)]">
-          {t("webmail_next.empty_reading_title")}
-        </span>
-        <span className="mt-1 text-xs leading-4 text-[var(--um-ink-muted)]">
-          {t("webmail_next.empty_reading_body")}
-        </span>
       </div>
     );
   }
@@ -1489,7 +1476,12 @@ export function WebmailReadingPane({
     </DropdownMenu>
   );
 
-  const aiToggleButton = (
+  const handleToggleAIPanel = () => {
+    setAiPanelMounted(true);
+    setAiPanelOpen((open) => !open);
+  };
+
+  const aiToggleButton = canShowAI ? (
     <Button
       type="button"
       variant="ghost"
@@ -1498,14 +1490,14 @@ export function WebmailReadingPane({
       aria-pressed={aiPanelOpen}
       aria-label={t("webmail_next.ai_toggle")}
       title={t("webmail_next.ai_toggle")}
-      onClick={() => setAiPanelOpen((open) => !open)}
+      onClick={handleToggleAIPanel}
       className={`ws-mail-toolbar-btn ${
         aiPanelOpen ? "text-[var(--um-ai-accent-strong)]" : ""
       }`}
     >
       <Sparkles className="w-4 h-4" />
     </Button>
-  );
+  ) : null;
 
   const hasCalendarAttachment = Boolean(
     message.attachments?.some(
@@ -1532,15 +1524,20 @@ export function WebmailReadingPane({
 
   const readingPluginSidebar =
     hasReadingSidebar && pluginSidebarOpen ? (
-      <WorkspaceUIActions
-        point="mail.reading.sidebar"
-        context={{
-          folder: folderEnc,
-          uid: message.uid,
-          uid_validity: message.uid_validity,
-        }}
-        viewContext={slotViewContext}
-      />
+      <aside
+        data-testid="reading-plugin-sidebar"
+        className="w-72 shrink-0 border-l border-[var(--um-border)] bg-[var(--um-surface)] overflow-y-auto p-3"
+      >
+        <WorkspaceUIActions
+          point="mail.reading.sidebar"
+          context={{
+            folder: folderEnc,
+            uid: message.uid,
+            uid_validity: message.uid_validity,
+          }}
+          viewContext={slotViewContext}
+        />
+      </aside>
     ) : null;
 
   const bodySlot = (
@@ -1560,7 +1557,10 @@ export function WebmailReadingPane({
             </span>
             <button
               type="button"
-              onClick={() => setAiPanelOpen(true)}
+              onClick={() => {
+                setAiPanelMounted(true);
+                setAiPanelOpen(true);
+              }}
               className="text-[11px] font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-colors"
             >
               {t("webmail_next.ai_toggle")}
@@ -1574,26 +1574,26 @@ export function WebmailReadingPane({
         </div>
       )}
 
-      {/* Collapsible full AI panel toggled via toolbar AI sparkle button */}
-      {message.uid_validity != null && (
+      {/* Collapsible embedded AI panel toggled via toolbar AI sparkle button */}
+      {canShowAI && aiMessageRef && (
         <div
-          ref={aiPanelHostRef}
           data-testid="reading-ai-panel-disclosure"
           className="ws-disclosure"
           data-open={aiPanelOpen ? "true" : "false"}
         >
           <div className="ws-disclosure-inner">
-            {aiPanelOpen && (
+            {(aiPanelOpen || aiPanelMounted) && (
               <div className="mb-3">
                 <MailboxAIPanel
                   key={
-                    folderEnc + ":" + message.uid_validity + ":" + message.uid
+                    folderEnc +
+                    ":" +
+                    aiMessageRef.uid_validity +
+                    ":" +
+                    aiMessageRef.uid
                   }
-                  message={{
-                    folder: decodeFolderName(folderEnc),
-                    uid: message.uid,
-                    uid_validity: message.uid_validity,
-                  }}
+                  embedded
+                  message={aiMessageRef}
                 />
               </div>
             )}
@@ -1894,7 +1894,7 @@ export function WebmailReadingPane({
         {/* 1. Minimalist Floating Top Icon Toolbar */}
         <div
           data-testid="reading-toolbar"
-          className="sticky top-0 z-10 h-12 px-3 sm:px-5 ws-mail-canvas flex items-center justify-between gap-1.5 min-w-0 flex-nowrap shrink-0"
+          className="sticky top-0 z-10 h-12 px-3 sm:px-5 ws-mail-canvas border-b border-[var(--um-border-subtle)] flex items-center justify-between gap-1.5 min-w-0 flex-nowrap shrink-0"
         >
           <div className="flex items-center gap-1 min-w-0 shrink-0">
             {onBack && (
@@ -1968,7 +1968,7 @@ export function WebmailReadingPane({
                 {snoozeMenuOpen && (
                   <div
                     data-testid="reading-snooze-menu"
-                    className="absolute left-0 top-10 z-30 w-56 py-1 text-xs ws-popover-in ws-mail-glass rounded-xl"
+                    className="absolute right-0 sm:left-0 sm:right-auto top-10 z-30 w-56 py-1 text-xs ws-popover-in ws-mail-glass rounded-xl"
                   >
                     {[
                       {
@@ -2110,7 +2110,7 @@ export function WebmailReadingPane({
                 {moveMenuOpen && (
                   <div
                     data-testid="reading-move-menu"
-                    className="absolute left-0 top-10 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ws-mail-glass rounded-xl"
+                    className="absolute right-0 sm:left-0 sm:right-auto top-10 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ws-mail-glass rounded-xl"
                   >
                     {folders
                       .filter((f) => f.name_enc !== folderEnc)
@@ -2152,7 +2152,7 @@ export function WebmailReadingPane({
                 {labelMenuOpen && (
                   <div
                     data-testid="reading-labels-menu"
-                    className="absolute left-0 top-10 z-30 w-44 py-1 ws-popover-in ws-mail-glass rounded-xl"
+                    className="absolute right-0 sm:left-0 sm:right-auto top-10 z-30 w-44 py-1 ws-popover-in ws-mail-glass rounded-xl"
                   >
                     {labels.map((lbl) => {
                       const active = (message.flags || []).includes(
@@ -2332,10 +2332,10 @@ export function WebmailReadingPane({
           {/* Elevated White Message Card */}
           <article
             data-testid="reading-message-card"
-            className="ws-mail-card rounded-xl overflow-hidden"
+            className="ws-mail-card rounded-xl"
           >
             {/* Minimalist Collapsible Sender/Recipient Header */}
-            <div className="px-4 sm:px-6 pt-4 pb-3.5 flex items-start justify-between gap-3">
+            <div className="px-4 sm:px-6 pt-4 pb-3.5 rounded-t-xl flex items-start justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <div
                   aria-hidden="true"
@@ -2503,7 +2503,7 @@ export function WebmailReadingPane({
             </div>
 
             {/* Message Body + Attachments */}
-            <div className="px-4 sm:px-6 py-4 border-t border-[var(--um-border-subtle)]">
+            <div className="px-4 sm:px-6 py-4 rounded-b-xl border-t border-[var(--um-border-subtle)]">
               {bodySlot}
 
               {/* Docked Bottom Reply / Reply All / Forward Pill Bar */}

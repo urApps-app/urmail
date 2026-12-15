@@ -851,7 +851,7 @@ export function MailSourceView({
                             className={`p-0.5 rounded transition-opacity shrink-0 ${
                               msg.starred
                                 ? "ws-mail-pin-active opacity-100"
-                                : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--um-ink)]"
+                                : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:text-[var(--um-ink)]"
                             }`}
                           >
                             <Pin
@@ -1045,10 +1045,10 @@ export function MailSourceView({
                 {/* Elevated White Message Card */}
                 <article
                   data-testid="mail-source-message-card"
-                  className="ws-mail-card rounded-xl overflow-hidden"
+                  className="ws-mail-card rounded-xl"
                 >
                   {/* Collapsible Minimalist Header */}
-                  <div className="px-4 sm:px-6 pt-4 pb-3.5 flex items-start justify-between gap-3">
+                  <div className="px-4 sm:px-6 pt-4 pb-3.5 rounded-t-xl flex items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div
                         aria-hidden="true"
@@ -1152,7 +1152,7 @@ export function MailSourceView({
                   </div>
 
                   {/* Message Body + Attachments */}
-                  <div className="px-4 sm:px-6 py-4 border-t border-[var(--um-border-subtle)]">
+                  <div className="px-4 sm:px-6 py-4 rounded-b-xl border-t border-[var(--um-border-subtle)]">
                     {detail.isPending ? (
                       <div
                         role="status"
@@ -1161,14 +1161,21 @@ export function MailSourceView({
                         {t("state.loading")}
                       </div>
                     ) : m?.html_body ? (
-                      <iframe
-                        data-testid="source-message-html-frame"
-                        sandbox=""
-                        referrerPolicy="no-referrer"
-                        title={selected.subject || t("page.webmail.no_subject")}
-                        className="w-full min-h-[420px] border-0 bg-[var(--um-surface)] rounded-md"
-                        srcDoc={sanitizeHtmlMail(m.html_body)}
-                      />
+                      <div
+                        data-testid="source-mail-body-bucket"
+                        className="rounded-[var(--um-radius-md)] bg-white p-2 sm:p-3 max-w-full"
+                      >
+                        <iframe
+                          data-testid="source-message-html-frame"
+                          sandbox=""
+                          referrerPolicy="no-referrer"
+                          title={
+                            selected.subject || t("page.webmail.no_subject")
+                          }
+                          className="w-full h-[min(70vh,720px)] min-h-[360px] border-0 bg-white rounded"
+                          srcDoc={sanitizeHtmlMail(m.html_body)}
+                        />
+                      </div>
                     ) : m?.text_body ? (
                       <div
                         data-testid="source-message-text-body"

@@ -20,10 +20,7 @@ import type {
   MailboxFolder,
   MailboxLabel,
 } from "@/features/mailbox/mailbox-api";
-import {
-  wsIconBtn,
-  wsPopoverContent,
-} from "@/features/workspace/components/vellum";
+import { wsIconBtn } from "@/features/workspace/components/vellum";
 
 // Opened on demand (filter button): keep it out of the mail chunk's first eval.
 const loadAdvancedSearchPopover = () =>
@@ -95,7 +92,7 @@ export function WebmailHeader({
     <header
       data-testid="webmail-header"
       data-um-topbar=""
-      className="um-topbar h-[var(--ws-header-height)] max-md:h-11 border-b border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] px-2.5 flex items-center gap-2 select-none z-30 shrink-0"
+      className="um-topbar h-11 bg-[var(--ws-mail-list-bg)] px-2.5 pt-1.5 pb-1 flex items-center gap-2 select-none z-30 shrink-0"
     >
       {showRailToggle && onToggleRail && (
         <Button
@@ -229,7 +226,7 @@ export function WebmailHeader({
               <div
                 role="menu"
                 data-testid="webmail-more-menu"
-                className={`ws-mail-glass absolute right-0 top-10 z-40 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
+                className="ws-mail-glass rounded-xl absolute right-0 top-10 z-40 min-w-44 py-1 ws-popover-in"
               >
                 <Button
                   type="button"

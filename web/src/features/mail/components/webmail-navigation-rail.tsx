@@ -49,7 +49,6 @@ import type {
   MailboxFolder,
   MailboxLabel,
 } from "@/features/mailbox/mailbox-api";
-import { WebmailReminderBell } from "@/features/mailbox/mailbox-reminders";
 import {
   resolveSpecialFolder,
   SCHEDULED_VIEW,
@@ -217,7 +216,6 @@ export function WebmailNavigationRail({
   onDeleteLabel,
   isPinnedViewActive = false,
   onSelectPinned,
-  onOpenCalendar,
   sourceAccounts = [],
   mailboxAddress = "",
   mailboxScope = "",
@@ -1250,14 +1248,11 @@ export function WebmailNavigationRail({
           )}
         </div>
 
-        {/* Utility Footer: Quota + Calendar Reminder Bell */}
-        {(showQuota || onOpenCalendar) && !activeSourceAccount && (
+        {/* Utility Footer: Storage Quota (calendar reminder toasts run globally in WorkspaceShell) */}
+        {showQuota && !activeSourceAccount && (
           <div className="border-t border-[var(--ws-mail-rail-border)] w-full shrink-0">
-            {showQuota && !isCollapsed && (
-              <div
-                data-testid="webmail-quota-bar"
-                className="px-3.5 pt-2.5 pb-2"
-              >
+            {!isCollapsed ? (
+              <div data-testid="webmail-quota-bar" className="px-3.5 py-2.5">
                 <div className="flex justify-between items-center text-[11.5px] text-[var(--ws-mail-rail-ink-muted)] mb-1.5 font-medium tabular-nums">
                   <span>{t("webmail_next.storage")}</span>
                   <span>{quotaPercent}%</span>
@@ -1276,40 +1271,19 @@ export function WebmailNavigationRail({
                     }}
                   />
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--ws-mail-rail-ink-subtle)] truncate tabular-nums">
+                <div className="mt-1">
+                  <span className="block text-[11px] text-[var(--ws-mail-rail-ink-subtle)] truncate tabular-nums">
                     {quotaText}
                   </span>
-                  {onOpenCalendar && (
-                    <div className="max-md:hidden shrink-0">
-                      <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
-                    </div>
-                  )}
                 </div>
               </div>
-            )}
-            {!showQuota && onOpenCalendar && !isCollapsed && (
-              <div className="px-3 py-2 flex items-center justify-end max-md:hidden">
-                <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
-              </div>
-            )}
-            {showQuota && isCollapsed && (
+            ) : (
               <div
                 data-testid="webmail-quota-bar-mini"
                 className="p-2.5 flex flex-col items-center gap-2"
                 title={quotaText}
               >
                 <div className="w-2.5 h-2.5 rounded-full bg-[var(--ws-mail-rail-ink-muted)]" />
-                {onOpenCalendar && (
-                  <div className="max-md:hidden">
-                    <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
-                  </div>
-                )}
-              </div>
-            )}
-            {!showQuota && isCollapsed && onOpenCalendar && (
-              <div className="p-2 flex justify-center max-md:hidden">
-                <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
               </div>
             )}
           </div>

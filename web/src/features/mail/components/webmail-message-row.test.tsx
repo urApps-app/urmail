@@ -254,4 +254,64 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
     expect(badge.className).toContain("text-[11px]");
     expect(badge.className).toContain("leading-none");
   });
+
+  it("renders inset divider only on unselected/inactive rows and inner account bar only when provided", () => {
+    const { rerender } = render(
+      <WebmailMessageRow
+        item={{
+          uid: 42,
+          sender: "Bob",
+          senderEmail: "bob@example.com",
+          subject: "Invoice",
+          snippet: undefined,
+          date: "2026-01-01T00:00:00Z",
+          isUnread: true,
+          isStarred: false,
+          hasAttachments: true,
+          size: 512,
+        }}
+        isSelected={false}
+        isActive={false}
+        showDivider
+        density="comfortable"
+        onSelect={noop}
+        onToggleCheck={noop}
+        onToggleStar={noop}
+      />,
+    );
+    expect(screen.getByTestId("mail-row-divider-42")).toBeTruthy();
+    expect(screen.queryByTestId("mail-account-bar-42")).toBeNull();
+    expect(screen.getByTestId("mail-snippet-42").textContent).toBe(
+      "search.chip_has_attachment",
+    );
+
+    rerender(
+      <WebmailMessageRow
+        item={{
+          uid: 42,
+          sender: "Bob",
+          senderEmail: "bob@example.com",
+          subject: "Invoice",
+          snippet: "Please review",
+          date: "2026-01-01T00:00:00Z",
+          isUnread: false,
+          isStarred: false,
+          hasAttachments: false,
+          size: 512,
+        }}
+        isSelected={false}
+        isActive
+        showDivider
+        accountColorClass="um-label-dot-3"
+        density="comfortable"
+        onSelect={noop}
+        onToggleCheck={noop}
+        onToggleStar={noop}
+      />,
+    );
+    expect(screen.queryByTestId("mail-row-divider-42")).toBeNull();
+    expect(screen.getByTestId("mail-account-bar-42").className).toContain(
+      "um-label-dot-3",
+    );
+  });
 });

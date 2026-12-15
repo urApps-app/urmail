@@ -813,46 +813,50 @@ html[data-ws-surface]
 
 /* --------------------------------------------------------------------------
  * Vellum Editorial Mail — scoped tokens & semantic utilities (--ws-mail-*)
+ * Unified Warm Vellum Light Mode + Seamless Warm-Charcoal Dark Mode.
  * Keeps global --um-* / --brand-* tokens untouched for non-mail workspace apps
  * and UI Contract 2 compatibility.
  * -------------------------------------------------------------------------- */
 :root {
-  /* Warm-charcoal dual left rail */
-  --ws-mail-rail-outer: #141311;
-  --ws-mail-rail-bg: #1c1a17;
-  --ws-mail-rail-surface: #24211d;
-  --ws-mail-rail-border: rgba(255, 255, 255, 0.08);
-  --ws-mail-rail-ink: #efece6;
-  --ws-mail-rail-ink-muted: #a8a29e;
+  /* Unified Warm Vellum Light rail (outer #f1ede4 -> inner #f6f3ec) */
+  --ws-mail-rail-outer: #f1ede4;
+  --ws-mail-rail-bg: #f6f3ec;
+  --ws-mail-rail-surface: #ffffff;
+  --ws-mail-rail-border: #e3ddd1;
+  --ws-mail-rail-ink: #1c1917;
+  --ws-mail-rail-ink-muted: #57534e;
   --ws-mail-rail-ink-subtle: #78716c;
-  --ws-mail-rail-hover: rgba(255, 255, 255, 0.07);
-  --ws-mail-rail-active: rgba(255, 255, 255, 0.12);
-  --ws-mail-rail-badge-bg: rgba(255, 255, 255, 0.11);
+  --ws-mail-rail-hover: rgba(28, 25, 23, 0.045);
+  --ws-mail-rail-active: #e8e2d6;
+  --ws-mail-rail-badge-bg: rgba(28, 25, 23, 0.07);
 
   /* Warm Vellum list, reading canvas, elevated cards & frosted glass */
   --ws-mail-list-bg: #ffffff;
-  --ws-mail-row-selected-focus: #ebe5d9;
-  --ws-mail-row-selected-blur: #f3efe7;
+  --ws-mail-row-selected-focus: #efeae0;
+  --ws-mail-row-selected-blur: #f6f3ec;
   --ws-mail-row-hover: rgba(28, 25, 23, 0.038);
-  --ws-mail-canvas: #f2ede4;
+  --ws-mail-canvas: #f5f1e9;
   --ws-mail-card: #ffffff;
   --ws-mail-card-border: rgba(28, 25, 23, 0.08);
   --ws-mail-card-shadow:
     0 1px 3px rgba(28, 25, 23, 0.05), 0 6px 20px rgba(28, 25, 23, 0.04);
-  --ws-mail-glass-bg: rgba(252, 250, 246, 0.84);
+  --ws-mail-btn-shadow: 0 1px 3px rgba(28, 25, 23, 0.08);
+  --ws-mail-pill-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+  --ws-mail-pill-shadow-hover: 0 2px 6px rgba(28, 25, 23, 0.08);
+  --ws-mail-glass-bg: rgba(252, 250, 246, 0.86);
   --ws-mail-glass-border: rgba(28, 25, 23, 0.1);
 
-  /* Semantic folder & pin icon colors */
-  --ws-mail-icon-inbox: #60a5fa;
-  --ws-mail-icon-pin: #f59e0b;
+  /* Calibrated deep semantic folder & pin icon colors (Light Vellum surface) */
+  --ws-mail-icon-inbox: #2563eb;
+  --ws-mail-icon-pin: #d97706;
   --ws-mail-pin-on-light: #d97706;
-  --ws-mail-icon-snooze: #eab308;
-  --ws-mail-icon-scheduled: #a78bfa;
-  --ws-mail-icon-sent: #94a3b8;
-  --ws-mail-icon-drafts: #d6d3d1;
-  --ws-mail-icon-archive: #34d399;
-  --ws-mail-icon-junk: #fb923c;
-  --ws-mail-icon-trash: #f87171;
+  --ws-mail-icon-snooze: #ca8a04;
+  --ws-mail-icon-scheduled: #7c3aed;
+  --ws-mail-icon-sent: #64748b;
+  --ws-mail-icon-drafts: #78716c;
+  --ws-mail-icon-archive: #059669;
+  --ws-mail-icon-junk: #ea580c;
+  --ws-mail-icon-trash: #dc2626;
 
   /* Warm-harmonized sender avatar palette (light) */
   --ws-mail-avatar-0-bg: #e7e5e4;
@@ -875,13 +879,14 @@ html[data-ws-surface]
 
 :root.dark,
 .dark {
-  --ws-mail-rail-outer: #0e0d0c;
-  --ws-mail-rail-bg: #151412;
+  /* Seamless Warm-Charcoal Dark rail (outer #11100e -> inner #161412, >=4.5:1 AA ink) */
+  --ws-mail-rail-outer: #11100e;
+  --ws-mail-rail-bg: #161412;
   --ws-mail-rail-surface: #1f1d1a;
   --ws-mail-rail-border: rgba(255, 255, 255, 0.08);
-  --ws-mail-rail-ink: #efece6;
-  --ws-mail-rail-ink-muted: #a8a29e;
-  --ws-mail-rail-ink-subtle: #78716c;
+  --ws-mail-rail-ink: #f3f0ea;
+  --ws-mail-rail-ink-muted: #c7c1b8;
+  --ws-mail-rail-ink-subtle: #9a948a;
   --ws-mail-rail-hover: rgba(255, 255, 255, 0.07);
   --ws-mail-rail-active: rgba(255, 255, 255, 0.12);
   --ws-mail-rail-badge-bg: rgba(255, 255, 255, 0.11);
@@ -890,15 +895,30 @@ html[data-ws-surface]
   --ws-mail-row-selected-focus: #2c2822;
   --ws-mail-row-selected-blur: #23201c;
   --ws-mail-row-hover: rgba(237, 233, 226, 0.05);
-  --ws-mail-canvas: #141311;
+  --ws-mail-canvas: #131210;
   --ws-mail-card: #1e1c19;
   --ws-mail-card-border: rgba(237, 233, 226, 0.09);
   --ws-mail-card-shadow:
     0 1px 3px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.22);
-  --ws-mail-glass-bg: rgba(30, 28, 25, 0.82);
+  --ws-mail-btn-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(237, 233, 226, 0.1);
+  --ws-mail-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --ws-mail-pill-shadow-hover:
+    0 2px 8px rgba(0, 0, 0, 0.44), inset 0 0 0 1px rgba(237, 233, 226, 0.14);
+  --ws-mail-glass-bg: rgba(30, 28, 25, 0.84);
   --ws-mail-glass-border: rgba(237, 233, 226, 0.12);
 
+  /* Pastel semantic folder & pin icon colors (Dark Charcoal surface) */
+  --ws-mail-icon-inbox: #60a5fa;
+  --ws-mail-icon-pin: #f59e0b;
   --ws-mail-pin-on-light: #f59e0b;
+  --ws-mail-icon-snooze: #eab308;
+  --ws-mail-icon-scheduled: #a78bfa;
+  --ws-mail-icon-sent: #94a3b8;
+  --ws-mail-icon-drafts: #d6d3d1;
+  --ws-mail-icon-archive: #34d399;
+  --ws-mail-icon-junk: #fb923c;
+  --ws-mail-icon-trash: #f87171;
 
   /* Warm-harmonized sender avatar palette (dark) */
   --ws-mail-avatar-0-bg: rgba(168, 162, 158, 0.22);
@@ -919,79 +939,43 @@ html[data-ws-surface]
   --ws-mail-avatar-7-fg: #fdba74;
 }
 
-/* Outer workspace app rail dark-charcoal mode (active on /workspace/mail*) */
-[data-mail-dark-rail="true"] {
-  color-scheme: dark;
-  --um-sidebar: var(--ws-mail-rail-outer);
-  --um-ground: var(--ws-mail-rail-outer);
-  --um-surface: var(--ws-mail-rail-surface);
-  --um-surface-subtle: rgba(255, 255, 255, 0.05);
-  --um-surface-muted: var(--ws-mail-rail-badge-bg);
-  --um-surface-inset: rgba(255, 255, 255, 0.08);
-  --um-ink: var(--ws-mail-rail-ink);
-  --um-ink-emphasis: #ffffff;
-  --um-ink-secondary: var(--ws-mail-rail-ink-muted);
-  --um-ink-tertiary: var(--ws-mail-rail-ink-muted);
-  --um-ink-muted: var(--ws-mail-rail-ink-subtle);
-  --um-ink-hover: #ffffff;
-  --um-border: var(--ws-mail-rail-border);
-  --um-border-subtle: rgba(255, 255, 255, 0.05);
-  --um-border-strong: rgba(255, 255, 255, 0.16);
-  --um-row-hover: var(--ws-mail-rail-hover);
-  --um-nav-active: var(--ws-mail-rail-active);
-  --um-cta: var(--ws-mail-rail-ink);
-  --um-cta-hover: #ffffff;
-  --um-cta-foreground: var(--ws-mail-rail-outer);
-  --um-warning-fill: rgba(146, 64, 14, 0.34);
-  --um-warning-border: rgba(245, 158, 11, 0.42);
-  --um-warning-text: #fcd34d;
-  --um-danger-text: #fca5a5;
-  --um-danger-fill-soft: rgba(153, 27, 27, 0.28);
-  --ws-seg-track: rgba(255, 255, 255, 0.06);
-  --ws-seg-thumb: rgba(255, 255, 255, 0.14);
-  --ws-seg-thumb-border: rgba(255, 255, 255, 0.12);
-  background-color: var(--ws-mail-rail-outer);
-  border-right-color: var(--ws-mail-rail-border);
-  color: var(--ws-mail-rail-ink);
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
-}
-
-/* Inner mail navigation rail dark-charcoal surface */
+/* Inner mail navigation rail — Warm Vellum in Light Mode, Warm Charcoal in Dark Mode */
+.ws-mail-rail,
 .ws-mail-dark-rail {
-  color-scheme: dark;
   --um-sidebar: var(--ws-mail-rail-bg);
-  --um-ground: var(--ws-mail-rail-bg);
   --um-surface: var(--ws-mail-rail-surface);
-  --um-surface-subtle: rgba(255, 255, 255, 0.05);
   --um-surface-muted: var(--ws-mail-rail-badge-bg);
-  --um-surface-inset: rgba(255, 255, 255, 0.08);
   --um-ink: var(--ws-mail-rail-ink);
-  --um-ink-emphasis: #ffffff;
   --um-ink-secondary: var(--ws-mail-rail-ink-muted);
   --um-ink-tertiary: var(--ws-mail-rail-ink-muted);
   --um-ink-muted: var(--ws-mail-rail-ink-subtle);
-  --um-ink-hover: #ffffff;
   --um-border: var(--ws-mail-rail-border);
-  --um-border-subtle: rgba(255, 255, 255, 0.05);
-  --um-border-strong: rgba(255, 255, 255, 0.16);
   --um-row-hover: var(--ws-mail-rail-hover);
   --um-nav-active: var(--ws-mail-rail-active);
-  --um-cta: var(--ws-mail-rail-ink);
-  --um-cta-hover: #ffffff;
-  --um-cta-foreground: var(--ws-mail-rail-bg);
-  --um-warning-fill: rgba(146, 64, 14, 0.34);
-  --um-warning-border: rgba(245, 158, 11, 0.42);
-  --um-warning-text: #fcd34d;
-  --um-danger-text: #fca5a5;
-  --um-danger-fill-soft: rgba(153, 27, 27, 0.28);
   background-color: var(--ws-mail-rail-bg);
   border-right-color: var(--ws-mail-rail-border);
   color: var(--ws-mail-rail-ink);
+}
+
+:root.dark .ws-mail-rail,
+.dark .ws-mail-rail,
+:root.dark .ws-mail-dark-rail,
+.dark .ws-mail-dark-rail {
+  color-scheme: dark;
+  --um-ink-emphasis: #ffffff;
+  --um-ink-hover: #ffffff;
+  --um-border-strong: rgba(255, 255, 255, 0.16);
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
 .ws-mail-canvas {
   background-color: var(--ws-mail-canvas);
+}
+
+.ws-mail-section-strip {
+  background-color: var(--um-surface-subtle);
+  border-top: 1px solid var(--um-border-subtle);
+  border-bottom: 1px solid var(--um-border-subtle);
 }
 
 .ws-mail-card {
@@ -1023,7 +1007,7 @@ html[data-ws-surface]
 .ws-mail-toolbar-btn:hover:not(:disabled) {
   background-color: var(--ws-mail-card);
   color: var(--um-ink);
-  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--ws-mail-btn-shadow);
 }
 .ws-mail-toolbar-btn:active:not(:disabled) {
   transform: scale(0.95);
@@ -1056,6 +1040,7 @@ html[data-ws-surface]
 .ws-mail-pin-active {
   color: var(--ws-mail-pin-on-light);
 }
+.ws-mail-rail .ws-mail-pin-active,
 .ws-mail-dark-rail .ws-mail-pin-active {
   color: var(--ws-mail-icon-pin);
 }
@@ -1090,7 +1075,7 @@ html[data-ws-surface]
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+  box-shadow: var(--ws-mail-pill-shadow);
   transition:
     background-color var(--ws-dur-fast, 160ms)
       var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -1103,7 +1088,7 @@ html[data-ws-surface]
 }
 .ws-mail-reply-pill:hover:not(:disabled) {
   background-color: var(--um-surface-subtle);
-  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.08);
+  box-shadow: var(--ws-mail-pill-shadow-hover);
 }
 .ws-mail-reply-pill:active:not(:disabled) {
   transform: scale(0.975);

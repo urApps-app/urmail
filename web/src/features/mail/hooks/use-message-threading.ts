@@ -4,6 +4,36 @@ import { usableMessageDate } from "@/features/mailbox/message-date";
 import type { MessageSummary } from "@/features/mailbox/mailbox-api";
 import type { WebmailItem } from "../types";
 
+const INVISIBLE_FILLER_RE = /[\u034f\u200b-\u200f\u2028\u2029\ufeff\u00ad]/g;
+const IMAGE_PLACEHOLDER_RE =
+  /view\s+image\s*:\s*\([^)\n]*\)|\[image:[^\]]*\]|!\[[^\]]*\]\([^)]*\)/gi;
+const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\(\s*https?:\/\/[^)\s]+\s*\)/gi;
+const BARE_URL_RE = /\(?https?:\/\/[^\s)<>]+\)?/gi;
+const MARKDOWN_EMPHASIS_RE = /(\*\*|__)/g;
+const MARKDOWN_HEADING_RE = /(^|\s)#+\s+/g;
+
+/** Defensive display cleanup for message list snippets (strips newsletter
+ * image placeholders, raw Markdown syntax, bare tracking URLs, and invisible
+ * preheader fillers). */
+export function sanitizePreviewSnippet(
+  raw: string | undefined,
+  subject?: string,
+): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(INVISIBLE_FILLER_RE, " ")
+    .replace(IMAGE_PLACEHOLDER_RE, " ")
+    .replace(MARKDOWN_LINK_RE, "$1")
+    .replace(BARE_URL_RE, " ")
+    .replace(MARKDOWN_EMPHASIS_RE, "")
+    .replace(MARKDOWN_HEADING_RE, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return undefined;
+  if (subject && cleaned === subject.trim()) return undefined;
+  return cleaned;
+}
+
 /** Composite grouping identity: thread_id is a per-folder root UID and two
  * boxes can legally share the same numeric id (Backend audit). Rows without
  * folder_enc keep legacy single-box grouping semantics. */
@@ -98,7 +128,7 @@ export function useMessageThreading(
         senderEmail: senderObj?.email || "",
         date: m.date,
         internalDate: m.internal_date,
-        snippet: m.preview && m.preview !== m.subject ? m.preview : undefined,
+        snippet: sanitizePreviewSnippet(m.preview, m.subject),
         isUnread:
           m.conversation_unread == null ? isUnread : m.conversation_unread > 0,
         unreadCount: m.conversation_unread,

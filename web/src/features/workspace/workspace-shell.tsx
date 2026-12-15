@@ -61,6 +61,7 @@ import { WorkspaceRuntimeProvider } from "./workspace-runtime";
 import { MailOverlayProvider } from "./mail-overlay/mail-overlay-provider";
 import { useWorkspaceTheme } from "./workspace-theme-context";
 import { NotificationBell } from "./notification-bell";
+import { WebmailReminderToastHost } from "@/features/mailbox/mailbox-reminders";
 import { isNavItemActive, WORKSPACE_NAV_ITEMS } from "./shell/nav-items";
 import { useSidebarMode } from "./shell/use-sidebar-mode";
 import { WorkspaceSidebar } from "./shell/workspace-sidebar";
@@ -387,10 +388,6 @@ function WorkspaceShellDefault() {
     [builtinAccess, hiddenCoreApps],
   );
 
-  const isMailRoute =
-    location.pathname === "/workspace/mail" ||
-    location.pathname.startsWith("/workspace/mail/");
-
   return (
     <>
       <TooltipProvider delayDuration={300}>
@@ -405,7 +402,6 @@ function WorkspaceShellDefault() {
           <WorkspaceSidebar
             mode={sidebarMode}
             onToggleMode={handleToggleSidebarMode}
-            darkRail={isMailRoute}
             brandName={brandName}
             logoUrl={logoUrl}
             pathname={location.pathname}
@@ -510,6 +506,11 @@ function WorkspaceShellDefault() {
           instead of navigating away and unmounting it.
         */}
         <MailOverlayProvider />
+
+        <WebmailReminderToastHost
+          enabled={queriesEnabled}
+          onOpenCalendar={() => navigate("/workspace/calendar")}
+        />
 
         <WorkspaceCommandPalette
           open={commandOpen}

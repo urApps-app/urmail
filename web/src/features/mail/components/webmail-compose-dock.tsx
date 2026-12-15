@@ -2,6 +2,8 @@ import {
   MailboxAIPanel,
   plainToHTML,
 } from "@/features/mailbox/mailbox-ai-panel";
+import { useWorkspaceAITasks } from "@/features/mailbox/use-mailbox-ai";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import { decodeFolderName } from "../lib/folder-names";
 import { sourceAccountKey, type SourceAccount } from "../mail-sources";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
@@ -20,6 +22,7 @@ import {
   Clock,
   FileText,
   ExternalLink,
+  Sparkles,
 } from "lucide-react";
 import {
   wsBtnPrimarySm,
@@ -225,6 +228,13 @@ export function WebmailComposeDock({
   const snippets = snippetsProp ?? loadedSnippets;
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiPanelMounted, setAiPanelMounted] = useState(false);
+  const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const aiTasks = useWorkspaceAITasks(
+    !safeMode && isOpen && hasMailboxSession(),
+  );
+  const canShowAI = !safeMode && aiTasks.hasComposeTasks;
   const [customScheduleAt, setCustomScheduleAt] = useState("");
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
   const editorApiRef = useRef<WebmailEditorApi | null>(null);
@@ -1130,9 +1140,9 @@ export function WebmailComposeDock({
 
         {/* Dock Body (Hidden when minimized) */}
         {!isMinimized && (
-          <div className="flex-1 flex overflow-hidden bg-[var(--um-surface)]">
+          <div className="flex-1 min-h-0 flex bg-[var(--um-surface)] rounded-b-xl">
             {/* Left Column: Editor & Form Controls */}
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--um-surface)]">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--um-surface)] rounded-b-xl">
               {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
               <div className="px-4 pt-2 border-b border-[var(--um-border-subtle)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
                 {(identities.length > 0 || externalAccounts.length > 0) && (
@@ -1264,45 +1274,64 @@ export function WebmailComposeDock({
                 </div>
               )}
 
-              <MailboxAIPanel
-                draft={draft.text}
-                locked={Boolean(
-                  discarding ||
-                  preparing ||
-                  undoToast.scheduledId ||
-                  scheduling.attempt.current ||
-                  direct.attempt.current,
-                )}
-                message={
-                  draft.reply_source
-                    ? {
-                        folder: decodeFolderName(draft.reply_source.folder_enc),
-                        uid: draft.reply_source.uid,
-                        uid_validity: draft.reply_source.uid_validity,
-                      }
-                    : undefined
-                }
-                onAdopt={(value, subject) =>
-                  updateDraft({
-                    text: value,
-                    html: plainToHTML(value),
-                    ...(subject ? { subject } : {}),
-                  })
-                }
-              />
+              {canShowAI && (
+                <div
+                  data-testid="compose-ai-panel-disclosure"
+                  data-open={aiPanelOpen ? "true" : "false"}
+                  className="ws-disclosure shrink-0"
+                >
+                  <div className="ws-disclosure-inner">
+                    {(aiPanelOpen || aiPanelMounted) && (
+                      <div className="px-4 pt-2.5 pb-1">
+                        <MailboxAIPanel
+                          embedded
+                          draft={draft.text}
+                          locked={Boolean(
+                            discarding ||
+                            preparing ||
+                            undoToast.scheduledId ||
+                            scheduling.attempt.current ||
+                            direct.attempt.current,
+                          )}
+                          message={
+                            draft.reply_source
+                              ? {
+                                  folder: decodeFolderName(
+                                    draft.reply_source.folder_enc,
+                                  ),
+                                  uid: draft.reply_source.uid,
+                                  uid_validity: draft.reply_source.uid_validity,
+                                }
+                              : undefined
+                          }
+                          onAdopt={(value, subject) =>
+                            updateDraft({
+                              text: value,
+                              html: plainToHTML(value),
+                              ...(subject ? { subject } : {}),
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* TipTap Rich Text Editor */}
-              <WebmailEditorTiptap
-                content={isPlainText ? draft.text : draft.html || draft.text}
-                isPlainText={isPlainText}
-                onChange={(html, text) => updateDraft({ html, text })}
-                onTogglePlainText={() => setIsPlainText((p) => !p)}
-                snippets={snippets}
-                editorApiRef={editorApiRef}
-              />
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <WebmailEditorTiptap
+                  content={isPlainText ? draft.text : draft.html || draft.text}
+                  isPlainText={isPlainText}
+                  onChange={(html, text) => updateDraft({ html, text })}
+                  onTogglePlainText={() => setIsPlainText((p) => !p)}
+                  snippets={snippets}
+                  editorApiRef={editorApiRef}
+                />
+              </div>
 
               {/* Dock Bottom Footer Bar */}
-              <div className="h-12 px-4 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 flex items-center justify-between shrink-0 select-none">
+              <div className="h-12 px-4 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 rounded-b-xl flex items-center justify-between shrink-0 select-none">
                 <div className="flex items-center gap-2">
                   <div
                     className="relative flex items-center"
@@ -1486,6 +1515,25 @@ export function WebmailComposeDock({
                       className="hidden"
                     />
                   </label>
+
+                  {canShowAI && (
+                    <button
+                      type="button"
+                      data-testid="compose-ai-toggle"
+                      aria-pressed={aiPanelOpen}
+                      aria-label={t("webmail_next.ai_toggle")}
+                      title={t("webmail_next.ai_toggle")}
+                      onClick={() => {
+                        setAiPanelMounted(true);
+                        setAiPanelOpen((open) => !open);
+                      }}
+                      className={`ws-mail-toolbar-btn !h-7 !w-7 ${
+                        aiPanelOpen ? "text-[var(--um-ai-accent-strong)]" : ""
+                      }`}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </button>
+                  )}
 
                   <WorkspaceUIActions
                     point="mail.compose.toolbar"

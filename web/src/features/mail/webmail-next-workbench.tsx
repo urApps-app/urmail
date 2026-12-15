@@ -6,7 +6,6 @@ import {
   wsDialogContent,
 } from "@/features/workspace/components/vellum";
 import {
-  getAccountColorClass,
   loadSourceAccounts,
   parseSourceFolder,
   sourceAccountKey,
@@ -46,7 +45,10 @@ import {
   type BatchTarget,
   type BulkAction,
 } from "./hooks/use-mailbox-bulk-actions";
-import { WebmailMessageList } from "./components/webmail-message-list";
+import {
+  WebmailMessageList,
+  type MailQuickFilter,
+} from "./components/webmail-message-list";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
 import { WebmailMoveNotice } from "./components/webmail-move-notice";
@@ -372,6 +374,7 @@ function WebmailNextWorkbenchDefault({
   // Search & Filter popover state
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [searchParams, setSearchParams] = useState<AdvancedSearchParams>({});
+  const [quickFilter, setQuickFilter] = useState<MailQuickFilter>("all");
 
   // Sorting & Inbox grouping state
   const [sortKey, setSortKey] = useState<MailboxSortKey>("date");
@@ -891,6 +894,15 @@ function WebmailNextWorkbenchDefault({
     () => buildSearchQuery(debouncedText, debouncedParams),
     [debouncedText, debouncedParams],
   );
+  const quickFilterQuery =
+    quickFilter === "unread"
+      ? "is:unread"
+      : quickFilter === "pinned"
+        ? "is:flagged"
+        : quickFilter === "attachments"
+          ? "has:attachment"
+          : "";
+  const effectiveListQuery = activeQuery || quickFilterQuery;
 
   useEffect(() => {
     if (!committedQuery) {
@@ -913,6 +925,7 @@ function WebmailNextWorkbenchDefault({
 
   const submitSearch = () => {
     const text = searchDraft.trim();
+    if (text) setQuickFilter("all");
     setSearchText(text);
     if (buildSearchQuery(text, searchParams)) setSearchPhase("pending");
     else setSearchPhase("idle");
@@ -939,6 +952,7 @@ function WebmailNextWorkbenchDefault({
 
   const handleApplyAdvancedSearch = (params: AdvancedSearchParams) => {
     clearReading();
+    setQuickFilter("all");
     setSearchParams(params);
     setSearchText(searchDraft.trim());
     setDebouncedText(searchDraft.trim());
@@ -961,7 +975,7 @@ function WebmailNextWorkbenchDefault({
         folder: activeFolder,
         sortKey,
         sortOrder,
-        query: activeQuery,
+        query: effectiveListQuery,
         isCrossFolder,
         mailboxScope,
       }),
@@ -970,7 +984,7 @@ function WebmailNextWorkbenchDefault({
       activeFolder,
       sortKey,
       sortOrder,
-      activeQuery,
+      effectiveListQuery,
       mailboxScope,
     ],
   );
@@ -1039,14 +1053,14 @@ function WebmailNextWorkbenchDefault({
         pageParam,
         sortKey,
         sortOrder,
-        query: activeQuery,
+        query: effectiveListQuery,
         signal,
       });
     },
     refetchInterval: (query) =>
       !folderAccessLost(query.state.error) &&
       conversationCatchupDelay(query.state.error) == null &&
-      !activeQuery &&
+      !effectiveListQuery &&
       (query.state.data?.pages.length ?? 0) <= 1
         ? 30_000
         : false,
@@ -1191,6 +1205,7 @@ function WebmailNextWorkbenchDefault({
   // queries) and restores the plain folder list.
   const exitSearch = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: ["webmail", "messages"] });
+    setQuickFilter("all");
     setSearchDraft("");
     setSearchText("");
     setDebouncedText("");
@@ -3276,10 +3291,10 @@ function WebmailNextWorkbenchDefault({
     ? threadApi.members
     : threadMembers;
   const runThreadAction = (action: "read" | "archive" | "trash") => {
-    const label = activeQuery
+    const label = effectiveListQuery
       ? t("webmail_next.search_scope", {
           folder: folderDisplayName,
-          query: activeQuery,
+          query: effectiveListQuery,
         })
       : folderDisplayName;
     if (conversation) {
@@ -3293,7 +3308,7 @@ function WebmailNextWorkbenchDefault({
           folder: activeFolder,
           uid_validity: conversation.validity,
           conversation_revision: conversation.revision,
-          q: activeQuery || undefined,
+          q: effectiveListQuery || undefined,
           conversation_ids: [threadApi.conversationId ?? conversation.id],
         },
       });
@@ -3307,7 +3322,7 @@ function WebmailNextWorkbenchDefault({
       threadApi.hasMoreOlder ||
       threadApi.hasMoreNewer ||
       isCrossFolder ||
-      activeQuery
+      effectiveListQuery
     ) {
       setMoveNotice(t("webmail_next.conversation_scope_changed"));
       return;
@@ -3668,6 +3683,7 @@ function WebmailNextWorkbenchDefault({
                       setActiveFolder(inboxEnc);
                     }
                     clearReading();
+                    setQuickFilter("all");
                     setSearchParams({});
                     setDebouncedParams({});
                     setSearchDraft("is:flagged");
@@ -3700,6 +3716,7 @@ function WebmailNextWorkbenchDefault({
                   }
                   onSelectLabel={(keyword) => {
                     const q = `label:${keyword}`;
+                    setQuickFilter("all");
                     setSearchDraft(q);
                     setSearchText(q);
                     setDebouncedText(q);
@@ -4085,7 +4102,7 @@ function WebmailNextWorkbenchDefault({
                         <WebmailMessageList
                           key={JSON.stringify([
                             activeFolder,
-                            activeQuery,
+                            effectiveListQuery,
                             isCrossFolder,
                             sortKey,
                             sortOrder,
@@ -4095,9 +4112,9 @@ function WebmailNextWorkbenchDefault({
                           uidValidity={listValidity}
                           bulkBusy={bulk.busy}
                           scopeLabel={
-                            activeQuery
+                            effectiveListQuery
                               ? t("webmail_next.search_scope", {
-                                  query: activeQuery,
+                                  query: effectiveListQuery,
                                   folder: isCrossFolder
                                     ? t("webmail_next.all_folders")
                                     : folderDisplayName,
@@ -4107,7 +4124,7 @@ function WebmailNextWorkbenchDefault({
                           onSelectMatching={() =>
                             bulk.selectMatching({
                               folder: isCrossFolder ? undefined : activeFolder,
-                              q: activeQuery || undefined,
+                              q: effectiveListQuery || undefined,
                               include_subfolders: isCrossFolder || undefined,
                             })
                           }
@@ -4157,7 +4174,9 @@ function WebmailNextWorkbenchDefault({
                           }
                           totalMessages={messageListData?.total_messages}
                           conversationMode={messageListData?.conversation_mode}
-                          query={activeQuery || undefined}
+                          query={effectiveListQuery || undefined}
+                          quickFilter={quickFilter}
+                          onQuickFilterChange={setQuickFilter}
                           hasMore={hasNextPage}
                           nextPageFailed={isFetchNextPageError}
                           folderUnavailable={folderUnavailable}
@@ -4191,11 +4210,6 @@ function WebmailNextWorkbenchDefault({
                             setDesktopLayout(
                               desktopLayout === "split" ? "list" : "split",
                             )
-                          }
-                          accountColorClass={
-                            sourceAccounts.length > 0
-                              ? getAccountColorClass(null, sourceAccounts)
-                              : undefined
                           }
                           onRefresh={handleRefreshMail}
                           isRefreshing={

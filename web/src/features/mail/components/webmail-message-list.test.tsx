@@ -420,6 +420,35 @@ describe("list header hotzones and no-wrap (B3-2/B3-3)", () => {
     expect(screen.getByTestId("mail-row-103")).toBeTruthy();
     expect(screen.queryByTestId("mail-row-102")).toBeNull();
   });
+
+  it("shows compact count in indexed mode and delegates controlled quick filter clicks to parent", () => {
+    const onQuickFilterChange = vi.fn();
+    render(
+      <WebmailMessageList
+        folderName="Inbox"
+        activeFolderEnc="INBOX"
+        isInbox
+        conversationMode="indexed"
+        totalCount={37785}
+        totalMessages={38211}
+        messages={mockMessages}
+        activeUid={null}
+        onSelectMessage={vi.fn()}
+        density="comfortable"
+        sort="date"
+        order="desc"
+        onSortChange={vi.fn()}
+        quickFilter="all"
+        onQuickFilterChange={onQuickFilterChange}
+      />,
+    );
+    const range = screen.getByTestId("loaded-range");
+    expect(range.getAttribute("title")).toBe("webmail_next.conversation_range");
+    expect(range.textContent).toContain(new Intl.NumberFormat().format(38211));
+
+    fireEvent.click(screen.getByTestId("quick-filter-unread"));
+    expect(onQuickFilterChange).toHaveBeenCalledWith("unread");
+  });
 });
 describe("thread pill routing (C1 D-D)", () => {
   it("opens the stack instead of expanding when members are unloaded", () => {

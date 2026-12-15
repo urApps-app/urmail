@@ -74,6 +74,23 @@ describe("WebmailAdvancedSearch", () => {
     expect(fromInput.getAttribute("value")).toBe("");
   });
 
+  it("portals advanced search popover into document.body so overflow-hidden list panes never clip it", () => {
+    const { container } = render(
+      <div className="overflow-hidden w-80">
+        <WebmailAdvancedSearchPopover
+          isOpen={true}
+          onClose={vi.fn()}
+          folders={mockFolders}
+          onApplySearch={vi.fn()}
+        />
+      </div>,
+    );
+    const popover = screen.getByTestId("advanced-search-popover");
+    expect(popover.parentElement).toBe(document.body);
+    expect(container.contains(popover)).toBe(false);
+    expect(popover.className).toContain("fixed");
+  });
+
   it("renders active filter chips and handles remove and clear all", () => {
     const onRemove = vi.fn();
     const onClearAll = vi.fn();

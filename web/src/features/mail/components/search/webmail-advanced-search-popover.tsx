@@ -1,4 +1,11 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   SlidersHorizontal,
@@ -74,6 +81,38 @@ export function WebmailAdvancedSearchPopover({
 }: WebmailAdvancedSearchPopoverProps) {
   const { t } = useTranslation();
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const margin = 16;
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const width = Math.min(420, Math.max(260, vw - margin * 2));
+    const rect = triggerRef?.current?.getBoundingClientRect();
+    const top = rect
+      ? Math.max(margin, Math.min(rect.bottom + 8, vh - 160))
+      : 56;
+    const preferredLeft = rect ? rect.right - width : margin;
+    const left = Math.max(margin, Math.min(preferredLeft, vw - width - margin));
+    const maxHeight = Math.max(200, vh - top - margin);
+    setPosition({ top, left, width, maxHeight });
+  }, [triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [isOpen, updatePosition]);
 
   const [from, setFrom] = useState(initialParams.from || "");
   const [to, setTo] = useState(initialParams.to || "");
@@ -167,7 +206,7 @@ export function WebmailAdvancedSearchPopover({
     onClose();
   };
 
-  return (
+  const popoverNode = (
     <div
       ref={popoverRef}
       data-testid="advanced-search-popover"
@@ -181,7 +220,22 @@ export function WebmailAdvancedSearchPopover({
           triggerRef?.current?.focus();
         }
       }}
-      className={`ws-popover-in absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto z-40 p-5 space-y-4 select-none text-xs ${wsPopoverContent}`}
+      style={
+        position
+          ? {
+              top: position.top,
+              left: position.left,
+              width: position.width,
+              maxHeight: position.maxHeight,
+            }
+          : {
+              top: 56,
+              left: 16,
+              width: "min(420px, calc(100vw - 2rem))",
+              maxHeight: "calc(100dvh - 72px)",
+            }
+      }
+      className={`ws-popover-in fixed z-50 overflow-y-auto p-5 space-y-4 select-none text-xs ${wsPopoverContent}`}
     >
       <div className="flex items-center justify-between border-b border-[var(--um-border)] pb-2">
         <div className="flex items-center gap-2 font-semibold text-[var(--um-ink)] text-sm">
@@ -468,4 +522,8 @@ export function WebmailAdvancedSearchPopover({
       </form>
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(popoverNode, document.body)
+    : popoverNode;
 }

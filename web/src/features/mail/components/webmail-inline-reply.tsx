@@ -11,8 +11,15 @@ import {
   Trash2,
   FileText,
   Paperclip,
+  Sparkles,
   X,
 } from "lucide-react";
+import {
+  MailboxAIPanel,
+  plainToHTML,
+} from "@/features/mailbox/mailbox-ai-panel";
+import { useWorkspaceAITasks } from "@/features/mailbox/use-mailbox-ai";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import {
   wsBtnPrimarySm,
   wsSelectSm,
@@ -102,6 +109,11 @@ export function WebmailInlineReply({
   const [settings, setSettings] = useState<MailboxSettingsView | null>(null);
   const [snippets, setSnippets] = useState<MailboxSnippet[]>([]);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiPanelMounted, setAiPanelMounted] = useState(false);
+  const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const aiTasks = useWorkspaceAITasks(!safeMode && hasMailboxSession());
+  const canShowAI = !safeMode && aiTasks.hasComposeTasks;
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
   const [readingAttachments, setReadingAttachments] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
@@ -472,11 +484,11 @@ export function WebmailInlineReply({
           void handleSend();
         }
       }}
-      className="ws-view-enter ws-mail-card mt-4 rounded-xl overflow-hidden"
+      className="ws-view-enter ws-mail-card mt-4 rounded-xl"
     >
       <div
         inert={submissionLocked || undefined}
-        className="px-4 py-2.5 border-b border-[var(--um-border-subtle)] flex items-center justify-between gap-2 bg-[var(--um-surface-subtle)]/70"
+        className="px-4 py-2.5 rounded-t-xl border-b border-[var(--um-border-subtle)] flex items-center justify-between gap-2 bg-[var(--um-surface-subtle)]/70"
       >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
@@ -593,6 +605,30 @@ export function WebmailInlineReply({
         )}
       </div>
 
+      {canShowAI && (
+        <div
+          data-testid="inline-reply-ai-panel-disclosure"
+          data-open={aiPanelOpen ? "true" : "false"}
+          className="ws-disclosure"
+        >
+          <div className="ws-disclosure-inner">
+            {(aiPanelOpen || aiPanelMounted) && (
+              <div className="px-4 pt-2.5 pb-1">
+                <MailboxAIPanel
+                  embedded
+                  draft={text}
+                  locked={submissionLocked}
+                  onAdopt={(value) => {
+                    setText(value);
+                    setHtml(plainToHTML(value));
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <div
         inert={submissionLocked || undefined}
         className="min-h-[160px] flex flex-col"
@@ -644,7 +680,7 @@ export function WebmailInlineReply({
         </div>
       )}
 
-      <div className="px-4 py-2.5 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 flex items-center justify-between gap-2">
+      <div className="px-4 py-2.5 rounded-b-xl border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
           {pendingScheduleId != null ? (
             <Button
@@ -738,6 +774,26 @@ export function WebmailInlineReply({
               className="hidden"
             />
           </label>
+
+          {canShowAI && (
+            <button
+              type="button"
+              data-testid="inline-reply-ai-toggle"
+              disabled={submissionLocked}
+              aria-pressed={aiPanelOpen}
+              aria-label={t("webmail_next.ai_toggle")}
+              title={t("webmail_next.ai_toggle")}
+              onClick={() => {
+                setAiPanelMounted(true);
+                setAiPanelOpen((open) => !open);
+              }}
+              className={`ws-mail-toolbar-btn !h-7 !w-7 ${
+                aiPanelOpen ? "text-[var(--um-ai-accent-strong)]" : ""
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {isSavingDraft && (
             <span className="text-xs text-[var(--um-ink-secondary)]">

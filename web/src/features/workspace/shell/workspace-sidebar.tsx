@@ -40,7 +40,6 @@ import { routeWantsRail } from "./use-sidebar-mode";
 export interface WorkspaceSidebarProps {
   mode: SidebarMode;
   onToggleMode: () => void;
-  darkRail?: boolean;
   brandName: string;
   logoUrl?: string | null;
   pathname: string;
@@ -67,7 +66,6 @@ export interface WorkspaceSidebarProps {
 export function WorkspaceSidebar({
   mode,
   onToggleMode,
-  darkRail,
   brandName,
   logoUrl,
   pathname,
@@ -92,9 +90,6 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const { t } = useTranslation();
   const isExpanded = mode === "expanded";
-  const isMailDarkRail =
-    darkRail ??
-    (pathname === "/workspace/mail" || pathname.startsWith("/workspace/mail/"));
   const isSettingsActive = pathname.startsWith("/workspace/settings");
   // F16: on a forced-rail route an expansion is "this page only" — leaving the
   // route section collapses it again, so the control says so explicitly.
@@ -113,7 +108,6 @@ export function WorkspaceSidebar({
       data-testid="workspace-app-rail"
       data-sidebar-mode={mode}
       data-sidebar-rail-forced={forcedRail ? "true" : "false"}
-      data-mail-dark-rail={isMailDarkRail ? "true" : undefined}
       className={[
         "hidden md:flex shrink-0 border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex-col justify-between pt-3.5 pb-3 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-[220ms] ease-[var(--ws-ease-out,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
         isExpanded

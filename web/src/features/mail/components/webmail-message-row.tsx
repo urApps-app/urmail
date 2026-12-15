@@ -33,6 +33,8 @@ interface WebmailMessageRowProps {
   isActive: boolean;
   /** True when at least one row in the list is checked (keeps checkboxes visible). */
   selectionActive?: boolean;
+  /** Render a subtle inset bottom hairline divider between unselected rows. */
+  showDivider?: boolean;
   /** Optional account accent color class (`um-label-dot-*`) for multi-account views. */
   accountColorClass?: string;
   density: DensityMode;
@@ -79,10 +81,10 @@ const ROW_BADGE_MAX = 2;
  * adds 1px top/bottom inset, so list rowHeight = row height + 2. */
 const DENSITY = {
   comfortable: {
-    row: "h-[92px] px-2.5 py-2 items-start",
-    line1: "text-[13px] leading-5",
+    row: "h-[92px] px-2.5 py-2",
+    line1: "text-[13px] leading-[18px]",
     subject: "text-[13px] leading-[18px]",
-    line2: "text-xs leading-[16px]",
+    line2: "text-xs leading-[16.5px]",
     senderMax: "max-w-[168px]",
   },
   compact: {
@@ -108,6 +110,7 @@ function WebmailMessageRowView({
   isSelected,
   isActive,
   selectionActive = false,
+  showDivider = false,
   accountColorClass,
   density,
   isCursor = false,
@@ -211,6 +214,11 @@ function WebmailMessageRowView({
       {item.subject}
     </span>
   );
+  const snippetText = item.snippet
+    ? item.snippet
+    : item.hasAttachments
+      ? t("search.chip_has_attachment", "Has attachment")
+      : " ";
   const snippetEl = (
     <p
       data-testid={`mail-snippet-${item.uid}`}
@@ -220,9 +228,9 @@ function WebmailMessageRowView({
           : density === "compact"
             ? "truncate flex-1 min-w-0"
             : "truncate"
-      } ${stacked ? "" : "hidden"} ${metrics.line2}`}
+      } ${!item.snippet && item.hasAttachments ? "italic opacity-80" : ""} ${stacked ? "" : "hidden"} ${metrics.line2}`}
     >
-      {item.snippet ? item.snippet : " "}
+      {snippetText}
     </p>
   );
   const quickActionClass =
@@ -284,6 +292,177 @@ function WebmailMessageRowView({
     </>
   );
 
+  const isTwoZoneComfortable = isComfortable && !isChild;
+
+  const line1El = (
+    <div className="relative flex items-center gap-1.5 min-w-0">
+      {isChild && (
+        <span
+          className={`shrink-0 mr-1 ${
+            isChildSystemSender
+              ? "text-[11px] text-[var(--um-ink-muted)]"
+              : "text-xs text-[var(--um-ink-secondary)]"
+          }`}
+        >
+          {t("webmail_next.reply")}
+        </span>
+      )}
+      <span
+        className={`truncate min-w-0 ${stacked ? "" : `shrink-0 ${metrics.senderMax}`} ${
+          isChild ? childLine1 : metrics.line1
+        } ${senderColor}`}
+      >
+        {displaySender}
+      </span>
+
+      {/* Thread unread count badge pill */}
+      {item.unreadCount != null && item.unreadCount > 1 && (
+        <span
+          title={t("webmail_next.conversation_unread", {
+            count: item.unreadCount,
+          })}
+          aria-label={t("webmail_next.conversation_unread", {
+            count: item.unreadCount,
+          })}
+          className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] shrink-0"
+        >
+          {item.unreadCount}
+        </span>
+      )}
+      {(item.threadCount ?? 0) > 1 && (
+        <button
+          data-testid={`thread-toggle-${item.threadId || item.uid}`}
+          type="button"
+          onClick={onToggleThread}
+          aria-expanded={
+            item.conversationId ? undefined : Boolean(item.isThreadExpanded)
+          }
+          className="h-4 px-1.5 rounded-full text-[11px] font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-border-strong)]/40 inline-flex items-center gap-0.5 shrink-0 transition-colors"
+          title={threadTitle}
+        >
+          <span>
+            {item.weakAggregation ? weakThreadLabel : item.threadCount}
+          </span>
+          {item.isThreadExpanded ? (
+            <ChevronDown className="w-2.5 h-2.5" />
+          ) : (
+            <ChevronRight className="w-2.5 h-2.5" />
+          )}
+        </button>
+      )}
+
+      {!stacked && subjectEl}
+      {stacked && <span className="flex-1" />}
+
+      {!isComfortable && metaIndicators}
+
+      {/* Timestamp (fades on desktop pointer hover when quick actions reveal) + overflow trigger. */}
+      <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
+        <span
+          title={dateTitle}
+          className={
+            hasQuickActions
+              ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 [@media(hover:none)]:opacity-100"
+              : undefined
+          }
+        >
+          {dateLabel}
+          {showArrival && missingSentDate
+            ? ` · ${t("webmail_next.date_missing")}`
+            : ""}
+        </span>
+        {onContextMenu && (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-label={t("webmail_next.context_menu")}
+            className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
+            onClick={(event) => {
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              onContextMenu(rect.left, rect.bottom);
+            }}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+        )}
+      </span>
+
+      {/* Hover quick actions pill */}
+      {hasQuickActions && (
+        <span
+          data-testid={`mail-row-quick-actions-${item.uid}`}
+          className={`ws-mail-glass absolute top-1/2 -translate-y-1/2 z-10 flex h-6 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] px-1 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
+            onContextMenu ? "right-6" : "right-0"
+          }`}
+        >
+          {onLabel && (
+            <button
+              type="button"
+              data-testid={`row-label-${item.uid}`}
+              onClick={onLabel}
+              className={quickActionClass}
+              aria-label={t("webmail_next.labels_title", "Labels")}
+              title={t("webmail_next.labels_title", "Labels")}
+            >
+              <Tag className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onSnooze && (
+            <button
+              type="button"
+              data-testid={`row-snooze-${item.uid}`}
+              onClick={onSnooze}
+              className={quickActionClass}
+              aria-label={t("webmail_next.snooze", "Snooze")}
+              title={t("webmail_next.snooze", "Snooze")}
+            >
+              <AlarmClock className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onToggleRead && (
+            <button
+              type="button"
+              onClick={onToggleRead}
+              className={quickActionClass}
+              aria-label={readLabel}
+              title={readLabel}
+            >
+              {item.isUnread ? (
+                <MailOpen className="w-3.5 h-3.5" />
+              ) : (
+                <Mail className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+          {onArchive && (
+            <button
+              type="button"
+              data-testid={`row-archive-${item.uid}`}
+              onClick={onArchive}
+              className={quickActionClass}
+              aria-label={archiveLabel}
+              title={archiveLabel}
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="p-0.5 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press"
+              aria-label={deleteLabel}
+              title={deleteLabel}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div
       data-testid={`mail-row-${item.uid}`}
@@ -321,7 +500,9 @@ function WebmailMessageRowView({
           : undefined
       }
       data-um-mail-row=""
-      className={`mail-row-item group relative flex max-h-full overflow-hidden rounded-[var(--um-radius-md)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
+      className={`mail-row-item group relative flex ${
+        isTwoZoneComfortable ? "flex-col justify-start gap-1" : "items-start"
+      } max-h-full overflow-hidden rounded-[var(--um-radius-md)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
         metrics.row
       } ${
         isActive
@@ -338,11 +519,14 @@ function WebmailMessageRowView({
         <div className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--brand-primary)]" />
       )}
 
-      {/* Optional vertical account accent bar (multi-account views) */}
-      {!isActive && accountColorClass && (
+      {/* Subtle inset bottom hairline divider between unselected rows */}
+      {showDivider && !isActive && !isSelected && (
         <span
           aria-hidden="true"
-          className={`absolute left-0.5 top-2.5 bottom-2.5 w-[2.5px] rounded-full opacity-75 ${accountColorClass}`}
+          data-testid={`mail-row-divider-${item.uid}`}
+          className={`pointer-events-none absolute bottom-0 right-3 h-px bg-[var(--um-border-subtle)] ${
+            isTwoZoneComfortable ? "left-6" : "left-3"
+          }`}
         />
       )}
 
@@ -362,275 +546,140 @@ function WebmailMessageRowView({
         </>
       )}
 
-      {/* Left gutter: 32px avatar in comfortable (crossfades to checkbox on hover/selection),
-          or 18px unread dot / checkbox in compact & list_only. */}
-      {isComfortable && !isChild ? (
-        <div className="relative h-8 w-8 shrink-0 mr-2.5 mt-0.5 flex items-center justify-center">
-          {item.isUnread && (
-            <span
-              data-testid={`unread-dot-${item.uid}`}
-              aria-label={t("webmail_next.row_unread")}
-              className="absolute -left-1 top-0.5 z-10 w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--ws-mail-list-bg)]"
-            />
-          )}
-          <div
-            aria-hidden="true"
-            data-testid={`mail-avatar-${item.uid}`}
-            className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] ws-mail-avatar-${avatarIdx} ${
-              showCheckboxForce
-                ? "opacity-0"
-                : "group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0"
-            }`}
-          >
-            {initialChar}
-          </div>
-          <button
-            type="button"
-            data-testid={`mail-check-${item.uid}`}
-            aria-pressed={isSelected}
-            aria-label={t("webmail_next.row_check")}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleCheck(event);
-            }}
-            className={`absolute inset-0 flex items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
-              showCheckboxForce ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            {isSelected ? (
-              <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
-            ) : (
-              <Square className="w-4 h-4" />
-            )}
-          </button>
-        </div>
-      ) : (
-        <div className="relative h-5 w-[18px] shrink-0 mr-1.5 flex items-center justify-center [@media(hover:none)]:w-[40px]">
-          {item.isUnread ? (
-            <div
-              data-testid={`unread-dot-${item.uid}`}
-              className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] shrink-0 transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
-                showCheckboxForce ? "opacity-0" : ""
-              }`}
-              aria-label={t("webmail_next.row_unread")}
-            />
-          ) : (
-            <div className="h-2 w-2 shrink-0" />
-          )}
-          <button
-            type="button"
-            data-testid={`mail-check-${item.uid}`}
-            aria-pressed={isSelected}
-            aria-label={t("webmail_next.row_check")}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleCheck(event);
-            }}
-            className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] after:content-[''] after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 ${
-              showCheckboxForce ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            {isSelected ? (
-              <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
-            ) : (
-              <Square className="w-3.5 h-3.5" />
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* Row Center */}
-      <div
-        className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden ${
-          isChild ? "pl-5" : ""
-        } ${stacked ? "" : "justify-center"}`}
-      >
-        {/* Line 1: Sender + Thread pills + (inline meta in compact/list_only) + Date + Quick actions */}
-        <div className="relative flex items-center gap-1.5 min-w-0">
-          {isChild && (
-            <span
-              className={`shrink-0 mr-1 ${
-                isChildSystemSender
-                  ? "text-[11px] text-[var(--um-ink-muted)]"
-                  : "text-xs text-[var(--um-ink-secondary)]"
-              }`}
-            >
-              {t("webmail_next.reply")}
-            </span>
-          )}
-          <span
-            className={`truncate min-w-0 ${stacked ? "" : `shrink-0 ${metrics.senderMax}`} ${
-              isChild ? childLine1 : metrics.line1
-            } ${senderColor}`}
-          >
-            {displaySender}
-          </span>
-
-          {/* Thread unread count badge pill */}
-          {item.unreadCount != null && item.unreadCount > 1 && (
-            <span
-              title={t("webmail_next.conversation_unread", {
-                count: item.unreadCount,
-              })}
-              aria-label={t("webmail_next.conversation_unread", {
-                count: item.unreadCount,
-              })}
-              className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] shrink-0"
-            >
-              {item.unreadCount}
-            </span>
-          )}
-          {(item.threadCount ?? 0) > 1 && (
-            <button
-              data-testid={`thread-toggle-${item.threadId || item.uid}`}
-              type="button"
-              onClick={onToggleThread}
-              aria-expanded={
-                item.conversationId ? undefined : Boolean(item.isThreadExpanded)
-              }
-              className="h-4 px-1.5 rounded-full text-[11px] font-semibold tabular-nums bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-border-strong)]/40 inline-flex items-center gap-0.5 shrink-0 transition-colors"
-              title={threadTitle}
-            >
-              <span>
-                {item.weakAggregation ? weakThreadLabel : item.threadCount}
-              </span>
-              {item.isThreadExpanded ? (
-                <ChevronDown className="w-2.5 h-2.5" />
-              ) : (
-                <ChevronRight className="w-2.5 h-2.5" />
+      {isTwoZoneComfortable ? (
+        <>
+          {/* Top zone: Unread dot gutter + 32px Avatar/Checkbox + optional inner Account Bar + Sender/Date & Subject */}
+          <div className="flex items-center gap-1.5 min-w-0 w-full">
+            <div className="w-2 shrink-0 flex items-center justify-center">
+              {item.isUnread && (
+                <span
+                  data-testid={`unread-dot-${item.uid}`}
+                  aria-label={t("webmail_next.row_unread")}
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]"
+                />
               )}
-            </button>
-          )}
-
-          {!stacked && subjectEl}
-          {stacked && <span className="flex-1" />}
-
-          {!isComfortable && metaIndicators}
-
-          {/* Timestamp (fades on desktop pointer hover when quick actions reveal) + overflow trigger. */}
-          <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
-            <span
-              title={dateTitle}
-              className={
-                hasQuickActions
-                  ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 [@media(hover:none)]:opacity-100"
-                  : undefined
-              }
-            >
-              {dateLabel}
-              {showArrival && missingSentDate
-                ? ` · ${t("webmail_next.date_missing")}`
-                : ""}
-            </span>
-            {onContextMenu && (
+            </div>
+            <div className="relative h-8 w-8 shrink-0 mr-1 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                data-testid={`mail-avatar-${item.uid}`}
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] ws-mail-avatar-${avatarIdx} ${
+                  showCheckboxForce
+                    ? "opacity-0"
+                    : "group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0"
+                }`}
+              >
+                {initialChar}
+              </div>
               <button
                 type="button"
-                aria-haspopup="menu"
-                aria-label={t("webmail_next.context_menu")}
-                className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
+                data-testid={`mail-check-${item.uid}`}
+                aria-pressed={isSelected}
+                aria-label={t("webmail_next.row_check")}
                 onClick={(event) => {
                   event.stopPropagation();
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  onContextMenu(rect.left, rect.bottom);
+                  onToggleCheck(event);
                 }}
+                className={`absolute inset-0 flex items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
+                  showCheckboxForce ? "opacity-100" : "opacity-0"
+                }`}
               >
-                <MoreHorizontal className="w-4 h-4" />
+                {isSelected ? (
+                  <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
+                ) : (
+                  <Square className="w-4 h-4" />
+                )}
               </button>
+            </div>
+            {accountColorClass && (
+              <span
+                aria-hidden="true"
+                data-testid={`mail-account-bar-${item.uid}`}
+                className={`w-[2.5px] h-7 rounded-full shrink-0 opacity-85 ${accountColorClass}`}
+              />
             )}
-          </span>
-
-          {/* Hover quick actions pill */}
-          {hasQuickActions && (
-            <span
-              data-testid={`mail-row-quick-actions-${item.uid}`}
-              className={`ws-mail-glass absolute top-1/2 -translate-y-1/2 z-10 flex h-6 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] px-1 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
-                onContextMenu ? "right-6" : "right-0"
-              }`}
-            >
-              {onLabel && (
-                <button
-                  type="button"
-                  data-testid={`row-label-${item.uid}`}
-                  onClick={onLabel}
-                  className={quickActionClass}
-                  aria-label={t("webmail_next.labels_title", "Labels")}
-                  title={t("webmail_next.labels_title", "Labels")}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {onSnooze && (
-                <button
-                  type="button"
-                  data-testid={`row-snooze-${item.uid}`}
-                  onClick={onSnooze}
-                  className={quickActionClass}
-                  aria-label={t("webmail_next.snooze", "Snooze")}
-                  title={t("webmail_next.snooze", "Snooze")}
-                >
-                  <AlarmClock className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {onToggleRead && (
-                <button
-                  type="button"
-                  onClick={onToggleRead}
-                  className={quickActionClass}
-                  aria-label={readLabel}
-                  title={readLabel}
-                >
-                  {item.isUnread ? (
-                    <MailOpen className="w-3.5 h-3.5" />
-                  ) : (
-                    <Mail className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-              {onArchive && (
-                <button
-                  type="button"
-                  data-testid={`row-archive-${item.uid}`}
-                  onClick={onArchive}
-                  className={quickActionClass}
-                  aria-label={archiveLabel}
-                  title={archiveLabel}
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {onDelete && (
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  className="p-0.5 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press"
-                  aria-label={deleteLabel}
-                  title={deleteLabel}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </span>
-          )}
-        </div>
-
-        {/* Line 2 (& 3-4 in comfortable): Subject + meta (comfortable) / Subject + snippet (compact) */}
-        {stacked && density === "compact" ? (
-          <div className="flex items-baseline gap-2 min-w-0">
-            {subjectEl}
-            {snippetEl}
-          </div>
-        ) : (
-          <>
-            {stacked && (
+            <div className="relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden">
+              {line1El}
               <div className="flex items-center gap-1.5 min-w-0">
                 {subjectEl}
                 {metaIndicators}
               </div>
+            </div>
+          </div>
+
+          {/* Bottom zone: Full-width 2-line preview aligned flush with the avatar left edge */}
+          <div className="pl-[14px] pr-0.5 w-full min-w-0">{snippetEl}</div>
+        </>
+      ) : (
+        <>
+          <div className="relative h-5 w-[18px] shrink-0 mr-1.5 flex items-center justify-center [@media(hover:none)]:w-[40px]">
+            {item.isUnread ? (
+              <div
+                data-testid={`unread-dot-${item.uid}`}
+                className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] shrink-0 transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
+                  showCheckboxForce ? "opacity-0" : ""
+                }`}
+                aria-label={t("webmail_next.row_unread")}
+              />
+            ) : (
+              <div className="h-2 w-2 shrink-0" />
             )}
-            {snippetEl}
-          </>
-        )}
-      </div>
+            <button
+              type="button"
+              data-testid={`mail-check-${item.uid}`}
+              aria-pressed={isSelected}
+              aria-label={t("webmail_next.row_check")}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleCheck(event);
+              }}
+              className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] after:content-[''] after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 ${
+                showCheckboxForce ? "opacity-100" : "opacity-0"
+              }`}
+            >
+              {isSelected ? (
+                <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+          {accountColorClass && (
+            <span
+              aria-hidden="true"
+              data-testid={`mail-account-bar-${item.uid}`}
+              className={`w-[2.5px] h-4 rounded-full shrink-0 mr-1.5 self-center opacity-85 ${accountColorClass}`}
+            />
+          )}
+
+          {/* Row Center */}
+          <div
+            className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden ${
+              isChild ? "pl-5" : ""
+            } ${stacked ? "" : "justify-center"}`}
+          >
+            {line1El}
+
+            {/* Line 2: Subject + snippet (compact) / Subject + meta + snippet (comfortable child) */}
+            {stacked && density === "compact" ? (
+              <div className="flex items-baseline gap-2 min-w-0">
+                {subjectEl}
+                {snippetEl}
+              </div>
+            ) : (
+              <>
+                {stacked && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {subjectEl}
+                    {metaIndicators}
+                  </div>
+                )}
+                {snippetEl}
+              </>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -667,6 +716,7 @@ export function webmailMessageRowPropsAreEqual(
     prev.isSelected === next.isSelected &&
     prev.isActive === next.isActive &&
     Boolean(prev.selectionActive) === Boolean(next.selectionActive) &&
+    Boolean(prev.showDivider) === Boolean(next.showDivider) &&
     prev.accountColorClass === next.accountColorClass &&
     Boolean(prev.isCursor) === Boolean(next.isCursor) &&
     prev.density === next.density &&

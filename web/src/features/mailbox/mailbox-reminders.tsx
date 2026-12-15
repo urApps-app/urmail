@@ -22,7 +22,7 @@ import {
   type MailboxReminder,
 } from "./mailbox-people-api";
 
-function useReminderFeed() {
+function useReminderFeed(enabled = true) {
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
@@ -33,6 +33,7 @@ function useReminderFeed() {
   const reminders = useQuery({
     queryKey,
     queryFn: mailboxReminders,
+    enabled,
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
     retry: false,
@@ -49,7 +50,9 @@ function useReminderFeed() {
         queryKey,
         (current) =>
           current && {
-            reminders: current.reminders.filter((item) => item.id !== id),
+            reminders: Array.isArray(current.reminders)
+              ? current.reminders.filter((item) => item.id !== id)
+              : [],
           },
       );
       await cache.invalidateQueries({ queryKey });
@@ -92,10 +95,10 @@ function useReminderFeed() {
     }
   };
 
-  const rows: MailboxReminder[] = reminders.error
-    ? []
-    : (reminders.data?.reminders.filter((item) => !item.payload.acknowledged) ??
-      []);
+  const rows: MailboxReminder[] =
+    reminders.error || !Array.isArray(reminders.data?.reminders)
+      ? []
+      : reminders.data.reminders.filter((item) => !item.payload.acknowledged);
 
   return {
     reminders,
@@ -238,18 +241,53 @@ export function MailboxReminders({
 
 export function WebmailReminderBell({
   onOpenCalendar,
+  enabled = true,
+  headless = false,
 }: {
   onOpenCalendar: () => void;
+  enabled?: boolean;
+  headless?: boolean;
 }) {
   const queryClient = useContext(QueryClientContext);
   if (!queryClient) return null;
-  return <WebmailReminderBellInner onOpenCalendar={onOpenCalendar} />;
+  return (
+    <WebmailReminderBellInner
+      onOpenCalendar={onOpenCalendar}
+      enabled={enabled}
+      headless={headless}
+    />
+  );
+}
+
+/**
+ * Headless workspace-wide calendar reminder toast host.
+ * Polls due reminders and renders floating reminder toasts across all
+ * workspace routes without duplicating a bell button in the sidebar.
+ */
+export function WebmailReminderToastHost({
+  onOpenCalendar,
+  enabled = true,
+}: {
+  onOpenCalendar: () => void;
+  enabled?: boolean;
+}) {
+  return (
+    <WebmailReminderBell
+      onOpenCalendar={onOpenCalendar}
+      enabled={enabled}
+      headless
+    />
+  );
 }
 
 function WebmailReminderBellInner({
   onOpenCalendar,
+  enabled = true,
+  headless = false,
 }: {
   onOpenCalendar: () => void;
+  enabled?: boolean;
+  headless?: boolean;
 }) {
   const { t } = useTranslation();
   const {
@@ -261,7 +299,7 @@ function WebmailReminderBellInner({
     acknowledge,
     formatTime,
     formatRelative,
-  } = useReminderFeed();
+  } = useReminderFeed(enabled);
   const [open, setOpen] = useState(false);
   const [activeToastIds, setActiveToastIds] = useState<number[]>([]);
   const seenToastIdsRef = useRef<Set<number>>(new Set());
@@ -332,123 +370,125 @@ function WebmailReminderBellInner({
 
   return (
     <>
-      <div ref={containerRef} className="relative">
-        <button
-          type="button"
-          data-testid="webmail-reminder-bell"
-          aria-label={t("webmail_next.calendar_reminders")}
-          aria-expanded={open}
-          onClick={() => setOpen((prev) => !prev)}
-          className={`relative ${wsIconBtn}`}
-        >
-          <Bell className="h-4 w-4" />
-          {rows.length > 0 && (
-            <span
-              data-testid="webmail-reminder-badge"
-              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--um-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-            >
-              {rows.length}
-            </span>
-          )}
-        </button>
-
-        {open && (
-          <div
-            role="dialog"
-            aria-label={t("webmail_next.calendar_reminders_due")}
-            data-testid="webmail-reminder-popover"
-            className={`ws-popover-in absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] p-3 text-sm text-[var(--um-ink)] ${wsPopoverContent}`}
+      {!headless && (
+        <div ref={containerRef} className="relative">
+          <button
+            type="button"
+            data-testid="webmail-reminder-bell"
+            aria-label={t("webmail_next.calendar_reminders")}
+            aria-expanded={open}
+            onClick={() => setOpen((prev) => !prev)}
+            className={`relative ${wsIconBtn}`}
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2">
-              <div className="flex items-center gap-2">
-                <Bell className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
-                <span className="text-xs font-semibold text-[var(--um-ink)]">
-                  {t("webmail_next.calendar_reminders_due")}
-                </span>
-                {rows.length > 0 && (
-                  <span className="rounded-full bg-[var(--um-ai-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--um-ai-accent-strong)]">
-                    {rows.length}
+            <Bell className="h-4 w-4" />
+            {rows.length > 0 && (
+              <span
+                data-testid="webmail-reminder-badge"
+                className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--um-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+              >
+                {rows.length}
+              </span>
+            )}
+          </button>
+
+          {open && (
+            <div
+              role="dialog"
+              aria-label={t("webmail_next.calendar_reminders_due")}
+              data-testid="webmail-reminder-popover"
+              className={`ws-popover-in absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] p-3 text-sm text-[var(--um-ink)] ${wsPopoverContent}`}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2">
+                <div className="flex items-center gap-2">
+                  <Bell className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
+                  <span className="text-xs font-semibold text-[var(--um-ink)]">
+                    {t("webmail_next.calendar_reminders_due")}
                   </span>
-                )}
+                  {rows.length > 0 && (
+                    <span className="rounded-full bg-[var(--um-ai-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--um-ai-accent-strong)]">
+                      {rows.length}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label={t("reminders.refresh")}
+                  disabled={reminders.isFetching}
+                  onClick={() => void reminders.refetch()}
+                  className="rounded p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${reminders.isFetching ? "animate-spin" : ""}`}
+                  />
+                </button>
               </div>
-              <button
-                type="button"
-                aria-label={t("reminders.refresh")}
-                disabled={reminders.isFetching}
-                onClick={() => void reminders.refetch()}
-                className="rounded p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${reminders.isFetching ? "animate-spin" : ""}`}
-                />
-              </button>
+
+              {(error || reminders.error) && (
+                <p
+                  role="alert"
+                  className="mt-2 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-2.5 py-1.5 text-xs text-[var(--um-danger-text)]"
+                >
+                  {error || apiError(reminders.error)}
+                </p>
+              )}
+
+              {rows.length === 0 && !reminders.error ? (
+                <p className="py-5 text-center text-xs text-[var(--um-ink-secondary)]">
+                  {t("webmail_next.calendar_reminders_empty")}
+                </p>
+              ) : (
+                <ul className="mt-2 max-h-72 divide-y divide-[var(--um-border)] overflow-y-auto">
+                  {rows.map((item) => {
+                    const rel = formatRelative(item.payload.starts_at);
+                    return (
+                      <li key={item.id} className="space-y-2 py-2.5 first:pt-1">
+                        <div>
+                          <p className="break-words text-xs font-semibold text-[var(--um-ink)]">
+                            {item.payload.summary}
+                          </p>
+                          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--um-ink-secondary)]">
+                            <Clock className="h-3 w-3 shrink-0 text-[var(--um-ai-accent-strong)]" />
+                            <span>
+                              {formatTime(
+                                item.payload.starts_at,
+                                item.payload.timezone,
+                              )}
+                              {rel ? ` · ${rel}` : ""}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={pending.includes(item.id)}
+                            onClick={() => void handleAcknowledge(item.id)}
+                            className={`${wsBtnPrimarySm} h-7 text-xs`}
+                          >
+                            {t("webmail_next.calendar_reminder_ack")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setOpen(false);
+                              onOpenCalendar();
+                            }}
+                            className={`${wsBtnSecondarySm} h-7 text-xs`}
+                          >
+                            {t("webmail_next.calendar_reminder_open")}
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
-
-            {(error || reminders.error) && (
-              <p
-                role="alert"
-                className="mt-2 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-2.5 py-1.5 text-xs text-[var(--um-danger-text)]"
-              >
-                {error || apiError(reminders.error)}
-              </p>
-            )}
-
-            {rows.length === 0 && !reminders.error ? (
-              <p className="py-5 text-center text-xs text-[var(--um-ink-secondary)]">
-                {t("webmail_next.calendar_reminders_empty")}
-              </p>
-            ) : (
-              <ul className="mt-2 max-h-72 divide-y divide-[var(--um-border)] overflow-y-auto">
-                {rows.map((item) => {
-                  const rel = formatRelative(item.payload.starts_at);
-                  return (
-                    <li key={item.id} className="space-y-2 py-2.5 first:pt-1">
-                      <div>
-                        <p className="break-words text-xs font-semibold text-[var(--um-ink)]">
-                          {item.payload.summary}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--um-ink-secondary)]">
-                          <Clock className="h-3 w-3 shrink-0 text-[var(--um-ai-accent-strong)]" />
-                          <span>
-                            {formatTime(
-                              item.payload.starts_at,
-                              item.payload.timezone,
-                            )}
-                            {rel ? ` · ${rel}` : ""}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={pending.includes(item.id)}
-                          onClick={() => void handleAcknowledge(item.id)}
-                          className={`${wsBtnPrimarySm} h-7 text-xs`}
-                        >
-                          {t("webmail_next.calendar_reminder_ack")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setOpen(false);
-                            onOpenCalendar();
-                          }}
-                          className={`${wsBtnSecondarySm} h-7 text-xs`}
-                        >
-                          {t("webmail_next.calendar_reminder_open")}
-                        </Button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {activeToasts.length > 0 && (
         <div

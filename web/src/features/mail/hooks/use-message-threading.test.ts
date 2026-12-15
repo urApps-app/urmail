@@ -1,6 +1,9 @@
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { useMessageThreading } from "./use-message-threading";
+import {
+  sanitizePreviewSnippet,
+  useMessageThreading,
+} from "./use-message-threading";
 import type { MessageSummary } from "@/features/mailbox/mailbox-api";
 
 describe("useMessageThreading (DEF-2)", () => {
@@ -83,5 +86,23 @@ describe("weak_aggregation passthrough (Q2/Q4)", () => {
     );
     expect(result.current.items).toHaveLength(1);
     expect(result.current.items[0]!.weakAggregation).toBe(true);
+  });
+});
+
+describe("sanitizePreviewSnippet", () => {
+  it("strips newsletter image placeholders, Markdown links/emphasis, bare URLs, and invisible fillers", () => {
+    expect(
+      sanitizePreviewSnippet(
+        "View image: (https://media.example.com/hero.png) \u034f\u200c **Q1 2027** roadmap — [Read more](https://example.com/post) https://track.example.com/x",
+      ),
+    ).toBe("Q1 2027 roadmap — Read more");
+    expect(
+      sanitizePreviewSnippet(
+        "View image: (https://media.example.com/only.png) \u034f\u200b",
+      ),
+    ).toBeUndefined();
+    expect(
+      sanitizePreviewSnippet("Quarterly Update", "Quarterly Update"),
+    ).toBeUndefined();
   });
 });

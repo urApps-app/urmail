@@ -1485,7 +1485,7 @@ describe("WorkspaceShell", () => {
     expect(screen.getByTestId("workspace-mobile-menu")).toBeTruthy();
   });
 
-  it("enables data-mail-dark-rail on workspace-app-rail only on mail routes", () => {
+  it("keeps workspace-app-rail unified without dark-rail flipping and hosts headless calendar reminders", () => {
     const renderRoute = (initialPath: string) =>
       renderWithQuery(
         <MemoryRouter initialEntries={[initialPath]}>
@@ -1504,7 +1504,8 @@ describe("WorkspaceShell", () => {
       screen
         .getByTestId("workspace-app-rail")
         .getAttribute("data-mail-dark-rail"),
-    ).toBe("true");
+    ).toBeNull();
+    expect(screen.queryByTestId("webmail-reminder-bell")).toBeNull();
     first.unmount();
 
     const second = renderRoute("/workspace/mail/folder/INBOX");
@@ -1512,7 +1513,7 @@ describe("WorkspaceShell", () => {
       screen
         .getByTestId("workspace-app-rail")
         .getAttribute("data-mail-dark-rail"),
-    ).toBe("true");
+    ).toBeNull();
     second.unmount();
 
     const third = renderRoute("/workspace/calendar");

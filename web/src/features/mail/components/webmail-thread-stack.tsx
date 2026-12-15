@@ -461,13 +461,13 @@ export function WebmailThreadStack({
                 }}
                 data-testid={`thread-card-${member.uid}`}
                 data-expanded={isExpanded ? "true" : "false"}
-                className={`ws-mail-card rounded-xl overflow-hidden transition-shadow ${
+                className={`ws-mail-card rounded-xl transition-shadow ${
                   isExpanded ? "" : "opacity-95 hover:opacity-100"
                 }`}
               >
                 <div
-                  role="button"
-                  tabIndex={0}
+                  role={isExpanded ? undefined : "button"}
+                  tabIndex={isExpanded ? -1 : 0}
                   ref={(el) => {
                     if (el) headerRefs.current.set(memberCardKey, el);
                     else headerRefs.current.delete(memberCardKey);
@@ -475,13 +475,19 @@ export function WebmailThreadStack({
                   data-testid={`thread-card-header-${member.uid}`}
                   aria-expanded={isExpanded}
                   onClick={() => onExpand(member.uid, member.folder_enc)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onExpand(member.uid, member.folder_enc);
-                    }
-                  }}
-                  className="w-full px-4 sm:px-5 py-3.5 flex items-center gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-[-2px] cursor-pointer select-none"
+                  onKeyDown={
+                    isExpanded
+                      ? undefined
+                      : (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onExpand(member.uid, member.folder_enc);
+                          }
+                        }
+                  }
+                  className={`w-full px-4 sm:px-5 py-3.5 rounded-t-xl flex items-center gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-[-2px] select-none ${
+                    isExpanded ? "" : "cursor-pointer rounded-b-xl"
+                  }`}
                 >
                   <div
                     aria-hidden
@@ -711,7 +717,7 @@ export function WebmailThreadStack({
                         role="region"
                         aria-label={name}
                         data-testid={`thread-card-body-${member.uid}`}
-                        className="border-t border-[var(--um-border-subtle)] px-4 sm:px-5 py-4"
+                        className="rounded-b-xl border-t border-[var(--um-border-subtle)] px-4 sm:px-5 py-4"
                       >
                         {isDetailLoading && !expandedDetail ? (
                           <div className="um-skeleton-fade space-y-2">

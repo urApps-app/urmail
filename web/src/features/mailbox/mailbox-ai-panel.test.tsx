@@ -158,14 +158,56 @@ it("skips task fetches and hides generation buttons in safe mode while keeping s
   expect(deleted).toBe(true);
 });
 
-it("renders nothing in reading mode when no AI tasks or saved summaries exist", async () => {
-  state.request.mockImplementation(async (path: string) => {
-    if (path.endsWith("/tasks")) return { tasks: [] };
-    if (path.endsWith("/summaries")) return { summaries: [] };
+it("renders nothing while loading or when no AI tasks or saved summaries exist (zero flash)", async () => {
+  let resolveTasks!: (value: { tasks: [] }) => void;
+  let resolveSummaries!: (value: { summaries: [] }) => void;
+  state.request.mockImplementation((path: string) => {
+    if (path.endsWith("/tasks")) {
+      return new Promise((resolve) => {
+        resolveTasks = resolve;
+      });
+    }
+    if (path.endsWith("/summaries")) {
+      return new Promise((resolve) => {
+        resolveSummaries = resolve;
+      });
+    }
     throw new Error("unexpected request " + path);
   });
   const { container } = render(
     <MailboxAIPanel message={{ folder: "INBOX", uid: 12, uid_validity: 5 }} />,
   );
+  // Immediately null while requests are in-flight — never flashes an empty <details>.
+  expect(container.firstChild).toBeNull();
+  resolveTasks({ tasks: [] });
+  resolveSummaries({ summaries: [] });
   await waitFor(() => expect(container.firstChild).toBeNull());
+});
+
+it("renders directly without a nested details wrapper when embedded", async () => {
+  state.request.mockImplementation(async (path: string) => {
+    if (path.endsWith("/tasks")) {
+      return {
+        tasks: [
+          {
+            task: "summary@1",
+            app: "app",
+            delegated: true,
+            cloud_consent: false,
+          },
+        ],
+      };
+    }
+    if (path.endsWith("/summaries")) return { summaries: [] };
+    throw new Error("unexpected request " + path);
+  });
+  const { container } = render(
+    <MailboxAIPanel
+      embedded
+      message={{ folder: "INBOX", uid: 15, uid_validity: 9 }}
+    />,
+  );
+  expect(await screen.findByTestId("mailbox-ai-embedded-panel")).toBeTruthy();
+  expect(container.querySelector("details")).toBeNull();
+  expect(await screen.findByText("workspace.ai.run")).toBeTruthy();
 });

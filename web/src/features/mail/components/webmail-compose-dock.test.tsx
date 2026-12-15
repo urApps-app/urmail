@@ -93,11 +93,8 @@ describe("WebmailComposeDock", () => {
           aiSource={{ folder_enc: "b64.SU5CT1g", uid: 7, uid_validity: 9 }}
         />,
       );
-      const details = (await screen.findByText("workspace.ai.title")).closest(
-        "details",
-      )!;
-      details.open = true;
-      fireEvent(details, new Event("toggle"));
+      const aiToggle = await screen.findByTestId("compose-ai-toggle");
+      fireEvent.click(aiToggle);
       fireEvent.click(await screen.findByText("workspace.ai.run"));
       await screen.findByText("Hello <member>");
       expect(request).toHaveBeenCalledWith(

@@ -437,3 +437,338 @@ func TestListMessagesPreviewIgnoresOversizedHeaders(t *testing.T) {
 		t.Fatalf("expected one bulk preview fetch, got %d: %v", bulk, collected)
 	}
 }
+
+func TestListMessagesPreviewReversedRFC3501FetchOrder(t *testing.T) {
+	style := strings.Repeat(".banner { color: #222; background: #fff; padding: 8px; }\n", 100) // >5KB
+	bodies := map[uint32][]byte{
+		11: []byte("Content-Type: text/html; charset=utf-8\r\n\r\n<html><head><style>" + style + "</style></head><body><p>Reached body past 5KB style</p></body></html>"),
+		12: []byte("Content-Type: text/plain; charset=gbk\r\n\r\n\xc4\xe3\xba\xc3"), // raw 8-bit GBK "你好"
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		w := bufio.NewWriter(conn)
+		r := bufio.NewReader(conn)
+		_, _ = io.WriteString(w, "* OK ready\r\n")
+		_ = w.Flush()
+		for {
+			line, readErr := r.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := fields[0]
+			switch {
+			case strings.Contains(line, "SELECT"):
+				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID SEARCH"):
+				_, _ = io.WriteString(w, "* SEARCH 11 12\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):
+				perMessage := requestedPartialBytes(line)
+				wanted := requestedHeaderFields(line)
+				for _, uid := range requestUIDSet(line) {
+					header, text, _ := bytes.Cut(bodies[uid], []byte("\r\n\r\n"))
+					header = filterHeaderFields(header, wanted)
+					if perMessage > 0 && perMessage < len(text) {
+						text = text[:perMessage]
+					}
+					// Emit BODY[TEXT]<0> BEFORE BODY[HEADER.FIELDS ...] and UID at the end (valid RFC 3501 order).
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (BODY[TEXT]<0> {%d}\r\n", len(text))
+					_, _ = w.Write(text)
+					_, _ = fmt.Fprintf(w, " BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}\r\n", len(header))
+					_, _ = w.Write(header)
+					_, _ = fmt.Fprintf(w, " UID %d)\r\n", uid)
+				}
+				_, _ = io.WriteString(w, tag+" OK fetch done\r\n")
+			case strings.Contains(line, "UID FETCH"):
+				for _, uid := range []uint32{11, 12} {
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (UID %d FLAGS () RFC822.SIZE %d ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n", uid, len(bodies[uid]))
+				}
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			default:
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			}
+			_ = w.Flush()
+			if strings.Contains(line, "LOGOUT") {
+				return
+			}
+		}
+	}()
+
+	client := dialTestClient(t, ln.Addr().String())
+	result, err := client.ListMessages(context.Background(), "INBOX", ListOpts{Preview: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[uint32]string{
+		11: "Reached body past 5KB style",
+		12: "你好",
+	}
+	for _, msg := range result.Messages {
+		if msg.Preview != want[msg.UID] {
+			t.Fatalf("uid %d preview = %q, want %q", msg.UID, msg.Preview, want[msg.UID])
+		}
+	}
+}
+
+func TestListMessagesRFC8970PreviewPrimaryAndFallbackOnNIL(t *testing.T) {
+	bodies := map[uint32][]byte{
+		1: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nUnused fallback 1\r\n"),
+		2: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nUnused fallback 2\r\n"),
+		3: []byte("Content-Type: text/html; charset=utf-8\r\n\r\n<html><head><style>body{margin:0}</style></head><body><p>Rescued from HTML after NIL</p></body></html>"),
+		4: []byte("Content-Type: multipart/alternative; boundary=\"b4\"\r\n\r\n--b4\r\nContent-Type: text/plain\r\n\r\nView image: (https://cdn.example.test/a.png)\r\n--b4\r\nContent-Type: text/html\r\n\r\n<p>Rescued from HTML after noisy server preview</p>\r\n--b4--\r\n"),
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cmds := make(chan string, 64)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		w := bufio.NewWriter(conn)
+		r := bufio.NewReader(conn)
+		_, _ = io.WriteString(w, "* OK ready\r\n")
+		_ = w.Flush()
+		for {
+			line, readErr := r.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := fields[0]
+			select {
+			case cmds <- strings.TrimSpace(line):
+			default:
+			}
+			switch {
+			case strings.Contains(line, "CAPABILITY"):
+				_, _ = io.WriteString(w, "* CAPABILITY IMAP4rev1 UIDPLUS PREVIEW LITERAL+\r\n"+tag+" OK Capability completed\r\n")
+			case strings.Contains(line, "SELECT"):
+				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID SEARCH"):
+				_, _ = io.WriteString(w, "* SEARCH 1 2 3 4\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "PREVIEW (FUZZY)"):
+				// UID 1: quoted string with newsletter noise to sanitize.
+				_, _ = io.WriteString(w, "* 1 FETCH (UID 1 PREVIEW \"View image: (https://cdn.example.test/x.png) **Q1 2027** [Read more](https://example.test/q1)\")\r\n")
+				// UID 2: UTF-8 literal in reversed attribute order.
+				lit := "你好，这是服务端缓存预览"
+				_, _ = fmt.Fprintf(w, "* 2 FETCH (PREVIEW {%d}\r\n%s UID 2)\r\n", len(lit), lit)
+				// UID 3: NIL -> must trigger body fallback for UID 3 only.
+				_, _ = io.WriteString(w, "* 3 FETCH (UID 3 PREVIEW NIL)\r\n")
+				// UID 4: server preview contains only URL/image placeholder -> sanitizes to empty -> must trigger body fallback for UID 4.
+				_, _ = io.WriteString(w, "* 4 FETCH (UID 4 PREVIEW \"View image: (https://cdn.example.test/a.png)\")\r\n")
+				_, _ = io.WriteString(w, tag+" OK Preview fetch completed\r\n")
+			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):
+				writePreviewFetch(w, line, tag, bodies)
+			case strings.Contains(line, "UID FETCH"):
+				for _, uid := range []uint32{1, 2, 3, 4} {
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (UID %d FLAGS () RFC822.SIZE %d ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n", uid, len(bodies[uid]))
+				}
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			default:
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			}
+			_ = w.Flush()
+			if strings.Contains(line, "LOGOUT") {
+				return
+			}
+		}
+	}()
+
+	client := dialTestClient(t, ln.Addr().String())
+	result, err := client.ListMessages(context.Background(), "INBOX", ListOpts{Preview: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[uint32]string{
+		1: "Q1 2027 Read more",
+		2: "你好，这是服务端缓存预览",
+		3: "Rescued from HTML after NIL",
+		4: "Rescued from HTML after noisy server preview",
+	}
+	for _, msg := range result.Messages {
+		if msg.Preview != want[msg.UID] {
+			t.Fatalf("uid %d preview = %q, want %q", msg.UID, msg.Preview, want[msg.UID])
+		}
+	}
+
+	collected := drainCommands(cmds, 300*time.Millisecond)
+	var serverPreviewCmd, fallbackCmd string
+	for _, cmd := range collected {
+		if strings.Contains(cmd, "PREVIEW (FUZZY)") {
+			serverPreviewCmd = cmd
+		}
+		if strings.Contains(cmd, "BODY.PEEK[TEXT]<") {
+			fallbackCmd = cmd
+		}
+	}
+	if serverPreviewCmd == "" {
+		t.Fatalf("expected PREVIEW (FUZZY) command, got %v", collected)
+	}
+	if fallbackCmd == "" {
+		t.Fatalf("expected fallback BODY.PEEK[TEXT] command for NIL/empty UIDs, got %v", collected)
+	}
+	fallbackUIDs := requestUIDSet(fallbackCmd)
+	gotMissing := len(fallbackUIDs) == 2 &&
+		((fallbackUIDs[0] == 3 && fallbackUIDs[1] == 4) || (fallbackUIDs[0] == 4 && fallbackUIDs[1] == 3))
+	if !gotMissing {
+		t.Fatalf("fallback command %q must fetch only missing UIDs [3,4], got %v", fallbackCmd, fallbackUIDs)
+	}
+}
+
+func TestListMessagesRFC8970PreviewAllResolvedSkipsBodyFallback(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cmds := make(chan string, 32)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		w := bufio.NewWriter(conn)
+		r := bufio.NewReader(conn)
+		_, _ = io.WriteString(w, "* OK ready\r\n")
+		_ = w.Flush()
+		for {
+			line, readErr := r.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := fields[0]
+			select {
+			case cmds <- strings.TrimSpace(line):
+			default:
+			}
+			switch {
+			case strings.Contains(line, "CAPABILITY"):
+				_, _ = io.WriteString(w, "* CAPABILITY IMAP4rev1 PREVIEW\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "SELECT"):
+				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID SEARCH"):
+				_, _ = io.WriteString(w, "* SEARCH 10\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "PREVIEW (FUZZY)"):
+				_, _ = io.WriteString(w, "* 1 FETCH (UID 10 PREVIEW \"Instant cached preview\")\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID FETCH"):
+				_, _ = io.WriteString(w, "* 1 FETCH (UID 10 FLAGS () RFC822.SIZE 100 ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n"+tag+" OK\r\n")
+			default:
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			}
+			_ = w.Flush()
+			if strings.Contains(line, "LOGOUT") {
+				return
+			}
+		}
+	}()
+
+	client := dialTestClient(t, ln.Addr().String())
+	result, err := client.ListMessages(context.Background(), "INBOX", ListOpts{Preview: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(result.Messages) != 1 || result.Messages[0].Preview != "Instant cached preview" {
+		t.Fatalf("messages = %#v", result.Messages)
+	}
+	for _, cmd := range drainCommands(cmds, 250*time.Millisecond) {
+		if strings.Contains(cmd, "BODY.PEEK[TEXT]<") {
+			t.Fatalf("unexpected body fallback when PREVIEW resolved all UIDs: %q", cmd)
+		}
+	}
+}
+
+func TestListMessagesRFC8970PreviewRejectionFallsBackToBodyFetch(t *testing.T) {
+	bodies := previewBodies()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		w := bufio.NewWriter(conn)
+		r := bufio.NewReader(conn)
+		_, _ = io.WriteString(w, "* OK ready\r\n")
+		_ = w.Flush()
+		for {
+			line, readErr := r.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := fields[0]
+			switch {
+			case strings.Contains(line, "CAPABILITY"):
+				_, _ = io.WriteString(w, "* CAPABILITY IMAP4rev1 PREVIEW\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "SELECT"):
+				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID SEARCH"):
+				_, _ = io.WriteString(w, "* SEARCH 1 2\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "PREVIEW (FUZZY)"):
+				_, _ = io.WriteString(w, tag+" NO preview temporarily unavailable\r\n")
+			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):
+				writePreviewFetch(w, line, tag, bodies)
+			case strings.Contains(line, "UID FETCH"):
+				for _, uid := range []uint32{1, 2} {
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (UID %d FLAGS () RFC822.SIZE %d ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n", uid, len(bodies[uid]))
+				}
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			default:
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			}
+			_ = w.Flush()
+			if strings.Contains(line, "LOGOUT") {
+				return
+			}
+		}
+	}()
+
+	client := dialTestClient(t, ln.Addr().String())
+	result, err := client.ListMessages(context.Background(), "INBOX", ListOpts{Preview: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[uint32]string{
+		1: "Hello one Second line of one",
+		2: "HTML two",
+	}
+	for _, msg := range result.Messages {
+		if msg.Preview != want[msg.UID] {
+			t.Fatalf("uid %d preview = %q, want %q", msg.UID, msg.Preview, want[msg.UID])
+		}
+	}
+}

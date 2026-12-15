@@ -109,6 +109,8 @@ describe("MailSourceView Vellum Editorial parity", () => {
       "ws-mail-card",
     );
 
+    const bucket = await screen.findByTestId("source-mail-body-bucket");
+    expect(bucket.className).toContain("bg-white");
     const frame = await screen.findByTestId("source-message-html-frame");
     expect(frame.getAttribute("sandbox")).toBe("");
 

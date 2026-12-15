@@ -22,10 +22,7 @@ import {
   Columns3,
   Rows3,
 } from "lucide-react";
-import {
-  wsPopoverContent,
-  wsSelectSm,
-} from "@/features/workspace/components/vellum";
+import { wsSelectSm } from "@/features/workspace/components/vellum";
 import { WorkspaceSegmentedControl } from "@/features/workspace/components/segmented-control";
 import type { DesktopLayoutMode } from "../use-webmail-preferences";
 import { WebmailMessageRow } from "./webmail-message-row";
@@ -220,9 +217,13 @@ interface WebmailMessageListProps {
   onToggleDesktopLayout?: () => void;
   /** Optional account accent color class (`um-label-dot-*`). */
   accountColorClass?: string;
+  /** Controlled quick filter tab (when provided, parent handles server-side filtering). */
+  quickFilter?: MailQuickFilter;
+  onQuickFilterChange?: (next: MailQuickFilter) => void;
 }
 
-type QuickFilter = "all" | "unread" | "pinned" | "attachments";
+export type MailQuickFilter = "all" | "unread" | "pinned" | "attachments";
+type QuickFilter = MailQuickFilter;
 type TriageSectionId = "pinned" | "unread" | "read";
 type VirtualListEntry =
   | {
@@ -328,9 +329,23 @@ export function WebmailMessageList({
   desktopLayout = "split",
   onToggleDesktopLayout,
   accountColorClass,
+  quickFilter: controlledQuickFilter,
+  onQuickFilterChange,
 }: WebmailMessageListProps) {
   const { t } = useTranslation();
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [internalQuickFilter, setInternalQuickFilter] =
+    useState<QuickFilter>("all");
+  const isServerQuickFilter = Boolean(onQuickFilterChange);
+  const quickFilter = isServerQuickFilter
+    ? (controlledQuickFilter ?? "all")
+    : internalQuickFilter;
+  const setQuickFilter = (next: QuickFilter) => {
+    if (onQuickFilterChange) {
+      onQuickFilterChange(next);
+    } else {
+      setInternalQuickFilter(next);
+    }
+  };
   const [collapsedSections, setCollapsedSections] = useState<
     Set<TriageSectionId>
   >(() => new Set());
@@ -344,8 +359,10 @@ export function WebmailMessageList({
     viewMenuButtonRef,
   );
   useEffect(() => {
-    setQuickFilter("all");
-  }, [activeFolderEnc, query]);
+    if (!isServerQuickFilter) {
+      setInternalQuickFilter("all");
+    }
+  }, [activeFolderEnc, query, isServerQuickFilter]);
   const effectiveGroupingMode =
     groupingMode ?? (isInbox ? "grouped" : "chronological");
   const { items, toggleThreadExpand } = useMessageThreading(
@@ -689,7 +706,7 @@ export function WebmailMessageList({
   const showInitialSkeleton = useDelayedFlag(isInitialLoading, 300);
 
   const filteredItems = useMemo(() => {
-    if (quickFilter === "all") return items;
+    if (isServerQuickFilter || quickFilter === "all") return items;
     const clusters = groupItemClusters(items);
     const out: WebmailItem[] = [];
     for (const cluster of clusters) {
@@ -703,7 +720,7 @@ export function WebmailMessageList({
       if (matches) out.push(...cluster);
     }
     return out;
-  }, [items, quickFilter]);
+  }, [items, quickFilter, isServerQuickFilter]);
 
   const triageGroupingActive =
     isInbox &&
@@ -943,9 +960,17 @@ export function WebmailMessageList({
             })
           : "";
   // Use the actual list width to choose the compact count.
+  const formatCompactCount = (value: number) =>
+    new Intl.NumberFormat().format(value);
   const loadedLabelShort =
     conversationMode === "indexed"
-      ? loadedLabel
+      ? totalMessages != null
+        ? formatCompactCount(totalMessages)
+        : totalCount != null
+          ? formatCompactCount(totalCount)
+          : messages.length > 0
+            ? formatCompactCount(messages.length)
+            : ""
       : partialSearch
         ? loadedLabel
         : messages.length > 0
@@ -1073,7 +1098,7 @@ export function WebmailMessageList({
     const rowEnc = item.folderEnc ?? activeFolderEnc;
     return rowEnc == null || sameMailbox(rowEnc, highlightEnc);
   };
-  const renderMessageRow = (item: WebmailItem) => (
+  const renderMessageRow = (item: WebmailItem, showDivider = false) => (
     <WebmailMessageRow
       item={item}
       showArrival={shownSort === "arrival"}
@@ -1091,6 +1116,7 @@ export function WebmailMessageList({
       isSelected={selected.has(itemKey(item))}
       isActive={isRowActive(item)}
       selectionActive={count > 0}
+      showDivider={showDivider}
       accountColorClass={accountColorClass}
       isCursor={
         cursorUid === item.uid &&
@@ -1461,7 +1487,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
+                  className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in"
                 >
                   {moveFolders
                     .filter(
@@ -1510,7 +1536,7 @@ export function WebmailMessageList({
                 {bulkLabelOpen && (
                   <div
                     data-testid="bulk-label-menu"
-                    className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in ${wsPopoverContent}`}
+                    className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in"
                   >
                     {labels.map((lbl) => (
                       <Button
@@ -1550,7 +1576,7 @@ export function WebmailMessageList({
                 {bulkSnoozeOpen && (
                   <div
                     data-testid="bulk-snooze-menu"
-                    className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
+                    className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in"
                   >
                     {[
                       {
@@ -1608,11 +1634,11 @@ export function WebmailMessageList({
         </div>
       ) : (
         <div
-          className={`@container/list-header min-h-10 max-md:min-h-9 max-md:h-9 px-3 max-md:px-2.5 py-1 max-md:py-0 gap-x-2 gap-y-1 ${
+          className={`@container/list-header h-8 max-md:h-9 px-2.5 gap-1.5 ${
             isSearchView ? "border-b border-[var(--um-border)]" : ""
-          } bg-[var(--ws-mail-list-bg)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0`}
+          } bg-[var(--ws-mail-list-bg)] flex flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0`}
         >
-          <div className="flex flex-auto basis-max max-w-full min-w-0 flex-wrap max-md:flex-nowrap items-center gap-x-2 gap-y-0.5">
+          <div className="flex flex-1 min-w-0 flex-nowrap items-center gap-1.5">
             <Button
               data-testid="select-all-button"
               type="button"
@@ -1634,12 +1660,13 @@ export function WebmailMessageList({
             </Button>
             <span
               data-testid="folder-name-header"
-              className="max-w-full truncate text-[14.5px] max-md:text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]"
+              className="truncate text-[14px] max-md:text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]"
             >
               {decodeFolderName(folderName)}
             </span>
             <span
               data-testid="loaded-range"
+              title={loadedLabel || undefined}
               className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums"
             >
               <span className="hidden @min-[27rem]/list-header:inline">
@@ -1696,7 +1723,7 @@ export function WebmailMessageList({
                 <div
                   role="menu"
                   data-testid="webmail-view-menu"
-                  className={`ws-mail-glass ws-popover-in absolute right-0 top-8 z-40 w-60 p-2 space-y-2 text-xs text-[var(--um-ink)] ${wsPopoverContent}`}
+                  className="ws-mail-glass rounded-xl ws-popover-in absolute right-0 top-8 z-40 w-60 p-2 space-y-2 text-xs text-[var(--um-ink)]"
                 >
                   {/* Sort selector */}
                   <div className="space-y-1">
@@ -1876,7 +1903,7 @@ export function WebmailMessageList({
 
       {/* Quick filter tabs */}
       {count === 0 && !isSearchView && (
-        <div className="px-2.5 pb-2 pt-0.5 border-b border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] shrink-0">
+        <div className="px-2.5 pb-1.5 pt-0.5 border-b border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] shrink-0">
           <WorkspaceSegmentedControl<QuickFilter>
             testId="webmail-quick-filters"
             role="tablist"
@@ -1976,6 +2003,17 @@ export function WebmailMessageList({
                 onAction={onClearSearch}
               />
             </div>
+          ) : quickFilter !== "all" ? (
+            <div key="list-empty-filter" className="h-full">
+              <WebmailEmptyState
+                testId="empty-quick-filter"
+                icon={SearchX}
+                title={t("webmail_next.empty_search_title")}
+                description={t("webmail_next.empty_search_body")}
+                actionLabel={t("webmail_next.filter_all", "All")}
+                onAction={() => setQuickFilter("all")}
+              />
+            </div>
           ) : (
             <div key="list-empty-folder" className="h-full">
               <WebmailEmptyState
@@ -2023,7 +2061,7 @@ export function WebmailMessageList({
                       height: SECTION_HEADER_HEIGHT,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
-                    className="box-border px-2.5 flex items-center"
+                    className="ws-mail-section-strip box-border px-2.5 flex items-center"
                   >
                     <button
                       type="button"
@@ -2050,6 +2088,11 @@ export function WebmailMessageList({
                   </div>
                 );
               }
+              const nextEntry = virtualEntries[virtualRow.index + 1];
+              const showDivider =
+                nextEntry?.kind === "message" &&
+                !isRowActive(nextEntry.item) &&
+                !selected.has(itemKey(nextEntry.item));
               return (
                 <div
                   key={rowKey(entry.item)}
@@ -2063,18 +2106,18 @@ export function WebmailMessageList({
                   }}
                   className="box-border px-2 py-px"
                 >
-                  {renderMessageRow(entry.item)}
+                  {renderMessageRow(entry.item, showDivider)}
                 </div>
               );
             })}
           </div>
         ) : (
           <div key="list-flat">
-            {virtualEntries.map((entry) =>
+            {virtualEntries.map((entry, idx) =>
               entry.kind === "section" ? (
                 <div
                   key={`section:${entry.id}`}
-                  className="px-2.5 h-[34px] flex items-center"
+                  className="ws-mail-section-strip px-2.5 h-[34px] flex items-center"
                 >
                   <button
                     type="button"
@@ -2101,7 +2144,28 @@ export function WebmailMessageList({
                 </div>
               ) : (
                 <div key={rowKey(entry.item)} className="contents">
-                  {renderMessageRow(entry.item)}
+                  {renderMessageRow(
+                    entry.item,
+                    virtualEntries[idx + 1]?.kind === "message" &&
+                      !isRowActive(
+                        (
+                          virtualEntries[idx + 1] as {
+                            kind: "message";
+                            item: WebmailItem;
+                          }
+                        ).item,
+                      ) &&
+                      !selected.has(
+                        itemKey(
+                          (
+                            virtualEntries[idx + 1] as {
+                              kind: "message";
+                              item: WebmailItem;
+                            }
+                          ).item,
+                        ),
+                      ),
+                  )}
                 </div>
               ),
             )}
@@ -2175,7 +2239,7 @@ export function WebmailMessageList({
         <div
           ref={quickRowMenuRef}
           data-testid="row-quick-action-menu"
-          className={`ws-mail-glass fixed z-50 w-48 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
+          className="ws-mail-glass rounded-xl fixed z-50 w-48 py-1 text-xs ws-popover-in"
           style={{ left: quickRowMenu.x, top: quickRowMenu.y }}
         >
           {quickRowMenu.type === "snooze" &&

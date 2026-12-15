@@ -18,19 +18,19 @@ func TestSnippetFromPlainTextRules(t *testing.T) {
 			want: "Hello world",
 		},
 		{
-			name: "multi line body keeps the first two lines",
+			name: "multi line body accumulates clean lines up to budget",
 			text: "First line\nSecond line\nThird line",
-			want: "First line Second line",
+			want: "First line Second line Third line",
 		},
 		{
 			name: "blank lines do not stop line collection",
 			text: "First line\n\nSecond line\n\nThird line",
-			want: "First line Second line",
+			want: "First line Second line Third line",
 		},
 		{
-			name: "whitespace collapses",
+			name: "whitespace collapses across lines",
 			text: "  Leading  spaces\tand\ttabs  \n  more\tspacing \n end",
-			want: "Leading spaces and tabs more spacing",
+			want: "Leading spaces and tabs more spacing end",
 		},
 		{
 			name: "quote header removed, quoted lines removed",
@@ -75,6 +75,28 @@ func TestSnippetFromPlainTextRules(t *testing.T) {
 		{
 			name: "quote only body gives empty snippet",
 			text: "> quoted text only\n> more quotes",
+			want: "",
+		},
+		{
+			name: "newsletter noise markdown urls dividers and invisible fillers cleaned",
+			text: "\u034f\u200c\u200b\u200d\ufeff\u00adView image: (https://cdn.example.test/img/header.png)\n" +
+				"[image: Banner]\n" +
+				"![](https://cdn.example.test/pixel.gif)\n" +
+				"---\n" +
+				"===\n" +
+				"___\n" +
+				"***\n" +
+				"## **Q1 2027** Validator Report\n" +
+				"See __important__ metrics for order #1234 and foo__bar here: https://example.test/track?id=1\n" +
+				"[Read more](https://example.test/blog/q1-2027)",
+			want: "Q1 2027 Validator Report See important metrics for order #1234 and foo__bar here: Read more",
+		},
+		{
+			name: "url and placeholder only body cleans to empty",
+			text: "View image: (https://cdn.example.test/hero.png)\n" +
+				"Follow image link: (https://example.test/click)\n" +
+				"https://example.test/view-in-browser\n" +
+				"---",
 			want: "",
 		},
 	}
@@ -200,6 +222,75 @@ func TestPreviewFromRawEmptyAndHeaderOnly(t *testing.T) {
 	}
 	if got := previewFromRaw([]byte("Subject: empty body\r\n\r\n")); got != "" {
 		t.Fatalf("empty body preview = %q", got)
+	}
+}
+
+func TestPreviewFromRawHTMLWithLargeStyleBlock(t *testing.T) {
+	style := strings.Repeat(".promo-card-header { margin: 0; padding: 12px; color: #1c1917; }\n", 80) // >5KB
+	if len(style) < 5000 {
+		t.Fatalf("expected style > 5KB, got %d", len(style))
+	}
+	raw := []byte("Content-Type: text/html; charset=utf-8\r\n\r\n" +
+		"<!doctype html><html><head><meta charset=\"utf-8\"><title>Hidden Title</title><style>" + style + "</style></head>" +
+		"<body><div>&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;</div>" +
+		"<table><tr><td>Invoice #4821</td><td>Paid &amp; Confirmed</td></tr></table>" +
+		"<p>Thank you for renewing your annual plan.</p></body></html>")
+	got := previewFromRaw(raw)
+	want := "Invoice #4821 Paid & Confirmed Thank you for renewing your annual plan."
+	if got != want {
+		t.Fatalf("preview = %q, want %q", got, want)
+	}
+}
+
+func TestPreviewFromRawPlainTextFallsBackToHTMLWhenEmptyOrNoisy(t *testing.T) {
+	cases := []struct {
+		name      string
+		plainBody string
+	}{
+		{
+			name:      "empty plain text",
+			plainBody: "   \r\n\t\r\n",
+		},
+		{
+			name:      "url and image placeholder only plain text",
+			plainBody: "View image: (https://cdn.example.test/hero.png)\r\n[image: Logo]\r\nhttps://example.test/open\r\n---\r\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte("Content-Type: multipart/alternative; boundary=\"alt1\"\r\n" +
+				"\r\n" +
+				"--alt1\r\n" +
+				"Content-Type: text/plain; charset=utf-8\r\n" +
+				"\r\n" +
+				tc.plainBody +
+				"--alt1\r\n" +
+				"Content-Type: text/html; charset=utf-8\r\n" +
+				"\r\n" +
+				"<html><head><style>body{margin:0}</style></head><body><p>Monthly account statement is ready.</p></body></html>\r\n" +
+				"--alt1--\r\n")
+			if got := previewFromRaw(raw); got != "Monthly account statement is ready." {
+				t.Fatalf("preview = %q, want HTML fallback", got)
+			}
+		})
+	}
+}
+
+func TestPreviewFromRawSkipsTextAttachments(t *testing.T) {
+	raw := []byte("Content-Type: multipart/mixed; boundary=\"mix1\"\r\n" +
+		"\r\n" +
+		"--mix1\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n" +
+		"Content-Disposition: attachment; filename=\"notes.txt\"\r\n" +
+		"\r\n" +
+		"Attachment text must not be previewed\r\n" +
+		"--mix1\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n" +
+		"\r\n" +
+		"<p>Actual message body</p>\r\n" +
+		"--mix1--\r\n")
+	if got := previewFromRaw(raw); got != "Actual message body" {
+		t.Fatalf("preview = %q, want inline HTML body", got)
 	}
 }
 

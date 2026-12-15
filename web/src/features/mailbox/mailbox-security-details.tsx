@@ -1,8 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatH23DateTime } from "@/lib/format-h23";
-import { wsPopoverContent } from "@/features/workspace/components/vellum";
 import type { MessageDetail } from "./mailbox-api";
 
 type Props = {
@@ -21,6 +28,9 @@ export function isHighPhishingRisk(
     : level === "high" || level === "critical";
 }
 
+const POPOVER_WIDTH = 288;
+const VIEWPORT_MARGIN = 12;
+
 export function MailboxSecurityDetails({
   authentication,
   score,
@@ -30,14 +40,42 @@ export function MailboxSecurityDetails({
   const { t } = useTranslation();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(
+    null,
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const trigger = buttonRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    const rect = trigger.getBoundingClientRect();
+    const maxLeft = Math.max(
+      VIEWPORT_MARGIN,
+      window.innerWidth - POPOVER_WIDTH - VIEWPORT_MARGIN,
+    );
+    const left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), maxLeft);
+    const top = Math.min(rect.bottom + 6, window.innerHeight - VIEWPORT_MARGIN);
+    setCoords({ top, left });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!expanded) {
+      setCoords(null);
+      return;
+    }
+    updatePosition();
+  }, [expanded, updatePosition]);
 
   useEffect(() => {
     if (!expanded) return;
     const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        target &&
+        !containerRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
       ) {
         setExpanded(false);
       }
@@ -51,11 +89,16 @@ export function MailboxSecurityDetails({
     };
     window.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [expanded]);
+  }, [expanded, updatePosition]);
+
   const record =
     authentication?.source === "urmail-receive-dkim"
       ? authentication
@@ -91,9 +134,68 @@ export function MailboxSecurityDetails({
       ? riskLevel
       : undefined;
 
+  const popoverNode =
+    expanded && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            id={id}
+            data-testid="security-details-popover"
+            style={{
+              top: coords ? `${coords.top}px` : undefined,
+              left: coords ? `${coords.left}px` : undefined,
+            }}
+            className="ws-popover-in ws-mail-glass fixed z-[60] w-72 max-w-[calc(100vw-1.5rem)] space-y-1 rounded-xl p-2.5 text-xs text-[var(--um-ink-secondary)] break-words"
+          >
+            {record && (
+              <div>
+                <div>{t("page.webmail.auth_receiver_source")}</div>
+                <div>{t(`page.webmail.auth_dkim_${record.status}`)}</div>
+                {record.domain && (
+                  <div>
+                    {t("page.webmail.auth_domain")} · {record.domain}
+                  </div>
+                )}
+                {record.checked_at && (
+                  <div>
+                    {t("page.webmail.auth_checked_at")} ·{" "}
+                    <time dateTime={record.checked_at}>
+                      {formatH23DateTime(record.checked_at)}
+                    </time>
+                  </div>
+                )}
+              </div>
+            )}
+            <div>
+              {t(`page.webmail.auth_reason_${reason}`, {
+                defaultValue: t("page.webmail.auth_dkim_unknown"),
+              })}
+            </div>
+            <div>{t("page.webmail.auth_spf_unknown")}</div>
+            {detailRiskLevel && (
+              <div>{t(`page.webmail.security_risk_${detailRiskLevel}`)}</div>
+            )}
+            {indicators && indicators.length > 0 && (
+              <ul className="list-disc list-inside">
+                {indicators.map((indicator, i) => (
+                  <li key={i}>
+                    {t(`page.webmail.security_indicator_${indicator.type}`, {
+                      defaultValue: t("page.webmail.security_indicator_other"),
+                    })}
+                    {indicator.evidence && ` · ${indicator.evidence}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div ref={containerRef} className="relative inline-block min-w-0 text-xs">
       <button
+        ref={buttonRef}
         type="button"
         data-testid="security-badge-button"
         aria-expanded={expanded}
@@ -118,54 +220,7 @@ export function MailboxSecurityDetails({
           aria-hidden
         />
       </button>
-      {expanded && (
-        <div
-          id={id}
-          data-testid="security-details-popover"
-          className={`ws-popover-in absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 p-2.5 text-[var(--um-ink-secondary)] break-words ${wsPopoverContent}`}
-        >
-          {record && (
-            <div>
-              <div>{t("page.webmail.auth_receiver_source")}</div>
-              <div>{t(`page.webmail.auth_dkim_${record.status}`)}</div>
-              {record.domain && (
-                <div>
-                  {t("page.webmail.auth_domain")} · {record.domain}
-                </div>
-              )}
-              {record.checked_at && (
-                <div>
-                  {t("page.webmail.auth_checked_at")} ·{" "}
-                  <time dateTime={record.checked_at}>
-                    {formatH23DateTime(record.checked_at)}
-                  </time>
-                </div>
-              )}
-            </div>
-          )}
-          <div>
-            {t(`page.webmail.auth_reason_${reason}`, {
-              defaultValue: t("page.webmail.auth_dkim_unknown"),
-            })}
-          </div>
-          <div>{t("page.webmail.auth_spf_unknown")}</div>
-          {detailRiskLevel && (
-            <div>{t(`page.webmail.security_risk_${detailRiskLevel}`)}</div>
-          )}
-          {indicators && indicators.length > 0 && (
-            <ul className="list-disc list-inside">
-              {indicators.map((indicator, i) => (
-                <li key={i}>
-                  {t(`page.webmail.security_indicator_${indicator.type}`, {
-                    defaultValue: t("page.webmail.security_indicator_other"),
-                  })}
-                  {indicator.evidence && ` · ${indicator.evidence}`}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      {popoverNode}
     </div>
   );
 }

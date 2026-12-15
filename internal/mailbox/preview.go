@@ -1,20 +1,23 @@
 package mailbox
 
-// List preview snippets (v0.6.10 L3).
+// List preview snippets.
 //
-// The folder list renders one line of body text under the subject. The
-// snippet is derived from the plain-text body of the message:
+// The folder list renders up to two lines of body text under the subject. The
+// snippet is derived from the server's RFC 8970 PREVIEW response when
+// available, or from the plain-text / HTML body of the message:
 //
 //   - quoted reply lines ("> ..."), quote headers ("On ... wrote:") and the
 //     signature block (everything after the RFC 3676 "-- " delimiter) are
 //     removed;
-//   - the first one or two remaining lines are kept;
-//   - whitespace is collapsed and the result is truncated to previewMaxChars
-//     runes, preferring a word boundary.
+//   - auto-generated newsletter noise (image placeholders, bare URLs,
+//     Markdown formatting, horizontal dividers and invisible preheader
+//     fillers) is stripped;
+//   - clean lines are accumulated up to previewMaxChars runes, preferring a
+//     word boundary when truncating.
 //
-// Only the head of a message is downloaded: the list endpoint fetches one
-// bounded snippet per message with a single batched IMAP command per page
-// (see preview_fetch.go).
+// Only the head of a message is downloaded on the body-fetch fallback path:
+// the list endpoint fetches one bounded snippet per message with a single
+// batched IMAP command per page (see preview_fetch.go).
 
 import (
 	"bytes"
@@ -24,18 +27,19 @@ import (
 	"mime/quotedprintable"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
 
 const (
 	// previewMaxChars caps the snippet length in runes.
-	previewMaxChars = 120
+	previewMaxChars = 160
 	// previewFetchBytes is the per-message byte budget for the batched fetch.
-	previewFetchBytes = 2048
+	previewFetchBytes = 16384
 	// previewPageBytes caps the total bytes downloaded for one page of
 	// snippets.
-	previewPageBytes = 128 << 10
+	previewPageBytes = 1 << 20
 	// previewMinFetchBytes is the floor for the adaptive per-message budget.
 	previewMinFetchBytes = 512
 )
@@ -51,10 +55,43 @@ var (
 	// signaturePattern matches the RFC 3676 signature delimiter line
 	// ("-- "); the signature itself is dropped.
 	signaturePattern = regexp.MustCompile(`^--\s*$`)
+	// dividerLinePattern matches decorative horizontal divider lines such as
+	// "---", "===", "___", "***" or spaced variants ("- - -").
+	dividerLinePattern = regexp.MustCompile(`^(?:[-=_*~•·]\s*){3,}$`)
 	// cidReferencePattern matches inline "cid:" references, including their
 	// usual bracket decoration ("[cid:...]"). They are image pointers,
 	// never readable text, so they never enter a snippet.
 	cidReferencePattern = regexp.MustCompile(`(?i)\[[^\]\n]*\bcid:[^\]\n]*\]|\((?i:cid)[^)\n]*\)|\bcid:[^\s"'<>\[\]()]`)
+	// viewImagePattern matches newsletter plain-text image links such as
+	// "View image: (https://...)" or "Follow image link: https://...".
+	viewImagePattern = regexp.MustCompile(`(?i)\b(?:view\s+image|follow\s+image\s+link)\s*:\s*(?:\(\s*https?://[^)\s]+\s*\)|<\s*https?://[^>\s]+\s*>|https?://\S+)`)
+	// markdownImagePattern matches Markdown image syntax ("![alt](url)" or "![](url)").
+	markdownImagePattern = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	// imagePlaceholderPattern matches bracketed image placeholders ("[image: ...]").
+	imagePlaceholderPattern = regexp.MustCompile(`(?i)\[\s*image\s*:[^\]]*\]`)
+	// emptyMarkdownLinkPattern matches empty Markdown links ("[](https://...)").
+	emptyMarkdownLinkPattern = regexp.MustCompile(`\[\s*\]\(\s*(?:https?://|mailto:)[^)]+\s*\)`)
+	// markdownLinkPattern extracts the visible label from "[label](https://...)".
+	markdownLinkPattern = regexp.MustCompile(`\[([^\]]+)\]\(\s*(?:https?://|mailto:)[^)]+\s*\)`)
+	// wrappedURLPattern matches URLs wrapped in parentheses, angle brackets or square brackets.
+	wrappedURLPattern = regexp.MustCompile(`(?i)\(\s*https?://[^)\s]+\s*\)|<\s*https?://[^>\s]+\s*>|\[\s*https?://[^\]\s]+\s*\]`)
+	// bareURLPattern matches bare http(s) URLs.
+	bareURLPattern = regexp.MustCompile(`(?i)https?://\S+`)
+	// markdownHeadingPattern matches leading Markdown ATX heading prefixes ("# ", "## ", ...).
+	markdownHeadingPattern = regexp.MustCompile(`^#{1,6}\s+`)
+	// markdownUnderlinePattern matches Markdown double-underscore emphasis
+	// ("__bold__") while preserving identifiers such as "foo__bar".
+	markdownUnderlinePattern = regexp.MustCompile(`(^|[^\p{L}\p{N}_])__([^_\n]+?)__($|[^\p{L}\p{N}_])`)
+	// invisibleFillerReplacer strips invisible preheader padding and zero-width characters.
+	invisibleFillerReplacer = strings.NewReplacer(
+		"\u034f", "",
+		"\u200b", "",
+		"\u200c", "",
+		"\u200d", "",
+		"\u2060", "",
+		"\ufeff", "",
+		"\u00ad", "",
+	)
 	// fetchUIDPattern extracts the UID attribute of a FETCH response.
 	fetchUIDPattern = regexp.MustCompile(`(?i)\bUID\s+(\d+)`)
 )
@@ -71,6 +108,8 @@ type previewSource struct {
 // previewFromRaw builds the snippet of a (possibly truncated) raw message.
 // The message only has to contain its headers and the beginning of its body;
 // a truncated multipart message simply yields a shorter snippet.
+// Plain-text parts are tried first; if every plain-text candidate is empty or
+// strips to empty after sanitization, HTML parts are used as a fallback.
 func previewFromRaw(raw []byte) string {
 	header, body, ok := splitMessageHead(raw)
 	if !ok {
@@ -78,10 +117,27 @@ func previewFromRaw(raw []byte) string {
 	}
 	fields := parseHeaderFields(header)
 	mediaType, params := parseContentType(fields["content-type"])
-	source, ok := collectPreviewSource(body, mediaType, params, strings.ToLower(strings.TrimSpace(fields["content-transfer-encoding"])), 0)
-	if !ok {
-		return ""
+	cte := strings.ToLower(strings.TrimSpace(fields["content-transfer-encoding"]))
+
+	var plainSources, htmlSources []previewSource
+	collectPreviewSources(body, mediaType, params, cte, 0, &plainSources, &htmlSources)
+
+	for _, source := range plainSources {
+		if snippet := extractPreviewFromSource(source); snippet != "" {
+			return snippet
+		}
 	}
+	for _, source := range htmlSources {
+		if snippet := extractPreviewFromSource(source); snippet != "" {
+			return snippet
+		}
+	}
+	return ""
+}
+
+// extractPreviewFromSource decodes a single MIME part candidate and applies
+// HTML stripping (when applicable) and plain-text sanitization.
+func extractPreviewFromSource(source previewSource) string {
 	content := decodeTransferEncoding([]byte(source.content), source.cte)
 	text, err := decodeMIMEText(content, source.charset, source.isHTML)
 	if err != nil {
@@ -93,69 +149,72 @@ func previewFromRaw(raw []byte) string {
 	return snippetFromPlainText(text)
 }
 
-// collectPreviewSource finds the part that carries the readable body. A
-// text/plain part always wins; a text/html part is the fallback. Multipart
-// bodies are walked part by part, so inline "cid:" images never contribute
-// text.
-func collectPreviewSource(body []byte, mediaType string, params map[string]string, cte string, depth int) (previewSource, bool) {
+// collectPreviewSources walks the MIME tree and gathers readable text/plain
+// and text/html candidates while skipping attachments and non-text parts.
+func collectPreviewSources(body []byte, mediaType string, params map[string]string, cte string, depth int, plainOut, htmlOut *[]previewSource) {
 	if depth > 3 {
-		return previewSource{}, false
+		return
 	}
 	switch mediaType {
-	case "text/plain":
-		return previewSource{content: string(body), cte: cte, charset: params["charset"]}, true
-	case "text/html":
-		return previewSource{content: string(body), cte: cte, charset: params["charset"], isHTML: true}, true
-	case "":
+	case "text/plain", "":
 		// A message without Content-Type is plain text per RFC 2045.
-		return previewSource{content: string(body), cte: cte, charset: params["charset"]}, true
+		*plainOut = append(*plainOut, previewSource{content: string(body), cte: cte, charset: params["charset"]})
+		return
+	case "text/html":
+		*htmlOut = append(*htmlOut, previewSource{content: string(body), cte: cte, charset: params["charset"], isHTML: true})
+		return
 	}
 	if !strings.HasPrefix(mediaType, "multipart/") {
-		return previewSource{}, false
+		return
 	}
 	boundary := params["boundary"]
 	if boundary == "" {
-		return previewSource{}, false
+		return
 	}
-	var fallback previewSource
-	haveFallback := false
 	for _, part := range splitMultipartParts(body, boundary) {
 		partFields := parseHeaderFields(part.header)
+		if isAttachmentDisposition(partFields["content-disposition"]) {
+			continue
+		}
 		partType, partParams := parseContentType(partFields["content-type"])
 		partCTE := strings.ToLower(strings.TrimSpace(partFields["content-transfer-encoding"]))
 		if strings.HasPrefix(partType, "multipart/") {
-			nested, ok := collectPreviewSource(part.body, partType, partParams, partCTE, depth+1)
-			if ok && nested.isHTML {
-				if !haveFallback {
-					fallback, haveFallback = nested, true
-				}
-				continue
-			}
-			if ok {
-				return nested, true
-			}
+			collectPreviewSources(part.body, partType, partParams, partCTE, depth+1, plainOut, htmlOut)
 			continue
 		}
 		switch partType {
 		case "text/plain":
-			return previewSource{content: string(part.body), cte: partCTE, charset: partParams["charset"]}, true
+			*plainOut = append(*plainOut, previewSource{content: string(part.body), cte: partCTE, charset: partParams["charset"]})
 		case "text/html":
-			if !haveFallback {
-				fallback = previewSource{content: string(part.body), cte: partCTE, charset: partParams["charset"], isHTML: true}
-				haveFallback = true
-			}
+			*htmlOut = append(*htmlOut, previewSource{content: string(part.body), cte: partCTE, charset: partParams["charset"], isHTML: true})
 		}
 	}
-	return fallback, haveFallback
+}
+
+// isAttachmentDisposition reports whether a Content-Disposition header marks
+// the part as an attachment rather than inline message body content.
+func isAttachmentDisposition(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	disp, _, err := mime.ParseMediaType(value)
+	if err != nil {
+		disp = strings.TrimSpace(strings.Split(value, ";")[0])
+	}
+	return strings.EqualFold(disp, "attachment")
 }
 
 // snippetFromPlainText applies the snippet rules to a plain-text body:
-// quoted lines, quote headers and the signature block are dropped, the first
-// one or two remaining lines are kept, whitespace is collapsed and the
-// result is truncated.
+// invisible preheader fillers, quoted lines, quote headers, horizontal
+// dividers, newsletter URL/image placeholders, Markdown syntax and the
+// signature block are removed; clean lines are accumulated up to
+// previewMaxChars runes, whitespace is collapsed and the result is truncated.
 func snippetFromPlainText(text string) string {
+	text = invisibleFillerReplacer.Replace(text)
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
-	kept := make([]string, 0, 2)
+	kept := make([]string, 0, 4)
+	accumRunes := 0
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
@@ -173,13 +232,47 @@ func snippetFromPlainText(text string) string {
 		if signaturePattern.MatchString(trimmed) {
 			break // signature block starts here
 		}
-		kept = append(kept, trimmed)
-		if len(kept) == 2 {
+		if dividerLinePattern.MatchString(trimmed) {
+			continue // horizontal divider line
+		}
+		cleaned := cleanSnippetLine(trimmed)
+		if cleaned == "" {
+			continue
+		}
+		if len(kept) > 0 {
+			accumRunes++
+		}
+		kept = append(kept, cleaned)
+		accumRunes += utf8.RuneCountInString(cleaned)
+		if accumRunes > previewMaxChars {
 			break
 		}
 	}
-	snippet := cidReferencePattern.ReplaceAllString(strings.Join(kept, " "), "")
-	return truncateSnippet(collapseSpaces(snippet))
+	return truncateSnippet(collapseSpaces(strings.Join(kept, " ")))
+}
+
+// cleanSnippetLine strips newsletter auto-generated placeholders, URLs and
+// Markdown decoration from a single line while preserving readable text.
+func cleanSnippetLine(line string) string {
+	s := cidReferencePattern.ReplaceAllString(line, "")
+	s = viewImagePattern.ReplaceAllString(s, "")
+	s = markdownImagePattern.ReplaceAllString(s, "")
+	s = imagePlaceholderPattern.ReplaceAllString(s, "")
+	s = emptyMarkdownLinkPattern.ReplaceAllString(s, "")
+	s = markdownLinkPattern.ReplaceAllString(s, "$1")
+	s = wrappedURLPattern.ReplaceAllString(s, "")
+	s = bareURLPattern.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+	s = markdownHeadingPattern.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "**", "")
+	for range 2 {
+		next := markdownUnderlinePattern.ReplaceAllString(s, "${1}${2}${3}")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return collapseSpaces(s)
 }
 
 // collapseSpaces folds every run of whitespace into a single space.
@@ -196,15 +289,15 @@ func truncateSnippet(s string) string {
 	}
 	cut := previewMaxChars - 1 // room for the ellipsis
 	prefix := string(runes[:cut])
-	if idx := strings.LastIndex(prefix, " "); idx > 0 && idx >= cut/2 {
+	if idx := strings.LastIndex(prefix, " "); idx > 0 && utf8.RuneCountInString(prefix[:idx]) >= cut/2 {
 		prefix = prefix[:idx]
 	}
 	return strings.TrimRight(prefix, " ") + "…"
 }
 
 // htmlToPlainText renders an HTML body as plain text. Attributes (including
-// "cid:" image references) never become text, and script/style content is
-// dropped.
+// "cid:" image references) never become text, HTML entities are unescaped,
+// and head/script/style content is dropped.
 func htmlToPlainText(src string) string {
 	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	var out strings.Builder
@@ -216,24 +309,40 @@ func htmlToPlainText(src string) string {
 		case html.StartTagToken:
 			name, _ := tokenizer.TagName()
 			switch string(name) {
-			case "script", "style", "head":
+			case "body":
+				// HTML5 implicitly closes <head> when <body> starts.
+				skipDepth = 0
+				out.WriteByte('\n')
+			case "script", "style", "head", "title", "noscript", "template", "svg":
 				skipDepth++
-			case "br", "p", "div", "li", "tr", "blockquote", "table", "section", "article":
+			case "br", "hr", "p", "div", "li", "tr", "blockquote", "table", "section", "article",
+				"header", "footer", "main", "h1", "h2", "h3", "h4", "h5", "h6":
+				out.WriteByte('\n')
+			case "td", "th":
+				out.WriteByte(' ')
+			}
+		case html.SelfClosingTagToken:
+			name, _ := tokenizer.TagName()
+			switch string(name) {
+			case "br", "hr":
 				out.WriteByte('\n')
 			}
 		case html.EndTagToken:
 			name, _ := tokenizer.TagName()
 			switch string(name) {
-			case "script", "style", "head":
+			case "script", "style", "head", "title", "noscript", "template", "svg":
 				if skipDepth > 0 {
 					skipDepth--
 				}
-			case "p", "div", "li", "tr", "blockquote", "table", "section", "article":
+			case "p", "div", "li", "tr", "blockquote", "table", "section", "article",
+				"header", "footer", "main", "h1", "h2", "h3", "h4", "h5", "h6":
 				out.WriteByte('\n')
+			case "td", "th":
+				out.WriteByte(' ')
 			}
 		case html.TextToken:
 			if skipDepth == 0 {
-				out.Write(tokenizer.Text())
+				out.WriteString(html.UnescapeString(string(tokenizer.Text())))
 			}
 		}
 	}

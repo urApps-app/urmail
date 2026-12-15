@@ -118,9 +118,18 @@ func (c *imapConn) ConversationSummaries(ctx context.Context, folder string, val
 		rows[i].UIDValidity = validity
 	}
 	if preview {
-		err = c.attachPreviews(ctx, rows)
+		previewCtx, cancel := context.WithTimeout(ctx, listPreviewBudget)
+		previewErr := c.attachPreviews(previewCtx, rows)
+		deadline, _ := previewCtx.Deadline()
+		cancel()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if previewErr != nil && !isPreviewTimeout(previewErr, deadline) {
+			return nil, previewErr
+		}
 	}
-	return rows, err
+	return rows, nil
 }
 
 // ConversationUIDFlags fetches the current IMAP FLAGS for each specified UID in folder.

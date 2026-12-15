@@ -943,7 +943,8 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     );
     fireEvent.click(screen.getByTestId("security-badge-button"));
     const popover = screen.getByTestId("security-details-popover");
-    expect(popover.className).toContain("absolute");
+    expect(popover.className).toContain("fixed");
+    expect(popover.parentElement).toBe(document.body);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("security-details-popover")).toBeNull();
   });
@@ -1078,26 +1079,83 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     expect(onReplyAll).toHaveBeenCalledTimes(1);
   });
 
-  it("toggles AI panel from toolbar sparkle button and houses View Headers / Download EML in More menu", async () => {
-    render(
-      <WebmailReadingPane
-        message={{ ...mockMessage, uid_validity: 42 }}
-        folderEnc="INBOX"
-      />,
-    );
+  it("hides toolbar AI button when no reading AI tasks exist and opens embedded AI panel when available", async () => {
+    const mailboxApi = await import("@/features/mailbox/mailbox-api");
+    const sessionSpy = vi
+      .spyOn(mailboxApi, "hasMailboxSession")
+      .mockReturnValue(true);
+    const reqSpy = vi
+      .spyOn(mailboxApi, "mailboxRequest")
+      .mockImplementation(async (path: string) => {
+        if (path.endsWith("/tasks")) return { tasks: [] };
+        if (path.endsWith("/summaries")) return { summaries: [] };
+        return {};
+      });
 
-    const aiDisclosure = screen.getByTestId("reading-ai-panel-disclosure");
-    expect(aiDisclosure.getAttribute("data-open")).toBe("false");
+    try {
+      const { unmount } = render(
+        <WebmailReadingPane
+          message={{ ...mockMessage, uid_validity: 42 }}
+          folderEnc="INBOX"
+        />,
+      );
 
-    const aiToggle = screen.getByTestId("reading-ai-toggle");
-    fireEvent.click(aiToggle);
-    expect(aiDisclosure.getAttribute("data-open")).toBe("true");
+      // No AI reading tasks -> toolbar Sparkle toggle stays completely absent.
+      await waitFor(() => expect(reqSpy).toHaveBeenCalled());
+      expect(screen.queryByTestId("reading-ai-toggle")).toBeNull();
 
-    const moreTrigger = screen.getByTestId("reading-more-actions-button");
-    fireEvent.keyDown(moreTrigger, { key: "Enter" });
-    await waitFor(() => {
-      expect(screen.getByTestId("reading-view-headers-button")).toBeTruthy();
-      expect(screen.getByTestId("reading-download-eml-button")).toBeTruthy();
-    });
+      // More menu still houses View Headers & Download EML.
+      const moreTrigger = screen.getByTestId("reading-more-actions-button");
+      fireEvent.keyDown(moreTrigger, { key: "Enter" });
+      await waitFor(() => {
+        expect(screen.getByTestId("reading-view-headers-button")).toBeTruthy();
+        expect(screen.getByTestId("reading-download-eml-button")).toBeTruthy();
+      });
+
+      unmount();
+
+      // When reading AI tasks are available, toggle opens embedded panel smoothly.
+      reqSpy.mockImplementation(async (path: string) => {
+        if (path.endsWith("/tasks")) {
+          return {
+            tasks: [
+              {
+                task: "summary@1",
+                app: "urmail-ai",
+                delegated: true,
+                cloud_consent: true,
+              },
+            ],
+          };
+        }
+        if (path.endsWith("/summaries")) return { summaries: [] };
+        return {};
+      });
+
+      render(
+        <WebmailReadingPane
+          message={{ ...mockMessage, uid: 405, uid_validity: 42 }}
+          folderEnc="INBOX"
+        />,
+      );
+
+      const aiToggle = await screen.findByTestId("reading-ai-toggle");
+      const aiDisclosure = screen.getByTestId("reading-ai-panel-disclosure");
+      expect(aiDisclosure.getAttribute("data-open")).toBe("false");
+
+      fireEvent.click(aiToggle);
+      expect(aiDisclosure.getAttribute("data-open")).toBe("true");
+      expect(
+        await screen.findByTestId("mailbox-ai-embedded-panel"),
+      ).toBeTruthy();
+
+      // Closing keeps the panel mounted inside the closing disclosure so results persist.
+      fireEvent.click(aiToggle);
+      expect(aiDisclosure.getAttribute("data-open")).toBe("false");
+      expect(screen.getByTestId("mailbox-ai-embedded-panel")).toBeTruthy();
+    } finally {
+      reqSpy.mockRestore();
+      sessionSpy.mockRestore();
+    }
   });
 });

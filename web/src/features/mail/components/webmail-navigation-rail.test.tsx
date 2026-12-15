@@ -400,4 +400,16 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
 
     requestSpy.mockRestore();
   });
+
+  it("does not render a duplicate calendar reminder bell in the rail footer", () => {
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        onOpenCalendar={vi.fn()}
+        quota={{ used_bytes: 1024, quota_bytes: 10240 }}
+      />,
+    );
+    expect(screen.getByTestId("webmail-quota-bar")).toBeTruthy();
+    expect(screen.queryByTestId("webmail-reminder-bell")).toBeNull();
+  });
 });
