@@ -289,6 +289,12 @@ PLAN
     # holder picks up the same values.
     ensure_env_secret_append .env URMAIL_PLUGIN_HOST_CONTROL_SECRET 32
     ensure_env_secret_append .env URMAIL_PLUGIN_HOOK_SECRET 32
+    ensure_env_secret_append .env URMAIL_METRICS_TOKEN 24
+    if [ -f scripts/prometheus-metrics-token.sh ]; then
+        # shellcheck source=scripts/prometheus-metrics-token.sh
+        . scripts/prometheus-metrics-token.sh
+        sync_prometheus_metrics_token .env "$DATA_ROOT" || warn "failed to sync prometheus metrics.token"
+    fi
 
     # ---- 5. build + up (auto-migrate off on the release path) ---------------
     # Caddy render (§1.3, fail-closed): a configured renderer must succeed

@@ -479,7 +479,7 @@ fi
 
 # ---- 7. hardened directories, keys & bootstrap TLS -----------------------
 if [ "$DRY_RUN" = 1 ]; then
-    printf '[dry-run] would prepare directories, master.key, bootstrap SAN TLS cert, and seed Caddyfile under %s\n' "$DATA_ROOT"
+    printf '[dry-run] would prepare directories, master.key, metrics.token, bootstrap SAN TLS cert, and seed Caddyfile under %s\n' "$DATA_ROOT"
 else
     [ -d compose ] && chmod -R a+rX compose || true
     install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
@@ -508,6 +508,12 @@ else
         chmod 0600 "$DATA_ROOT/config/master.key"
         log "generated 32-byte master.key"
     fi
+
+    [ -f scripts/prometheus-metrics-token.sh ] || die "scripts/prometheus-metrics-token.sh missing"
+    # shellcheck source=scripts/prometheus-metrics-token.sh
+    . scripts/prometheus-metrics-token.sh
+    sync_prometheus_metrics_token .env "$DATA_ROOT" || die "cannot sync prometheus metrics.token"
+    log "synced prometheus metrics.token (chmod 0400)"
 
     panel_cert="$DATA_ROOT/certs/panel/fullchain.pem"
     panel_key="$DATA_ROOT/certs/panel/privkey.pem"
@@ -574,6 +580,24 @@ case $svc in *healthy*) log "urmaild healthy" ;;
     *) die "urmaild did not become healthy in 10m; inspect: docker compose logs urmaild" ;;
 esac
 docker compose exec -T urmaild curl -fsS http://127.0.0.1:8080/api/v1/healthz >/dev/null
+
+if [ "$OBSERVABILITY_MODE" = "on" ]; then
+    prom_ok=0
+    prom_deadline=$(( $(date +%s) + 45 ))
+    while [ "$(date +%s)" -lt "$prom_deadline" ]; do
+        prom_targets=$(docker compose exec -T prometheus wget -qO- "http://127.0.0.1:${URMAIL_PROMETHEUS_PORT:-9090}/api/v1/targets" 2>/dev/null || true)
+        if printf '%s' "$prom_targets" | grep -q '"scrapePool":"urmaild"' && printf '%s' "$prom_targets" | grep -q '"scrapeUrl":"http://urmaild:8080/internal/metrics"[^}]*"health":"up"'; then
+            prom_ok=1
+            break
+        fi
+        sleep 3
+    done
+    if [ "$prom_ok" = 1 ]; then
+        log "prometheus scraping urmaild /internal/metrics (up)"
+    else
+        warn "prometheus target urmaild did not report up within 45s; inspect $DATA_ROOT/config/prometheus/metrics.token and prometheus logs"
+    fi
+fi
 
 # ---- 9. bootstrap admin + primary domain + initial reconcile -------------
 pw_file="$DATA_ROOT/config/.initial-admin-password"
