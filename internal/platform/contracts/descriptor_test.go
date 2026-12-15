@@ -21,9 +21,10 @@ var builtinProviderContractIDs = []string{
 
 func TestBuiltinDescriptorsCoverAllProviderContracts(t *testing.T) {
 	set := BuiltinDescriptors()
-	// 13 个内建 Provider 契约 + M4 的 6 个邮件管线契约 + M3 的 2 个契约 + M5 的 2 个可写来源契约（后三者 Builtin=false，经 With 叠加）。
-	if set.Len() != 13+len(PipelineContractIDs())+len(M3ContractIDs())+len(SyncContractIDs()) {
-		t.Fatalf("core descriptors = %d, want %d", set.Len(), 13+len(PipelineContractIDs())+len(M3ContractIDs())+len(SyncContractIDs()))
+	// 13 个内建 Provider 契约 + M4 的 6 个邮件管线契约 + M3 的 2 个契约 + M5 的 2 个可写来源契约 + 2.9.0 的 1 个 MCP 服务器契约（后四者 Builtin=false，经 With 叠加）。
+	wantTotal := 13 + len(PipelineContractIDs()) + len(M3ContractIDs()) + len(SyncContractIDs()) + len(MCPServerContractIDs())
+	if set.Len() != wantTotal {
+		t.Fatalf("core descriptors = %d, want %d", set.Len(), wantTotal)
 	}
 	registry := CurrentCoreContracts("2.0.0").Providers
 	if len(registry) != 13 {
@@ -45,7 +46,7 @@ func TestBuiltinDescriptorsCoverAllProviderContracts(t *testing.T) {
 		}
 	}
 	for _, id := range set.IDs() {
-		if !slices.Contains(builtinProviderContractIDs, id) && !IsPipelineContract(id) && !IsM3Contract(id) && !IsSyncContract(id) {
+		if !slices.Contains(builtinProviderContractIDs, id) && !IsPipelineContract(id) && !IsM3Contract(id) && !IsSyncContract(id) && !slices.Contains(MCPServerContractIDs(), id) {
 			t.Fatalf("unexpected builtin descriptor %s", id)
 		}
 	}
@@ -189,7 +190,7 @@ func TestDescriptorSetWithOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := 13 + len(PipelineContractIDs()) + len(M3ContractIDs()) + len(SyncContractIDs())
+	base := 13 + len(PipelineContractIDs()) + len(M3ContractIDs()) + len(SyncContractIDs()) + len(MCPServerContractIDs())
 	if set.Len() != base+1 || BuiltinDescriptors().Len() != base {
 		t.Fatalf("overlay must not mutate the builtin set: %d / %d", set.Len(), BuiltinDescriptors().Len())
 	}

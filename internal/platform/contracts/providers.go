@@ -168,6 +168,10 @@ func (p *Providers) extAccessEntries() []string {
 				entries = append(entries, entry)
 				continue
 			}
+			if entry, ok := mcpServerAccessEntry(contract, raw); ok {
+				entries = append(entries, entry)
+				continue
+			}
 			if id, ok := ExtDeclarationID(raw); ok {
 				entries = append(entries, "ext:"+contract+":"+id)
 				continue

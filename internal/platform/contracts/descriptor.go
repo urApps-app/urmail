@@ -297,7 +297,8 @@ func buildBuiltinDescriptors() DescriptorSet {
 		byID[spec.id] = d
 	}
 	overlay := append(pipelineDescriptors(), m3Descriptors()...)
-	overlay = append(overlay, syncDescriptors()...) // M5：可写来源契约（sync.go）
+	overlay = append(overlay, syncDescriptors()...)      // M5：可写来源契约（sync.go）
+	overlay = append(overlay, mcpServerDescriptors()...) // 2.9.0：独立 MCP 服务器单例契约（mcp_server.go）
 	set, err := DescriptorSet{byID: byID}.With(overlay...)
 	if err != nil {
 		panic("contracts: invalid builtin overlay descriptors: " + err.Error())

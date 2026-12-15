@@ -106,6 +106,8 @@ func validateRemoteServiceDecls(m *Manifest) (map[string]plugingo.RemoteServiceD
 				return nil, fmt.Errorf("%w: remote service %q: contract %q is not a callable contract", ErrInvalidManifest, d.ID, c)
 			case c == plugingo.ProviderMCPTool:
 				return nil, fmt.Errorf("%w: remote service %q: bind MCP tools with the tool's own \"service\" field, not through contracts", ErrInvalidManifest, d.ID)
+			case c == plugingo.ProviderMCPServer:
+				return nil, fmt.Errorf("%w: remote service %q: %q must run in WASM and cannot be bound to a remote service", ErrInvalidManifest, d.ID, c)
 			case !slices.Contains(declared, c):
 				return nil, fmt.Errorf("%w: remote service %q binds %q but the application declares no provider for it", ErrInvalidManifest, d.ID, c)
 			}

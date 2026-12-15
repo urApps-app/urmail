@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
@@ -53,9 +54,11 @@ func (c ProviderClient) Call(ctx context.Context, pluginID string, input pluging
 		input.MailboxID <= 0 || input.ID == "" {
 		return plugingo.ProviderResponse{}, fmt.Errorf("invalid provider request")
 	}
-	if h := remoteDispatcher.Load(); h != nil {
-		if resp, handled, err := h.d.CallRemote(ctx, pluginID, input); handled {
-			return resp, err
+	if input.Contract != plugingo.ProviderMCPServer {
+		if h := remoteDispatcher.Load(); h != nil {
+			if resp, handled, err := h.d.CallRemote(ctx, pluginID, input); handled {
+				return resp, err
+			}
 		}
 	}
 	base, err := url.Parse(strings.TrimSpace(c.BaseURL))
@@ -67,7 +70,13 @@ func (c ProviderClient) Call(ctx context.Context, pluginID string, input pluging
 	if err != nil {
 		return plugingo.ProviderResponse{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, contracts.ProviderTimeout(input.Contract))
+	timeout := contracts.ProviderTimeout(input.Contract)
+	if input.Contract == plugingo.ProviderMCPServer {
+		// Allow plugins declaring mcp.server@1 timeout_ms up to the 60s hard cap
+		// while pluginhost enforces the manifest-declared budget.
+		timeout = time.Duration(contracts.MCPServerMaxTimeoutMS) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.JoinPath("_internal", "providers", pluginID).String(), bytes.NewReader(body))
 	if err != nil {

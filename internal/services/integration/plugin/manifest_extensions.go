@@ -97,7 +97,10 @@ func validateExtensionDeclarations(m *Manifest) error {
 	if err := validatePipelineManifest(m); err != nil {
 		return err
 	}
-	return validateRemoteManifest(m)
+	if err := validateRemoteManifest(m); err != nil {
+		return err
+	}
+	return validateMCPServerManifest(m)
 }
 
 // rejectV5OnlyExtensions 拒绝在遗留 v4 清单里使用 M0 新字段：它们只属于 Manifest v5。

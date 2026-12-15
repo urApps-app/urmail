@@ -928,6 +928,10 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 	if pkg.Manifest.UsesRemoteServices() && (opts.AllowUnsigned || publisher != OfficialPublisher) {
 		return PackageRecord{}, ErrRemoteOfficialOnly
 	}
+	// mcp.server@1 承载核心 /mcp 网关入口：仅限官方签名包声明（MCP-02 / AP-17）。
+	if pkg.Manifest.UsesMCPServer() && (opts.AllowUnsigned || publisher != OfficialPublisher) {
+		return PackageRecord{}, ErrMCPServerOfficialOnly
+	}
 	archiveBytes := pkg.Archive
 	report := evaluateManifestCompat(core, pkg.Manifest)
 	if !report.Compatible && !opts.ForceInstallDisabled {
@@ -1244,6 +1248,20 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 
 	if err := s.ensurePublisherNotRevoked(ctx, vs, p.Publisher); err != nil {
 		return PluginRecord{}, err
+	}
+
+	// mcp.server@1 为全局单例契约：同一时刻最多允许 1 个已启用的提供方。
+	if p.Manifest.UsesMCPServer() {
+		existing, lerr := s.store.ListPlugins(ctx)
+		if lerr != nil {
+			return PluginRecord{}, lerr
+		}
+		for _, other := range existing {
+			if other.ID != pluginID && other.Enabled && other.Manifest.UsesMCPServer() {
+				return PluginRecord{}, fmt.Errorf("%w: %q is already enabled as the active %s provider",
+					ErrMCPServerConflict, other.ID, contracts.ProviderMCPServer)
+			}
+		}
 	}
 
 	report := evaluateManifestCompat(s.CoreContractsCtx(ctx), p.Manifest)

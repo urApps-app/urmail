@@ -51,6 +51,9 @@ const (
 	HostCapabilityCollections = "core:collections@1"
 	HostCapabilityJobs        = "core:jobs@1"
 	HostCapabilityBroker      = "core:broker@1"
+	// 2.9.0 新增（独立 MCP 插件底座）：成员邮箱统一数据能力与跨插件工具安全代理。
+	HostCapabilityMail     = plugingo.HostCapMail
+	HostCapabilityAppTools = plugingo.HostCapAppTools
 )
 
 // PlaceholderHostCapabilities 返回 M0 仅占位（处理器尚未实现）的宿主能力。
@@ -307,6 +310,17 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 		// M0 占位宿主能力（EX-21）：已注册、可声明与批准；处理器 M1 才实现。
 		for _, id := range PlaceholderHostCapabilities() {
 			core.HostCapabilities[id] = ContractEntry{ID: id, Kind: "host_capability", Version: "1", State: StateActive, Placeholder: true}
+		}
+	}
+	hasMCPHostCaps := true
+	if parsed, err := ParseSemVer(urmailVersion); err == nil {
+		if parsed.Major < 2 || (parsed.Major == 2 && parsed.Minor < 9) {
+			hasMCPHostCaps = false
+		}
+	}
+	if hasMCPHostCaps {
+		for _, id := range MCPHostCapabilities() {
+			core.HostCapabilities[id] = ContractEntry{ID: id, Kind: "host_capability", Version: "1", State: StateActive}
 		}
 	}
 	if hostABI == "2.0.0" {

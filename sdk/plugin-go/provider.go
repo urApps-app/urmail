@@ -27,6 +27,13 @@ type ProviderRequest struct {
 	RequestID string          `json:"request_id,omitempty"`
 	MailboxID int64           `json:"mailbox_id"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
+	// CallerScopes, CallerAuthType, and EnforceCallerScopes carry the calling
+	// token's scope boundary on externally authenticated provider invocations
+	// (such as mcp.server@1) so downstream host_call requests enforce
+	// Calling Token Scopes ∩ Plugin Approved Scopes ∩ Mailbox Grant Scopes.
+	CallerScopes        []string `json:"caller_scopes,omitempty"`
+	CallerAuthType      string   `json:"caller_auth_type,omitempty"`
+	EnforceCallerScopes bool     `json:"enforce_caller_scopes,omitempty"`
 }
 
 // ProviderResponse carries contract-specific data or a machine-readable error code.
