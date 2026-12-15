@@ -14,6 +14,7 @@ import {
   Eye,
   FileCode2,
   FileText,
+  Globe,
   History,
   Inbox,
   LayoutGrid,
@@ -357,7 +358,26 @@ export function PluginsInstalledPage() {
     setRefreshing(true);
     try {
       if (canWritePlugins) {
-        await syncAllCatalogSources().catch(() => undefined);
+        try {
+          const syncRes = await syncAllCatalogSources();
+          if (syncRes.failed > 0) {
+            const reasons = (syncRes.errors ?? [])
+              .map((item) => {
+                const msg = item.error?.trim();
+                if (!msg) return "";
+                return item.name ? `${item.name}: ${msg}` : msg;
+              })
+              .filter(Boolean);
+            toast.error(
+              t("page.plugins.catalog_sync_failed", {
+                reason: reasons.join("; ") || String(syncRes.failed),
+                defaultValue: "Catalog sync failed: {{reason}}",
+              }),
+            );
+          }
+        } catch (err) {
+          toast.error(errorMessage(err));
+        }
       }
       await refreshAfterMutation();
     } finally {
@@ -1674,6 +1694,18 @@ export function PluginsInstalledPage() {
                     {t("page.plugins.store_import_declarative", {
                       defaultValue: "导入自建应用 (JSON)",
                     })}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    asChild
+                    data-testid="app-center-manage-sources"
+                  >
+                    <Link to="/console/plugins/sources">
+                      <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t("page.plugins.manage_sources", {
+                        defaultValue: "管理目录源",
+                      })}
+                    </Link>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

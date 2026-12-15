@@ -2499,6 +2499,7 @@
   "page.plugins.catalog_empty_title": "No catalog plugins found",
   "page.plugins.catalog_search_placeholder": "Search catalog plugins…",
   "page.plugins.catalog_sources_heading": "Catalog Sources",
+  "page.plugins.catalog_sync_failed": "Catalog sync failed: {{reason}}",
   "page.plugins.catalog_title": "App catalog",
   "page.plugins.col_plugin": "Plugin",
   "page.plugins.col_status": "Status",

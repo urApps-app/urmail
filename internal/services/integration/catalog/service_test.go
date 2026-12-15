@@ -592,3 +592,102 @@ func TestIndexDecodeSupportsTextdomainAndLocalizedMeta(t *testing.T) {
 		t.Fatalf("expected core_sdk preserved on release compatibility: %+v", idx.Plugins[0].Releases[0].Compatibility)
 	}
 }
+
+func TestSyncSourceRetriesWithCacheBustOnSplitCDNSignatureMismatch(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+
+	now := time.Now().UTC()
+	expiresAt := now.Add(24 * time.Hour)
+	idxNew := Index{
+		SchemaVersion: 1,
+		Sequence:      25,
+		GeneratedAt:   now,
+		ExpiresAt:     &expiresAt,
+		Publisher:     "urmail-official",
+		Plugins: []CatalogItem{
+			{
+				ID:        "external-mail",
+				Name:      "External Mail",
+				Kind:      KindPlugin,
+				Publisher: "urmail-official",
+				Releases: []ReleaseEntry{
+					{
+						Version: "4.1.0",
+						Digest:  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					},
+				},
+			},
+		},
+	}
+	rawNew, err := json.Marshal(idxNew)
+	if err != nil {
+		t.Fatalf("marshal index: %v", err)
+	}
+	sigNew, err := SignIndex(rawNew, priv)
+	if err != nil {
+		t.Fatalf("sign new index: %v", err)
+	}
+	sigStale, err := SignIndex([]byte(`{"sequence":24}`), priv)
+	if err != nil {
+		t.Fatalf("sign stale index: %v", err)
+	}
+
+	var seenCB []string
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		cb := req.URL.Query().Get("_cb")
+		if cb != "" {
+			seenCB = append(seenCB, cb)
+		}
+		var body []byte
+		switch {
+		case req.URL.Path == "/index.json":
+			body = rawNew
+		case req.URL.Path == "/index.json.sig":
+			// Without cache-busting query, simulate stale CDN signature from sequence 24.
+			if cb == "" {
+				body = []byte(sigStale)
+			} else {
+				body = []byte(sigNew)
+			}
+		default:
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+				Header:     make(http.Header),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewReader(body)),
+			Header:     make(http.Header),
+		}, nil
+	})
+
+	store := newMemStore()
+	svc := NewService(store, &http.Client{Transport: rt})
+	src, err := svc.AddSource(context.Background(), SourceRecord{
+		Name:         "official",
+		IndexURL:     "https://catalog.example.test/index.json",
+		Publisher:    "urmail-official",
+		PublicKeyB64: pubB64,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("AddSource: %v", err)
+	}
+
+	got, err := svc.SyncSource(context.Background(), src.ID)
+	if err != nil {
+		t.Fatalf("SyncSource failed despite valid cache-busted retry: %v", err)
+	}
+	if got.Sequence != 25 {
+		t.Fatalf("got sequence %d, want 25", got.Sequence)
+	}
+	if len(seenCB) != 2 || seenCB[0] != seenCB[1] {
+		t.Fatalf("expected matching _cb on retry pair, got %v", seenCB)
+	}
+}

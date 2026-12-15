@@ -18,6 +18,15 @@ import * as pluginsApi from "./api";
 const h = vi.hoisted(() => ({
   isSuperAdmin: true,
   canWritePlugins: true,
+  toastError: vi.fn(),
+}));
+
+vi.mock("@/components/ui/toast", () => ({
+  toast: {
+    error: (...args: unknown[]) => h.toastError(...args),
+    success: vi.fn(),
+    info: vi.fn(),
+  },
 }));
 
 vi.mock("@/app/auth-context", () => ({
@@ -78,6 +87,7 @@ vi.mock("./api", async (importOriginal) => {
     listSafeMode: vi.fn(),
     listCatalogUpdates: vi.fn(),
     listCatalogEntriesWithMeta: vi.fn(),
+    syncAllCatalogSources: vi.fn(),
     getBuiltinAppVisibility: vi.fn(),
     putBuiltinAppVisibility: vi.fn(),
     enablePlugin: vi.fn(),
@@ -128,6 +138,10 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
     h.canWritePlugins = true;
     vi.mocked(pluginsApi.listSafeMode).mockResolvedValue([]);
     vi.mocked(pluginsApi.listCatalogUpdates).mockResolvedValue([]);
+    vi.mocked(pluginsApi.syncAllCatalogSources).mockResolvedValue({
+      synced: 1,
+      failed: 0,
+    });
     vi.mocked(pluginsApi.listCatalogEntriesWithMeta).mockResolvedValue({
       entries: [
         {
@@ -372,5 +386,37 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
         name: "page.open_platform.plugins.ack_safe_mode",
       }),
     ).toBeTruthy();
+  });
+
+  it("surfaces catalog sync errors on Refresh and exposes Manage Sources in the more-actions menu", async () => {
+    vi.mocked(pluginsApi.syncAllCatalogSources).mockResolvedValue({
+      synced: 0,
+      failed: 1,
+      errors: [
+        {
+          source_id: 1,
+          name: "official",
+          error: "catalog: index signature verification failed",
+        },
+      ],
+    });
+    renderPage();
+    await screen.findByRole("link", { name: "Alpha" });
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => {
+      expect(h.toastError).toHaveBeenCalledWith(
+        "Catalog sync failed: official: catalog: index signature verification failed",
+      );
+    });
+
+    const moreTrigger = screen.getByTestId("app-center-more-actions");
+    fireEvent.keyDown(moreTrigger, { key: "Enter" });
+    const manageSourcesItem = await screen.findByTestId(
+      "app-center-manage-sources",
+    );
+    expect(manageSourcesItem.getAttribute("href")).toBe(
+      "/console/plugins/sources",
+    );
   });
 });

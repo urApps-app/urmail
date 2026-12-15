@@ -2499,6 +2499,7 @@
   "page.plugins.catalog_empty_title": "未找到市场插件",
   "page.plugins.catalog_search_placeholder": "搜索市场插件…",
   "page.plugins.catalog_sources_heading": "目录源",
+  "page.plugins.catalog_sync_failed": "目录源同步失败：{{reason}}",
   "page.plugins.catalog_title": "应用市场",
   "page.plugins.col_plugin": "插件",
   "page.plugins.col_status": "状态",

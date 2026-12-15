@@ -198,18 +198,34 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 		}
 	}
 
+	sigURL := src.IndexURL + ".sig"
 	rawIndex, err := s.fetchBounded(ctx, src.IndexURL, maxIndexBytes)
 	if err != nil {
 		return recordErr(fmt.Errorf("%w: index: %w", ErrFetchFailed, err))
 	}
 
-	rawSig, err := s.fetchBounded(ctx, src.IndexURL+".sig", maxSigBytes)
+	rawSig, err := s.fetchBounded(ctx, sigURL, maxSigBytes)
 	if err != nil {
 		return recordErr(fmt.Errorf("%w: signature: %w", ErrFetchFailed, err))
 	}
 
 	if err := VerifyIndex(rawIndex, string(rawSig), src.PublicKeyB64); err != nil {
-		return recordErr(err)
+		// CDNs such as raw.githubusercontent.com (Fastly) cache index.json and
+		// index.json.sig independently and ignore client Cache-Control: no-cache.
+		// On a signature mismatch, retry once with a shared cache-busting query
+		// parameter so both files are fetched fresh together.
+		if errors.Is(err, ErrInvalidSignature) {
+			cb := fmt.Sprintf("%d", s.now().UnixNano())
+			retryIdx, idxErr := s.fetchBounded(ctx, appendCacheBust(src.IndexURL, cb), maxIndexBytes)
+			retrySig, sigErr := s.fetchBounded(ctx, appendCacheBust(sigURL, cb), maxSigBytes)
+			if idxErr == nil && sigErr == nil && VerifyIndex(retryIdx, string(retrySig), src.PublicKeyB64) == nil {
+				rawIndex = retryIdx
+				err = nil
+			}
+		}
+		if err != nil {
+			return recordErr(err)
+		}
 	}
 
 	var idx Index
@@ -343,6 +359,17 @@ func (s *Service) AvailableUpdates(
 		})
 	}
 	return updates, nil
+}
+
+func appendCacheBust(rawURL, token string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Set("_cb", token)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (s *Service) fetchBounded(ctx context.Context, targetURL string, maxBytes int64) ([]byte, error) {

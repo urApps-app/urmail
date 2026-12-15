@@ -100,6 +100,11 @@ export async function ackSafeMode(
 export interface CatalogSyncAllResult {
   synced: number;
   failed: number;
+  errors?: Array<{
+    source_id?: number;
+    name?: string;
+    error?: string;
+  }>;
   last_synced_at?: string;
 }
 
