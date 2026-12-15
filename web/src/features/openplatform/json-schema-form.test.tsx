@@ -1,7 +1,16 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { JsonSchemaForm } from "./json-schema-form";
+
+const translations: Record<string, string> = {};
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: { defaultValue?: string }) =>
+      translations[key] ?? opts?.defaultValue ?? key,
+  }),
+}));
 
 const telegramPolicySchema = {
   type: "object",
@@ -148,5 +157,56 @@ describe("JsonSchemaForm", () => {
 
     fireEvent.change(input, { target: { value: "new-secret-123" } });
     expect(latest.bot_token).toBe("new-secret-123");
+  });
+
+  it("translates field title_key, description_key, and x-enum-label-keys", () => {
+    translations["plugin.urmail-mcp.config.min_confirm_tier.title"] =
+      "最低二次确认档位";
+    translations["plugin.urmail-mcp.config.min_confirm_tier.description"] =
+      "设定全组织最低安全基线";
+    translations["plugin.urmail-mcp.config.min_confirm_tier.enum.balanced"] =
+      "平衡档";
+    translations["plugin.urmail-mcp.config.min_confirm_tier.enum.strict"] =
+      "严格档";
+
+    try {
+      const schema = {
+        type: "object",
+        properties: {
+          min_confirm_tier: {
+            type: "string",
+            title: "Minimum Confirmation Tier",
+            title_key: "plugin.urmail-mcp.config.min_confirm_tier.title",
+            description: "Enforce minimum baseline",
+            description_key:
+              "plugin.urmail-mcp.config.min_confirm_tier.description",
+            enum: ["balanced", "strict"],
+            "x-enum-label-keys": {
+              balanced:
+                "plugin.urmail-mcp.config.min_confirm_tier.enum.balanced",
+              strict: "plugin.urmail-mcp.config.min_confirm_tier.enum.strict",
+            },
+            default: "balanced",
+          },
+        },
+      };
+
+      render(
+        <JsonSchemaForm
+          schema={schema}
+          value={{ min_confirm_tier: "balanced" }}
+          i18nPrefix="plugin.urmail-mcp.config"
+          onChange={() => {}}
+        />,
+      );
+
+      expect(screen.getByText("最低二次确认档位")).toBeTruthy();
+      expect(screen.getByText("设定全组织最低安全基线")).toBeTruthy();
+      expect(screen.getByText("平衡档")).toBeTruthy();
+    } finally {
+      for (const k of Object.keys(translations)) {
+        delete translations[k];
+      }
+    }
   });
 });

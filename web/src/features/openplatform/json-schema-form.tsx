@@ -42,9 +42,12 @@ export interface SchemaSection {
 interface SchemaProperty {
   type?: string;
   title?: string;
+  title_key?: string;
   description?: string;
+  description_key?: string;
   default?: unknown;
   enum?: string[];
+  "x-enum-label-keys"?: Record<string, string>;
   format?: string;
   items?: SchemaProperty;
   properties?: Record<string, SchemaProperty>;
@@ -696,15 +699,20 @@ function renderSchemaField(
   const fieldId = prefix ? `${prefix}.${key}` : key;
   const currentVal = value[key] ?? prop.default;
   const label =
-    i18nPrefix && t
-      ? t(`${i18nPrefix}.${fieldId}.title`, { defaultValue: prop.title ?? key })
-      : (prop.title ?? key);
+    t && prop.title_key
+      ? t(prop.title_key, { defaultValue: prop.title ?? key })
+      : i18nPrefix && t
+        ? t(`${i18nPrefix}.${fieldId}.title`, { defaultValue: prop.title ?? key })
+        : (prop.title ?? key);
   const description =
-    i18nPrefix && t
-      ? t(`${i18nPrefix}.${fieldId}.description`, {
-          defaultValue: prop.description ?? "",
-        }) || undefined
-      : prop.description;
+    t && prop.description_key
+      ? t(prop.description_key, { defaultValue: prop.description ?? "" }) ||
+        undefined
+      : i18nPrefix && t
+        ? t(`${i18nPrefix}.${fieldId}.description`, {
+            defaultValue: prop.description ?? "",
+          }) || undefined
+        : prop.description;
   const fieldActions = prop["x-actions"];
 
   if (prop.type === "boolean") {
@@ -754,11 +762,25 @@ function renderSchemaField(
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {prop.enum.map((opt) => (
-              <SelectItem key={toSelectValue(opt)} value={toSelectValue(opt)}>
-                {opt || "—"}
-              </SelectItem>
-            ))}
+            {prop.enum.map((opt) => {
+              const enumLabelKey =
+                prop["x-enum-label-keys"]?.[opt] ??
+                (i18nPrefix && opt
+                  ? `${i18nPrefix}.${fieldId}.enum.${opt}`
+                  : undefined);
+              const optLabel =
+                enumLabelKey && t
+                  ? t(enumLabelKey, { defaultValue: opt || "—" })
+                  : opt || "—";
+              return (
+                <SelectItem
+                  key={toSelectValue(opt)}
+                  value={toSelectValue(opt)}
+                >
+                  {optLabel}
+                </SelectItem>
+              );
+            })}
           </SelectContent>
         </Select>
         {description && (
