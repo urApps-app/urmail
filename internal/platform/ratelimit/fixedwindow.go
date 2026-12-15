@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// FixedWindow 是进程内的按键固定窗口限流器（M3：令牌端点失败限流、MCP 工具每用户每工具限流）。
+// FixedWindow 是进程内的按键固定窗口限流器（M3：令牌端点失败限流、core:app_tools@1 每用户每工具限流）。
 // 零值不可用，使用 NewFixedWindow。并发安全；过期桶在访问时惰性清理。
 type FixedWindow struct {
 	max    int
