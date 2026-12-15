@@ -1,0 +1,28 @@
+{
+  "description": "http 数据源禁止声明 headers / method / body 凭据或写属性",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "bad": {
+        "kind": "http",
+        "url": "https://example.com/api",
+        "headers": { "Authorization": "Bearer secret" },
+        "method": "POST"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/data/bad/headers"
+    },
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/data/bad/method"
+    }
+  ]
+}

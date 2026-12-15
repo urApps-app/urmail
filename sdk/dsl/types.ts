@@ -8,7 +8,7 @@
 /** DSL 文档主版本（文档字段 `dsl`）。 */
 export const CURRENT_DSL = 1;
 /** 核心渲染器的 SemVer，与 Go 的 contracts.CurrentDSL 一致，用于 `compatibility.dsl` 协商。 */
-export const DSL_VERSION = "1.0.0";
+export const DSL_VERSION = "1.1.0";
 
 /** 受限表达式包装：`{"$expr": "concat(row.name, ' - ', row.stage)"}`。 */
 export interface Expr {
@@ -93,8 +93,23 @@ export interface StaticSource {
     value?: JsonValue;
 }
 
+/** 受控只读公开 HTTPS JSON 数据源（DSL 1.1+）：由核心服务端代理，禁止凭据与站内数据外泄。 */
+export interface HttpSource {
+    kind: "http";
+    url: string;
+    query?: Record<string, DynScalar>;
+    extract?: string;
+    cache_ttl?: number;
+    refresh_interval?: number;
+    limit?: number;
+}
+
 export type DataSource =
-    CollectionSource | ProviderSource | WorkspaceSource | StaticSource;
+    | CollectionSource
+    | ProviderSource
+    | WorkspaceSource
+    | StaticSource
+    | HttpSource;
 
 // ---- 动作 ----
 
@@ -117,7 +132,8 @@ export type Action =
           bcc?: Dyn;
           subject?: Dyn;
           body?: Dyn;
-      };
+      }
+    | { type: "refresh"; sources?: string[] };
 
 export interface SubmitFormAction {
     type: "submit_form";

@@ -503,6 +503,62 @@
                 }
             ]
         },
+        "source_http": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "const": "http"
+                        },
+                        "url": {
+                            "type": "string",
+                            "maxLength": 512
+                        },
+                        "query": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/$defs/dynScalar"
+                            }
+                        },
+                        "extract": {
+                            "type": "string",
+                            "maxLength": 128
+                        },
+                        "cache_ttl": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 3600
+                        },
+                        "refresh_interval": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 86400
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                        }
+                    },
+                    "required": ["kind", "url"]
+                },
+                {
+                    "not": {
+                        "anyOf": [
+                            { "required": ["headers"] },
+                            { "required": ["method"] },
+                            { "required": ["body"] },
+                            { "required": ["auth"] },
+                            { "required": ["credentials"] }
+                        ]
+                    }
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
         "source": {
             "oneOf": [
                 {
@@ -516,6 +572,9 @@
                 },
                 {
                     "$ref": "#/$defs/source_static"
+                },
+                {
+                    "$ref": "#/$defs/source_http"
                 }
             ]
         },
@@ -802,6 +861,29 @@
                 }
             ]
         },
+        "action_refresh": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "refresh"
+                        },
+                        "sources": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "required": ["type"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
         "action": {
             "oneOf": [
                 {
@@ -824,6 +906,9 @@
                 },
                 {
                     "$ref": "#/$defs/action_open_composer"
+                },
+                {
+                    "$ref": "#/$defs/action_refresh"
                 }
             ]
         },

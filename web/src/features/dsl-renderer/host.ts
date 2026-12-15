@@ -13,6 +13,8 @@ export interface DslQueryRequest {
   state: Record<string, unknown>;
   cursor?: string;
   limit?: number;
+  /** When true, asks the server to bypass cache on read-only http sources (manual refresh). */
+  bypassCache?: boolean;
   signal?: AbortSignal;
 }
 

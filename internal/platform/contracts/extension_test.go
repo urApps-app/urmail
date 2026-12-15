@@ -315,8 +315,8 @@ func TestDSLAndNewVersions(t *testing.T) {
 	if rep := EvaluatePlugin(core, PluginCompatInput{ManifestSchema: 5, HostABI: "^3.2.0", CoreSDK: "^3.0.0", UrmailVersion: "*"}); rep.Compatible {
 		t.Fatal("a newer ABI than the core must be incompatible")
 	}
-	// M2 起核心内置 DSL v1 渲染器（CurrentDSL = 1.0.0）。
-	if CurrentDSL != "1.0.0" || core.DSL != "1.0.0" {
+	// 核心内置 DSL v1.1 渲染器（CurrentDSL = 1.1.0）。
+	if CurrentDSL != "1.1.0" || core.DSL != "1.1.0" {
 		t.Fatalf("CurrentDSL = %q, core.DSL = %q", CurrentDSL, core.DSL)
 	}
 	if rep := EvaluatePlugin(core, PluginCompatInput{ManifestSchema: 5, CoreSDK: "^3.0.0", UrmailVersion: "*", DSL: ">=1 <2"}); !rep.Compatible {

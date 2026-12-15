@@ -88,6 +88,21 @@ func (v *validator) action(path string, val any, sc scope, depth, adepth int) {
 		for _, k := range []string{"to", "cc", "bcc", "subject", "body"} {
 			v.optDyn(path, m, k, litString, sc)
 		}
+	case "refresh":
+		if _, has := m["sources"]; has {
+			list := v.array(path, m, "sources", false, 1, maxSources)
+			for i, item := range list {
+				sp := idx(path+"/sources", i)
+				name, isStr := item.(string)
+				if !isStr || !validIdent(name) {
+					v.add(sp, CodeInvalidProp, "source name must be a valid identifier")
+					continue
+				}
+				if _, ok := v.sources[name]; !ok {
+					v.add(sp, CodeUnknownSource, "data source %q is not declared", name)
+				}
+			}
+		}
 	default:
 		v.add(path+"/type", CodeUnknownAction, "action type %q is not supported by DSL v%d", t, CurrentDSL)
 	}

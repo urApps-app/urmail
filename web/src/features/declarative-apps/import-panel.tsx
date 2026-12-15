@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, FileUp, ShieldCheck } from "lucide-react";
+import { Eye, FileUp, ShieldCheck, Sparkles } from "lucide-react";
 import { InlineAlert } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import {
   type DeclarativeReminderDecl,
 } from "./reminder-list";
 import { ViewPreviewDialog, type PreviewTarget } from "./view-preview-dialog";
+import { buildTemplateManifest, DECLARATIVE_TEMPLATES } from "./templates";
 import type { DeclarativeImportResult, DeclarativePreview } from "./types";
 
 const MAX_DOCUMENT_BYTES = 256 * 1024;
@@ -83,7 +84,8 @@ export function ImportPanel({
   errorMessage: (err: unknown) => string;
   embedded?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = (i18n.language || "").toLowerCase().startsWith("zh");
   const message = errorMessage;
   const fileInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
@@ -228,6 +230,31 @@ export function ImportPanel({
       </div>
       {!canImport && (
         <InlineAlert variant="info" message={t("declarative_app.read_only")} />
+      )}
+      {canImport && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            {t("declarative_app.templates.label", {
+              defaultValue: "Start from a template",
+            })}
+          </span>
+          {DECLARATIVE_TEMPLATES.map((tpl) => (
+            <Button
+              key={tpl.id}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                onText(
+                  JSON.stringify(buildTemplateManifest(tpl.id, "org"), null, 2),
+                )
+              }
+            >
+              {isZh ? tpl.titleZh : tpl.titleEn}
+            </Button>
+          ))}
+        </div>
       )}
       {fileName && <p className="text-xs text-muted-foreground">{fileName}</p>}
       <Textarea

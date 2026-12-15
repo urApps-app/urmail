@@ -50,6 +50,7 @@ export const IssueCodes = {
     LinkUnmarked: "DSL_LINK_EXTERNAL_UNMARKED",
     RemoteImage: "DSL_REMOTE_IMAGE",
     MarkdownUnsafe: "DSL_MARKDOWN_UNSANITIZED",
+    HTTPTaintedExpr: "DSL_HTTP_TAINTED_EXPR",
 } as const;
 
 /** 文档默认上限与硬上限（调用方可调低，不能超过硬上限）。 */
@@ -187,6 +188,13 @@ const FORBIDDEN_COMPOSER_PROPS = new Set([
     "send_now",
     "autosend",
 ]);
+const FORBIDDEN_HTTP_PROPS = new Set([
+    "headers",
+    "method",
+    "body",
+    "auth",
+    "credentials",
+]);
 
 const ENUM_GAP = ["none", "sm", "md", "lg"];
 const ENUM_ALIGN = ["start", "center", "end", "stretch"];
@@ -217,6 +225,7 @@ type Lit = "string" | "bool" | "number" | "scalar";
 interface Scope {
     row: boolean;
     data: boolean;
+    stateOnly?: boolean;
 }
 const ROW_SCOPE: Scope = { row: true, data: true };
 const NODE_SCOPE: Scope = { row: false, data: true };
@@ -948,6 +957,14 @@ class Validator {
             throw e;
         }
         for (const r of refs) {
+            if (sc.stateOnly && r.root !== "state") {
+                this.add(
+                    path,
+                    IssueCodes.HTTPTaintedExpr,
+                    `http source query expressions may only reference \`state\` (found "${r.root}")`,
+                );
+                continue;
+            }
             if (r.root === "row") {
                 if (!sc.row)
                     this.add(
@@ -1025,6 +1042,7 @@ class Validator {
             "provider",
             "workspace",
             "static",
+            "http",
         ]);
         const info: SourceInfo = { kind, collection: "" };
         switch (kind) {
@@ -1040,6 +1058,9 @@ class Validator {
                 this.reqEnum(path, m, "resource", ENUM_RESOURCE);
                 this.paramMap(path, m, "query", sc);
                 this.optInt(path, m, "limit", 1, MAX_LIMIT);
+                break;
+            case "http":
+                this.httpSource(path, m);
                 break;
             case "static": {
                 const hasItems = hasOwn(m, "items");
@@ -1079,6 +1100,100 @@ class Validator {
             }
         }
         return info;
+    }
+
+    private httpSource(path: string, m: Obj): void {
+        for (const k of sortedKeys(m)) {
+            if (FORBIDDEN_HTTP_PROPS.has(asciiMap(k, false))) {
+                this.add(
+                    `${path}/${esc(k)}`,
+                    IssueCodes.ForbiddenProp,
+                    `http source is read-only without credentials ("${k}" is not allowed)`,
+                );
+            }
+        }
+        if (!hasOwn(m, "url")) {
+            this.add(`${path}/url`, IssueCodes.MissingProp, "url is required");
+        } else {
+            const rawURL = m.url;
+            if (typeof rawURL !== "string") {
+                this.add(
+                    `${path}/url`,
+                    IssueCodes.InvalidProp,
+                    "url must be a static https:// string",
+                );
+            } else if (utf8Len(rawURL) > 512) {
+                this.add(
+                    `${path}/url`,
+                    IssueCodes.StringTooLong,
+                    "url exceeds 512 bytes",
+                );
+            } else if (!validStaticHTTPSURL(rawURL)) {
+                this.add(
+                    `${path}/url`,
+                    IssueCodes.UnsafeURL,
+                    "http source url must be a valid https:// URL without credentials or fragments",
+                );
+            }
+        }
+        if (hasOwn(m, "query")) {
+            const q = this.object(path, m, "query", false);
+            if (q) {
+                const keys = sortedKeys(q);
+                if (keys.length > MAX_PARAMS) {
+                    this.add(
+                        `${path}/query`,
+                        IssueCodes.TooMany,
+                        `query has ${keys.length} entries, limit is ${MAX_PARAMS}`,
+                    );
+                }
+                for (const k of keys) {
+                    if (
+                        k === "" ||
+                        utf8Len(k) > MAX_IDENT_LEN ||
+                        isForbiddenKey(k)
+                    ) {
+                        this.add(
+                            `${path}/query/${esc(k)}`,
+                            IssueCodes.InvalidProp,
+                            `query key "${k}" is not valid`,
+                        );
+                        continue;
+                    }
+                    this.dyn(`${path}/query/${esc(k)}`, q[k], "scalar", {
+                        row: false,
+                        data: false,
+                        stateOnly: true,
+                    });
+                }
+            }
+        }
+        if (hasOwn(m, "extract")) {
+            const ext = m.extract;
+            if (typeof ext !== "string" || !validExtractPath(ext)) {
+                this.add(
+                    `${path}/extract`,
+                    IssueCodes.InvalidProp,
+                    "extract must be '.' or a dot-separated field path",
+                );
+            }
+        }
+        this.optInt(path, m, "cache_ttl", 0, 3600);
+        if (hasOwn(m, "refresh_interval")) {
+            const ri = m.refresh_interval;
+            if (
+                typeof ri !== "number" ||
+                !Number.isInteger(ri) ||
+                (ri !== 0 && (ri < 60 || ri > 86400))
+            ) {
+                this.add(
+                    `${path}/refresh_interval`,
+                    IssueCodes.InvalidProp,
+                    "refresh_interval must be 0 or an integer in 60..86400",
+                );
+            }
+        }
+        this.optInt(path, m, "limit", 1, 100);
     }
 
     private collectionInfo(path: string, name: string): CollectionInfo | null {
@@ -2311,6 +2426,36 @@ class Validator {
                 for (const k of ["to", "cc", "bcc", "subject", "body"])
                     this.optDyn(path, m, k, "string", sc);
                 break;
+            case "refresh":
+                if (hasOwn(m, "sources")) {
+                    const list = this.array(
+                        path,
+                        m,
+                        "sources",
+                        false,
+                        1,
+                        MAX_SOURCES,
+                    );
+                    list.forEach((item, i) => {
+                        const sp = idxPath(`${path}/sources`, i);
+                        if (typeof item !== "string" || !validIdent(item)) {
+                            this.add(
+                                sp,
+                                IssueCodes.InvalidProp,
+                                "source name must be a valid identifier",
+                            );
+                            return;
+                        }
+                        if (!this.sources.has(item)) {
+                            this.add(
+                                sp,
+                                IssueCodes.UnknownSource,
+                                `data source "${item}" is not declared`,
+                            );
+                        }
+                    });
+                }
+                break;
             default:
                 this.add(
                     `${path}/type`,
@@ -2466,4 +2611,29 @@ class Validator {
         this.paramMap(path, m, "params", sc);
         this.actions(path, m, "then", false, sc, depth, adepth + 1);
     }
+}
+
+function validStaticHTTPSURL(raw: string): boolean {
+    if (raw === "" || raw.trim() !== raw) return false;
+    for (let i = 0; i < raw.length; i++) {
+        const c = raw.charCodeAt(i);
+        if (c <= 0x20 || c === 0x7f || c === 0x5c) return false;
+    }
+    try {
+        const u = new URL(raw);
+        if (u.protocol !== "https:") return false;
+        if (!u.hostname || u.username !== "" || u.password !== "" || u.hash !== "")
+            return false;
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function validExtractPath(s: string): boolean {
+    if (s === "" || utf8Len(s) > 128) return false;
+    if (s === ".") return true;
+    const parts = s.split(".");
+    if (parts.length > 8) return false;
+    return parts.every((p) => validIdent(p));
 }

@@ -54,6 +54,7 @@ func NewPGRuntime(platform *db.Pool, app ...*db.Pool) (*Runtime, error) {
 		Notifier:    workspace.Notifications{Pool: platform, Access: access},
 		Directory:   NewPGDirectory(pool),
 		Audit:       &pluginapi.PGAuditSink{Pool: pool},
+		HTTPPolicy:  plugins,
 	}, nil
 }
 

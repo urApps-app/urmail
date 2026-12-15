@@ -8,11 +8,13 @@ import type {
   DeclarativeAppRecord,
   DeclarativeExportResult,
   DeclarativeImportResult,
+  DeclarativePolicy,
   DeclarativePreview,
   DeclarativeQueryRequest,
   DeclarativeQueryResponse,
   DeclarativeVersionRecord,
   DeclarativeViewsResponse,
+  PersonalDeclarativeListResponse,
 } from "./types";
 
 /**
@@ -46,11 +48,20 @@ export const declarativePaths = {
       `/api/v1/mailbox/apps/${encodeURIComponent(id)}/query`,
     actions: (id: string) =>
       `/api/v1/mailbox/apps/${encodeURIComponent(id)}/actions`,
+    personalList: "/api/v1/mailbox/declarative-apps",
+    personalPreview: "/api/v1/mailbox/declarative-apps/preview",
+    personalSave: "/api/v1/mailbox/declarative-apps",
+    personalDelete: (id: string) =>
+      `/api/v1/mailbox/declarative-apps/${encodeURIComponent(id)}`,
   },
   admin: {
     list: "/api/open/v1/declarative-apps",
     preview: "/api/open/v1/declarative-apps/preview",
     import: "/api/open/v1/declarative-apps",
+    policy: "/api/open/v1/declarative-apps/policy",
+    personalList: "/api/open/v1/declarative-apps/personal",
+    personalDelete: (id: string) =>
+      `/api/open/v1/declarative-apps/personal/${encodeURIComponent(id)}`,
     item: (id: string) =>
       `/api/open/v1/declarative-apps/${encodeURIComponent(id)}`,
     approve: (id: string) =>
@@ -235,5 +246,77 @@ export async function uninstallDeclarativeApp(
   await request(declarativePaths.admin.item(id), {
     method: "DELETE",
     ...stepUpHeaders(stepUpToken),
+  });
+}
+
+// ---- personal declarative apps (member) ------------------------------------
+
+export function listPersonalDeclarativeApps(): Promise<PersonalDeclarativeListResponse> {
+  return mailboxRequest<PersonalDeclarativeListResponse>(
+    declarativePaths.member.personalList,
+  );
+}
+
+export async function previewPersonalDeclarativeApp(
+  manifest: DeclarativeManifestDocument,
+): Promise<DeclarativePreview> {
+  const res = await mailboxRequest<{ preview: DeclarativePreview }>(
+    declarativePaths.member.personalPreview,
+    { method: "POST", body: { manifest } },
+  );
+  return res.preview;
+}
+
+export async function savePersonalDeclarativeApp(
+  manifest: DeclarativeManifestDocument,
+): Promise<DeclarativeAppRecord> {
+  const res = await mailboxRequest<{ plugin: DeclarativeAppRecord }>(
+    declarativePaths.member.personalSave,
+    { method: "POST", body: { manifest } },
+  );
+  return res.plugin;
+}
+
+export async function deletePersonalDeclarativeApp(id: string): Promise<void> {
+  await mailboxRequest(declarativePaths.member.personalDelete(id), {
+    method: "DELETE",
+  });
+}
+
+// ---- declarative governance policy (console) -------------------------------
+
+export async function getDeclarativePolicy(): Promise<DeclarativePolicy> {
+  const res = await request<{ policy: DeclarativePolicy }>(
+    declarativePaths.admin.policy,
+    { cache: "no-store" },
+  );
+  return res.policy;
+}
+
+export async function updateDeclarativePolicy(
+  policy: Omit<DeclarativePolicy, "updated_at">,
+): Promise<DeclarativePolicy> {
+  const res = await request<{ policy: DeclarativePolicy }>(
+    declarativePaths.admin.policy,
+    { method: "PUT", body: policy },
+  );
+  return res.policy;
+}
+
+export async function listAdminPersonalDeclarativeApps(): Promise<
+  DeclarativeAppRecord[]
+> {
+  const res = await request<{ apps?: DeclarativeAppRecord[] }>(
+    declarativePaths.admin.personalList,
+    { cache: "no-store" },
+  );
+  return res.apps ?? [];
+}
+
+export async function deleteAdminPersonalDeclarativeApp(
+  id: string,
+): Promise<void> {
+  await request(declarativePaths.admin.personalDelete(id), {
+    method: "DELETE",
   });
 }

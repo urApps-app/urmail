@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/declarative"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 // DeclarativeRuntimeHandler 是声明式应用（local.*，M2-B）的成员数据面：
@@ -46,6 +49,12 @@ func (h *DeclarativeRuntimeHandler) RegisterRoutes(r gin.IRouter) {
 	r.GET("/apps/:id/views", h.views)
 	r.POST("/apps/:id/query", h.query)
 	r.POST("/apps/:id/actions", h.action)
+
+	// 成员个人声明式应用管理（user.<mailbox_id>.<slug>，免审批、仅本人可见）。
+	r.GET("/declarative-apps", h.listPersonalApps)
+	r.POST("/declarative-apps/preview", h.previewPersonalApp)
+	r.POST("/declarative-apps", h.savePersonalApp)
+	r.DELETE("/declarative-apps/:id", h.deletePersonalApp)
 }
 
 func (h *DeclarativeRuntimeHandler) runtime() *declarative.Runtime {
@@ -168,4 +177,156 @@ func writeDeclarativeRuntimeError(c *gin.Context, err error) {
 		body["params"] = e.Params
 	}
 	c.JSON(e.Status, gin.H{"error": body})
+}
+
+func (h *DeclarativeRuntimeHandler) personalPluginService() (*plugin.Service, error) {
+	if h.PlatformPool == nil || h.PlatformPool.Pool == nil {
+		return nil, errors.New("platform pool unavailable")
+	}
+	store := plugin.NewPGStore(h.PlatformPool.Pool)
+	svc, err := plugin.NewService(store, nil)
+	if err != nil {
+		return nil, err
+	}
+	var opts []collectionsvc.Option
+	if h.AppPool != nil && h.AppPool.Pool != nil {
+		opts = append(opts, collectionsvc.WithMemberPool(h.AppPool.Pool))
+	}
+	svc.SetCollectionReconciler(collectionsvc.PluginReconciler{
+		Service:  collectionsvc.NewService(h.PlatformPool.Pool, opts...),
+		TenantID: plugin.BuiltinTenantID,
+	})
+	return svc, nil
+}
+
+func (h *DeclarativeRuntimeHandler) readPersonalManifest(c *gin.Context) ([]byte, bool) {
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, plugin.MaxPersonalManifestBytes+8<<10+1))
+	if err != nil {
+		authError(c, http.StatusBadRequest, declarative.CodeInvalidParams)
+		return nil, false
+	}
+	if len(raw) > plugin.MaxPersonalManifestBytes+8<<10 {
+		authError(c, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE")
+		return nil, false
+	}
+	var env struct {
+		Manifest json.RawMessage `json:"manifest"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil || len(bytes.TrimSpace(env.Manifest)) == 0 {
+		authError(c, http.StatusBadRequest, "MANIFEST_REQUIRED")
+		return nil, false
+	}
+	return bytes.TrimSpace(env.Manifest), true
+}
+
+func (h *DeclarativeRuntimeHandler) listPersonalApps(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	svc, err := h.personalPluginService()
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, declarative.CodeAccessUnavailable)
+		return
+	}
+	ctx := h.platformCtx(c).Request.Context()
+	pol, err := svc.GetDeclarativePolicy(ctx)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, declarative.CodeInternal)
+		return
+	}
+	apps, err := svc.ListPersonalDeclarative(ctx, sess.MailboxID)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, declarative.CodeInternal)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"apps":       apps,
+		"policy":     pol,
+		"mailbox_id": sess.MailboxID,
+	})
+}
+
+func (h *DeclarativeRuntimeHandler) previewPersonalApp(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	manifest, ok := h.readPersonalManifest(c)
+	if !ok {
+		return
+	}
+	svc, err := h.personalPluginService()
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, declarative.CodeAccessUnavailable)
+		return
+	}
+	prev, err := svc.PreviewPersonalDeclarative(h.platformCtx(c).Request.Context(), sess.MailboxID, manifest)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, declarative.CodeInternal)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"preview": prev})
+}
+
+func (h *DeclarativeRuntimeHandler) savePersonalApp(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	manifest, ok := h.readPersonalManifest(c)
+	if !ok {
+		return
+	}
+	svc, err := h.personalPluginService()
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, declarative.CodeAccessUnavailable)
+		return
+	}
+	rec, err := svc.SavePersonalDeclarative(h.platformCtx(c).Request.Context(), sess.MailboxID, manifest)
+	if err != nil {
+		var valErr *plugin.DeclarativeValidationError
+		switch {
+		case errors.As(err, &valErr):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": gin.H{"code": "DECLARATIVE_INVALID", "issues": valErr.Issues}})
+		case errors.Is(err, plugin.ErrPersonalAppsDisabled):
+			authError(c, http.StatusForbidden, "PERSONAL_APPS_DISABLED")
+		case errors.Is(err, plugin.ErrPersonalAppQuota):
+			authError(c, http.StatusConflict, "PERSONAL_APP_QUOTA_EXCEEDED")
+		case errors.Is(err, plugin.ErrPersonalHTTPHost):
+			authError(c, http.StatusForbidden, declarative.CodeHTTPHostNotAllowed)
+		case errors.Is(err, plugin.ErrPersonalAppForbidden):
+			authError(c, http.StatusForbidden, declarative.CodeAppDisabled)
+		default:
+			authError(c, http.StatusInternalServerError, declarative.CodeInternal)
+		}
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"plugin": rec})
+}
+
+func (h *DeclarativeRuntimeHandler) deletePersonalApp(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	appID := strings.TrimSpace(c.Param("id"))
+	svc, err := h.personalPluginService()
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, declarative.CodeAccessUnavailable)
+		return
+	}
+	if err := svc.DeletePersonalDeclarative(h.platformCtx(c).Request.Context(), sess.MailboxID, appID); err != nil {
+		if errors.Is(err, plugin.ErrPersonalAppForbidden) {
+			authError(c, http.StatusForbidden, declarative.CodeAppDisabled)
+			return
+		}
+		authError(c, http.StatusInternalServerError, declarative.CodeInternal)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }

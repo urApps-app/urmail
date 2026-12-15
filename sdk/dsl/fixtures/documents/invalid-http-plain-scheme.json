@@ -1,0 +1,22 @@
+{
+  "description": "http 数据源必须使用 https:// 协议",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "plain": {
+        "kind": "http",
+        "url": "http://v1.hitokoto.cn/?c=f"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSAFE_URL",
+      "path": "/data/plain/url"
+    }
+  ]
+}

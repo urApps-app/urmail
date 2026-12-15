@@ -105,7 +105,7 @@ export function createMemberHost(opts: MemberHostOptions): DslHost {
     locale: opts.locale,
     user: opts.user,
     ctx: { ...opts.ctx, ...slotCtx },
-    async query({ source, state, cursor, limit, signal }) {
+    async query({ source, state, cursor, limit, bypassCache, signal }) {
       const res = await queryDeclarative(
         appId,
         {
@@ -115,6 +115,7 @@ export function createMemberHost(opts: MemberHostOptions): DslHost {
           ...sendCtx,
           ...(cursor ? { cursor } : {}),
           ...(limit ? { limit } : {}),
+          ...(bypassCache ? { bypass_cache: true } : {}),
         },
         signal,
       );

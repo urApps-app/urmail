@@ -1,0 +1,25 @@
+{
+  "description": "http 数据源 query 禁止引用站内敏感根（user / ctx / data）防数据外泄",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "leak": {
+        "kind": "http",
+        "url": "https://example.com/api",
+        "query": {
+          "email": { "$expr": "user.email" }
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_HTTP_TAINTED_EXPR",
+      "path": "/data/leak/query/email/$expr"
+    }
+  ]
+}

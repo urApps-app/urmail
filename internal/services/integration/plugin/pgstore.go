@@ -82,7 +82,8 @@ const pluginSelectColumns = `id,
 		        COALESCE(updated_at, installed_at),
 		        CASE WHEN COALESCE(active_version, '') <> '' AND COALESCE(version, '') <> active_version
 		             THEN version ELSE '' END,
-		        COALESCE(hook_approval_recorded, false)`
+		        COALESCE(hook_approval_recorded, false),
+		        COALESCE(owner_mailbox_id, 0)`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -140,6 +141,7 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.UpdatedAt,
 		&rec.StagedVersion,
 		&rec.HookApprovalRecorded,
+		&rec.OwnerMailboxID,
 	); err != nil {
 		return PluginRecord{ID: rec.ID}, err
 	}

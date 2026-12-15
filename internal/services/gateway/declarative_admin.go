@@ -98,6 +98,87 @@ func registerDeclarativeAppRoutes(authed *gin.RouterGroup, deps *OpenAPIDeps) {
 		c.JSON(http.StatusOK, gin.H{"apps": items})
 	})
 
+	// 声明式应用治理策略（个人应用开关 + 外网 HTTP 策略 + 域名白名单）。
+	authed.GET("/declarative-apps/policy", func(c *gin.Context) {
+		p, _ := principal.FromContext(c.Request.Context())
+		if !isAdminRole(p) || !p.HasScope("plugins:read") {
+			writeForbidden(c)
+			return
+		}
+		if !declarativeAvailable(c, deps) {
+			return
+		}
+		pol, err := deps.Plugins.GetDeclarativePolicy(c.Request.Context())
+		if err != nil {
+			writeDeclarativeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"policy": pol})
+	})
+
+	authed.PUT("/declarative-apps/policy", func(c *gin.Context) {
+		p, _ := principal.FromContext(c.Request.Context())
+		if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			writeForbidden(c)
+			return
+		}
+		if !declarativeAvailable(c, deps) {
+			return
+		}
+		var req plugin.DeclarativePolicy
+		if err := c.ShouldBindJSON(&req); err != nil {
+			problem.Write(c, problem.BadRequest("INVALID_PARAMS", "Bad Request", "invalid policy JSON"))
+			return
+		}
+		updated, err := deps.Plugins.SetDeclarativePolicy(c.Request.Context(), req)
+		if err != nil {
+			writeDeclarativeError(c, err)
+			return
+		}
+		auditDeclarative(c, deps, p, "declarative_policy_update", "declarative_policy", "", updated.PersonalHTTPPolicy)
+		c.JSON(http.StatusOK, gin.H{"policy": updated})
+	})
+
+	// 控制台监管：列出 / 删除全实例所有成员自建个人应用。
+	authed.GET("/declarative-apps/personal", func(c *gin.Context) {
+		p, _ := principal.FromContext(c.Request.Context())
+		if !isAdminRole(p) || !p.HasScope("plugins:read") {
+			writeForbidden(c)
+			return
+		}
+		if !declarativeAvailable(c, deps) {
+			return
+		}
+		items, err := deps.Plugins.AdminListPersonalDeclarative(c.Request.Context())
+		if err != nil {
+			writeDeclarativeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"apps": items})
+	})
+
+	authed.DELETE("/declarative-apps/personal/:id", func(c *gin.Context) {
+		p, _ := principal.FromContext(c.Request.Context())
+		if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			writeForbidden(c)
+			return
+		}
+		if !declarativeAvailable(c, deps) {
+			return
+		}
+		id := strings.TrimSpace(c.Param("id"))
+		if !plugin.IsValidPersonalAppID(id) {
+			problem.Write(c, problem.BadRequest("INVALID_PLUGIN_ID", "Bad Request", "invalid personal app id"))
+			return
+		}
+		if err := deps.Plugins.AdminDeletePersonalDeclarative(c.Request.Context(), id); err != nil {
+			writeDeclarativeError(c, err)
+			return
+		}
+		auditDeclarative(c, deps, p, "declarative_personal_delete", id, "", "")
+		c.JSON(http.StatusOK, gin.H{"deleted": true})
+	})
+
 	authed.GET("/declarative-apps/:id", func(c *gin.Context) {
 		p, _ := principal.FromContext(c.Request.Context())
 		if !isAdminRole(p) || !p.HasScope("plugins:read") {

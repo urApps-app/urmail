@@ -20,8 +20,8 @@ func TestSupportsDSL(t *testing.T) {
 		rng  string
 		want bool
 	}{
-		{"", true}, {"  ", true}, {">=1", true}, {">=1 <2", true}, {"^1.0.0", true}, {"1.x", true}, {"*", true},
-		{">=2", false}, {"^2.0.0", false}, {">1.0.0", false}, {"<1.0.0", false}, {"not a range", false}, {">=1.1.0", false},
+		{"", true}, {"  ", true}, {">=1", true}, {">=1 <2", true}, {"^1.0.0", true}, {">=1.1.0", true}, {"1.x", true}, {"*", true},
+		{">=2", false}, {"^2.0.0", false}, {">1.1.0", false}, {"<1.0.0", false}, {"not a range", false}, {">=1.2.0", false},
 	}
 	for _, c := range cases {
 		if got := SupportsDSL(c.rng); got != c.want {

@@ -25,7 +25,7 @@ const (
 	// M2 起为 "1.0.0"：主版本 1 对应文档字段 `dsl: 1`（见 internal/domain/dsl.CurrentDSL）。
 	// 清单声明了 compatibility.dsl 而核心渲染器版本为空时评估为不兼容（kind=dsl）；
 	// 版本号只增不减，minor 表示新增可选原语 / 属性，major 变化意味着不兼容的文档格式。
-	CurrentDSL = "1.0.0"
+	CurrentDSL = "1.1.0"
 	// NewFieldsMinCoreVersion 是首个理解 M0 新增清单字段（providers.ext、events_published、
 	// compatibility.dsl、cap: 能力、core:workspace/collections/jobs/broker 宿主能力、订阅自定义事件）
 	// 的核心版本。Manifest v5 不升版本，Manifest 严格解析会让旧核心拒绝这些字段，

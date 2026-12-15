@@ -21,6 +21,7 @@ import (
 	"time"
 
 	dc "github.com/bushixiucai/urmail/internal/domain/collections"
+	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
@@ -75,6 +76,7 @@ type Auditor interface {
 type Limits struct {
 	QueriesPerMinute int
 	WritesPerMinute  int
+	HTTPPerMinute    int
 }
 
 func (l Limits) withDefaults() Limits {
@@ -84,7 +86,15 @@ func (l Limits) withDefaults() Limits {
 	if l.WritesPerMinute <= 0 {
 		l.WritesPerMinute = 30
 	}
+	if l.HTTPPerMinute <= 0 {
+		l.HTTPPerMinute = 20
+	}
 	return l
+}
+
+// HTTPPolicyChecker 复核某次声明式外网请求是否被当前实例的 HTTP 策略放行（如个人应用白名单 / 禁外网）。
+type HTTPPolicyChecker interface {
+	CheckDeclarativeHTTPHost(ctx context.Context, appID, host string) error
 }
 
 // Runtime 是声明式应用的数据面。
@@ -99,7 +109,15 @@ type Runtime struct {
 	Limits      Limits
 	Now         func() time.Time
 
-	limiter limiter
+	// HTTPClient / SSRFGuard 用于受控只读 http 数据源（默认使用严格公网 HTTPS 的 ssrf.Guard）。
+	HTTPClient *http.Client
+	SSRFGuard  *ssrf.Guard
+	HTTPPolicy HTTPPolicyChecker
+
+	limiter     limiter
+	httpLimiter limiter
+	httpCache   httpResponseCache
+	httpBreaker hostCircuitBreaker
 }
 
 func (r *Runtime) now() time.Time {
@@ -135,7 +153,7 @@ func (r *Runtime) authorizeApp(ctx context.Context, tenantID, mailboxID int64, a
 	if tenantID <= 0 || mailboxID <= 0 {
 		return plugin.PluginRecord{}, newErr(http.StatusForbidden, CodeAppDisabled)
 	}
-	if !plugin.IsValidLocalAppID(appID) {
+	if !plugin.IsDeclarativeAppID(appID) {
 		return plugin.PluginRecord{}, newErr(http.StatusBadRequest, "INVALID_PLUGIN_ID")
 	}
 	if r.Plugins == nil || r.Access == nil {
@@ -151,6 +169,18 @@ func (r *Runtime) authorizeApp(ctx context.Context, tenantID, mailboxID int64, a
 	if !IsActive(rec) {
 		return plugin.PluginRecord{}, newErr(http.StatusForbidden, CodeAppDisabled)
 	}
+	// 个人声明式应用（user.<mailbox_id>.<slug>）：严格按归属邮箱隔离，仅创建者本人可用，且受实例总开关约束。
+	if rec.OwnerMailboxID > 0 || plugin.IsPersonalAppID(rec.ID) {
+		if rec.OwnerMailboxID != mailboxID {
+			return plugin.PluginRecord{}, newErr(http.StatusForbidden, CodeAppDisabled)
+		}
+		if ps, ok := r.Plugins.(plugin.DeclarativePolicyStore); ok {
+			if pol, perr := ps.GetDeclarativePolicy(ctx); perr == nil && !pol.PersonalEnabled {
+				return plugin.PluginRecord{}, newErr(http.StatusForbidden, CodeAppDisabled)
+			}
+		}
+		return rec, nil
+	}
 	enabled, err := r.Access.IsEnabled(ctx, plugin.AppPlugin, appID, tenantID, mailboxID)
 	if err != nil {
 		return plugin.PluginRecord{}, newErr(http.StatusServiceUnavailable, CodeAccessUnavailable)
@@ -162,13 +192,14 @@ func (r *Runtime) authorizeApp(ctx context.Context, tenantID, mailboxID int64, a
 }
 
 // checkScopes 要求每个 scope 同时被管理员批准、出现在清单（由核心推导）里，并已由成员授予。
+// 个人声明式应用由成员本人创建，仅校验该 scope 在清单与批准集合内，免额外成员二次授权。
 func (r *Runtime) checkScopes(ctx context.Context, rec plugin.PluginRecord, tenantID, mailboxID int64, scopes []string) error {
 	for _, scope := range scopes {
 		if !slices.Contains(rec.ApprovedScopes, scope) || !slices.Contains(rec.Manifest.DelegatedScopes, scope) {
 			return newErr(http.StatusForbidden, CodeScopeDenied)
 		}
 	}
-	if len(scopes) == 0 {
+	if len(scopes) == 0 || rec.OwnerMailboxID > 0 {
 		return nil
 	}
 	granted, err := r.Access.HasDelegatedScopes(ctx, tenantID, mailboxID, rec.ID, scopes)
@@ -181,9 +212,14 @@ func (r *Runtime) checkScopes(ctx context.Context, rec plugin.PluginRecord, tena
 	return nil
 }
 
-// IsActive 报告记录是否是「可对外服务的声明式自建应用」：声明式、发布者 local、已启用、已获批准、可运行。
+// IsActive 报告记录是否是「可对外服务的声明式自建应用」：声明式、组织级 local 或个人级 user、已启用、已获批准、可运行。
 func IsActive(rec plugin.PluginRecord) bool {
-	if !rec.Manifest.IsDeclarative() || rec.Publisher != plugin.LocalPublisher || !plugin.IsLocalAppID(rec.ID) {
+	if !rec.Manifest.IsDeclarative() {
+		return false
+	}
+	isLocal := rec.Publisher == plugin.LocalPublisher && plugin.IsLocalAppID(rec.ID)
+	isPersonal := rec.Publisher == plugin.PersonalPublisher && plugin.IsValidPersonalAppID(rec.ID) && rec.OwnerMailboxID > 0
+	if !isLocal && !isPersonal {
 		return false
 	}
 	if !rec.Enabled || !rec.ApprovedByOperator {
@@ -325,7 +361,7 @@ func (r *Runtime) Views(ctx context.Context, tenantID, mailboxID int64, appID st
 	out := &ViewsResponse{
 		App: AppSummary{
 			ID: rec.ID, Name: m.Name, Version: rec.ActiveVersion, Description: m.Description,
-			Publisher: plugin.LocalPublisher, Unsigned: true, Digest: rec.ImageDigest,
+			Publisher: rec.Publisher, Unsigned: true, Digest: rec.ImageDigest,
 		},
 		Views:      make([]ViewInfo, 0, len(m.Views)),
 		Forms:      nonNil(m.Forms),
@@ -349,11 +385,16 @@ func (r *Runtime) Views(ctx context.Context, tenantID, mailboxID int64, appID st
 	if m.Search != nil {
 		out.Search = nonNil(m.Search.Collections)
 	}
-	if read, rerr := r.Access.HasDelegatedScopes(ctx, tenantID, mailboxID, appID, []string{"collections:read"}); rerr == nil {
-		out.Granted.Read = read && slices.Contains(rec.ApprovedScopes, "collections:read")
-	}
-	if write, werr := r.Access.HasDelegatedScopes(ctx, tenantID, mailboxID, appID, []string{"collections:write"}); werr == nil {
-		out.Granted.Write = write && slices.Contains(rec.ApprovedScopes, "collections:write")
+	if rec.OwnerMailboxID > 0 {
+		out.Granted.Read = slices.Contains(rec.ApprovedScopes, "collections:read")
+		out.Granted.Write = slices.Contains(rec.ApprovedScopes, "collections:write")
+	} else {
+		if read, rerr := r.Access.HasDelegatedScopes(ctx, tenantID, mailboxID, appID, []string{"collections:read"}); rerr == nil {
+			out.Granted.Read = read && slices.Contains(rec.ApprovedScopes, "collections:read")
+		}
+		if write, werr := r.Access.HasDelegatedScopes(ctx, tenantID, mailboxID, appID, []string{"collections:write"}); werr == nil {
+			out.Granted.Write = write && slices.Contains(rec.ApprovedScopes, "collections:write")
+		}
 	}
 	return out, nil
 }

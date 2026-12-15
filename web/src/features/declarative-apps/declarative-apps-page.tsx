@@ -49,6 +49,7 @@ import {
 } from "./api";
 import { ApproveDialog } from "./approve-dialog";
 import { ImportPanel } from "./import-panel";
+import { DeclarativePolicyPanel } from "./policy-panel";
 import { declarativeVersionsKey, VersionsDialog } from "./versions-dialog";
 import { ViewPreviewDialog, type PreviewTarget } from "./view-preview-dialog";
 import type { DeclarativeAppRecord } from "./types";
@@ -475,6 +476,8 @@ export function DeclarativeAppsPage() {
           emptyTitle={t("declarative_app.list.empty")}
         />
       </section>
+
+      <DeclarativePolicyPanel canWrite={canManage} />
 
       <ApproveDialog
         app={approveTarget}

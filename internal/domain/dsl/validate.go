@@ -3,6 +3,7 @@ package dsl
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strings"
 )
 
@@ -53,7 +54,7 @@ func NodeTypes() []string { return sortedKeys(nodeTypes) }
 
 // ActionTypes 返回 DSL v1 全部动作类型。
 func ActionTypes() []string {
-	return []string{"navigate", "open_dialog", "submit_form", "invoke", "notify", "set_state", "open_composer"}
+	return []string{"navigate", "open_dialog", "submit_form", "invoke", "notify", "set_state", "open_composer", "refresh"}
 }
 
 // 文档中禁止出现的属性名（小写比较）：DSL 不含 HTML / JS / 任意样式。
@@ -66,6 +67,9 @@ var forbiddenProps = map[string]bool{
 
 // open_composer 上禁止的「自动发送」类属性。
 var forbiddenComposerProps = map[string]bool{"send": true, "auto_send": true, "send_now": true, "autosend": true}
+
+// http 数据源上禁止的写操作 / 凭据类属性（只允许无凭据只读 GET）。
+var forbiddenHTTPProps = map[string]bool{"headers": true, "method": true, "body": true, "auth": true, "credentials": true}
 
 var (
 	enumGap       = []string{"none", "sm", "md", "lg"}
@@ -80,8 +84,9 @@ var (
 )
 
 type scope struct {
-	row  bool // row 根可用
-	data bool // data 根可用
+	row       bool // row 根可用
+	data      bool // data 根可用
+	stateOnly bool // 仅允许 state 根（http 数据源防站内数据外泄）
 }
 
 type sourceInfo struct {
@@ -507,6 +512,10 @@ func (v *validator) expr(path, src string, sc scope) {
 	var refs []exprRef
 	collectRefs(n, &refs)
 	for _, r := range refs {
+		if sc.stateOnly && r.root != RootState {
+			v.add(path, CodeHTTPTaintedExpr, "http source query expressions may only reference `state` (found %q)", r.root)
+			continue
+		}
 		switch r.root {
 		case RootRow:
 			if !sc.row {
@@ -563,7 +572,7 @@ func (v *validator) declareSources(val any) {
 func (v *validator) source(path string, m map[string]any) sourceInfo {
 	v.checkForbiddenProps(path, m)
 	sc := scope{}
-	kind := v.reqEnum(path, m, "kind", []string{"collection", "provider", "workspace", "static"})
+	kind := v.reqEnum(path, m, "kind", []string{"collection", "provider", "workspace", "static", "http"})
 	info := sourceInfo{kind: kind}
 	switch kind {
 	case "collection":
@@ -574,6 +583,8 @@ func (v *validator) source(path string, m map[string]any) sourceInfo {
 		v.reqEnum(path, m, "resource", enumResource)
 		v.paramMap(path, m, "query", sc)
 		v.optInt(path, m, "limit", 1, maxLimit)
+	case "http":
+		v.httpSource(path, m)
 	case "static":
 		_, hasItems := m["items"]
 		_, hasValue := m["value"]
@@ -595,6 +606,96 @@ func (v *validator) source(path string, m map[string]any) sourceInfo {
 		}
 	}
 	return info
+}
+
+// httpSource 校验受控只读 HTTP JSON 数据源（DSL 1.1+）：
+// 仅允许静态 https:// URL、只读 GET、无自定义请求头/凭据、query 表达式仅允许引用 state（禁止站内数据外泄）。
+func (v *validator) httpSource(path string, m map[string]any) {
+	for _, k := range sortedKeys(m) {
+		if forbiddenHTTPProps[asciiMap(k, false)] {
+			v.add(path+"/"+esc(k), CodeForbiddenProp, "http source is read-only without credentials (%q is not allowed)", k)
+		}
+	}
+	rawURL, hasURL := m["url"]
+	if !hasURL {
+		v.add(path+"/url", CodeMissingProp, "url is required")
+	} else {
+		uStr, ok := rawURL.(string)
+		if !ok {
+			v.add(path+"/url", CodeInvalidProp, "url must be a static https:// string")
+		} else if len(uStr) > 512 {
+			v.add(path+"/url", CodeStringTooLong, "url exceeds 512 bytes")
+		} else if !validStaticHTTPSURL(uStr) {
+			v.add(path+"/url", CodeUnsafeURL, "http source url must be a valid https:// URL without credentials or fragments")
+		}
+	}
+	if _, hasQ := m["query"]; hasQ {
+		q := v.object(path, m, "query", false)
+		if q != nil {
+			if len(q) > maxParams {
+				v.add(path+"/query", CodeTooMany, "query has %d entries, limit is %d", len(q), maxParams)
+			}
+			for _, k := range sortedKeys(q) {
+				if k == "" || len(k) > maxIdentLen || IsForbiddenKey(k) {
+					v.add(path+"/query/"+esc(k), CodeInvalidProp, "query key %q is not valid", k)
+					continue
+				}
+				v.dyn(path+"/query/"+esc(k), q[k], litScalar, scope{stateOnly: true})
+			}
+		}
+	}
+	if extVal, hasExt := m["extract"]; hasExt {
+		ext, ok := extVal.(string)
+		if !ok || !validExtractPath(ext) {
+			v.add(path+"/extract", CodeInvalidProp, "extract must be '.' or a dot-separated field path")
+		}
+	}
+	v.optInt(path, m, "cache_ttl", 0, 3600)
+	if riVal, hasRI := m["refresh_interval"]; hasRI {
+		f, isNum := riVal.(float64)
+		if !isNum || f != math.Trunc(f) || (f != 0 && (f < 60 || f > 86400)) {
+			v.add(path+"/refresh_interval", CodeInvalidProp, "refresh_interval must be 0 or an integer in 60..86400")
+		}
+	}
+	v.optInt(path, m, "limit", 1, 100)
+}
+
+func validStaticHTTPSURL(raw string) bool {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] <= 0x20 || raw[i] == 0x7f || raw[i] == '\\' {
+			return false
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if strings.ToLower(u.Scheme) != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	return true
+}
+
+func validExtractPath(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	if s == "." {
+		return true
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 8 {
+		return false
+	}
+	for _, p := range parts {
+		if !validIdent(p) {
+			return false
+		}
+	}
+	return true
 }
 
 func (v *validator) collectionInfo(path, name string) (CollectionInfo, bool) {

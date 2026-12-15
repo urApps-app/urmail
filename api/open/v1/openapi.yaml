@@ -1588,6 +1588,71 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /declarative-apps/policy:
+    get:
+      operationId: getDeclarativePolicy
+      summary: Get declarative app governance policy (personal apps toggle and HTTP host policy)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: "`{policy}`"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: updateDeclarativePolicy
+      summary: Update declarative app governance policy (admin, plugins:write)
+      tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                personal_enabled:
+                  type: boolean
+                personal_http_policy:
+                  type: string
+                  enum: [public_https, allowlist_only, disabled]
+                http_host_allowlist:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: "`{policy}`"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/personal:
+    get:
+      operationId: listAdminPersonalDeclarativeApps
+      summary: List all member-created personal declarative apps across the instance (admin, plugins:read)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: "`{apps[]}`"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/personal/{id}:
+    delete:
+      operationId: deleteAdminPersonalDeclarativeApp
+      summary: Delete a member-created personal declarative app (admin, plugins:write)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Personal declarative app id, user.<mailbox_id>.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`{deleted: true}`"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /declarative-apps/{id}:
     get:
       operationId: getDeclarativeApp

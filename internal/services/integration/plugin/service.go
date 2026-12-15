@@ -130,6 +130,7 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	DomainIDs                  []int64                        `json:"domain_ids,omitempty"`
 	AutoUpdate                 bool                           `json:"auto_update,omitempty"`
 	InstallSource              string                         `json:"install_source,omitempty"`
+	OwnerMailboxID             int64                          `json:"owner_mailbox_id,omitempty"`
 	SafeModeAckAt              *time.Time                     `json:"safe_mode_ack_at,omitempty"`
 	WarningUntested            bool                           `json:"warning_untested,omitempty"`
 	PendingPermissionDiff      *contracts.PermissionDiff      `json:"permission_diff,omitempty"`

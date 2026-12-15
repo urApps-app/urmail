@@ -177,7 +177,7 @@ export function DslRuntimeProvider({
   const [state, setState] = useState<Record<string, unknown>>(() => ({
     ...(doc.state ?? {}),
   }));
-  const { sources, loadMore, reload } = useSources(doc, host, state);
+  const { sources, loadMore, reload, refresh } = useSources(doc, host, state);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [externalUrl, setExternalUrl] = useState<URL | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -298,6 +298,10 @@ export function DslRuntimeProvider({
                 subject: toText(resolve(action.subject, extra)) || undefined,
                 body: toText(resolve(action.body, extra)) || undefined,
               });
+              break;
+            }
+            case "refresh": {
+              refresh(action.sources, true, live.current.state);
               break;
             }
             case "submit_form": {

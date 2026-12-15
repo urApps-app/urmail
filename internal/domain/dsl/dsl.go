@@ -57,6 +57,7 @@ const (
 	CodeLinkUnmarked       = "DSL_LINK_EXTERNAL_UNMARKED"
 	CodeRemoteImage        = "DSL_REMOTE_IMAGE"
 	CodeMarkdownUnsafe     = "DSL_MARKDOWN_UNSANITIZED"
+	CodeHTTPTaintedExpr    = "DSL_HTTP_TAINTED_EXPR"
 )
 
 // 文档默认上限与硬上限（调用方可在 ValidateOptions 中调低，但不能超过硬上限）。

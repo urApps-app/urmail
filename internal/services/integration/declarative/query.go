@@ -10,6 +10,7 @@ import (
 	dc "github.com/bushixiucai/urmail/internal/domain/collections"
 	"github.com/bushixiucai/urmail/internal/domain/dsl"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 // QueryRequest 是数据查询请求。客户端只能点名「哪个视图的哪个数据源」，并提供该视图已声明的 state 键的取值；
@@ -22,8 +23,9 @@ type QueryRequest struct {
 	// Ctx 是挂载插槽的上下文（如 contacts.card 的 email、邮件插槽的 folder / uid），对应表达式根 `ctx`。
 	// 它与 state 同等不可信：只能作为过滤值使用，且只接受插槽上下文白名单内的标量键（见 sanitizeCtx）。
 	Ctx    map[string]any `json:"ctx,omitempty"`
-	Cursor string         `json:"cursor,omitempty"`
-	Limit  int            `json:"limit,omitempty"`
+	Cursor      string         `json:"cursor,omitempty"`
+	Limit       int            `json:"limit,omitempty"`
+	BypassCache bool           `json:"bypass_cache,omitempty"`
 }
 
 // QueryResponse 对应 DSL 的 data.<source>.items / .value / .count。
@@ -42,11 +44,8 @@ const (
 
 // Query 执行视图数据源。
 func (r *Runtime) Query(ctx context.Context, tenantID, mailboxID int64, appID string, req QueryRequest) (*QueryResponse, error) {
-	rec, err := r.authorize(ctx, tenantID, mailboxID, appID, "collections:read")
+	rec, err := r.authorizeApp(ctx, tenantID, mailboxID, appID)
 	if err != nil {
-		return nil, err
-	}
-	if err = r.checkRate(mailboxID, appID, false); err != nil {
 		return nil, err
 	}
 	view, ok := rec.Manifest.FindView(req.View)
@@ -65,7 +64,18 @@ func (r *Runtime) Query(ctx context.Context, tenantID, mailboxID int64, appID st
 	switch kind {
 	case "static":
 		return staticResult(src), nil
+	case "http":
+		if err = r.checkScopes(ctx, rec, tenantID, mailboxID, []string{plugin.ScopeNetHTTPRead}); err != nil {
+			return nil, err
+		}
+		return r.queryHTTP(ctx, tenantID, mailboxID, appID, rec, doc, src, req)
 	case "collection":
+		if err = r.checkScopes(ctx, rec, tenantID, mailboxID, []string{"collections:read"}); err != nil {
+			return nil, err
+		}
+		if err = r.checkRate(mailboxID, appID, false); err != nil {
+			return nil, err
+		}
 	default:
 		// provider / workspace 数据源在声明式应用中被清单校验拒绝；运行时同样拒绝（防御纵深）。
 		return nil, newErr(http.StatusBadRequest, CodeUnsupportedAction)

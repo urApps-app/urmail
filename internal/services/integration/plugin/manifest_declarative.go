@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -38,6 +39,8 @@ const (
 	LocalAppIDPrefix = "local."
 	// InstallSourceDeclarative 是 integration.plugins.install_source 中自建应用的来源标记。
 	InstallSourceDeclarative = "declarative_import"
+	// ScopeNetHTTPRead 是声明式应用声明 kind:"http" 数据源时自动推导的只读外网 scope。
+	ScopeNetHTTPRead = "net:http_read"
 )
 
 // 声明式清单的数量 / 体积上限（超出即拒绝，不做截断）。
@@ -51,6 +54,7 @@ const (
 	MaxDeclarativeOperations       = 64
 	MaxDeclarativeReminders        = 8
 	MaxDeclarativeNotificationSrcs = 8
+	MaxDeclarativeHTTPSources      = 8
 	MaxDeclarativeDSLBytesPerView  = 64 << 10
 	MaxDeclarativeDSLNodesPerView  = 500
 	MaxDeclarativeDSLNodes         = 3000
@@ -221,7 +225,7 @@ var (
 // 服务层（读取 / 启停 / 回滚 / AppAccess）用它代替 pluginIDPattern；.urplug 清单解析仍只接受标准 slug，
 // 所以官方 / Catalog 包永远无法声明 local. 命名空间。
 func IsValidAppID(id string) bool {
-	return pluginIDPattern.MatchString(id) || localAppIDPattern.MatchString(id)
+	return pluginIDPattern.MatchString(id) || localAppIDPattern.MatchString(id) || personalAppIDPattern.MatchString(id)
 }
 
 // IsValidLocalAppID 报告 id 是否是合法的 local.<slug>。
@@ -749,6 +753,7 @@ func (v *declarativeValidator) validateViews(m *Manifest, cols map[string]*colle
 	}
 	seen := map[string]bool{}
 	totalNodes := 0
+	totalHTTPSources := 0
 	for i := range m.Views {
 		view := &m.Views[i]
 		path := fmt.Sprintf("views[%d]", i)
@@ -789,13 +794,17 @@ func (v *declarativeValidator) validateViews(m *Manifest, cols map[string]*colle
 			if len(dslIssues) == 0 {
 				// DSL 允许 workspace 数据源，但声明式应用没有为之派生读取 scope：明确拒绝而不是静默放行。
 				for _, name := range DSLForbiddenSources(view.DSL) {
-					v.add(path+".dsl/data/"+name, IssueForbiddenField, "data source %q: declarative apps can only read their own collections", name)
+					v.add(path+".dsl/data/"+name, IssueForbiddenField, "data source %q: declarative apps can only read their own collections or read-only http sources", name)
 				}
+				totalHTTPSources += DSLHTTPSourceCount(view.DSL)
 			}
 		}
 	}
 	if totalNodes > MaxDeclarativeDSLNodes {
 		v.add("views", IssueLimitExceeded, "views declare %d DSL nodes in total, max %d", totalNodes, MaxDeclarativeDSLNodes)
+	}
+	if totalHTTPSources > MaxDeclarativeHTTPSources {
+		v.add("views", IssueLimitExceeded, "views declare %d http sources in total, max %d", totalHTTPSources, MaxDeclarativeHTTPSources)
 	}
 }
 
@@ -1171,11 +1180,22 @@ func deriveDeclarativeCapabilities(m *Manifest) {
 			}
 		}
 	}
+	var httpHosts []string
 	for _, view := range m.Views {
 		if len(DSLCollectionWrites(view.DSL)) > 0 {
 			writesCollections = true
 			add(&caps, contracts.HostCapabilityCollections)
 		}
+		for _, host := range DSLHTTPHosts(view.DSL) {
+			add(&httpHosts, host)
+		}
+	}
+	if len(httpHosts) > 0 {
+		add(&scopes, ScopeNetHTTPRead)
+		sort.Strings(httpHosts)
+		m.AllowedHosts = httpHosts
+	} else {
+		m.AllowedHosts = nil
 	}
 	if writesCollections {
 		add(&scopes, collectionsScopeWrite)
@@ -1265,6 +1285,56 @@ func DSLForbiddenSources(doc json.RawMessage) []string {
 		if src.Kind == "workspace" || src.Kind == "provider" {
 			out = append(out, name)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DSLHTTPSourceCount 返回一份 DSL 文档中声明的 kind:"http" 数据源个数。
+func DSLHTTPSourceCount(doc json.RawMessage) int {
+	var root struct {
+		Data map[string]struct {
+			Kind string `json:"kind"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(doc, &root) != nil {
+		return 0
+	}
+	n := 0
+	for _, src := range root.Data {
+		if src.Kind == "http" {
+			n++
+		}
+	}
+	return n
+}
+
+// DSLHTTPHosts 返回一份 DSL 文档中全部 kind:"http" 数据源的目标主机名（小写、去重、有序）。
+func DSLHTTPHosts(doc json.RawMessage) []string {
+	var root struct {
+		Data map[string]struct {
+			Kind string `json:"kind"`
+			URL  string `json:"url"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(doc, &root) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, src := range root.Data {
+		if src.Kind != "http" || src.URL == "" {
+			continue
+		}
+		if u, err := url.Parse(src.URL); err == nil && u.Hostname() != "" {
+			seen[strings.ToLower(u.Hostname())] = true
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for h := range seen {
+		out = append(out, h)
 	}
 	sort.Strings(out)
 	return out

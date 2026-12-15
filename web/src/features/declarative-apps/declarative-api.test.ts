@@ -51,12 +51,19 @@ describe("declarative admin API contract", () => {
       "import",
       "item",
       "list",
+      "personalDelete",
+      "personalList",
+      "policy",
       "preview",
       "rollback",
       "versions",
     ]);
     expect(Object.keys(declarativePaths.member).sort()).toEqual([
       "actions",
+      "personalDelete",
+      "personalList",
+      "personalPreview",
+      "personalSave",
       "query",
       "views",
     ]);

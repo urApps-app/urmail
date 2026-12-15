@@ -74,6 +74,55 @@ export function useSources(
   const hostRef = useRef(host);
   hostRef.current = host;
   const cursorsRef = useRef<Record<string, string | null>>({});
+  const lastManualRefreshRef = useRef<Record<string, number>>({});
+
+  const fetchSource = useCallback(
+    (
+      name: string,
+      opts?: {
+        bypassCache?: boolean;
+        stateOverride?: Record<string, unknown>;
+        signal?: AbortSignal;
+      },
+    ) => {
+      const def = doc.data?.[name];
+      if (!def || def.kind === "static") return;
+      hostRef.current
+        .query({
+          source: name,
+          def,
+          state: opts?.stateOverride ?? stateRef.current,
+          bypassCache: opts?.bypassCache,
+          signal: opts?.signal,
+        })
+        .then((res) => {
+          if (opts?.signal?.aborted) return;
+          const items = Array.isArray(res.items)
+            ? res.items.filter(isRecord).slice(0, MAX_ROWS_PER_SOURCE)
+            : EMPTY_ROWS;
+          cursorsRef.current[name] = res.next_cursor ?? null;
+          setResults((prev) => ({
+            ...prev,
+            [name]: {
+              status: "ready",
+              items,
+              value: res.value ?? null,
+              count: typeof res.count === "number" ? res.count : items.length,
+              nextCursor: res.next_cursor ?? null,
+              loadingMore: false,
+            },
+          }));
+        })
+        .catch((error: unknown) => {
+          if (opts?.signal?.aborted) return;
+          setResults((prev) => ({
+            ...prev,
+            [name]: { ...LOADING, status: "error", error },
+          }));
+        });
+    },
+    [doc.data],
+  );
 
   // One dependency string per source, covering only the state keys it reads.
   const depKeys = sourceNames.map((name) => {
@@ -199,7 +248,62 @@ export function useSources(
     [doc.data],
   );
 
+  // Foreground visible polling for http sources with refresh_interval >= 60s.
+  useEffect(() => {
+    const timers: ReturnType<typeof setInterval>[] = [];
+    for (const name of sourceNames) {
+      const def = doc.data?.[name];
+      if (
+        !def ||
+        def.kind !== "http" ||
+        typeof def.refresh_interval !== "number" ||
+        def.refresh_interval < 60
+      ) {
+        continue;
+      }
+      const intervalMs = def.refresh_interval * 1000;
+      const timer = setInterval(() => {
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState !== "visible"
+        ) {
+          return;
+        }
+        fetchSource(name);
+      }, intervalMs);
+      timers.push(timer);
+    }
+    return () => {
+      timers.forEach((t) => clearInterval(t));
+    };
+  }, [doc.data, sourceNames, fetchSource]);
+
+  const refresh = useCallback(
+    (
+      names?: string[],
+      bypassCache = true,
+      stateOverride?: Record<string, unknown>,
+    ) => {
+      const targets =
+        names && names.length > 0
+          ? names.filter((n) => sourceNames.includes(n))
+          : sourceNames;
+      const now = Date.now();
+      for (const name of targets) {
+        const def = doc.data?.[name];
+        if (!def || def.kind === "static") continue;
+        if (bypassCache) {
+          const prev = lastManualRefreshRef.current[name] ?? 0;
+          if (now - prev < 1000) continue;
+          lastManualRefreshRef.current[name] = now;
+        }
+        fetchSource(name, { bypassCache, stateOverride });
+      }
+    },
+    [doc.data, sourceNames, fetchSource],
+  );
+
   const reload = useCallback(() => setEpoch((n) => n + 1), []);
 
-  return { sources, loadMore, reload };
+  return { sources, loadMore, reload, refresh };
 }

@@ -319,18 +319,33 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		grantByPlugin[g.PluginID] = g
 	}
 
+	personalEnabled := true
+	if ps, ok := catalog.(plugin.DeclarativePolicyStore); ok {
+		if pol, perr := ps.GetDeclarativePolicy(ctx); perr == nil {
+			personalEnabled = pol.PersonalEnabled
+		}
+	}
+
 	apps := make([]WorkspaceAppItem, 0, len(records))
 	for _, rec := range records {
 		if !isPluginRunningAndEnabled(rec) {
 			continue
 		}
-		allowedDomain, domainErr := catalog.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
-		if domainErr != nil || !allowedDomain {
-			continue
-		}
-		policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
-		if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-			continue
+		// 个人声明式应用：仅创建者本人可见，自动视为已连接（首页小组件可直接选用）。
+		isPersonal := rec.OwnerMailboxID > 0 || plugin.IsPersonalAppID(rec.ID)
+		if isPersonal {
+			if !personalEnabled || rec.OwnerMailboxID != sess.MailboxID {
+				continue
+			}
+		} else {
+			allowedDomain, domainErr := catalog.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
+			if domainErr != nil || !allowedDomain {
+				continue
+			}
+			policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
+			if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+				continue
+			}
 		}
 
 		provides := slices.Clone(rec.Manifest.Provides)
@@ -343,9 +358,11 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 
 		grant, hasGrant := grantByPlugin[rec.ID]
-		activeGrant := hasGrant && grant.RevokedAt == nil && grant.AddedToWorkspace
+		activeGrant := isPersonal || (hasGrant && grant.RevokedAt == nil && grant.AddedToWorkspace)
 		grantedScopes := []string{}
-		if activeGrant && len(grant.GrantedScopes) > 0 {
+		if isPersonal {
+			grantedScopes = slices.Clone(delegated)
+		} else if activeGrant && len(grant.GrantedScopes) > 0 {
 			grantedScopes = slices.Clone(grant.GrantedScopes)
 		}
 

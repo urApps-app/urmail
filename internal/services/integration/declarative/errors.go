@@ -41,6 +41,11 @@ const (
 	CodeRateLimited          = "RATE_LIMITED"
 	CodeInternal             = "INTERNAL_ERROR"
 	CodeUnavailable          = "WORKSPACE_UNAVAILABLE"
+	CodeHTTPHostNotAllowed   = "HTTP_HOST_NOT_ALLOWED"
+	CodeHTTPUpstreamError    = "HTTP_UPSTREAM_ERROR"
+	CodeHTTPResponseTooLarge = "HTTP_RESPONSE_TOO_LARGE"
+	CodeHTTPInvalidJSON      = "HTTP_INVALID_JSON"
+	CodeHTTPCircuitOpen      = "HTTP_CIRCUIT_OPEN"
 )
 
 // fromCollections 把集合服务错误映射为数据面错误（保持其稳定码与状态）。

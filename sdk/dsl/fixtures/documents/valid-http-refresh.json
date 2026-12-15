@@ -1,0 +1,41 @@
+{
+  "description": "受控只读 HTTP 数据源与 refresh 动作（Hitokoto 样式）",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "category": "f"
+    },
+    "data": {
+      "quote": {
+        "kind": "http",
+        "url": "https://v1.hitokoto.cn/?c=f",
+        "query": {
+          "encode": "json",
+          "c": { "$expr": "coalesce(state.category, 'f')" }
+        },
+        "extract": ".",
+        "cache_ttl": 0,
+        "refresh_interval": 120,
+        "limit": 10
+      }
+    },
+    "root": {
+      "type": "stack",
+      "gap": "sm",
+      "children": [
+        {
+          "type": "text",
+          "value": { "$expr": "coalesce(data.quote.value.hitokoto, '')" }
+        },
+        {
+          "type": "button",
+          "label": "换一句",
+          "on_click": [
+            { "type": "refresh", "sources": ["quote"] }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

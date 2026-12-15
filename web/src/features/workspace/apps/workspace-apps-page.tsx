@@ -73,6 +73,7 @@ import {
   WorkspaceAppFrame,
 } from "./workspace-app-frame";
 import { DeclarativeAppContent } from "@/features/declarative-apps/declarative-app-content";
+import { PersonalAppsPanel } from "@/features/declarative-apps/personal-apps-panel";
 import { useWorkspaceTheme } from "../workspace-shell";
 
 import {
@@ -1000,6 +1001,15 @@ export function WorkspaceAppsPage() {
             </div>
           )}
         </section>
+
+        {!workspaceTheme?.safeMode?.active && (
+          <PersonalAppsPanel
+            onOpenApp={(appId) =>
+              navigate(`/workspace/apps/${encodeURIComponent(appId)}`)
+            }
+            onChanged={refreshGrantedApps}
+          />
+        )}
       </div>
 
       <ConsentScopeDialog

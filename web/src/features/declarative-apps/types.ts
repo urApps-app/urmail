@@ -58,6 +58,7 @@ export interface DeclarativeQueryRequest {
   ctx?: Record<string, string | number | boolean>;
   cursor?: string;
   limit?: number;
+  bypass_cache?: boolean;
 }
 
 export interface DeclarativeQueryResponse {
@@ -191,6 +192,7 @@ export interface DeclarativeAppRecord {
   domain_scope?: string;
   domain_ids?: number[];
   install_source?: string;
+  owner_mailbox_id?: number;
   permission_diff?: PermissionDiff | null;
   installed_at?: string;
   updated_at?: string;
@@ -241,4 +243,19 @@ export interface DeclarativeExportResult {
   digest: string;
   /** The running version's manifest object. */
   manifest: unknown;
+}
+
+export type PersonalHTTPPolicy = "public_https" | "allowlist_only" | "disabled";
+
+export interface DeclarativePolicy {
+  personal_enabled: boolean;
+  personal_http_policy: PersonalHTTPPolicy;
+  http_host_allowlist: string[];
+  updated_at?: string;
+}
+
+export interface PersonalDeclarativeListResponse {
+  apps: DeclarativeAppRecord[];
+  policy: DeclarativePolicy;
+  mailbox_id: number;
 }
