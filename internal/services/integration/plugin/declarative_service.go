@@ -63,6 +63,8 @@ type DeclarativePreview struct {
 	// Action 是确认后会发生的事：install（首次）/ new_version（已装，需批准）/ unchanged（摘要相同）/ blocked（冲突）。
 	Action   string `json:"action,omitempty"`
 	Conflict string `json:"conflict,omitempty"`
+	// VersionOverwrite 为 true 表示同 (id, version) 存在不同摘要的历史包，导入时需要管理员显式确认覆盖。
+	VersionOverwrite bool `json:"version_overwrite,omitempty"`
 	// Compatible / Report 来自对当前核心版本的评估（urmail_version 下限 2.7.0）。
 	Compatible bool                           `json:"compatible"`
 	Report     *contracts.CompatibilityReport `json:"compatibility,omitempty"`
@@ -193,6 +195,10 @@ func (s *Service) PreviewDeclarative(ctx context.Context, raw []byte) (Declarati
 	if existing == nil {
 		prev.Action = "install"
 		prev.PermissionDiff = contracts.ComputePermissionDiff(contracts.PermissionSnapshot{}, prev.Permissions)
+		// 应用曾被卸载但版本历史仍在 plugin_packages 中：标记 version_overwrite，前端要求管理员确认后允许覆盖。
+		if pkg, perr := vs.GetPackage(ctx, m.ID, m.Version); perr == nil && pkg.Digest != digest {
+			prev.VersionOverwrite = true
+		}
 		return prev, nil
 	}
 	staged := existing.stagedVersionOf()
@@ -211,13 +217,8 @@ func (s *Service) PreviewDeclarative(ctx context.Context, raw []byte) (Declarati
 		prev.Action = "unchanged"
 	default:
 		prev.Action = "new_version"
-		// 同版本号不同内容：版本不可变，必须递增版本号。
 		if pkg, perr := vs.GetPackage(ctx, m.ID, m.Version); perr == nil && pkg.Digest != digest {
-			prev.Valid = false
-			prev.Issues = append(prev.Issues, DeclarativeIssue{
-				Path: "/version", Code: IssueDuplicate,
-				Message: fmt.Sprintf("version %s already exists with different content; bump the version", m.Version),
-			})
+			prev.VersionOverwrite = true
 		}
 	}
 	return prev, nil
@@ -226,6 +227,11 @@ func (s *Service) PreviewDeclarative(ctx context.Context, raw []byte) (Declarati
 // ImportDeclarative 在管理员确认预览后落库。expectedDigest 必须等于预览返回的摘要，
 // 防止「预览一份、提交另一份」。落库后应用处于未批准 / 已停用（首次），或把新版本暂存（运行中）。
 func (s *Service) ImportDeclarative(ctx context.Context, raw []byte, expectedDigest string) (DeclarativeImportResult, error) {
+	return s.ImportDeclarativeWithOptions(ctx, raw, expectedDigest, false)
+}
+
+// ImportDeclarativeWithOptions 支持管理员显式确认 overwriteVersion=true 覆盖同版本号的历史包。
+func (s *Service) ImportDeclarativeWithOptions(ctx context.Context, raw []byte, expectedDigest string, overwriteVersion bool) (DeclarativeImportResult, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return DeclarativeImportResult{}, err
@@ -248,9 +254,11 @@ func (s *Service) ImportDeclarative(ctx context.Context, raw []byte, expectedDig
 	if reason != "" {
 		return DeclarativeImportResult{}, fmt.Errorf("%w: %s", ErrDeclarativeIDConflict, reason)
 	}
-	// 版本不可变：不依赖开发模式放宽。
-	if pkg, perr := vs.GetPackage(ctx, m.ID, m.Version); perr == nil && pkg.Digest != digest {
-		return DeclarativeImportResult{}, fmt.Errorf("%w: %s@%s", ErrPackageDigestConflict, m.ID, m.Version)
+	// 同版本号不同摘要：未显式确认覆盖时拒绝。
+	if !overwriteVersion {
+		if pkg, perr := vs.GetPackage(ctx, m.ID, m.Version); perr == nil && pkg.Digest != digest {
+			return DeclarativeImportResult{}, fmt.Errorf("%w: %s@%s", ErrPackageDigestConflict, m.ID, m.Version)
+		}
 	}
 	if prev != nil && prev.ImageDigest == digest && prev.stagedVersionOf() == "" {
 		return DeclarativeImportResult{Plugin: *prev, Unchanged: true}, nil
@@ -263,7 +271,7 @@ func (s *Service) ImportDeclarative(ctx context.Context, raw []byte, expectedDig
 	pkgRec, err := s.persistVerifiedPackage(ctx, vs, core, verifiedPackage{
 		Manifest: m, Digest: digest, Publisher: LocalPublisher, Archive: compact,
 	}, InstallPackageOptions{
-		AllowUnsigned: true, InstallSource: InstallSourceDeclarative, ForceReapproval: true,
+		AllowUnsigned: true, InstallSource: InstallSourceDeclarative, ForceReapproval: true, AllowOverwrite: overwriteVersion,
 	})
 	if err != nil {
 		return DeclarativeImportResult{}, err

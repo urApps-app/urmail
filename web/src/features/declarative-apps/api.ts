@@ -162,11 +162,16 @@ export function importDeclarativeApp(
   manifest: DeclarativeManifestDocument,
   digest: string,
   stepUpToken?: string,
+  overwriteVersion?: boolean,
 ): Promise<DeclarativeImportResult> {
   return request<DeclarativeImportResult>(declarativePaths.admin.import, {
     method: "POST",
     ...stepUpHeaders(stepUpToken),
-    body: { manifest, digest },
+    body: {
+      manifest,
+      digest,
+      ...(overwriteVersion ? { overwrite_version: true } : {}),
+    },
   });
 }
 

@@ -97,6 +97,7 @@ export function ImportPanel({
     useState<DeclarativeManifestDocument | null>(null);
   const [busy, setBusy] = useState<"preview" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(
     null,
   );
@@ -106,6 +107,7 @@ export function ImportPanel({
     setFileName(null);
     setPreview(null);
     setPreviewed(null);
+    setConfirmOverwrite(false);
     setError(null);
   };
 
@@ -114,6 +116,7 @@ export function ImportPanel({
     // A changed document invalidates the previous dry-run.
     setPreview(null);
     setPreviewed(null);
+    setConfirmOverwrite(false);
     setError(null);
   };
 
@@ -139,6 +142,7 @@ export function ImportPanel({
     }
     setBusy("preview");
     setError(null);
+    setConfirmOverwrite(false);
     try {
       setPreview(await previewDeclarativeApp(manifest));
       setPreviewed(manifest);
@@ -159,7 +163,9 @@ export function ImportPanel({
     setError(null);
     try {
       const result = await withStepUp((token) =>
-        importDeclarativeApp(manifest, digest, token),
+        preview.version_overwrite && confirmOverwrite
+          ? importDeclarativeApp(manifest, digest, token, true)
+          : importDeclarativeApp(manifest, digest, token),
       );
       toast.success(
         result.unchanged
@@ -183,7 +189,8 @@ export function ImportPanel({
     !preview.valid ||
     preview.action === "blocked" ||
     preview.action === "unchanged" ||
-    preview.compatible === false;
+    preview.compatible === false ||
+    (Boolean(preview.version_overwrite) && !confirmOverwrite);
   const localManifest = useMemo(
     () => (preview?.valid ? parseViews(text) : null),
     [preview, text],
@@ -295,6 +302,24 @@ export function ImportPanel({
           </Button>
         </SuperAdminHint>
       </div>
+      {preview?.version_overwrite && (
+        <label className="flex items-start gap-2 rounded-md border border-[var(--console-status-warn-border,hsl(var(--border)))] bg-[var(--console-status-warn-bg,hsl(var(--muted)))] px-3 py-2 text-xs">
+          <input
+            type="checkbox"
+            checked={confirmOverwrite}
+            onChange={(e) => setConfirmOverwrite(e.target.checked)}
+            className="mt-0.5"
+            data-testid="declarative-confirm-overwrite"
+          />
+          <span>
+            {t("declarative_app.import.overwrite_confirm", {
+              version: preview.version || "",
+              defaultValue:
+                "Version v{{version}} already exists in history with different content. Confirm overwriting this version.",
+            })}
+          </span>
+        </label>
+      )}
       {error && <InlineAlert message={error} />}
       {preview && (
         <PreviewResult

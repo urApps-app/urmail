@@ -191,6 +191,8 @@ type InstallPackageOptions struct {
 	// ForceReapproval 让运行中应用的任何新摘要都暂存等待批准（不论权限是否扩大）。
 	// 仅声明式应用的独立安装轨道使用。
 	ForceReapproval bool
+	// AllowOverwrite 允许声明式自建应用在管理员显式确认后覆盖同版本号历史包。
+	AllowOverwrite bool
 }
 
 // CompatStateUpdate holds v3 compatibility state fields persisted on integration.plugins.
@@ -243,6 +245,7 @@ type PackageRecord struct {
 	InstalledAt   time.Time `json:"installed_at"`
 	InstallSource string    `json:"install_source,omitempty"`
 	StagedOnly    bool      `json:"-"`
+	AllowOverwrite bool     `json:"-"`
 	// ClaimLegacyOwner lets SavePackage assign the package publisher to an installed
 	// plugin whose stored publisher is empty (legacy row). Only the service sets it, and
 	// only after the package signature was verified against a trusted publisher key.
@@ -1002,8 +1005,9 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 		Publisher:     publisher,
 		Manifest:      pkg.Manifest,
 		InstalledAt:   time.Now().UTC(),
-		InstallSource: opts.InstallSource,
-		StagedOnly:    liveUpgradeNeedsReapproval,
+		InstallSource:  opts.InstallSource,
+		StagedOnly:     liveUpgradeNeedsReapproval,
+		AllowOverwrite: opts.AllowOverwrite,
 
 		ClaimLegacyOwner: claimLegacyOwner,
 	})

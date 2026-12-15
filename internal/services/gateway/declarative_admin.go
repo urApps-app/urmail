@@ -43,7 +43,7 @@ func registerDeclarativeAppRoutes(authed *gin.RouterGroup, deps *OpenAPIDeps) {
 			writeForbidden(c)
 			return
 		}
-		raw, _, ok := readDeclarativeBody(c, deps)
+		raw, _, _, ok := readDeclarativeBody(c, deps)
 		if !ok {
 			return
 		}
@@ -60,7 +60,7 @@ func registerDeclarativeAppRoutes(authed *gin.RouterGroup, deps *OpenAPIDeps) {
 		if !requirePluginSuperAdmin(c, p) {
 			return
 		}
-		raw, digest, ok := readDeclarativeBody(c, deps)
+		raw, digest, overwriteVersion, ok := readDeclarativeBody(c, deps)
 		if !ok {
 			return
 		}
@@ -68,7 +68,7 @@ func registerDeclarativeAppRoutes(authed *gin.RouterGroup, deps *OpenAPIDeps) {
 			problem.Write(c, problem.BadRequest("DIGEST_REQUIRED", "Bad Request", "digest from the preview is required"))
 			return
 		}
-		res, err := deps.Plugins.ImportDeclarative(c.Request.Context(), raw, digest)
+		res, err := deps.Plugins.ImportDeclarativeWithOptions(c.Request.Context(), raw, digest, overwriteVersion)
 		if err != nil {
 			writeDeclarativeError(c, err)
 			return
@@ -388,24 +388,25 @@ func declarativeID(c *gin.Context, deps *OpenAPIDeps) (string, bool) {
 	return id, true
 }
 
-// readDeclarativeBody 读取 {"manifest": <对象>, "digest": "..."}；清单以原始字节交给服务层严格解析。
-func readDeclarativeBody(c *gin.Context, deps *OpenAPIDeps) (manifest []byte, digest string, ok bool) {
+// readDeclarativeBody 读取 {"manifest": <对象>, "digest": "...", "overwrite_version": false}；清单以原始字节交给服务层严格解析。
+func readDeclarativeBody(c *gin.Context, deps *OpenAPIDeps) (manifest []byte, digest string, overwriteVersion bool, ok bool) {
 	if !declarativeAvailable(c, deps) {
-		return nil, "", false
+		return nil, "", false, false
 	}
 	var req struct {
-		Manifest json.RawMessage `json:"manifest"`
-		Digest   string          `json:"digest"`
+		Manifest         json.RawMessage `json:"manifest"`
+		Digest           string          `json:"digest"`
+		OverwriteVersion bool            `json:"overwrite_version"`
 	}
 	if !decodeStrict(c, &req, maxDeclarativeRequestBytes) {
-		return nil, "", false
+		return nil, "", false, false
 	}
 	trimmed := strings.TrimSpace(string(req.Manifest))
 	if trimmed == "" || trimmed == "null" || trimmed[0] != '{' {
 		problem.Write(c, problem.BadRequest("MANIFEST_REQUIRED", "Bad Request", "manifest must be a JSON object"))
-		return nil, "", false
+		return nil, "", false, false
 	}
-	return req.Manifest, strings.TrimSpace(req.Digest), true
+	return req.Manifest, strings.TrimSpace(req.Digest), req.OverwriteVersion, true
 }
 
 // decodeStrict 以大小上限与「未知字段即错」解码请求体。
@@ -450,6 +451,8 @@ func writeDeclarativeError(c *gin.Context, err error) {
 		problem.Write(c, problem.Conflict("DECLARATIVE_ID_CONFLICT", "Conflict", err.Error()))
 	case errors.Is(err, plugin.ErrDeclarativeDigestMismatch):
 		problem.Write(c, problem.Conflict("DIGEST_MISMATCH", "Conflict", err.Error()))
+	case errors.Is(err, plugin.ErrPackageDigestConflict):
+		problem.Write(c, problem.Conflict("PACKAGE_DIGEST_CONFLICT", "Conflict", "this version already exists in version history with different content; bump the version"))
 	case errors.Is(err, plugin.ErrDeclarativeApprovalRequired):
 		problem.Write(c, problem.Conflict("APPROVAL_REQUIRED", "Conflict", err.Error()))
 	case errors.Is(err, plugin.ErrNotDeclarative):

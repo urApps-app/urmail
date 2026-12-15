@@ -795,7 +795,8 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	).Scan(&existingDigest)
 	switch {
 	case digestErr == nil:
-		if existingDigest != pkg.Digest && !IsExtensionDevMode() {
+		allowLocalOverwrite := pkg.AllowOverwrite && (pkg.Publisher == LocalPublisher || pkg.Publisher == PersonalPublisher)
+		if existingDigest != pkg.Digest && !IsExtensionDevMode() && pkg.Publisher != PersonalPublisher && !allowLocalOverwrite {
 			return PackageRecord{}, fmt.Errorf("%w: %s@%s", ErrPackageDigestConflict, pkg.PluginID, pkg.Version)
 		}
 	case !errors.Is(digestErr, pgx.ErrNoRows):

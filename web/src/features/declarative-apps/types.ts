@@ -140,6 +140,7 @@ export interface DeclarativePreview {
   unsigned: boolean;
   action?: DeclarativePreviewAction;
   conflict?: string;
+  version_overwrite?: boolean;
   compatible?: boolean;
   compatibility?: { reasons?: unknown[] } | null;
   permissions: PermissionSnapshot;
