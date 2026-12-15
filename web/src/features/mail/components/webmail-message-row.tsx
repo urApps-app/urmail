@@ -576,7 +576,7 @@ function WebmailMessageRowView({
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] ws-mail-avatar-${avatarIdx} ${
                   showCheckboxForce
                     ? "opacity-0"
-                    : "group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0"
+                    : "group-hover:opacity-0 [@media(hover:none)]:opacity-0"
                 }`}
               >
                 {initialChar}

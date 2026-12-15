@@ -332,4 +332,11 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
     expect(container.querySelector(".overflow-x-hidden")).toBeNull();
     expect(container.querySelector(".overflow-x-clip")).toBeTruthy();
   });
+
+  it("keeps the avatar visible when a clicked row has focus-within instead of hiding both avatar and checkbox", () => {
+    renderRow({ uid: 78, subject: "Opened email" });
+    const avatar = screen.getByTestId("mail-avatar-78");
+    expect(avatar.className).not.toContain("group-focus-within:opacity-0");
+    expect(avatar.className).toContain("group-hover:opacity-0");
+  });
 });
