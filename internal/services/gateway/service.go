@@ -27,12 +27,14 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
+	"github.com/bushixiucai/urmail/internal/services/integration/apptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/pipeline"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	mailsync "github.com/bushixiucai/urmail/internal/services/mailbox/sync"
-	"github.com/bushixiucai/urmail/internal/services/mcp"
+	"github.com/bushixiucai/urmail/internal/services/workspace/mailops"
 )
 
 const defaultListenAddr = ":8080"
@@ -52,7 +54,6 @@ type Options struct {
 	OpenAPI             *OpenAPIDeps
 	OAuthBrowser        *OAuthBrowserHandler
 	ClientBFF           *ClientBFFHandler
-	MCP                 *mcp.Server
 	MCPResourceBaseURL  string
 	CoreVersion         string
 	BundledPluginsDir   string
@@ -61,29 +62,48 @@ type Options struct {
 	PipelineMail pipeline.MailAccess
 	// Remote 是远程 Provider 运行时（M3）：验证 urp_rmt. 回调令牌并提供凭据换令牌；nil 时这两项不可用。
 	Remote *remote.Service
-	// MCPPluginTools 把应用声明的 MCP 工具（mcp.tool@1）接入默认 MCP 服务器；nil 时不暴露应用工具。
-	MCPPluginTools mcp.PluginToolProvider
+	// MailOps 提供 core:mail@1 宿主能力（由 urmaild 注入）。
+	MailOps *mailops.Service
+	// AppTools 提供 core:app_tools@1 宿主能力；nil 时在有数据库环境下自动装配默认实例。
+	AppTools *apptools.Service
+	// SafeMode 检查全局恢复模式（ops.recovery_mode_state）；nil 时在有数据库环境下自动装配。
+	SafeMode SafeModeChecker
+	// MCPServerSource 覆盖 mcp.server@1 单例提供方解析源（默认使用 OpenAPI.Plugins）。
+	MCPServerSource plugin.MCPServerSource
+	// MCPCaller 覆盖 /mcp 薄网关调用插件宿主的 ProviderClient（测试可注入）。
+	MCPCaller MCPProviderCaller
+	// MCPAuthorizer 覆盖 /mcp 薄网关的成员启用范围与授权校验（默认使用 PluginHost.Governance）。
+	MCPAuthorizer MCPMailboxAuthorizer
+	// MailboxAddress 覆盖 (tenantID, mailboxID) -> 邮箱地址解析（默认查 PG public.mailboxes）。
+	MailboxAddress MailboxAddressResolver
+	// MCPAudit 写入元数据级 mcp.http.call 平台审计日志（默认写 PG audit_logs）。
+	MCPAudit MCPAuditFunc
 }
 
 // Service implements the gateway HTTP entrypoint.
 type Service struct {
-	listenAddr         string
-	databaseURL        string
-	urmaildBaseURL     string
-	urmaildTransport   http.RoundTripper
-	signer             principal.Signer
-	logger             *zap.Logger
-	openAPI            *OpenAPIDeps
-	oauthBrowser       *OAuthBrowserHandler
-	clientBFF          *ClientBFFHandler
-	mcpServer          *mcp.Server
-	mcpResourceBaseURL string
-	coreVersion        string
-	bundledPluginsDir  string
-	pool               *pgxpool.Pool
-	platformPool       *pgxpool.Pool
-	relay              *outbox.Relay
-	router             *gin.Engine
+	listenAddr              string
+	databaseURL             string
+	urmaildBaseURL          string
+	urmaildTransport        http.RoundTripper
+	signer                  principal.Signer
+	logger                  *zap.Logger
+	openAPI                 *OpenAPIDeps
+	oauthBrowser            *OAuthBrowserHandler
+	clientBFF               *ClientBFFHandler
+	mcpResourceBaseURL      string
+	safeModeChecker         SafeModeChecker
+	mcpServerSourceOverride plugin.MCPServerSource
+	mcpCallerOverride       MCPProviderCaller
+	mcpAuthorizerOverride   MCPMailboxAuthorizer
+	mailboxAddress          MailboxAddressResolver
+	mcpAudit                MCPAuditFunc
+	coreVersion             string
+	bundledPluginsDir       string
+	pool                    *pgxpool.Pool
+	platformPool            *pgxpool.Pool
+	relay                   *outbox.Relay
+	router                  *gin.Engine
 	// pluginDegraded is set when boot compatibility handling tolerated an extension failure.
 	pluginDegraded atomic.Bool
 	pipelineMail   pipeline.MailAccess
@@ -134,6 +154,11 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 
+	mcpSrc := opts.MCPServerSource
+	if mcpSrc == nil && openAPI != nil && openAPI.Plugins != nil {
+		mcpSrc = openAPI.Plugins
+	}
+
 	oauthBrowser := opts.OAuthBrowser
 	if oauthBrowser == nil {
 		var resolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
@@ -141,8 +166,12 @@ func New(opts Options) (*Service, error) {
 			resolver = openAPI.SessionResolver
 		}
 		oauthBrowser = NewOAuthBrowserHandler(OAuthBrowserOptions{
+			Issuer:          opts.MCPResourceBaseURL,
 			SessionResolver: resolver,
+			MCPServerSource: mcpSrc,
 		})
+	} else if oauthBrowser.mcpServerSource == nil && mcpSrc != nil {
+		oauthBrowser.SetMCPServerSource(mcpSrc)
 	}
 
 	clientBFF := opts.ClientBFF
@@ -154,12 +183,17 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 
-	mcpServer := opts.MCP
-	if mcpServer == nil {
-		mcpServer = mcp.NewServer(mcp.ServerConfig{
-			ServerName:  "urmail-mcp",
-			PluginTools: opts.MCPPluginTools,
-		})
+	safeModeChecker := opts.SafeMode
+	if safeModeChecker == nil && platformPool != nil {
+		safeModeChecker = newPGSafeModeChecker(platformPool)
+	}
+	mailboxAddress := opts.MailboxAddress
+	if mailboxAddress == nil && platformPool != nil {
+		mailboxAddress = newPGMailboxAddressResolver(platformPool)
+	}
+	mcpAudit := opts.MCPAudit
+	if mcpAudit == nil && platformPool != nil {
+		mcpAudit = newPGMCPAuditFunc(platformPool)
 	}
 
 	bundledPluginsDir := strings.TrimSpace(opts.BundledPluginsDir)
@@ -174,23 +208,28 @@ func New(opts Options) (*Service, error) {
 	}
 
 	s := &Service{
-		listenAddr:         addr,
-		databaseURL:        opts.DatabaseURL,
-		urmaildBaseURL:     strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"),
-		signer:             signer,
-		logger:             logger,
-		openAPI:            openAPI,
-		oauthBrowser:       oauthBrowser,
-		clientBFF:          clientBFF,
-		mcpServer:          mcpServer,
-		mcpResourceBaseURL: opts.MCPResourceBaseURL,
-		coreVersion:        coreVer,
-		bundledPluginsDir:  bundledPluginsDir,
-		urmaildTransport:   opts.UrmaildTransport,
-		pool:               pool,
-		platformPool:       platformPool,
-		relay:              relay,
-		pipelineMail:       opts.PipelineMail,
+		listenAddr:              addr,
+		databaseURL:             opts.DatabaseURL,
+		urmaildBaseURL:          strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"),
+		signer:                  signer,
+		logger:                  logger,
+		openAPI:                 openAPI,
+		oauthBrowser:            oauthBrowser,
+		clientBFF:               clientBFF,
+		mcpResourceBaseURL:      opts.MCPResourceBaseURL,
+		safeModeChecker:         safeModeChecker,
+		mcpServerSourceOverride: opts.MCPServerSource,
+		mcpCallerOverride:       opts.MCPCaller,
+		mcpAuthorizerOverride:   opts.MCPAuthorizer,
+		mailboxAddress:          mailboxAddress,
+		mcpAudit:                mcpAudit,
+		coreVersion:             coreVer,
+		bundledPluginsDir:       bundledPluginsDir,
+		urmaildTransport:        opts.UrmaildTransport,
+		pool:                    pool,
+		platformPool:            platformPool,
+		relay:                   relay,
+		pipelineMail:            opts.PipelineMail,
 	}
 	s.router = s.buildRouter()
 	return s, nil
@@ -389,6 +428,7 @@ func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 		r.GET("/oauth/authorize", s.oauthBrowser.HandleAuthorize)
 		r.GET("/.well-known/oauth-authorization-server", s.oauthBrowser.HandleAuthorizationServerMetadata)
 		r.GET("/.well-known/oauth-protected-resource", s.oauthBrowser.HandleProtectedResourceMetadata)
+		r.GET("/.well-known/oauth-protected-resource/mcp", s.oauthBrowser.HandleProtectedResourceMetadataMCP)
 	}
 
 	if s.clientBFF != nil {
@@ -443,22 +483,7 @@ func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 		}
 	}
 
-	if s.mcpServer != nil {
-		r.POST("/mcp", s.mcpServer.HandleHTTP(mcp.HTTPTransportConfig{
-			ResourceBaseURL: s.mcpResourceBaseURL,
-			Authenticator: func(_ context.Context, req *http.Request) (principal.Principal, error) {
-				if s.openAPI == nil {
-					return principal.Principal{}, errors.New("gateway: auth unavailable")
-				}
-				gc := &gin.Context{Request: req}
-				p, ok := s.tryResolvePrincipal(gc)
-				if !ok {
-					return principal.Principal{}, errors.New("gateway: unauthorized")
-				}
-				return p, nil
-			},
-		}))
-	}
+	r.Any("/mcp", s.handleMCP)
 
 	openV1 := r.Group("/api/open/v1")
 	openV1.GET("/meta", s.handleOpenMeta)

@@ -11,16 +11,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
-	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/remotehttp"
 	"github.com/bushixiucai/urmail/internal/secrets"
-	"github.com/bushixiucai/urmail/internal/services/integration/mcptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	"github.com/bushixiucai/urmail/internal/testdb"
@@ -269,113 +266,3 @@ func TestPluginRemoteAdminPermissionMatrixPG(t *testing.T) {
 }
 
 func remoteTestID(n int64) string { b, _ := json.Marshal(n); return string(b) }
-
-// ---- MCP 确认处理器 ----
-
-func TestMCPToolConfirmHandlerRequiresMailboxSessionPG(t *testing.T) {
-	platform, app := testdb.OpenMigrated(t)
-	ctx := t.Context()
-	if _, err := platform.Pool.Exec(ctx, `INSERT INTO integration.plugins(id,version,image_digest,manifest,enabled,status,domain_scope,approved_scopes,approved_by_operator,approved_host_capabilities,publisher)
-		VALUES('crm','1.0.0','sha256:' || repeat('a',64),'{}'::jsonb,true,'running','all',ARRAY['mcp.tool:expose'],true,ARRAY[]::text[],$1)`, plugin.OfficialPublisher); err != nil {
-		t.Fatal(err)
-	}
-	store := mcptools.NewConfirmStore(app.Pool)
-	var audits []mcptools.Event
-	h := &MCPToolConfirmHandler{Store: store, Audit: func(_ context.Context, e mcptools.Event) { audits = append(audits, e) }}
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		switch c.GetHeader("X-Test-Mailbox") {
-		case "1":
-			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 1})
-		case "2":
-			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: plugin.BuiltinTenantID, MailboxID: 2})
-		}
-		c.Next()
-	})
-	h.RegisterMailboxRoutes(r)
-
-	canon, sha, _ := mcptools.CanonicalArgs(json.RawMessage(`{"id":"42"}`))
-	mk := func(mailbox int64) mcptools.Confirmation {
-		c, err := store.Create(ctx, mcptools.Confirmation{MailboxID: mailbox, PluginID: "crm", ToolID: "purge", Risk: "destructive", ArgsSHA256: sha, Args: canon, Summary: "crm.purge", AuthType: "oauth"}, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	mine, theirs := mk(1), mk(2)
-	do := func(method, path, mailbox string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(ctx, method, path, nil)
-		if mailbox != "" {
-			req.Header.Set("X-Test-Mailbox", mailbox)
-		}
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		return w
-	}
-	// 没有邮箱会话（例如只带 MCP 令牌）：一律 401，既不能列表也不能批准。
-	for _, p := range []struct{ m, path string }{
-		{http.MethodGet, "/workspace/mcp-confirmations"},
-		{http.MethodPost, "/workspace/mcp-confirmations/" + mine.ConfirmID + "/approve"},
-		{http.MethodPost, "/workspace/mcp-confirmations/" + mine.ConfirmID + "/deny"},
-	} {
-		if w := do(p.m, p.path, ""); w.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s without session: %d", p.m, p.path, w.Code)
-		}
-	}
-	if g, _ := store.Get(ctx, 1, mine.ConfirmID, time.Now()); g.Status != mcptools.ConfirmPending {
-		t.Fatalf("unauthenticated request changed state: %s", g.Status)
-	}
-	// 只列出自己的。
-	w := do(http.MethodGet, "/workspace/mcp-confirmations", "1")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), mine.ConfirmID) || strings.Contains(w.Body.String(), theirs.ConfirmID) {
-		t.Fatalf("list: %d %s", w.Code, w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), `"auth_type":"oauth"`) {
-		t.Fatalf("list must expose the request source: %s", w.Body.String())
-	}
-	errCode := func(w *httptest.ResponseRecorder) string {
-		var body struct {
-			Error struct{ Code, Message string }
-		}
-		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if body.Error.Message != "error."+body.Error.Code {
-			t.Errorf("error body must carry the catalog key: %s", w.Body.String())
-		}
-		return body.Error.Code
-	}
-	// 不能决定他人的确认（与不存在不可区分）。
-	if w := do(http.MethodPost, "/workspace/mcp-confirmations/"+theirs.ConfirmID+"/approve", "1"); w.Code != http.StatusNotFound || errCode(w) != "NOT_FOUND" {
-		t.Fatalf("cross-mailbox approve: %d %s", w.Code, w.Body.String())
-	}
-	if g, _ := store.Get(ctx, 2, theirs.ConfirmID, time.Now()); g.Status != mcptools.ConfirmPending {
-		t.Fatalf("cross-mailbox approve changed state: %s", g.Status)
-	}
-	if w := do(http.MethodPost, "/workspace/mcp-confirmations/"+mine.ConfirmID+"/approve", "1"); w.Code != http.StatusOK {
-		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
-	}
-	// 已决定的不能再翻转。
-	if w := do(http.MethodPost, "/workspace/mcp-confirmations/"+mine.ConfirmID+"/deny", "1"); w.Code != http.StatusConflict || errCode(w) != "CONFIRMATION_NOT_PENDING" {
-		t.Fatalf("flip decision: %d %s", w.Code, w.Body.String())
-	}
-	if w := do(http.MethodPost, "/workspace/mcp-confirmations/mc_nope/approve", "1"); w.Code != http.StatusNotFound {
-		t.Fatalf("unknown id: %d", w.Code)
-	}
-	if len(audits) != 1 || audits[0].Action != "mcp.tool.confirm_approved" || audits[0].MailboxID != 1 {
-		t.Fatalf("audits = %+v", audits)
-	}
-	// 审计与列表响应以外，批准响应不应回显 args 之外的敏感字段（参数本身属于成员应当看到的内容）。
-	if (&MCPToolConfirmHandler{}).now().IsZero() {
-		t.Fatal("zero Now must fall back to the wall clock")
-	}
-	if w := func() *httptest.ResponseRecorder {
-		rr := gin.New()
-		(&MCPToolConfirmHandler{}).RegisterMailboxRoutes(rr)
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mcp-confirmations", nil)
-		rec := httptest.NewRecorder()
-		rr.ServeHTTP(rec, req)
-		return rec
-	}(); w.Code != http.StatusServiceUnavailable || errCode(w) != "CONFIRMATIONS_UNAVAILABLE" {
-		t.Fatalf("handler without store: %d %s", w.Code, w.Body.String())
-	}
-}

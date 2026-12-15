@@ -13,14 +13,14 @@ import (
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
-// M3 迁移 0240-0245：down 干净回退（表消失）、再次 up 可重建，且全部表带 FORCE RLS + tenant_scope 策略。
+// M3 迁移 0240-0244：down 干净回退（表消失）、再次 up 可重建，且全部表带 FORCE RLS + tenant_scope 策略。
+// （0245/0246 引入的 mcp_tool_confirmations 已在 2.9.0 迁移 0272 中删除，由 TestDropMCPToolConfirmationsMigrationRoundTripPG 覆盖。）
 var m3Migrations = []struct{ version, name, table string }{
 	{"0240", "app_remote_services", "app_remote_services"},
 	{"0241", "app_remote_keys", "app_remote_keys"},
 	{"0242", "app_remote_allowlist", "app_remote_allowlist"},
 	{"0243", "app_remote_credentials", "app_remote_credentials"},
 	{"0244", "app_remote_stats", "app_remote_stats"},
-	{"0245", "mcp_tool_confirmations", "mcp_tool_confirmations"},
 }
 
 func TestM3RemoteMigrationsRoundTripPG(t *testing.T) {
@@ -82,9 +82,9 @@ func TestM3RemoteMigrationsRoundTripPG(t *testing.T) {
 			t.Fatalf("%s missing after re-up", m.table)
 		}
 	}
-	// 回退 + 重建不会留下孤立对象：再 down 一遍后 integration 下不应残留 M3 表。
+	// 回退 + 重建不会留下孤立对象：integration 下 M3 app_remote_* 表数量应与迁移列表一致。
 	var leftovers []string
-	rows, err := owner.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname='integration' AND (tablename LIKE 'app_remote_%' OR tablename='mcp_tool_confirmations')`)
+	rows, err := owner.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname='integration' AND tablename LIKE 'app_remote_%'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +101,9 @@ func TestM3RemoteMigrationsRoundTripPG(t *testing.T) {
 	}
 }
 
-// 0246 为 mcp_tool_confirmations 增加 auth_type 列：down 只去掉该列，再次 up 可恢复，既有行默认空串。
-func TestM3MCPConfirmationSourceMigrationRoundTripPG(t *testing.T) {
+// 0272 删除核心 integration.mcp_tool_confirmations（确认流迁至独立插件 urmail-mcp）：
+// 迁移后表应不存在；down 可完整恢复表结构（含 auth_type）、FORCE RLS 与 tenant_scope 策略；再次 up 表重新消失。
+func TestDropMCPToolConfirmationsMigrationRoundTripPG(t *testing.T) {
 	platform, _ := testdb.OpenMigrated(t)
 	ctx := context.Background()
 	owner, err := pgx.ConnectConfig(ctx, platform.Pool.Config().ConnConfig)
@@ -113,7 +114,14 @@ func TestM3MCPConfirmationSourceMigrationRoundTripPG(t *testing.T) {
 	if _, err := owner.Exec(ctx, `SET ROLE urmail_migrate`); err != nil {
 		t.Skipf("cannot assume migration role: %v", err)
 	}
-	hasColumn := func() bool {
+	tableExists := func() bool {
+		var ok bool
+		if err := owner.QueryRow(ctx, `SELECT to_regclass('integration.mcp_tool_confirmations') IS NOT NULL`).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	hasAuthTypeColumn := func() bool {
 		var ok bool
 		if err := owner.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
 			WHERE table_schema='integration' AND table_name='mcp_tool_confirmations' AND column_name='auth_type')`).Scan(&ok); err != nil {
@@ -131,15 +139,31 @@ func TestM3MCPConfirmationSourceMigrationRoundTripPG(t *testing.T) {
 			t.Fatalf("%s: %v", file, err)
 		}
 	}
-	if !hasColumn() {
-		t.Fatal("auth_type missing after up")
+
+	if tableExists() {
+		t.Fatal("integration.mcp_tool_confirmations still exists after 0272 up")
 	}
-	run("0246_mcp_confirmation_source.down.sql")
-	if hasColumn() {
-		t.Fatal("auth_type still present after down")
+
+	run("0272_drop_mcp_tool_confirmations.down.sql")
+	if !tableExists() {
+		t.Fatal("integration.mcp_tool_confirmations missing after 0272 down")
 	}
-	run("0246_mcp_confirmation_source.up.sql")
-	if !hasColumn() {
-		t.Fatal("auth_type missing after re-up")
+	if !hasAuthTypeColumn() {
+		t.Fatal("auth_type missing after 0272 down")
+	}
+	var forced, enabled bool
+	var policies int
+	if err := owner.QueryRow(ctx, `SELECT c.relforcerowsecurity, c.relrowsecurity,
+		(SELECT count(*) FROM pg_policies p WHERE p.schemaname='integration' AND p.tablename=c.relname AND p.policyname='tenant_scope')
+		FROM pg_class c WHERE c.oid = to_regclass('integration.mcp_tool_confirmations')`).Scan(&forced, &enabled, &policies); err != nil {
+		t.Fatal(err)
+	}
+	if !forced || !enabled || policies != 1 {
+		t.Fatalf("mcp_tool_confirmations after 0272 down: force=%v enabled=%v tenant_scope policies=%d", forced, enabled, policies)
+	}
+
+	run("0272_drop_mcp_tool_confirmations.up.sql")
+	if tableExists() {
+		t.Fatal("integration.mcp_tool_confirmations still exists after 0272 re-up")
 	}
 }

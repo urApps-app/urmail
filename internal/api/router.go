@@ -37,7 +37,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
-	"github.com/bushixiucai/urmail/internal/services/integration/mcptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
@@ -145,8 +144,6 @@ type Options struct {
 	PluginHookSecret string
 	// PluginRemote 是远程 Provider 运行时（M3）；nil 时远程服务管理接口返回 503。
 	PluginRemote *remote.Service
-	// MCPConfirmations 是 MCP 破坏性工具调用的成员确认存储（M3）；nil 时确认接口返回 503。
-	MCPConfirmations *mcptools.ConfirmStore
 	// PluginHostControlSecret authenticates core -> plugin-host control calls
 	// (/_internal/call, /_internal/actions, /_internal/events, /_internal/lifecycle).
 	// Empty falls back to the environment (URMAIL_PLUGIN_HOST_CONTROL_SECRET,
@@ -731,7 +728,6 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/plugins/:plugin_id/i18n/:locale", mailboxPluginsHandler.GetPluginI18n)
 			// 邮件管线（M4）：应用规则扩展 / 规则 CRUD / 撰写模板。
 			(&handlers.MailboxPipelineHandler{PlatformPool: opts.PlatformPool, HostURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts)}).RegisterMailboxRoutes(mailboxAuthed)
-			(&handlers.MCPToolConfirmHandler{Store: opts.MCPConfirmations, Audit: handlers.MCPToolAuditFunc(opts.PlatformPool)}).RegisterMailboxRoutes(mailboxAuthed) // MCP 破坏性工具确认（M3）
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,

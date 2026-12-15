@@ -521,10 +521,16 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		pipelineMail = pipeline.IMAPAccess{Dial: inboundWatcher.DialMailboxClient}
 		go inboundWatcher.Run(ctx)
 	}
-	m3 := buildM3Runtime(platformPool, secretBox, baseURL, logger)
-	if cfg.BackgroundWorkersAllowed() {
-		go m3.runConfirmationPurge(ctx, logger)
-	}
+	pluginRT := buildPluginRuntime(pluginRuntimeConfig{
+		PlatformPool:   platformPool,
+		BackgroundPool: backgroundPool,
+		SecretBox:      secretBox,
+		BaseURL:        baseURL,
+		IMAPAddr:       cfg.IMAPAddr,
+		SMTPAddr:       smtpAddr,
+		MyHostname:     cfg.MyHostname,
+		Logger:         logger,
+	})
 	var queueReader handlers.QueueReader
 	if !cfg.DevMode {
 		queueReader = agent.NewClient(cfg.AgentSocket)
@@ -591,8 +597,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		ApprovalStore:        approvalStore,
 		PluginInternalSecret: pluginsecret.Internal(os.Getenv),
 		PluginHookSecret:     pluginsecret.Hook(os.Getenv, nil),
-		PluginRemote:         m3.Remote,
-		MCPConfirmations:     m3.Confirmations,
+		PluginRemote:         pluginRT.Remote,
 	})
 
 	gw, gwErr := gateway.New(gateway.Options{
@@ -608,8 +613,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MCPResourceBaseURL:  baseURL,
 		CoreVersion:         contracts.CoreVersion(),
 		PipelineMail:        pipelineMail,
-		Remote:              m3.Remote,
-		MCPPluginTools:      m3.MCPTools,
+		Remote:              pluginRT.Remote,
+		MailOps:             pluginRT.MailOps,
+		AppTools:            pluginRT.AppTools,
+		SafeMode:            pluginRT.SafeMode,
 	})
 	if gwErr != nil {
 		return fail(fmt.Errorf("initialize gateway: %w", gwErr))

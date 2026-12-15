@@ -38,6 +38,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	"github.com/bushixiucai/urmail/internal/services/integration/apptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
@@ -319,6 +320,20 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	if err := importAIBudgets(ctx, store.New(platformPool), hostStore); err != nil {
 		logger.Warn("previous AI budget remains locked until imported or explicitly configured", zap.Error(err))
 	}
+	appToolsSvc := opts.AppTools
+	if appToolsSvc == nil && platformPool != nil {
+		safeMode := opts.SafeMode
+		if safeMode == nil {
+			safeMode = newPGSafeModeChecker(platformPool)
+		}
+		appToolsSvc = apptools.New(apptools.Config{
+			Plugins:  pluginSvc,
+			Access:   plugin.NewPGWorkspaceAccessStore(platformPool),
+			Caller:   plugin.ProviderClient{BaseURL: pluginHostBaseURL, ControlSecret: pluginsecret.HostControl(os.Getenv, nil)},
+			SafeMode: apptools.SafeModeFunc(safeMode),
+			Audit:    newPGAppToolsAuditFunc(platformPool),
+		})
+	}
 	pluginHostDeps := &PluginHostDeps{
 		Notifications:           memberNotifications,
 		Authenticator:           &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
@@ -329,7 +344,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:            pluginSvc,
-		Calls:                   BuildPluginCallRegistry(PluginCallBuildEnv{Pool: platformPool, Logger: logger}),
+		Calls:                   BuildPluginCallRegistry(PluginCallBuildEnv{Pool: platformPool, Logger: logger, MailOps: opts.MailOps, AppTools: appToolsSvc, MailboxAddress: opts.MailboxAddress}),
 		PluginHostBaseURL:       pluginHostBaseURL,
 		PluginHostControlSecret: pluginsecret.HostControl(os.Getenv, nil),
 		SiteBaseURL:             siteBaseURL,

@@ -13,7 +13,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
-	"github.com/bushixiucai/urmail/internal/services/integration/mcptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 )
@@ -36,16 +35,6 @@ type PluginRemoteHandler struct {
 func PluginRemoteAuditFunc(pool *db.Pool) remote.AuditFunc {
 	return func(ctx context.Context, actorUserID int64, action, pluginID string, detail map[string]any) {
 		recordPlatformAudit(ctx, pool, nil, plugin.BuiltinTenantID, actorUserID, action, "plugin", pluginID, gin.H(detail))
-	}
-}
-
-// MCPToolAuditFunc 返回 MCP 应用工具调用的审计写入器。
-func MCPToolAuditFunc(pool *db.Pool) func(ctx context.Context, e mcptools.Event) {
-	return func(ctx context.Context, e mcptools.Event) {
-		recordPlatformAudit(ctx, pool, nil, plugin.BuiltinTenantID, 0, e.Action, "plugin", e.PluginID, gin.H{
-			"tool_id": e.ToolID, "risk": e.Risk, "mailbox_id": e.MailboxID, "auth_type": e.AuthType,
-			"outcome": e.Outcome, "duration_ms": e.DurationM, "output_bytes": e.OutBytes,
-		})
 	}
 }
 
@@ -307,92 +296,3 @@ func (h *PluginRemoteHandler) RevokeKey(c *gin.Context) {
 	}
 	c.Status(http.StatusNoContent)
 }
-
-// MCPToolConfirmHandler 是成员在工作台确认 / 拒绝 MCP 破坏性工具调用的接口。
-// 只挂在邮箱会话（webmail 会话 + CSRF）下：MCP 客户端的 PAT / OAuth 令牌无法自己批准自己的调用。
-type MCPToolConfirmHandler struct {
-	Store *mcptools.ConfirmStore
-	Now   func() time.Time
-	// Audit 记录成员的批准 / 拒绝决定（不含参数内容）。
-	Audit func(ctx context.Context, e mcptools.Event)
-}
-
-func (h *MCPToolConfirmHandler) now() time.Time {
-	if h != nil && h.Now != nil {
-		return h.Now()
-	}
-	return time.Now()
-}
-
-// RegisterMailboxRoutes 挂载 /workspace/mcp-confirmations*。
-func (h *MCPToolConfirmHandler) RegisterMailboxRoutes(r gin.IRouter) {
-	if r == nil {
-		return
-	}
-	r.GET("/workspace/mcp-confirmations", h.List)
-	r.POST("/workspace/mcp-confirmations/:id/approve", h.Approve)
-	r.POST("/workspace/mcp-confirmations/:id/deny", h.Deny)
-}
-
-// writeMCPConfirmError 以结构化错误体（code + 目录键）返回，前端据此区分「已处理 / 已过期」「不存在」「不可用」。
-func writeMCPConfirmError(c *gin.Context, status int, code string) {
-	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": "error." + code}})
-}
-
-func (h *MCPToolConfirmHandler) ready(c *gin.Context) (int64, bool) {
-	if h == nil || h.Store == nil {
-		writeMCPConfirmError(c, http.StatusServiceUnavailable, "CONFIRMATIONS_UNAVAILABLE")
-		return 0, false
-	}
-	sess, ok := requireWorkspaceMailboxSession(c)
-	if !ok {
-		return 0, false
-	}
-	return sess.MailboxID, true
-}
-
-// List 返回本邮箱未过期的待确认 / 已批准调用（含参数明文，成员需要看到自己在批准什么）。
-func (h *MCPToolConfirmHandler) List(c *gin.Context) {
-	mailboxID, ok := h.ready(c)
-	if !ok {
-		return
-	}
-	items, err := h.Store.ListOpen(c.Request.Context(), mailboxID, h.now())
-	if err != nil {
-		writeMCPConfirmError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"confirmations": items})
-}
-
-func (h *MCPToolConfirmHandler) decide(c *gin.Context, approve bool) {
-	mailboxID, ok := h.ready(c)
-	if !ok {
-		return
-	}
-	item, err := h.Store.Decide(c.Request.Context(), mailboxID, strings.TrimSpace(c.Param("id")), approve, h.now())
-	switch {
-	case errors.Is(err, mcptools.ErrConfirmNotFound):
-		writeMCPConfirmError(c, http.StatusNotFound, "NOT_FOUND")
-	case errors.Is(err, mcptools.ErrConfirmState):
-		writeMCPConfirmError(c, http.StatusConflict, "CONFIRMATION_NOT_PENDING")
-	case err != nil:
-		writeMCPConfirmError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
-	default:
-		if h.Audit != nil {
-			action := "mcp.tool.confirm_denied"
-			if approve {
-				action = "mcp.tool.confirm_approved"
-			}
-			h.Audit(c.Request.Context(), mcptools.Event{Action: action, PluginID: item.PluginID, ToolID: item.ToolID,
-				Risk: item.Risk, MailboxID: mailboxID, AuthType: "session", Outcome: item.Status})
-		}
-		c.JSON(http.StatusOK, gin.H{"confirmation": item})
-	}
-}
-
-// Approve 批准（一次性，10 分钟内由 MCP 客户端携带 confirmation_id 重试时执行）。
-func (h *MCPToolConfirmHandler) Approve(c *gin.Context) { h.decide(c, true) }
-
-// Deny 拒绝。
-func (h *MCPToolConfirmHandler) Deny(c *gin.Context) { h.decide(c, false) }

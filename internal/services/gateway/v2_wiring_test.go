@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
@@ -162,11 +165,19 @@ func TestV2Wiring_DeviceFlowMCPClientBFFAndUrmaildProxy(t *testing.T) {
 		t.Fatalf("EnsureOfficialPublicClient: %v", err)
 	}
 
+	mcpInitResp, _ := json.Marshal(plugingo.MCPHTTPResponse{
+		Status:  http.StatusOK,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Body:    `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}`,
+	})
 	svc, err := New(Options{
 		PrincipalSecret:    "v2-wiring-principal-secret-32-bytes!",
 		UrmaildBaseURL:     "http://urmaild.local:8080",
 		UrmaildTransport:   urmaildTransport,
 		MCPResourceBaseURL: "https://mail.example.test",
+		MCPServerSource:    &stubMCPServerSource{recs: []plugin.PluginRecord{activeMCPServerRecord()}},
+		MCPCaller:          &stubMCPCaller{resp: plugingo.ProviderResponse{OK: true, Data: mcpInitResp}},
+		MCPAuthorizer:      &stubMCPAuthorizer{allowed: map[int64]bool{77: true}},
 		OpenAPI: &OpenAPIDeps{
 			OAuth: oauthSvc,
 			SessionResolver: func(_ context.Context, r *http.Request) (*principal.Principal, error) {
