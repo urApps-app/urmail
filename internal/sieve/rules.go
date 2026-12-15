@@ -250,8 +250,17 @@ func renderCondition(conds []RuleCondition, matchType string) string {
 	return fmt.Sprintf("if allof (%s) {", strings.Join(parts, ", "))
 }
 
+// forwardingSpamGuard skips outbound forwarding for messages already flagged as
+// spam by Dovecot spam-before.sieve or inbound spam headers, protecting sender
+// IP/domain reputation with external providers such as Gmail.
+const forwardingSpamGuard = `not anyof (hasflag "urmail_spam", header :is "X-Spam-Flag" "YES", header :is "X-UrMail-Spam" "yes", header :is "X-Spam" "Yes")`
+
 // Compile emits a canonical Sieve program without arbitrary extensions.
 func Compile(rules Rules) (string, error) {
+	return compileWithForwardingGuard(rules, true)
+}
+
+func compileWithForwardingGuard(rules Rules, guardForwardingSpam bool) (string, error) {
 	if len(rules.Rules) > 50 {
 		return "", ErrInvalidRules
 	}
@@ -339,16 +348,23 @@ func Compile(rules Rules) (string, error) {
 		out.WriteString("}\n")
 	}
 
-	// 2. Global forwarding: executed if not discarded.
+	// 2. Global forwarding: executed if not discarded (skipping spam messages).
+	writeForward := func(indent string, target string, keepCopy bool) {
+		stmt := fmt.Sprintf("redirect %s; stop;", literal(target))
+		if keepCopy {
+			stmt = fmt.Sprintf("redirect :copy %s;", literal(target))
+		}
+		if guardForwardingSpam {
+			fmt.Fprintf(&out, "%sif %s {\n%s  %s\n%s}\n", indent, forwardingSpamGuard, indent, stmt, indent)
+			return
+		}
+		fmt.Fprintf(&out, "%s%s\n", indent, stmt)
+	}
 	if f := rules.Forwarding; f != nil && f.Enabled {
 		if !forwardingTargetValid(f.Target) {
 			return "", ErrInvalidRules
 		}
-		if f.KeepCopy {
-			fmt.Fprintf(&out, "redirect :copy %s;\n", literal(f.Target))
-		} else {
-			fmt.Fprintf(&out, "redirect %s; stop;\n", literal(f.Target))
-		}
+		writeForward("", f.Target, f.KeepCopy)
 	}
 	for _, f := range rules.ForwardingTargets {
 		if !f.Enabled {
@@ -357,11 +373,7 @@ func Compile(rules Rules) (string, error) {
 		if !forwardingTargetValid(f.Target) {
 			return "", ErrInvalidRules
 		}
-		if f.KeepCopy {
-			fmt.Fprintf(&out, "redirect :copy %s;\n", literal(f.Target))
-		} else {
-			fmt.Fprintf(&out, "redirect %s; stop;\n", literal(f.Target))
-		}
+		writeForward("", f.Target, f.KeepCopy)
 	}
 
 	// 3. Non-spam vacation: reply executed if not spam and within active window.
@@ -411,7 +423,7 @@ func Compile(rules Rules) (string, error) {
 			fmt.Fprintf(&out, "  addflag %s;\n", literal(kw))
 		}
 		for _, target := range ruleForwardTargets(cr.rule) {
-			fmt.Fprintf(&out, "  redirect :copy %s;\n", literal(target))
+			writeForward("  ", target, true)
 		}
 		switch cr.rule.Action {
 		case "fileinto":
@@ -496,8 +508,11 @@ func Decode(script string) (Rules, error) {
 	if json.Unmarshal(raw, &rules) != nil {
 		return rules, ErrInvalidRules
 	}
-	canonical, err := Compile(rules)
-	if err == nil {
+	for _, guardSpam := range []bool{true, false} {
+		canonical, err := compileWithForwardingGuard(rules, guardSpam)
+		if err != nil {
+			continue
+		}
 		if canonical == script {
 			return rules, nil
 		}

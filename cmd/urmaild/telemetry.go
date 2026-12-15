@@ -50,12 +50,13 @@ func startMailObservability(ctx context.Context, cfg *config.Config, pool *db.Po
 		smtpAddr = "127.0.0.1:587"
 	}
 	evaluator := &telemetry.Evaluator{
-		Pool:                    pool,
-		Stream:                  stream,
-		Source:                  telemetry.RuntimeObserver{Client: agent.NewClient(cfg.AgentSocket)},
-		SMTPProbeAddr:           smtpAddr,
-		IMAPSProbeAddr:          cfg.IMAPAddr,
-		OffsiteBackupConfigured: strings.TrimSpace(os.Getenv("URMAIL_BACKUP_OFFSITE_URI")) != "",
+		Pool:                      pool,
+		Stream:                    stream,
+		Source:                    telemetry.RuntimeObserver{Client: agent.NewClient(cfg.AgentSocket)},
+		SMTPProbeAddr:             smtpAddr,
+		IMAPSProbeAddr:            cfg.IMAPAddr,
+		OffsiteBackupConfigured:   strings.TrimSpace(os.Getenv("URMAIL_BACKUP_OFFSITE_URI")) != "",
+		LocalOnlyBackupConfigured: strings.TrimSpace(os.Getenv("URMAIL_BACKUP_ALLOW_LOCAL_ONLY")) == "1",
 	}
 	evaluator.CertificateAddress = mailCertificateProbeAddress(cfg)
 	go evaluator.Start(ctx, logger)

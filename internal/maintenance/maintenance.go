@@ -23,6 +23,9 @@ const (
 	DefaultMaintenanceRoot = "/var/lib/urmail-backup"
 	// DefaultLockName is the global operational exclusive file lock name.
 	DefaultLockName = "operation.lock"
+	// UsageSyncLockName serializes mailbox storage usage sync passes without
+	// blocking backup-auto on operation.lock; upgrade/restore fences still gate both.
+	UsageSyncLockName = "usage-sync.lock"
 	// DefaultUpgradeHoldFile is the persistent upgrade fence marker filename.
 	DefaultUpgradeHoldFile = "upgrade.hold"
 	// DefaultUpgradeReceiptName is the receipt filename recording original active units for upgrade.

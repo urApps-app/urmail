@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/config"
@@ -92,7 +93,10 @@ func run() error {
 		defer stopCertSched()
 
 		usageSched := &usagesync.Scheduler{
-			Logger: logger,
+			// Offset from the hourly BackupScheduler ticker so 5m and 60m
+			// passes never fire in phase resonance.
+			InitialDelay: 2 * time.Minute,
+			Logger:       logger,
 			SyncFn: func(syncCtx context.Context) (int, error) {
 				platCtx := isolation.WithScope(syncCtx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 				pool, poolErr := db.OpenPlatform(platCtx, cfg.DatabaseURLPlatform)

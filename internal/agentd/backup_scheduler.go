@@ -25,12 +25,13 @@ const DefaultBackupSchedulerInterval = time.Hour
 
 // BackupSchedulerHealth describes the live state of the in-process backup scheduler.
 type BackupSchedulerHealth struct {
-	Status      string    `json:"status"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	LastRunAt   time.Time `json:"last_run_at,omitempty"`
-	LastError   string    `json:"last_error,omitempty"`
-	IntervalSec int64     `json:"interval_sec"`
-	Trigger     string    `json:"trigger,omitempty"`
+	Status              string    `json:"status"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	LastRunAt           time.Time `json:"last_run_at,omitempty"`
+	LastError           string    `json:"last_error,omitempty"`
+	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
+	IntervalSec         int64     `json:"interval_sec"`
+	Trigger             string    `json:"trigger,omitempty"`
 }
 
 // BackupScheduler runs periodic and manually triggered complete backups
@@ -108,22 +109,28 @@ func (s *BackupScheduler) Start(ctx context.Context) func() {
 	var prevLastRunAt time.Time
 	var prevLastError string
 	var prevTrigger string
+	var prevConsecutiveFailures int
 	if prev, err := readBackupSchedulerHealth(s.StateRoot); err == nil {
 		prevLastRunAt = prev.LastRunAt
 		prevLastError = prev.LastError
 		prevTrigger = prev.Trigger
+		prevConsecutiveFailures = prev.ConsecutiveFailures
+		if prevConsecutiveFailures == 0 && prevLastError != "" {
+			prevConsecutiveFailures = 1
+		}
 	}
 	now := s.now().UTC()
 	overdue := prevLastRunAt.IsZero() || prevLastError != "" || now.Sub(prevLastRunAt) >= interval
 
 	s.mu.Lock()
 	s.health = BackupSchedulerHealth{
-		Status:      "running",
-		UpdatedAt:   now,
-		LastRunAt:   prevLastRunAt,
-		LastError:   prevLastError,
-		IntervalSec: int64(interval.Seconds()),
-		Trigger:     prevTrigger,
+		Status:              "running",
+		UpdatedAt:           now,
+		LastRunAt:           prevLastRunAt,
+		LastError:           prevLastError,
+		ConsecutiveFailures: prevConsecutiveFailures,
+		IntervalSec:         int64(interval.Seconds()),
+		Trigger:             prevTrigger,
 	}
 	if err := s.writeHealthLocked(); err != nil && s.Logger != nil {
 		s.Logger.Warn("failed to write backup scheduler health", "error", err)
@@ -202,8 +209,10 @@ func (s *BackupScheduler) RunOnce(ctx context.Context, trigger string) error {
 	s.health.Trigger = trigger
 	if runErr != nil {
 		s.health.LastError = runErr.Error()
+		s.health.ConsecutiveFailures++
 	} else {
 		s.health.LastError = ""
+		s.health.ConsecutiveFailures = 0
 	}
 	writeErr := s.writeHealthLocked()
 	s.mu.Unlock()

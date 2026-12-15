@@ -303,7 +303,7 @@ func syncWithQuerier(ctx context.Context, opts Options, q usageQuerier) (int, er
 		if maintenance.IsUpgradeHeld(opts.MaintenanceRoot) {
 			return 0, errors.New("usage sync refused during restore or upgrade hold")
 		}
-		lock, err := maintenance.AcquireLockWithTimeout(ctx, opts.MaintenanceRoot, maintenance.DefaultLockName, 30*time.Second)
+		lock, err := maintenance.AcquireLockWithTimeout(ctx, opts.MaintenanceRoot, maintenance.UsageSyncLockName, 30*time.Second)
 		if err != nil {
 			return 0, fmt.Errorf("usage sync lock: %w", err)
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/maintenance"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -210,5 +211,69 @@ func TestReadMaildirStorageBytesFallback(t *testing.T) {
 	}
 	if _, err := ReadMaildirStorageBytes(root, "sym@example.test"); err == nil {
 		t.Fatal("expected symlink maildir to fail")
+	}
+}
+
+func TestSyncUsesDedicatedLockIndependentOfOperationLock(t *testing.T) {
+	maintRoot := t.TempDir()
+	if err := os.Chmod(maintRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	opLock, err := maintenance.AcquireLock(maintRoot, maintenance.DefaultLockName)
+	if err != nil {
+		t.Fatalf("acquire operation.lock: %v", err)
+	}
+	defer func() { _ = maintenance.ReleaseLock(opLock) }()
+
+	fake := &fakeUsageQuerier{
+		rows: []store.PlatformUsageMailboxesRow{{ID: 1, TenantID: 1, Address: "alice@example.test"}},
+	}
+	n, err := syncWithQuerier(context.Background(), Options{
+		MaintenanceRoot: maintRoot,
+		MeasureMailbox: func(context.Context, string, string) (int64, error) {
+			return 2048, nil
+		},
+	}, fake)
+	if err != nil {
+		t.Fatalf("usagesync must not block on operation.lock held by backup-auto: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("synced count = %d, want 1", n)
+	}
+
+	// Upgrade hold must still refuse usage sync even with dedicated lock.
+	if err := os.WriteFile(filepath.Join(maintRoot, maintenance.DefaultUpgradeHoldFile), []byte("hold"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncWithQuerier(context.Background(), Options{
+		MaintenanceRoot: maintRoot,
+		MeasureMailbox: func(context.Context, string, string) (int64, error) {
+			return 2048, nil
+		},
+	}, fake); err == nil || !strings.Contains(err.Error(), "upgrade hold") {
+		t.Fatalf("expected upgrade hold refusal, got: %v", err)
+	}
+}
+
+func TestUsageSyncSchedulerRespectsInitialDelay(t *testing.T) {
+	var firstRun atomic.Int64
+	start := time.Now()
+	sched := &Scheduler{
+		InitialDelay: 40 * time.Millisecond,
+		Interval:     15 * time.Millisecond,
+		Clock:        time.Now,
+		SyncFn: func(context.Context) (int, error) {
+			firstRun.CompareAndSwap(0, time.Since(start).Milliseconds())
+			return 1, nil
+		},
+	}
+	stop := sched.Start(t.Context())
+	defer stop()
+	deadline := time.Now().Add(2 * time.Second)
+	for firstRun.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := firstRun.Load(); got < 35 {
+		t.Fatalf("first run occurred at %dms, expected >= 35ms after InitialDelay", got)
 	}
 }

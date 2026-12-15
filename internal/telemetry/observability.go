@@ -18,6 +18,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/agentd"
+	"github.com/bushixiucai/urmail/internal/backupauto"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -60,6 +61,14 @@ var (
 		Name: "urmail_backup_offsite_configured",
 		Help: "Whether offsite backup target is configured (1 = enabled, 0 = disabled).",
 	})
+	backupConfiguredMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_configured",
+		Help: "Whether automatic backup is configured or has run history on this instance (1 = configured, 0 = unconfigured).",
+	})
+	backupSchedulerConsecutiveFailuresMetric = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "urmail_backup_scheduler_consecutive_failures",
+		Help: "Consecutive execution failures recorded by the urmail-agent backup scheduler.",
+	})
 	backupLatestBytesMetric = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "urmail_backup_latest_bytes",
 		Help: "Byte size of the latest successful backup run.",
@@ -82,6 +91,8 @@ var (
 type Thresholds struct {
 	QueueCount            int     `json:"queue_count"`
 	QueueAgeSeconds       int64   `json:"queue_age_seconds"`
+	QueueAgeMinCount      int     `json:"queue_age_min_count,omitempty"`
+	QueueStuckAgeSeconds  int64   `json:"queue_stuck_age_seconds,omitempty"`
 	ResourceUsedFraction  float64 `json:"resource_used_fraction"`
 	CertificateDays       int     `json:"certificate_days"`
 	CollectorStaleSeconds int     `json:"collector_stale_seconds"`
@@ -96,10 +107,20 @@ type Thresholds struct {
 func DefaultThresholds() Thresholds {
 	// CertificateDays fires at T-30 so the T-14 and T-3 severity escalations
 	// are reachable before expiry.
-	return Thresholds{QueueCount: 1000, QueueAgeSeconds: 3600, ResourceUsedFraction: 0.90, CertificateDays: 30, CollectorStaleSeconds: 120, BackupMaxAgeSeconds: 26 * 3600, AuthSnapshotMaxStalenessSeconds: 60}
+	return Thresholds{
+		QueueCount:                      1000,
+		QueueAgeSeconds:                 3600,
+		QueueAgeMinCount:                5,
+		QueueStuckAgeSeconds:            4 * 3600,
+		ResourceUsedFraction:            0.90,
+		CertificateDays:                 30,
+		CollectorStaleSeconds:           120,
+		BackupMaxAgeSeconds:             26 * 3600,
+		AuthSnapshotMaxStalenessSeconds: 60,
+	}
 }
 func (t Thresholds) validate() error {
-	if t.QueueCount < 1 || t.QueueCount > 1000000 || t.QueueAgeSeconds < 1 || t.ResourceUsedFraction <= 0 || t.ResourceUsedFraction >= 1 || t.CertificateDays < 1 || t.BackupMaxAgeSeconds < 3600 || t.CollectorStaleSeconds < 10 || t.CollectorStaleSeconds > 3600 || (t.AuthSnapshotMaxStalenessSeconds != 0 && t.AuthSnapshotMaxStalenessSeconds < 5) {
+	if t.QueueCount < 1 || t.QueueCount > 1000000 || t.QueueAgeSeconds < 1 || t.QueueAgeMinCount < 0 || t.QueueStuckAgeSeconds < 0 || t.ResourceUsedFraction <= 0 || t.ResourceUsedFraction >= 1 || t.CertificateDays < 1 || t.BackupMaxAgeSeconds < 3600 || t.CollectorStaleSeconds < 10 || t.CollectorStaleSeconds > 3600 || (t.AuthSnapshotMaxStalenessSeconds != 0 && t.AuthSnapshotMaxStalenessSeconds < 5) {
 		return errors.New("invalid operational thresholds")
 	}
 	return nil
@@ -202,19 +223,37 @@ func Conditions(o Observation, t Thresholds) (map[string]bool, map[string]float6
 		}
 		values["queue_count_lower_bound"] = float64(len(o.Queue.Entries))
 		values["queue_oldest_age_seconds"] = oldest
-		conditions["telemetry_queue_pressure"] = o.Queue.Truncated || len(o.Queue.Entries) >= t.QueueCount || oldest >= float64(t.QueueAgeSeconds)
+		ageMinCount := t.QueueAgeMinCount
+		if ageMinCount <= 0 {
+			ageMinCount = DefaultThresholds().QueueAgeMinCount
+		}
+		stuckAge := t.QueueStuckAgeSeconds
+		if stuckAge <= 0 {
+			stuckAge = DefaultThresholds().QueueStuckAgeSeconds
+		}
+		conditions["telemetry_queue_pressure"] = o.Queue.Truncated || len(o.Queue.Entries) >= t.QueueCount || (len(o.Queue.Entries) >= ageMinCount && oldest >= float64(t.QueueAgeSeconds))
+		conditions["telemetry_queue_stuck"] = len(o.Queue.Entries) > 0 && oldest >= float64(stuckAge)
 	}
 	if o.Host == nil && o.CertificateProbedDays != nil {
 		values["certificate_remaining_seconds"] = *o.CertificateProbedDays * 86400
 		conditions["telemetry_certificate_expiring"] = *o.CertificateProbedDays <= float64(t.CertificateDays)
 	}
+	schedulerFailures := 0
+	if o.Host != nil && o.Host.BackupScheduler != nil && o.Host.BackupScheduler.ConsecutiveFailures > 0 {
+		schedulerFailures = o.Host.BackupScheduler.ConsecutiveFailures
+	}
 	if o.Backup != nil {
+		if o.Backup.SchedulerConsecutiveFailures > schedulerFailures {
+			schedulerFailures = o.Backup.SchedulerConsecutiveFailures
+		}
 		stale, failed := BackupConditions(*o.Backup)
 		conditions["telemetry_backup_stale"] = stale
 		conditions["telemetry_backup_failed"] = failed
+		conditions["telemetry_backup_scheduler_failing"] = !o.Backup.Unconfigured && schedulerFailures >= 2
 	} else {
 		conditions["telemetry_backup_stale"] = true
 		conditions["telemetry_backup_failed"] = false
+		conditions["telemetry_backup_scheduler_failing"] = schedulerFailures >= 2
 	}
 	if o.Host != nil {
 		conditions["telemetry_resource_pressure"] = false
@@ -312,14 +351,15 @@ type Evaluator struct {
 	// CertificateAddress optionally enables the OPS-003 TLS endpoint expiry
 	// probe when the host observer cannot read the certificate file, for
 	// example "mail.example.cn:443". Empty disables the probe.
-	CertificateAddress      string
-	SMTPProbeAddr           string
-	IMAPSProbeAddr          string
-	OffsiteBackupConfigured bool
-	previousHost            *agentd.HostObservation
-	seenDomains             map[string]struct{}
-	readinessMu             sync.Mutex
-	lastReadiness           ReadinessReport
+	CertificateAddress        string
+	SMTPProbeAddr             string
+	IMAPSProbeAddr            string
+	OffsiteBackupConfigured   bool
+	LocalOnlyBackupConfigured bool
+	previousHost              *agentd.HostObservation
+	seenDomains               map[string]struct{}
+	readinessMu               sync.Mutex
+	lastReadiness             ReadinessReport
 }
 
 // Poll evaluates the configured stream; collection failures remain visible conditions.
@@ -376,12 +416,28 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 		}
 		e.previousHost = observation.Host
 	}
+	offsiteConfigured := e.OffsiteBackupConfigured
+	if !offsiteConfigured {
+		if destSetting, destErr := q.PlatformGetSetting(ctx, backupauto.DestinationSettingsKey); destErr == nil {
+			var dest backupauto.Destination
+			if json.Unmarshal(destSetting.Value, &dest) == nil && dest.Enabled && strings.TrimSpace(dest.AgeRecipient) != "" {
+				offsiteConfigured = true
+			}
+		}
+	}
+	backupConfigured := offsiteConfigured || e.LocalOnlyBackupConfigured || (backupErr == nil && (backup.LatestState != "" || backup.LastSuccessAt != 0))
 	if backupErr == nil {
+		schedulerFailures := 0
+		if observation.Host != nil && observation.Host.BackupScheduler != nil {
+			schedulerFailures = observation.Host.BackupScheduler.ConsecutiveFailures
+		}
 		observation.Backup = &BackupObservation{
-			LatestState:    backup.LatestState,
-			AvailableState: true,
-			MaxAgeSeconds:  float64(thresholds.BackupMaxAgeSeconds),
-			Now:            observation.Now,
+			LatestState:                  backup.LatestState,
+			AvailableState:               true,
+			Unconfigured:                 !backupConfigured,
+			SchedulerConsecutiveFailures: schedulerFailures,
+			MaxAgeSeconds:                float64(thresholds.BackupMaxAgeSeconds),
+			Now:                          observation.Now,
 		}
 		if backup.LastSuccessAt != 0 {
 			success := timeutil.FromMicro(backup.LastSuccessAt)
@@ -467,11 +523,21 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 	} else {
 		postfixQueueOldestAgeMetric.Set(math.NaN())
 	}
-	if e.OffsiteBackupConfigured {
+	if offsiteConfigured {
 		backupOffsiteConfiguredMetric.Set(1)
 	} else {
 		backupOffsiteConfiguredMetric.Set(0)
 	}
+	if backupConfigured {
+		backupConfiguredMetric.Set(1)
+	} else {
+		backupConfiguredMetric.Set(0)
+	}
+	schedulerFailures := 0
+	if observation.Host != nil && observation.Host.BackupScheduler != nil {
+		schedulerFailures = observation.Host.BackupScheduler.ConsecutiveFailures
+	}
+	backupSchedulerConsecutiveFailuresMetric.Set(float64(schedulerFailures))
 	if backupChainErr == nil {
 		e.publishBackupChainMetrics(backupChain)
 	}

@@ -40,14 +40,35 @@ func TestOperationalConditionsTriggerAndRecoverWithoutPIILabels(t *testing.T) {
 			t.Fatal(kind)
 		}
 	}
-	observation.Queue.Entries = []agentd.QueueEntry{{QueueID: "not-a-label", ArrivalTime: observation.Now.Add(-2 * time.Hour).Unix()}}
+	// A single 2h-old deferred message (typical 421 greylisting) must NOT trigger
+	// queue pressure or stuck-message alerts.
+	observation.Queue.Entries = []agentd.QueueEntry{{QueueID: "single-deferred", ArrivalTime: observation.Now.Add(-2 * time.Hour).Unix()}}
+	singleConds, _ := Conditions(observation, thresholds)
+	if singleConds["telemetry_queue_pressure"] || singleConds["telemetry_queue_stuck"] {
+		t.Fatalf("single 2h deferred message should not fire pressure/stuck: %+v", singleConds)
+	}
+	// A single message stuck >= 4h fires telemetry_queue_stuck without queue_pressure.
+	observation.Queue.Entries = []agentd.QueueEntry{{QueueID: "single-stuck", ArrivalTime: observation.Now.Add(-5 * time.Hour).Unix()}}
+	stuckConds, _ := Conditions(observation, thresholds)
+	if !stuckConds["telemetry_queue_stuck"] || stuckConds["telemetry_queue_pressure"] {
+		t.Fatalf("single 5h message should fire stuck only: %+v", stuckConds)
+	}
+	// Batch of >= 5 messages aged >= 1h fires telemetry_queue_pressure.
+	observation.Queue.Entries = []agentd.QueueEntry{
+		{QueueID: "not-a-label-1", ArrivalTime: observation.Now.Add(-2 * time.Hour).Unix()},
+		{QueueID: "not-a-label-2", ArrivalTime: observation.Now.Add(-30 * time.Minute).Unix()},
+		{QueueID: "not-a-label-3", ArrivalTime: observation.Now.Add(-20 * time.Minute).Unix()},
+		{QueueID: "not-a-label-4", ArrivalTime: observation.Now.Add(-10 * time.Minute).Unix()},
+		{QueueID: "not-a-label-5", ArrivalTime: observation.Now.Add(-5 * time.Minute).Unix()},
+	}
 	observation.Host.MemoryAvailable = 1
 	observation.Host.Daemons["dovecot"] = false
+	observation.Host.BackupScheduler = &agentd.BackupSchedulerObservation{Status: "running", HasError: true, ConsecutiveFailures: 2}
 	expiry := observation.Now.Add(time.Hour)
 	observation.Host.CertificateExpiresAt = &expiry
 	observation.CollectionGap = true
 	conditions, values := Conditions(observation, thresholds)
-	for _, kind := range []string{"telemetry_queue_pressure", "telemetry_resource_pressure", "telemetry_daemon_dovecot_down", "telemetry_certificate_expiring", "telemetry_collection_gap"} {
+	for _, kind := range []string{"telemetry_queue_pressure", "telemetry_backup_scheduler_failing", "telemetry_resource_pressure", "telemetry_daemon_dovecot_down", "telemetry_certificate_expiring", "telemetry_collection_gap"} {
 		if !conditions[kind] {
 			t.Fatalf("failure did not fire %s", kind)
 		}

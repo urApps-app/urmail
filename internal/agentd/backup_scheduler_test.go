@@ -268,3 +268,41 @@ func TestBackupSchedulerSerializesConcurrentRunOnce(t *testing.T) {
 		t.Fatalf("expected serialized RunOnce (maxActive=1), got %d", maxActive.Load())
 	}
 }
+
+func TestBackupSchedulerTracksConsecutiveFailuresAndResetsOnSuccess(t *testing.T) {
+	stateRoot := t.TempDir()
+	fail := true
+	sched := &BackupScheduler{
+		StateRoot: stateRoot,
+		RunBackup: func(context.Context) error {
+			if fail {
+				return errors.New("lock busy")
+			}
+			return nil
+		},
+	}
+	if err := sched.RunOnce(t.Context(), "timer"); err == nil {
+		t.Fatal("expected first run to fail")
+	}
+	if err := sched.RunOnce(t.Context(), "timer"); err == nil {
+		t.Fatal("expected second run to fail")
+	}
+	h, err := readBackupSchedulerHealth(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ConsecutiveFailures != 2 {
+		t.Fatalf("ConsecutiveFailures = %d, want 2", h.ConsecutiveFailures)
+	}
+	fail = false
+	if err := sched.RunOnce(t.Context(), "timer"); err != nil {
+		t.Fatalf("expected recovery run to succeed: %v", err)
+	}
+	h, err = readBackupSchedulerHealth(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ConsecutiveFailures != 0 || h.LastError != "" {
+		t.Fatalf("expected reset after success, got failures=%d error=%q", h.ConsecutiveFailures, h.LastError)
+	}
+}

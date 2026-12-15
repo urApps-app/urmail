@@ -162,6 +162,10 @@ func validateComposeReceiptDirectory(directory string) error {
 	return nil
 }
 func backupLock(directory, name string) (*os.File, error) {
+	return backupLockWithTimeout(context.Background(), directory, name, 0)
+}
+
+func backupLockWithTimeout(ctx context.Context, directory, name string, timeout time.Duration) (*os.File, error) {
 	if err := prepareBackupMaintenanceRoot(directory); err != nil {
 		return nil, err
 	}
@@ -180,11 +184,23 @@ func backupLock(directory, name string) (*os.File, error) {
 		_ = file.Close()
 		return nil, errors.New("invalid root backup lock")
 	}
-	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = file.Close()
-		return nil, errors.New("another backup or restore operation is running")
+	deadline := time.Now().Add(timeout)
+	for {
+		err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return file, nil
+		}
+		if timeout <= 0 || (!errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN)) || time.Now().After(deadline) {
+			_ = file.Close()
+			return nil, errors.New("another backup or restore operation is running")
+		}
+		select {
+		case <-ctx.Done():
+			_ = file.Close()
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	return file, nil
 }
 func syncBackupReceiptDirectory(directory string) error {
 	dir, err := os.Open(directory) // #nosec G304 -- fixed root-owned receipt directory, validated before every operation.

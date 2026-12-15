@@ -19,6 +19,15 @@ import (
 // OpHostObserve reports fixed host resources and daemon state without secrets.
 const OpHostObserve = "host.observe"
 
+// BackupSchedulerObservation exposes bounded, secret-free scheduler health facts.
+type BackupSchedulerObservation struct {
+	Status              string    `json:"status"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	LastRunAt           time.Time `json:"last_run_at,omitempty"`
+	HasError            bool      `json:"has_error,omitempty"`
+	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
+}
+
 // HostObservation contains counters, filesystem capacity and fixed daemon names.
 type HostObservation struct {
 	ObservedAt             time.Time                        `json:"observed_at"`
@@ -31,6 +40,7 @@ type HostObservation struct {
 	Daemons                map[string]bool                  `json:"daemons"`
 	CertificateExpiresAt   *time.Time                       `json:"certificate_expires_at"`
 	CertificateUnavailable bool                             `json:"certificate_unavailable"`
+	BackupScheduler        *BackupSchedulerObservation      `json:"backup_scheduler,omitempty"`
 }
 
 // FilesystemObservation exposes only bounded fixed storage roots.
@@ -105,6 +115,21 @@ func (m *ApplyManager) ObserveHost(raw json.RawMessage) (string, string, error) 
 			if leaf, e := x509.ParseCertificate(block.Bytes); e == nil {
 				observation.CertificateExpiresAt = &leaf.NotAfter
 				observation.CertificateUnavailable = false
+			}
+		}
+	}
+	if m != nil && m.root != "" {
+		if health, hErr := readBackupSchedulerHealth(m.root); hErr == nil {
+			failures := health.ConsecutiveFailures
+			if failures == 0 && strings.TrimSpace(health.LastError) != "" {
+				failures = 1
+			}
+			observation.BackupScheduler = &BackupSchedulerObservation{
+				Status:              health.Status,
+				UpdatedAt:           health.UpdatedAt,
+				LastRunAt:           health.LastRunAt,
+				HasError:            strings.TrimSpace(health.LastError) != "",
+				ConsecutiveFailures: failures,
 			}
 		}
 	}

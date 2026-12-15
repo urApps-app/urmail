@@ -12,10 +12,11 @@ const DefaultUsageSyncInterval = 5 * time.Minute
 
 // Scheduler runs periodic mailbox storage usage synchronization without systemd.
 type Scheduler struct {
-	Interval time.Duration
-	Clock    func() time.Time
-	SyncFn   func(context.Context) (int, error)
-	Logger   *slog.Logger
+	Interval     time.Duration
+	InitialDelay time.Duration
+	Clock        func() time.Time
+	SyncFn       func(context.Context) (int, error)
+	Logger       *slog.Logger
 }
 
 func (s *Scheduler) interval() time.Duration {
@@ -30,9 +31,19 @@ func (s *Scheduler) Start(ctx context.Context) func() {
 	loopCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	interval := s.interval()
+	initialDelay := s.InitialDelay
 
 	go func() {
 		defer close(done)
+		if initialDelay > 0 {
+			timer := time.NewTimer(initialDelay)
+			select {
+			case <-loopCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

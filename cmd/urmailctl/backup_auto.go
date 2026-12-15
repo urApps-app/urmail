@@ -27,6 +27,7 @@ const automaticBackupSpool = "/var/backups/urmail"
 var (
 	backupAutoEffectiveUID = os.Geteuid
 	backupAutoLoadConfig   = config.Load
+	backupAutoLockTimeout  = 60 * time.Second
 )
 
 // openBackupPlatformPool opens the PostgreSQL platform store for backup bookkeeping.
@@ -132,7 +133,7 @@ func runBackupAuto(ctx context.Context, args []string) error {
 		fmt.Println("automatic backup disabled by restore or upgrade hold")
 		return nil
 	}
-	lock, err := backupLock(currentMaintenanceRoot(), "operation.lock")
+	lock, err := backupLockWithTimeout(ctx, currentMaintenanceRoot(), "operation.lock", backupAutoLockTimeout)
 	if err != nil {
 		return err
 	}

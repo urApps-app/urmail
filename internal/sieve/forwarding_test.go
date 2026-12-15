@@ -39,6 +39,9 @@ func TestCompileForwardingRoundTrip(t *testing.T) {
 		if !strings.Contains(script, tc.want) {
 			t.Fatalf("%s script %q", tc.name, script)
 		}
+		if !strings.Contains(script, forwardingSpamGuard) {
+			t.Fatalf("%s forwarding must guard against spam: %s", tc.name, script)
+		}
 		if tc.notWant != "" && strings.Contains(script, tc.notWant) {
 			t.Fatalf("%s script must not contain %q: %s", tc.name, tc.notWant, script)
 		}
@@ -53,6 +56,30 @@ func TestCompileForwardingRoundTrip(t *testing.T) {
 		if err != nil || again != script {
 			t.Fatalf("%s canonical mismatch: %v", tc.name, err)
 		}
+	}
+}
+
+func TestDecodePreSpamGuardForwardingScriptUpgradesCleanly(t *testing.T) {
+	rules := Rules{
+		Forwarding: &Forwarding{Enabled: true, Target: "archive@example.test", KeepCopy: true},
+	}
+	unguarded, err := compileWithForwardingGuard(rules, false)
+	if err != nil {
+		t.Fatalf("unguarded compile: %v", err)
+	}
+	if strings.Contains(unguarded, forwardingSpamGuard) {
+		t.Fatalf("unguarded fixture unexpectedly contains spam guard: %s", unguarded)
+	}
+	decoded, err := Decode(unguarded)
+	if err != nil {
+		t.Fatalf("Decode must accept pre-spam-guard stored scripts: %v", err)
+	}
+	upgraded, err := Compile(decoded)
+	if err != nil {
+		t.Fatalf("Compile upgraded: %v", err)
+	}
+	if !strings.Contains(upgraded, forwardingSpamGuard) || !strings.Contains(upgraded, `redirect :copy "archive@example.test";`) {
+		t.Fatalf("upgraded script missing spam guard or redirect:\n%s", upgraded)
 	}
 }
 

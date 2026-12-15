@@ -8,6 +8,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/maintenance"
 	"github.com/bushixiucai/urmail/internal/usagesync"
 )
 
@@ -26,7 +27,7 @@ func runUsageSync(ctx context.Context, args []string) error {
 	if backupWritersHeld() {
 		return errors.New("usage sync refused during restore or upgrade hold")
 	}
-	lock, err := backupLock(currentMaintenanceRoot(), "operation.lock")
+	lock, err := backupLock(currentMaintenanceRoot(), maintenance.UsageSyncLockName)
 	if err != nil {
 		return fmt.Errorf("usage sync lock: %w", err)
 	}

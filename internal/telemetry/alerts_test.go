@@ -125,6 +125,11 @@ func TestBackupConditionsThresholds(t *testing.T) {
 	if !stale {
 		t.Fatal("default 26h threshold must apply")
 	}
+	// Explicitly unconfigured instance with no history must not fire stale.
+	stale, failed = BackupConditions(BackupObservation{Now: now, AvailableState: true, Unconfigured: true})
+	if stale || failed {
+		t.Fatalf("unconfigured backup with no history must not fire stale/failed: stale=%v failed=%v", stale, failed)
+	}
 }
 
 func TestBackupConditionsZeroNowFallback(t *testing.T) {

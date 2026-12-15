@@ -45,8 +45,8 @@ func AlertSeverity(kind string) string {
 		"telemetry_daemon_caddy_down", "telemetry_daemon_nginx_down", "telemetry_daemon_opendkim_down",
 		"telemetry_daemon_nsd_down", "telemetry_backup_failed":
 		return SeverityCritical
-	case "telemetry_queue_pressure", "telemetry_resource_pressure", "telemetry_collector_stale",
-		"telemetry_backup_stale", "archive_reconciliation", "archive_orphan_original",
+	case "telemetry_queue_pressure", "telemetry_queue_stuck", "telemetry_resource_pressure", "telemetry_collector_stale",
+		"telemetry_backup_stale", "telemetry_backup_scheduler_failing", "archive_reconciliation", "archive_orphan_original",
 		"spam_milter_unavailable", "telemetry_auth_snapshot_dirty", "telemetry_auth_snapshot_stale":
 		return SeverityWarning
 	case "telemetry_certificate_expiring":
@@ -134,19 +134,25 @@ func ProbeCertificateDaysRemaining(ctx context.Context, address string, now time
 
 // BackupObservation carries only fixed backup pipeline facts from backup_runs.
 type BackupObservation struct {
-	LatestState    string
-	LatestStart    *time.Time
-	LastSuccessAt  *time.Time
-	MaxAgeSeconds  float64
-	Now            time.Time
-	AvailableState bool
+	LatestState                  string
+	LatestStart                  *time.Time
+	LastSuccessAt                *time.Time
+	MaxAgeSeconds                float64
+	Now                          time.Time
+	AvailableState               bool
+	Unconfigured                 bool
+	SchedulerConsecutiveFailures int
 }
 
 // BackupConditions derives the two backup alert kinds. Missing history or a
-// missing successful run both mean stale: absence of evidence is not health.
+// missing successful run both mean stale unless automatic backup is explicitly
+// unconfigured on this instance (no destination configured and no prior runs).
 func BackupConditions(o BackupObservation) (stale, failed bool) {
 	if !o.AvailableState {
 		return true, false
+	}
+	if o.Unconfigured && o.LatestState == "" && o.LastSuccessAt == nil {
+		return false, false
 	}
 	failed = o.LatestState == "failed"
 	maxAge := o.MaxAgeSeconds

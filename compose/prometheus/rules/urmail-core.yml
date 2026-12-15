@@ -92,17 +92,31 @@ groups:
       - alert: UrmailPostfixQueueHigh
         expr: max by (instance, job) (urmail_postfix_queue_depth > 20) or max by (instance, job) (urmail_alert_active{kind="telemetry_queue_pressure"} > 0)
         for: 15m
+        keep_firing_for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Postfix 邮件队列积压"
-          description: "Postfix 投递队列连续 15 分钟处于高负载或积压状态，可能存在退信风暴或目标域拒收。"
+          description: "Postfix 投递队列连续 15 分钟处于高负载或批量积压状态（队列深度 > 20，或积压 ≥ 5 封且滞留 ≥ 1 小时），可能存在退信风暴或目标域大面积拒收。"
           action: "在控制台或运行 postqueue -p 检查积压邮件来源与延滞原因。"
+          dashboard_path: "/d/urmail-mail-flow"
+
+      - alert: UrmailPostfixQueueStuck
+        expr: (max by (instance, job) (urmail_postfix_queue_depth > 0) and max by (instance, job) (urmail_postfix_queue_oldest_age_seconds >= 14400)) or max by (instance, job) (urmail_alert_active{kind="telemetry_queue_stuck"} > 0)
+        for: 15m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Postfix 存在长期滞留邮件（≥4 小时）"
+          description: "Postfix 投递队列中有单封或少量邮件滞留超过 4 小时未投递成功（常见于目标域 421 灰名单/临时限流重试，并非高负载队列风暴）。"
+          action: "运行 postqueue -p 或在控制台投递记录中查看该队列 ID 的目标域响应，确认是否因转发或目标域限流导致。"
           dashboard_path: "/d/urmail-mail-flow"
 
       - alert: UrmailCertificateExpiringCritical
         expr: (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) < 3
         for: 10m
+        keep_firing_for: 5m
         labels:
           severity: critical
         annotations:
@@ -114,6 +128,7 @@ groups:
       - alert: UrmailCertificateExpiringSoon
         expr: (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) < 14 and (urmail_observation_value{measurement="certificate_remaining_seconds"} / 86400) >= 3
         for: 10m
+        keep_firing_for: 5m
         labels:
           severity: warning
         annotations:
@@ -125,6 +140,7 @@ groups:
       - alert: UrmailBackupFailed
         expr: urmail_alert_active{kind="telemetry_backup_failed"} > 0
         for: 5m
+        keep_firing_for: 5m
         labels:
           severity: warning
           category: backup
@@ -137,6 +153,7 @@ groups:
       - alert: UrmailBackupStale
         expr: urmail_alert_active{kind="telemetry_backup_stale"} > 0
         for: 15m
+        keep_firing_for: 5m
         labels:
           severity: warning
           category: backup
@@ -144,6 +161,19 @@ groups:
           summary: "备份长时间未成功完成"
           description: "距离上次成功备份已超过预设周期阈值，当前存在数据保护窗口缺口。"
           action: "检查自动备份调度器是否正常运行及目标存储可用性。"
+          dashboard_path: "/d/urmail-backup"
+
+      - alert: UrmailBackupSchedulerFailing
+        expr: max by (instance, job) (urmail_backup_scheduler_consecutive_failures >= 2) or max by (instance, job) (urmail_alert_active{kind="telemetry_backup_scheduler_failing"} > 0)
+        for: 5m
+        keep_firing_for: 5m
+        labels:
+          severity: warning
+          category: backup
+        annotations:
+          summary: "自动备份调度器连续执行失败"
+          description: "urmail-agent 自动备份调度器已连续至少 2 次执行失败（如锁冲突、凭据或命令异常），请提前排查以免进入备份缺口窗口。"
+          action: "查看 urmail-agent 日志与 /var/lib/urmail-agent/backup-scheduler.json 确认具体报错。"
           dashboard_path: "/d/urmail-backup"
 
       - alert: UrmailAuditWriteFailed
