@@ -803,6 +803,14 @@ export function LoginPage() {
               <p className="text-xs text-muted-foreground text-center">
                 {t("login.password_reset_admin_hint")}
               </p>
+              <p className="text-xs text-muted-foreground text-center">
+                <a
+                  href="/privacy"
+                  className="underline underline-offset-4 hover:text-foreground transition-colors"
+                >
+                  {t("login.privacy_policy", { defaultValue: "隐私政策" })}
+                </a>
+              </p>
             </form>
           )}
         </CardContent>

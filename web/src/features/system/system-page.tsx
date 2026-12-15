@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { SettingsEditor } from "@/features/auth/settings-editor";
+import { PrivacyPolicyPanel } from "@/features/system/privacy-policy-panel";
 import { SupportDiagnostics } from "@/features/support/support-diagnostics";
 
 interface LocalizedText {
@@ -186,6 +187,8 @@ export function SystemPage() {
                 </CardContent>
               </Card>
             )}
+
+            <PrivacyPolicyPanel canManage={canManageSystem} />
 
             <Card className={CONSOLE_CARD_CLASS}>
               <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">

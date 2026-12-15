@@ -281,6 +281,14 @@ func New(opts Options) *gin.Engine {
 	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
 	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
 
+	privacyPolicyHandler := &handlers.PrivacyPolicyHandler{
+		PlatformPool:  opts.PlatformPool,
+		AppName:       opts.AppName,
+		PrimaryDomain: opts.PrimaryDomain,
+		MyHostname:    opts.MyHostname,
+	}
+	engine.GET("/privacy", privacyPolicyHandler.PublicPage)
+
 	extAssetsHandler := &handlers.ExtAssetsHandler{PlatformPool: opts.PlatformPool, CoreVersion: opts.Version}
 	// URL contract: /_ext/plugins/:id/:version/:digest/*filepath, digest = first 16 hex of the package digest.
 	engine.GET("/_ext/plugins/:plugin_id/:version/:digest/*filepath", extAssetsHandler.GetPluginAsset)
@@ -1100,6 +1108,8 @@ func New(opts Options) *gin.Engine {
 			platformOps.GET("/system/announcements", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), supportHandler.PlatformAnnouncements)
 			platformOps.POST("/system/announcements", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
 			platformOps.PATCH("/system/announcements/:announcement_id", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), supportHandler.SaveAnnouncement)
+			platformOps.GET("/system/privacy-policy", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), privacyPolicyHandler.Get)
+			platformOps.PUT("/system/privacy-policy", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), privacyPolicyHandler.Put)
 
 			offsiteBackup := &handlers.BackupOffsiteAdminHandler{Store: platformQueries, Pool: opts.PlatformPool, Secrets: opts.Secrets, Agent: opts.DNSAuthorityAgent}
 			platformOps.GET("/system/backup/offsite", middleware.RequirePermission(rbac.PermBackupRead, rbac.PermBackupManage), offsiteBackup.Get)

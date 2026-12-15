@@ -114,6 +114,9 @@ box.example.test {
 	handle @mcp {
 		reverse_proxy 127.0.0.1:8080
 	}
+	handle /privacy {
+		reverse_proxy 127.0.0.1:8080
+	}
 	handle /.well-known/* {
 		reverse_proxy 127.0.0.1:8080
 	}

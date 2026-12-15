@@ -310,6 +310,7 @@ func writeProtocolRoutes(b *strings.Builder, staticFrontend bool) {
 	b.WriteString("\t@mcp path /mcp /mcp/*\n")
 	b.WriteString("\thandle @mcp {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n")
 	for _, prefix := range []string{
+		"/privacy",
 		"/.well-known/*",
 		"/caldav/*",
 		"/Microsoft-Server-ActiveSync",
