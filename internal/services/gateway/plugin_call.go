@@ -12,6 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
+
+	"github.com/bushixiucai/urmail/internal/services/integration/apptools"
+	"github.com/bushixiucai/urmail/internal/services/workspace/mailops"
 )
 
 // 网关调用分发器（M1-F，EX-20 / EX-31 / EX-32）。
@@ -65,6 +68,13 @@ type PluginCallContext struct {
 	SyncHook  bool
 	// Depth 是 broker 调用深度（0 表示应用直接发起）。
 	Depth int
+	// CallerScopes 是外部调用方令牌（OAuth 2.1 / PAT）携带的 scope 列表（来自核心签名上下文）。
+	CallerScopes []string
+	// CallerAuthType 是外部调用方认证类型（"oauth" / "pat"）。
+	CallerAuthType string
+	// EnforceCallerScopes 为 true 时，强制执行三方 Scope 交集（Calling Token ∩ Plugin Approved ∩ Mailbox Grant）；
+	// 即使 CallerScopes 为空也严格 fail-closed。
+	EnforceCallerScopes bool
 }
 
 // PluginCallOpMeta 描述处理器声明的单个 op。
@@ -73,6 +83,18 @@ type PluginCallOpMeta struct {
 	ReadOnly bool
 	// RequiredScopes 是调用所需的全部 scope（交集语义：每一项都必须满足）。
 	RequiredScopes []string
+	// RequiredAnyScopes 非空时，插件获批与成员委托须共同满足其中至少一项（如 mail:draft | mail:write）。
+	RequiredAnyScopes []string
+	// CallerScopes 是 EnforceCallerScopes 为 true 时外部调用方令牌必须满足的 scope。
+	// 当 BypassCallerTokenScopes 为 false 且 CallerScopes 为空时，默认 fail-closed 拒绝。
+	CallerScopes []string
+	// CallerScopesAnyOf 为 true 时，CallerScopes 按「任一满足」判定；否则按「全部满足」判定。
+	CallerScopesAnyOf bool
+	// NoWildcardForCaller 为 true 时，CallerScopes 仅接受字面精确匹配（拒绝 "*" / "<domain>:*"）。
+	NoWildcardForCaller bool
+	// BypassCallerTokenScopes 为 true 时，分发器跳过调用方令牌 scope 校验
+	// （用于插件自有存储/调度能力 core:collections@1、core:jobs@1、core:kv@1，或由处理器内部按目标工具风险级别强校验的 core:app_tools@1）。
+	BypassCallerTokenScopes bool
 	// HighRisk 标记高风险 op；分发器会在审计日志中额外标注，管理员可据此收紧批准。
 	HighRisk bool
 	// AllowAppService 为 true 时，RequiredScopes 为空的 op 也允许无邮箱的应用服务主体调用。
@@ -214,12 +236,21 @@ func opAllowsAppService(meta PluginCallOpMeta) bool {
 	return meta.AllowAppService || len(meta.RequiredScopes) > 0
 }
 
+// MailboxAddressResolver resolves an active mailbox's email address by (tenantID, mailboxID).
+type MailboxAddressResolver func(ctx context.Context, tenantID, mailboxID int64) (string, error)
+
 // PluginCallBuildEnv 是处理器工厂在网关启动时可用的依赖。
 type PluginCallBuildEnv struct {
 	// Pool 是平台库连接池（可能为 nil，工厂应返回 (nil, nil) 表示跳过注册）。
 	Pool *pgxpool.Pool
 	// Logger 是网关日志。
 	Logger *zap.Logger
+	// MailOps 是 core:mail@1 能力实现（由 urmaild 注入；nil 时跳过注册）。
+	MailOps *mailops.Service
+	// AppTools 是 core:app_tools@1 能力实现（nil 时跳过注册）。
+	AppTools *apptools.Service
+	// MailboxAddress 用于按 (tenantID, mailboxID) 解析活跃邮箱地址；nil 时从 Pool 查询。
+	MailboxAddress MailboxAddressResolver
 }
 
 var (

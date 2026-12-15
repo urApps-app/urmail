@@ -67,6 +67,8 @@ func (h *collectionsCallHandler) Op(op string) (PluginCallOpMeta, bool) {
 		return PluginCallOpMeta{}, false
 	}
 	meta.RequiredScopes = append([]string(nil), meta.RequiredScopes...)
+	// 集合是插件自身的数据存储（如确认单、策略、调用历史），仅受插件获批与成员委托约束，不受外部调用令牌 scope 限制（MCP-07）。
+	meta.BypassCallerTokenScopes = true
 	return meta, true
 }
 

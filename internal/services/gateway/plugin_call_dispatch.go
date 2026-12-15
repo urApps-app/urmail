@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/platform/plugincallctx"
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
@@ -196,6 +197,9 @@ func (h *pluginHostHandler) dispatchPluginCall(c *gin.Context) {
 	}
 	if hasClaims {
 		call.Depth = claims.Depth
+		call.CallerScopes = slices.Clone(claims.CallerScopes)
+		call.CallerAuthType = claims.CallerAuthType
+		call.EnforceCallerScopes = claims.EnforceCallerScopes
 	}
 	if perr := h.resolvePrincipal(ctx, ident, meta, req, claims, hasClaims, &call); perr != nil {
 		slog.Warn("plugin call denied", "plugin_id", ident.PluginID, "capability", req.Capability,
@@ -265,7 +269,7 @@ func (h *pluginHostHandler) verifyCallContext(c *gin.Context, ident PluginIdenti
 	return claims, true, nil
 }
 
-// resolvePrincipal 判定主体（EX-31）并完成 scope / 启用范围 / 授权校验，成功时填充 call。
+// resolvePrincipal 判定主体（EX-31）并完成三方 scope 交集 / 启用范围 / 授权校验，成功时填充 call。
 func (h *pluginHostHandler) resolvePrincipal(
 	ctx context.Context,
 	ident PluginIdentity,
@@ -287,6 +291,17 @@ func (h *pluginHostHandler) resolvePrincipal(
 			return pluginCallForbidden("plugin lacks approved scope: " + s)
 		}
 	}
+	var approvedAny []string
+	if len(meta.RequiredAnyScopes) > 0 {
+		for _, s := range meta.RequiredAnyScopes {
+			if slices.Contains(ident.ApprovedScopes, s) {
+				approvedAny = append(approvedAny, s)
+			}
+		}
+		if len(approvedAny) == 0 {
+			return pluginCallForbidden("plugin lacks approved scope: " + strings.Join(meta.RequiredAnyScopes, " | "))
+		}
+	}
 
 	switch {
 	case hasClaims && claims.MailboxID > 0:
@@ -296,38 +311,93 @@ func (h *pluginHostHandler) resolvePrincipal(
 		}
 		call.Principal = PrincipalDelegated
 		call.MailboxID = claims.MailboxID
-		granted, err := h.checkDelegated(ctx, ident, call.MailboxID, memberScopes)
+		granted, err := h.checkDelegated(ctx, ident, call.MailboxID, memberScopes, approvedAny)
 		if err != nil {
 			return err
 		}
 		call.DelegatedScopes = granted
 	case req.MailboxID > 0:
 		// ② 应用发起：无核心上下文，邮箱由应用提供，必须逐项经 authorizeMailboxScope 校验。
-		if len(memberScopes) == 0 {
+		if call.EnforceCallerScopes {
+			return pluginCallForbidden("caller-scoped call requires a core call context")
+		}
+		if len(memberScopes) == 0 && len(approvedAny) == 0 {
 			return pluginCallForbidden("op does not accept a mailbox principal")
 		}
 		call.Principal = PrincipalAppInitiated
 		call.MailboxID = req.MailboxID
-		if err := h.checkAppInitiated(ctx, ident, call.MailboxID, memberScopes); err != nil {
+		matchedAny, err := h.checkAppInitiated(ctx, ident, call.MailboxID, memberScopes, approvedAny)
+		if err != nil {
 			return err
 		}
-		call.DelegatedScopes = slices.Clone(memberScopes)
+		delegated := slices.Clone(memberScopes)
+		if matchedAny != "" {
+			delegated = append(delegated, matchedAny)
+		}
+		call.DelegatedScopes = delegated
 	default:
 		// ③ 应用服务主体：无邮箱。
+		if call.EnforceCallerScopes {
+			return pluginCallForbidden("caller-scoped call requires a mailbox principal")
+		}
 		if !opAllowsAppService(meta) {
 			return pluginCallForbidden("op requires a mailbox principal")
 		}
 		if len(memberScopes) > 0 {
 			return pluginCallForbidden("scope is not an organization-level scope: " + memberScopes[0])
 		}
+		if len(meta.RequiredAnyScopes) > 0 {
+			return pluginCallForbidden("op requires a mailbox principal")
+		}
 		call.Principal = PrincipalAppService
+	}
+
+	if call.EnforceCallerScopes {
+		if err := checkCallerTokenScopes(call.CallerScopes, meta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkCallerTokenScopes 强制执行三方交集中的外部调用方令牌 scope 校验（MCP-07）。
+// 当 BypassCallerTokenScopes 为 false 时：
+//   - 若 op 未声明 CallerScopes，严格 fail-closed 拒绝；
+//   - 若 CallerScopes 为空，严格 fail-closed 拒绝；
+//   - 若 NoWildcardForCaller 为 true（如 *:delete），仅接受字面精确匹配，拒绝 "*" 或 "<domain>:*"。
+func checkCallerTokenScopes(callerScopes []string, meta PluginCallOpMeta) *PluginCallError {
+	if meta.BypassCallerTokenScopes {
+		return nil
+	}
+	if len(meta.CallerScopes) == 0 {
+		return pluginCallForbidden("op is not permitted for external caller tokens")
+	}
+	p := principal.Principal{Scopes: callerScopes}
+	has := func(req string) bool {
+		if meta.NoWildcardForCaller {
+			return slices.Contains(callerScopes, req)
+		}
+		return p.HasScope(req)
+	}
+	if meta.CallerScopesAnyOf {
+		for _, req := range meta.CallerScopes {
+			if has(req) {
+				return nil
+			}
+		}
+		return pluginCallForbidden("calling token lacks required scope: " + strings.Join(meta.CallerScopes, " | "))
+	}
+	for _, req := range meta.CallerScopes {
+		if !has(req) {
+			return pluginCallForbidden("calling token lacks required scope: " + req)
+		}
 	}
 	return nil
 }
 
 // checkDelegated 复核核心发起调用：应用对该邮箱已启用 + 成员已授予所需 delegated scope。
 // 返回已确认授予的 scope。
-func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes []string) ([]string, *PluginCallError) {
+func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes, approvedAny []string) ([]string, *PluginCallError) {
 	access := h.callAccess()
 	if access == nil {
 		return nil, pluginCallErr(PluginCallCodeInternal, "plugin.call.access_unavailable", "workspace access is not configured")
@@ -340,41 +410,77 @@ func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIden
 	if !enabled {
 		return nil, pluginCallForbidden("app is not enabled for the mailbox")
 	}
-	if len(memberScopes) == 0 {
-		return nil, nil
+	var granted []string
+	if len(memberScopes) > 0 {
+		ok, err := access.HasDelegatedScopes(ctx, plugin.BuiltinTenantID, mailboxID, ident.PluginID, memberScopes)
+		if err != nil {
+			slog.Warn("plugin call delegated scope check failed", "plugin_id", ident.PluginID, "err", err)
+			return nil, pluginCallErr(PluginCallCodeInternal, "plugin.host_call.internal", "")
+		}
+		if !ok {
+			return nil, pluginCallForbidden("mailbox has not granted the required scopes")
+		}
+		granted = append(granted, memberScopes...)
 	}
-	ok, err := access.HasDelegatedScopes(ctx, plugin.BuiltinTenantID, mailboxID, ident.PluginID, memberScopes)
-	if err != nil {
-		slog.Warn("plugin call delegated scope check failed", "plugin_id", ident.PluginID, "err", err)
-		return nil, pluginCallErr(PluginCallCodeInternal, "plugin.host_call.internal", "")
+	if len(approvedAny) > 0 {
+		matched := ""
+		for _, s := range approvedAny {
+			ok, err := access.HasDelegatedScopes(ctx, plugin.BuiltinTenantID, mailboxID, ident.PluginID, []string{s})
+			if err != nil {
+				slog.Warn("plugin call delegated scope check failed", "plugin_id", ident.PluginID, "err", err)
+				return nil, pluginCallErr(PluginCallCodeInternal, "plugin.host_call.internal", "")
+			}
+			if ok {
+				matched = s
+				break
+			}
+		}
+		if matched == "" {
+			return nil, pluginCallForbidden("mailbox has not granted the required scopes")
+		}
+		granted = append(granted, matched)
 	}
-	if !ok {
-		return nil, pluginCallForbidden("mailbox has not granted the required scopes")
-	}
-	return slices.Clone(memberScopes), nil
+	return granted, nil
 }
 
 // checkAppInitiated 与 authorizeMailboxOperation 同等校验：授权 / 链接 / 启用范围 / 同意撤销，
 // 并额外复核应用对该邮箱启用（IsEnabled）。content_policy 取最低档（集合 / 工作台数据不含邮件正文）。
-func (h *pluginHostHandler) checkAppInitiated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes []string) *PluginCallError {
+func (h *pluginHostHandler) checkAppInitiated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes, approvedAny []string) (string, *PluginCallError) {
 	for _, s := range memberScopes {
 		if p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, ContentPolicyNotifyOnly); p != nil {
-			return pluginCallErrorFromProblem(*p)
+			return "", pluginCallErrorFromProblem(*p)
+		}
+	}
+	matchedAny := ""
+	if len(approvedAny) > 0 {
+		var firstProb *problem.Problem
+		for _, s := range approvedAny {
+			p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, ContentPolicyNotifyOnly)
+			if p == nil {
+				matchedAny = s
+				break
+			}
+			if firstProb == nil {
+				firstProb = p
+			}
+		}
+		if matchedAny == "" {
+			return "", pluginCallErrorFromProblem(*firstProb)
 		}
 	}
 	access := h.callAccess()
 	if access == nil {
-		return pluginCallErr(PluginCallCodeInternal, "plugin.call.access_unavailable", "workspace access is not configured")
+		return "", pluginCallErr(PluginCallCodeInternal, "plugin.call.access_unavailable", "workspace access is not configured")
 	}
 	enabled, err := access.IsEnabled(ctx, plugin.AppPlugin, ident.PluginID, plugin.BuiltinTenantID, mailboxID)
 	if err != nil {
 		slog.Warn("plugin call enablement check failed", "plugin_id", ident.PluginID, "err", err)
-		return pluginCallErr(PluginCallCodeInternal, "plugin.host_call.internal", "")
+		return "", pluginCallErr(PluginCallCodeInternal, "plugin.host_call.internal", "")
 	}
 	if !enabled {
-		return pluginCallForbidden("app is not enabled for the mailbox")
+		return "", pluginCallForbidden("app is not enabled for the mailbox")
 	}
-	return nil
+	return matchedAny, nil
 }
 
 // pluginCallErrorFromProblem 把 authorizeMailboxScope 的 Problem 映射为 call 错误：

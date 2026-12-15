@@ -68,10 +68,20 @@ func (m *HostManager) CallProvider(ctx context.Context, pluginID string, req plu
 	if err != nil {
 		return plugingo.ProviderResponse{}, err
 	}
-	if req.MailboxID > 0 {
-		// 邮箱来自核心对插件宿主的调用（control 密钥鉴权），随 ctx 传给该次调用内的 host_call，
-		// 由宿主签名后转发（EX-31）；应用自己无法设置。
-		ctx = WithCoreCallContext(ctx, CoreCallContext{MailboxID: req.MailboxID})
+	if req.MailboxID > 0 || req.EnforceCallerScopes || req.Contract == plugingo.ProviderMCPServer {
+		// 邮箱与外部调用令牌边界来自核心对插件宿主的调用（control 密钥鉴权），随 ctx 传给该次调用内
+		// 的 host_call，由宿主签名后转发（EX-31 / MCP-07）；应用自己无法设置。
+		cc := CoreCallContext{
+			MailboxID:           req.MailboxID,
+			CallerScopes:        slices.Clone(req.CallerScopes),
+			CallerAuthType:      req.CallerAuthType,
+			EnforceCallerScopes: req.EnforceCallerScopes,
+		}
+		if req.Contract == plugingo.ProviderMCPServer {
+			// mcp.server@1 始终开启调用方令牌 scope 交集硬拦截（空切片严格 fail-closed）。
+			cc.EnforceCallerScopes = true
+		}
+		ctx = WithCoreCallContext(ctx, cc)
 	}
 	if req.Contract == plugingo.ProviderRuleCondition {
 		// M4：规则条件是受限同步调用（失败即不匹配），与同步钩子共用 SYNC_HOOK_FORBIDDEN 约束（EX-32）：
@@ -99,6 +109,11 @@ func (m *HostManager) CallProvider(ctx context.Context, pluginID string, req plu
 // full contract timeout; an explicit manifest call_timeout_ms still caps it.
 func providerCallTimeout(rt *PluginRuntime, contract string) time.Duration {
 	contractTimeout := contracts.ProviderTimeout(contract)
+	if contract == plugingo.ProviderMCPServer && rt != nil && rt.manifest.Providers != nil {
+		if decl, ok := rt.manifest.Providers.MCPServerDecl(); ok {
+			contractTimeout = contracts.MCPServerTimeout(decl)
+		}
+	}
 	if rt.manifest.Wasm.CallTimeoutMS > 0 {
 		return min(rt.callTimeout, contractTimeout)
 	}

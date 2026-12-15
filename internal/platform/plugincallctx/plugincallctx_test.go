@@ -95,13 +95,17 @@ func TestVerifyRejects(t *testing.T) {
 	if _, err := Verify(testSecret, tok, now.Add(-time.Minute)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("future iat: %v", err)
 	}
+	tamperedMAC := parts[2][:len(parts[2])-1] + "0"
+	if strings.HasSuffix(parts[2], "0") {
+		tamperedMAC = parts[2][:len(parts[2])-1] + "1"
+	}
 	cases := map[string]string{
 		"empty":            "",
 		"wrong prefix":     "v2." + parts[1] + "." + parts[2],
 		"no mac":           "v1." + parts[1],
 		"extra part":       tok + ".x",
 		"tampered payload": "v1." + parts[1][:len(parts[1])-2] + "AA." + parts[2],
-		"tampered mac":     "v1." + parts[1] + "." + parts[2][:len(parts[2])-1] + "0",
+		"tampered mac":     "v1." + parts[1] + "." + tamperedMAC,
 		"oversized":        "v1." + strings.Repeat("a", MaxTokenBytes) + ".00",
 		"urp_host style":   "urp_host.app-x.9999999999.abcd",
 	}
@@ -133,4 +137,83 @@ func rawHMAC(secret []byte, payload string) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(payload))
 	return hex.EncodeToString(m.Sum(nil))
+}
+
+func TestCallerScopesRoundTripAndLimits(t *testing.T) {
+	now := time.Now()
+
+	t.Run("scopes and auth type round-trip", func(t *testing.T) {
+		in := baseClaims()
+		in.CallerScopes = []string{
+			"mail:read", "mail:write", "mail:draft", "mail:send", "mail:delete",
+			"calendar:read", "calendar:write", "calendar:delete",
+			"contacts:read", "contacts:write", "contacts:delete", "directory:read",
+			"tasks:read", "tasks:write", "tasks:delete",
+			"notes:read", "notes:write", "notes:delete",
+			"apps:read", "apps:write", "apps:destructive", "offline_access",
+		}
+		in.CallerAuthType = "oauth"
+		in.EnforceCallerScopes = true
+
+		tok, err := Sign(testSecret, in, now)
+		if err != nil {
+			t.Fatalf("Sign with full scope catalog: %v", err)
+		}
+		if len(tok) > MaxTokenBytes {
+			t.Fatalf("token length %d exceeds MaxTokenBytes %d", len(tok), MaxTokenBytes)
+		}
+		got, err := Verify(testSecret, tok, now.Add(time.Second))
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !got.EnforceCallerScopes || got.CallerAuthType != "oauth" || len(got.CallerScopes) != len(in.CallerScopes) {
+			t.Fatalf("unexpected verified claims: %+v", got)
+		}
+		for i, want := range in.CallerScopes {
+			if got.CallerScopes[i] != want {
+				t.Fatalf("scope[%d] = %q, want %q", i, got.CallerScopes[i], want)
+			}
+		}
+	})
+
+	t.Run("empty scopes with EnforceCallerScopes=true round-trips fail-closed", func(t *testing.T) {
+		in := baseClaims()
+		in.CallerScopes = []string{}
+		in.CallerAuthType = "pat"
+		in.EnforceCallerScopes = true
+
+		tok, err := Sign(testSecret, in, now)
+		if err != nil {
+			t.Fatalf("Sign: %v", err)
+		}
+		got, err := Verify(testSecret, tok, now)
+		if err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+		if !got.EnforceCallerScopes || got.CallerAuthType != "pat" || len(got.CallerScopes) != 0 {
+			t.Fatalf("expected EnforceCallerScopes=true and empty scopes, got %+v", got)
+		}
+	})
+
+	t.Run("EnforceCallerScopes without mailbox is rejected", func(t *testing.T) {
+		bad := Claims{
+			PluginID:            "urmail-mcp",
+			EnforceCallerScopes: true,
+			BodySHA256:          BodyHash([]byte("body")),
+		}
+		if _, err := Sign(testSecret, bad, now); err == nil {
+			t.Fatal("Sign must reject EnforceCallerScopes without mailbox principal")
+		}
+	})
+
+	t.Run("oversized scopes rejected by Sign and Verify", func(t *testing.T) {
+		big := baseClaims()
+		big.EnforceCallerScopes = true
+		for i := 0; i < 200; i++ {
+			big.CallerScopes = append(big.CallerScopes, "scope:very-long-scope-name-"+strings.Repeat("x", 20))
+		}
+		if _, err := Sign(testSecret, big, now); err == nil {
+			t.Fatal("Sign must reject token exceeding MaxTokenBytes")
+		}
+	})
 }

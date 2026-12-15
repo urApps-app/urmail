@@ -23,9 +23,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	_ "github.com/bushixiucai/urmail/internal/services/integration/appext/hostops"        // 登记 core:jobs@1 / core:broker@1 转发 op（M1-C）
+	_ "github.com/bushixiucai/urmail/internal/services/integration/apptools/pluginops"    // 登记 core:app_tools@1 转发 op
 	_ "github.com/bushixiucai/urmail/internal/services/integration/collections/pluginops" // 登记 core:collections@1 转发 op（M1-A）
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	_ "github.com/bushixiucai/urmail/internal/services/workspace/pluginops" // 登记 core:workspace@1 转发 op（M1-B）
+	_ "github.com/bushixiucai/urmail/internal/services/workspace/mailops/pluginops" // 登记 core:mail@1 转发 op
+	_ "github.com/bushixiucai/urmail/internal/services/workspace/pluginops"         // 登记 core:workspace@1 转发 op（M1-B）
 )
 
 func main() {

@@ -92,7 +92,62 @@ func (h *workspaceCallHandler) Op(name string) (PluginCallOpMeta, bool) {
 	if !ok {
 		return PluginCallOpMeta{}, false
 	}
-	return PluginCallOpMeta{ReadOnly: m.ReadOnly, RequiredScopes: slices.Clone(m.RequiredScopes), HighRisk: m.HighRisk}, true
+	callerScopes, noWildcard := workspaceCallerScopes(m.RequiredScopes)
+	return PluginCallOpMeta{
+		ReadOnly:            m.ReadOnly,
+		RequiredScopes:      slices.Clone(m.RequiredScopes),
+		CallerScopes:        callerScopes,
+		NoWildcardForCaller: noWildcard,
+		HighRisk:            m.HighRisk,
+	}, true
+}
+
+// workspaceCallerScopes maps plugin workspace.* scopes to calling token scopes
+// (calendar/contacts/tasks/notes/directory). Delete actions never accept wildcards.
+func workspaceCallerScopes(pluginScopes []string) ([]string, bool) {
+	if len(pluginScopes) == 0 {
+		return nil, false
+	}
+	out := make([]string, 0, len(pluginScopes))
+	noWildcard := false
+	for _, s := range pluginScopes {
+		mapped, strict, ok := mapWorkspaceScopeToCallerScope(s)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, mapped)
+		if strict {
+			noWildcard = true
+		}
+	}
+	return out, noWildcard
+}
+
+func mapWorkspaceScopeToCallerScope(s string) (callerScope string, noWildcard bool, ok bool) {
+	rest, has := strings.CutPrefix(s, "workspace.")
+	if !has {
+		return "", false, false
+	}
+	res, act, hasColon := strings.Cut(rest, ":")
+	if !hasColon {
+		return "", false, false
+	}
+	switch res {
+	case "calendar", "contacts", "tasks", "notes":
+		switch act {
+		case "read":
+			return res + ":read", false, true
+		case "write", "bulk_write":
+			return res + ":write", false, true
+		case "delete":
+			return res + ":delete", true, true
+		}
+	case "directory":
+		if act == "read" {
+			return "directory:read", false, true
+		}
+	}
+	return "", false, false
 }
 
 // Handle implements PluginCallHandler。主体、邮箱已由分发器解析（邮箱只来自核心签名上下文

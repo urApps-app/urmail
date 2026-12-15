@@ -471,6 +471,23 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 		(req.Method != http.MethodGet || req.Path != "/api/plugin/v1/self/config" || req.BodyB64 != "") {
 		return plugingo.HostAPICallResponse{Error: "host API operation unavailable during an AI task"}
 	}
+	// MCP-07：在受调用方令牌 scope 约束的 Provider 调用（如 mcp.server@1 的 on_mcp_http）内，
+	// 封堵 host_api_call 旁路（仅放行 GET /api/plugin/v1/self/config），确保全部数据访问走 host_call
+	// 的三方 Scope 交集硬拦截。
+	if cc, hasCC := CoreCallContextFrom(ctx); hasCC && cc.EnforceCallerScopes {
+		method := strings.ToUpper(strings.TrimSpace(req.Method))
+		if method == "" {
+			method = http.MethodGet
+		}
+		cleaned, nErr := normalizePluginAPIPath(req.Path)
+		allowSelfConfig := nErr == nil && method == http.MethodGet &&
+			cleaned == "/api/plugin/v1/self/config" &&
+			decodedPluginAPIPath(cleaned) == "/api/plugin/v1/self/config" &&
+			req.BodyB64 == ""
+		if !allowSelfConfig {
+			return plugingo.HostAPICallResponse{Error: "host_api_call is unavailable during a caller-scoped provider call; use host_call"}
+		}
+	}
 	// /api/plugin/v1/call 只能经 host_call 访问：它会附带核心签名的调用上下文并走并发在途上限，
 	// 应用不得经 host_api_call 绕过（EX-31 / EX-32）。
 	// 同时检查「按原样发送的路径」与「网关解码后实际路由的路径」：`/api/plugin/v1/%63all` 这类

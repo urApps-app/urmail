@@ -97,9 +97,9 @@ func (h *jobsCallHandler) Capability() string { return capJobs }
 func (h *jobsCallHandler) Op(op string) (PluginCallOpMeta, bool) {
 	switch op {
 	case "enqueue", "cancel":
-		return PluginCallOpMeta{ReadOnly: false, AllowAppService: true}, true
+		return PluginCallOpMeta{ReadOnly: false, AllowAppService: true, BypassCallerTokenScopes: true}, true
 	case "list", "status":
-		return PluginCallOpMeta{ReadOnly: true, AllowAppService: true}, true
+		return PluginCallOpMeta{ReadOnly: true, AllowAppService: true, BypassCallerTokenScopes: true}, true
 	}
 	return PluginCallOpMeta{}, false
 }

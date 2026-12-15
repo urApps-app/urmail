@@ -33,8 +33,8 @@ const (
 	MaxLifetime = 60 * time.Second
 	// clockSkew 是 iat 允许的时钟偏差。
 	clockSkew = 5 * time.Second
-	// MaxTokenBytes 限制头长度，防止滥用。
-	MaxTokenBytes = 2048
+	// MaxTokenBytes 限制头长度，防止滥用（容纳完整 OAuth/PAT Scope 列表）。
+	MaxTokenBytes = 4096
 )
 
 // PrincipalDelegated 是 Claims.Principal 的取值：邮箱由核心注入的成员委托调用。
@@ -57,6 +57,12 @@ type Claims struct {
 	RequestID string `json:"rid,omitempty"`
 	SyncHook  bool   `json:"syn,omitempty"`
 	Depth     int    `json:"dep,omitempty"`
+	// CallerScopes / CallerAuthType / EnforceCallerScopes 携带外部调用令牌（OAuth / PAT）的
+	// 权限边界（例如 mcp.server@1 的 on_mcp_http）。EnforceCallerScopes 为显式布尔开关，
+	// 确保空 Scope 切片 [] 严格 fail-closed，不会与未受令牌约束的内部调用混淆。
+	CallerScopes        []string `json:"tsc,omitempty"`
+	CallerAuthType      string   `json:"tat,omitempty"`
+	EnforceCallerScopes bool     `json:"ets,omitempty"`
 	// BodySHA256 是转发请求体的十六进制 SHA-256，防止把签名挪用到别的请求。
 	BodySHA256 string `json:"bsh"`
 	IssuedAt   int64  `json:"iat"`
@@ -87,6 +93,9 @@ func Sign(secret []byte, c Claims, now time.Time) (string, error) {
 	if (c.MailboxID > 0) != (c.Principal == PrincipalDelegated) || c.MailboxID < 0 {
 		return "", errors.New("plugincallctx: principal and mailbox id disagree")
 	}
+	if c.EnforceCallerScopes && c.MailboxID <= 0 {
+		return "", errors.New("plugincallctx: enforce_caller_scopes requires a mailbox principal")
+	}
 	c.Version = 1
 	c.IssuedAt = now.Unix()
 	if c.ExpiresAt == 0 || c.ExpiresAt > now.Add(MaxLifetime).Unix() {
@@ -97,7 +106,11 @@ func Sign(secret []byte, c Claims, now time.Time) (string, error) {
 		return "", err
 	}
 	payload := base64.RawURLEncoding.EncodeToString(raw)
-	return tokenPrefix + payload + "." + mac(secret, payload), nil
+	tok := tokenPrefix + payload + "." + mac(secret, payload)
+	if len(tok) > MaxTokenBytes {
+		return "", errors.New("plugincallctx: signed call context exceeds MaxTokenBytes")
+	}
+	return tok, nil
 }
 
 // Verify 校验令牌并返回 Claims。任何格式 / 签名 / 版本 / 时间窗问题都返回 ErrInvalid 或 ErrExpired。
@@ -121,7 +134,8 @@ func Verify(secret []byte, token string, now time.Time) (Claims, error) {
 	}
 	if c.Version != 1 || strings.TrimSpace(c.PluginID) == "" || c.BodySHA256 == "" ||
 		c.MailboxID < 0 || c.Depth < 0 || (c.MailboxID > 0) != (c.Principal == PrincipalDelegated) ||
-		(c.Principal != "" && c.Principal != PrincipalDelegated) {
+		(c.Principal != "" && c.Principal != PrincipalDelegated) ||
+		(c.EnforceCallerScopes && c.MailboxID <= 0) {
 		return Claims{}, ErrInvalid
 	}
 	iat, exp := time.Unix(c.IssuedAt, 0), time.Unix(c.ExpiresAt, 0)

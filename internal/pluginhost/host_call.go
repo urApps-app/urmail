@@ -33,6 +33,8 @@ const (
 	HostCapCollections = "core:collections@1"
 	HostCapJobs        = "core:jobs@1"
 	HostCapBroker      = "core:broker@1"
+	HostCapMail        = "core:mail@1"
+	HostCapAppTools    = "core:app_tools@1"
 )
 
 // host_call 错误码（响应体 error 字段）。
@@ -398,13 +400,14 @@ const (
 	ExportOnProvider      = "on_provider"
 	ExportOnJob           = "on_job"
 	ExportOnMCPTool       = "on_mcp_tool"
+	ExportOnMCPHTTP       = "on_mcp_http"
 	ExportOnRuleCondition = "on_rule_condition"
 	ExportOnRuleAction    = "on_rule_action"
 )
 
 // OptionalExports 返回 ABI 3.1.0 新增的可选导出函数名（副本）。
 func OptionalExports() []string {
-	return []string{ExportOnProvider, ExportOnJob, ExportOnMCPTool, ExportOnRuleCondition, ExportOnRuleAction}
+	return []string{ExportOnProvider, ExportOnJob, ExportOnMCPTool, ExportOnMCPHTTP, ExportOnRuleCondition, ExportOnRuleAction}
 }
 
 // ExportMissingError 构造统一的 EXPORT_MISSING 错误。

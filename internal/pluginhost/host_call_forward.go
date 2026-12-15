@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -46,6 +47,11 @@ type CoreCallContext struct {
 	MailboxID int64
 	// Depth 是 broker 调用深度（0 表示非 broker 调用）。
 	Depth int
+	// CallerScopes / CallerAuthType / EnforceCallerScopes 承载外部令牌调用（如 mcp.server@1）
+	// 的权限边界，由宿主签入 X-Urmail-Call-Context 供网关执行三方交集硬拦截。
+	CallerScopes        []string
+	CallerAuthType      string
+	EnforceCallerScopes bool
 }
 
 type coreCallContextKey struct{}
@@ -81,9 +87,9 @@ var (
 	forwardOps = map[string]map[string]HostCallOpMeta{}
 )
 
-// forwardableCapabilities 是核心提供网关侧实现的占位能力。
+// forwardableCapabilities 是核心提供网关侧实现的能力。
 func forwardableCapabilities() []string {
-	return []string{HostCapWorkspace, HostCapCollections, HostCapJobs, HostCapBroker}
+	return []string{HostCapWorkspace, HostCapCollections, HostCapJobs, HostCapBroker, HostCapMail, HostCapAppTools}
 }
 
 // RegisterForwardedOps 登记 capability 的转发 op 元数据（ReadOnly 决定同步钩子放行与 request_id 要求，
@@ -217,12 +223,15 @@ func (e *HostEnv) CallCore(ctx context.Context, req HostCallRequest) (json.RawMe
 	switch {
 	case len(e.CallContextSecret) > 0:
 		claims := plugincallctx.Claims{
-			PluginID:   e.PluginID,
-			MailboxID:  cc.MailboxID,
-			RequestID:  req.RequestID,
-			SyncHook:   syncHook,
-			Depth:      cc.Depth,
-			BodySHA256: plugincallctx.BodyHash(body),
+			PluginID:            e.PluginID,
+			MailboxID:           cc.MailboxID,
+			RequestID:           req.RequestID,
+			SyncHook:            syncHook,
+			Depth:               cc.Depth,
+			CallerScopes:        slices.Clone(cc.CallerScopes),
+			CallerAuthType:      cc.CallerAuthType,
+			EnforceCallerScopes: cc.EnforceCallerScopes,
+			BodySHA256:          plugincallctx.BodyHash(body),
 		}
 		if cc.MailboxID > 0 {
 			claims.Principal = plugincallctx.PrincipalDelegated
@@ -233,7 +242,7 @@ func (e *HostEnv) CallCore(ctx context.Context, req HostCallRequest) (json.RawMe
 			return nil, newHostCallError(HostCallCodeInternal, "plugin.host_call.internal", "")
 		}
 		headers[plugincallctx.Header] = token
-	case hasCC && (cc.MailboxID > 0 || cc.Depth > 0) || syncHook:
+	case hasCC && (cc.MailboxID > 0 || cc.Depth > 0 || cc.EnforceCallerScopes) || syncHook:
 		// 需要让网关知道主体 / 同步钩子 / 深度，却无法签名：fail-closed，绝不降级为无上下文调用。
 		e.logger().Error("host_call: call context secret is not configured; refusing to forward", "plugin_id", e.PluginID)
 		return nil, newHostCallError(HostCallCodeInternal, "plugin.host_call.internal", "")
