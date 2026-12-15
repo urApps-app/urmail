@@ -326,4 +326,10 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
       "um-label-dot-3",
     );
   });
+
+  it("uses overflow-x-clip instead of overflow-x-hidden on sender/subject container so rows never become vertical scroll containers", () => {
+    const { container } = renderRow({ uid: 77, subject: "Long subject" });
+    expect(container.querySelector(".overflow-x-hidden")).toBeNull();
+    expect(container.querySelector(".overflow-x-clip")).toBeTruthy();
+  });
 });

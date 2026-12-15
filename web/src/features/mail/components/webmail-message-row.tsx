@@ -607,7 +607,7 @@ function WebmailMessageRowView({
                 className={`w-[2.5px] h-7 rounded-full shrink-0 opacity-85 ${accountColorClass}`}
               />
             )}
-            <div className="relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden">
+            <div className="relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-clip">
               {line1El}
               <div className="flex items-center gap-1.5 min-w-0">
                 {subjectEl}
@@ -663,7 +663,7 @@ function WebmailMessageRowView({
 
           {/* Row Center */}
           <div
-            className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-hidden ${
+            className={`relative flex-1 min-w-0 flex flex-col gap-0.5 overflow-x-clip ${
               isChild ? "pl-5" : ""
             } ${stacked ? "" : "justify-center"}`}
           >
