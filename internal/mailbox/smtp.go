@@ -25,6 +25,10 @@ var ErrSubmitFailed = errors.New("webmail smtp submit failed")
 // ErrSubmitUncertain means DATA may have been accepted; callers must not retry blindly.
 var ErrSubmitUncertain = errors.New("webmail smtp submission outcome uncertain")
 
+// ErrMasterSubmitDenied is returned when a master-user SMTP submission is
+// rejected by address, sender, credentials, or network policy before dialing.
+var ErrMasterSubmitDenied = errors.New("webmail master submit denied")
+
 // Submission is the outcome of one SMTP attempt. Raw is the exact DATA
 // payload, without a Bcc header, so a later Sent APPEND cannot leak Bcc or
 // require another delivery.
@@ -35,6 +39,13 @@ type Submission struct {
 // Submitter sends mail via local submission with AUTH.
 type Submitter interface {
 	Send(ctx context.Context, address, password string, msg Outgoing) (Submission, error)
+}
+
+// MasterSubmitter sends mail via local submission authenticating with Dovecot
+// master-user SASL ("<fromAddress>*<masterUser>" + masterSecret) while setting
+// the SMTP envelope MAIL FROM to fromAddress.
+type MasterSubmitter interface {
+	SendAsMaster(ctx context.Context, fromAddress, masterUser, masterSecret string, msg Outgoing) (Submission, error)
 }
 
 // NetSubmitter dials a loopback SMTP listener (typically 127.0.0.1:587).
@@ -54,6 +65,45 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 	if address == "" || password == "" {
 		return Submission{}, ErrSubmitFailed
 	}
+	return s.sendWithAuth(ctx, address, password, address, msg)
+}
+
+// SendAsMaster authenticates to the local submission listener using Dovecot
+// master-user SASL ("<fromAddress>*<masterUser>" + masterSecret) and submits
+// msg with MAIL FROM set to fromAddress. Non-loopback/non-private submission
+// addresses and cross-sender From mismatches are rejected before dialing.
+func (s NetSubmitter) SendAsMaster(ctx context.Context, fromAddress, masterUser, masterSecret string, msg Outgoing) (Submission, error) {
+	addr := strings.TrimSpace(s.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:587"
+	}
+	if !isAllowedMasterDialAddr(addr) {
+		return Submission{}, fmt.Errorf("%w: non-loopback submission address rejected", ErrMasterSubmitDenied)
+	}
+	canonicalFrom, err := parseBareEnvelopeAddress(fromAddress)
+	if err != nil || strings.ContainsRune(canonicalFrom, '*') {
+		return Submission{}, fmt.Errorf("%w: invalid sender address", ErrMasterSubmitDenied)
+	}
+	mu := strings.TrimSpace(masterUser)
+	if mu == "" {
+		mu = defaultMasterUser
+	}
+	if strings.ContainsAny(mu, "*:\r\n\t ") || masterSecret == "" {
+		return Submission{}, fmt.Errorf("%w: invalid master credentials configuration", ErrMasterSubmitDenied)
+	}
+	if strings.TrimSpace(msg.From) == "" {
+		msg.From = canonicalFrom
+	} else {
+		parsed, parseErr := mail.ParseAddress(msg.From)
+		if parseErr != nil || !strings.EqualFold(strings.TrimSpace(parsed.Address), canonicalFrom) {
+			return Submission{}, fmt.Errorf("%w: message From does not match authenticated mailbox", ErrMasterSubmitDenied)
+		}
+	}
+	authUser := canonicalFrom + "*" + mu
+	return s.sendWithAuth(ctx, authUser, masterSecret, canonicalFrom, msg)
+}
+
+func (s NetSubmitter) sendWithAuth(ctx context.Context, authUser, authSecret, defaultFrom string, msg Outgoing) (Submission, error) {
 	addr := s.Addr
 	if addr == "" {
 		addr = "127.0.0.1:587"
@@ -111,12 +161,12 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 	if ok, _ := client.Extension("AUTH"); !ok {
 		return Submission{}, fmt.Errorf("%w: AUTH not advertised", ErrSubmitFailed)
 	}
-	if err = client.Auth(smtp.PlainAuth("", address, password, host)); err != nil {
+	if err = client.Auth(smtp.PlainAuth("", authUser, authSecret, host)); err != nil {
 		return Submission{}, fmt.Errorf("%w: %w", ErrSubmitFailed, err)
 	}
 	from := msg.From
 	if from == "" {
-		from = address
+		from = defaultFrom
 	}
 	envelope, parseErr := mail.ParseAddress(from)
 	if parseErr != nil || strings.ContainsAny(envelope.Address, "\r\n") {
