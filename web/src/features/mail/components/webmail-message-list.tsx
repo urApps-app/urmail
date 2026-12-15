@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CheckSquare,
+  MinusSquare,
   Square,
   ArrowUpDown,
   RefreshCw,
@@ -399,6 +400,101 @@ export function WebmailMessageList({
       ? !!(m.uid_validity || (!isCrossFolder && uidValidity))
       : !isForeignRow({ folderEnc: m.folder_enc }, activeFolderEnc));
   const candidates = messages.filter(usable);
+
+  const filteredItems = useMemo(() => {
+    if (isServerQuickFilter || quickFilter === "all") return items;
+    const clusters = groupItemClusters(items);
+    const out: WebmailItem[] = [];
+    for (const cluster of clusters) {
+      const head = cluster[0];
+      const matches =
+        quickFilter === "unread"
+          ? head.isUnread
+          : quickFilter === "pinned"
+            ? head.isStarred
+            : head.hasAttachments;
+      if (matches) out.push(...cluster);
+    }
+    return out;
+  }, [items, quickFilter, isServerQuickFilter]);
+
+  const triageGroupingActive =
+    isInbox &&
+    !isSearchView &&
+    !isCrossFolder &&
+    quickFilter === "all" &&
+    sort === "date" &&
+    order === "desc" &&
+    effectiveGroupingMode === "grouped";
+
+  const virtualEntries = useMemo<VirtualListEntry[]>(() => {
+    if (!triageGroupingActive) {
+      return filteredItems.map((item) => ({ kind: "message", item }));
+    }
+    const clusters = groupItemClusters(filteredItems);
+    const pinned: WebmailItem[][] = [];
+    const unread: WebmailItem[][] = [];
+    const read: WebmailItem[][] = [];
+    for (const cluster of clusters) {
+      const head = cluster[0];
+      if (head.isStarred) pinned.push(cluster);
+      else if (head.isUnread) unread.push(cluster);
+      else read.push(cluster);
+    }
+    const nonEmptyBuckets = [pinned, unread, read].filter(
+      (b) => b.length > 0,
+    ).length;
+    if (nonEmptyBuckets <= 1) {
+      return filteredItems.map((item) => ({ kind: "message", item }));
+    }
+    const entries: VirtualListEntry[] = [];
+    const pushSection = (
+      id: TriageSectionId,
+      label: string,
+      bucket: WebmailItem[][],
+    ) => {
+      if (bucket.length === 0) return;
+      const collapsed = collapsedSections.has(id);
+      entries.push({
+        kind: "section",
+        id,
+        label,
+        count: bucket.length,
+        hasMore: id === "read" && Boolean(hasMore),
+        collapsed,
+      });
+      if (!collapsed) {
+        for (const cluster of bucket) {
+          for (const item of cluster) {
+            entries.push({ kind: "message", item });
+          }
+        }
+      }
+    };
+    pushSection("pinned", t("webmail_next.section_pinned", "Pinned"), pinned);
+    pushSection("unread", t("webmail_next.section_unread", "Unread"), unread);
+    pushSection("read", t("webmail_next.section_read", "Read"), read);
+    return entries;
+  }, [triageGroupingActive, filteredItems, collapsedSections, hasMore, t]);
+
+  // Order selectable candidates by visible list order so Select All and Shift+Click
+  // strictly match what is on screen (skipping filtered-out rows and collapsed sections).
+  const candidateByKey = new Map<string, MessageSummary>();
+  for (const m of candidates) {
+    candidateByKey.set(messageKey(m), m);
+  }
+  const visibleCandidates: MessageSummary[] = [];
+  const seenVisibleKeys = new Set<string>();
+  for (const entry of virtualEntries) {
+    if (entry.kind !== "message") continue;
+    const key = itemKey(entry.item);
+    if (seenVisibleKeys.has(key)) continue;
+    const member = candidateByKey.get(key);
+    if (!member) continue;
+    seenVisibleKeys.add(key);
+    visibleCandidates.push(member);
+  }
+
   // `mail.message.row.badge`: one batch lookup for the loaded page of the
   // browsing folder (never per row, never for cross-folder result sets).
   const rowBadges = useWorkspaceRowBadges({
@@ -414,7 +510,7 @@ export function WebmailMessageList({
           )
           .map((m) => m.uid),
   });
-  const keys = candidates.map(messageKey);
+  const keys = visibleCandidates.map(messageKey);
   const { selected, toggle, selectAll, clear, setSelected } =
     useRangeSelection(keys);
   const [snapshot, setSnapshot] = useState<MailSelection | undefined>();
@@ -422,7 +518,23 @@ export function WebmailMessageList({
     clear();
     setSnapshot(undefined);
   };
-  const selectedRows = candidates.filter((m) => selected.has(messageKey(m)));
+  // Reset stale selection/snapshot whenever switching folder, search query, or quick filter.
+  const selectionScopeRef = useRef({ activeFolderEnc, query, quickFilter });
+  useEffect(() => {
+    const prev = selectionScopeRef.current;
+    if (
+      prev.activeFolderEnc !== activeFolderEnc ||
+      prev.query !== query ||
+      prev.quickFilter !== quickFilter
+    ) {
+      selectionScopeRef.current = { activeFolderEnc, query, quickFilter };
+      clear();
+      setSnapshot(undefined);
+    }
+  }, [activeFolderEnc, query, quickFilter, clear]);
+  const selectedRows = visibleCandidates.filter((m) =>
+    selected.has(messageKey(m)),
+  );
   const count =
     snapshot?.count ??
     selectedRows.reduce((sum, row) => sum + (row.conversation_count ?? 1), 0);
@@ -483,7 +595,8 @@ export function WebmailMessageList({
   const toggleSelect = (item: WebmailItem, shift: boolean) => {
     if (bulkBusy) return;
     if (snapshot) {
-      clearSelection();
+      setSnapshot(undefined);
+      toggle(itemKey(item), false);
       return;
     }
     toggle(itemKey(item), shift);
@@ -710,82 +823,6 @@ export function WebmailMessageList({
     density === "comfortable" ? 94 : density === "list_only" ? 34 : 58;
   // B2-2 防闪：in-flight >300ms 才渲染骨架（<300ms 直接空→内容）。
   const showInitialSkeleton = useDelayedFlag(isInitialLoading, 300);
-
-  const filteredItems = useMemo(() => {
-    if (isServerQuickFilter || quickFilter === "all") return items;
-    const clusters = groupItemClusters(items);
-    const out: WebmailItem[] = [];
-    for (const cluster of clusters) {
-      const head = cluster[0];
-      const matches =
-        quickFilter === "unread"
-          ? head.isUnread
-          : quickFilter === "pinned"
-            ? head.isStarred
-            : head.hasAttachments;
-      if (matches) out.push(...cluster);
-    }
-    return out;
-  }, [items, quickFilter, isServerQuickFilter]);
-
-  const triageGroupingActive =
-    isInbox &&
-    !isSearchView &&
-    !isCrossFolder &&
-    quickFilter === "all" &&
-    sort === "date" &&
-    order === "desc" &&
-    effectiveGroupingMode === "grouped";
-
-  const virtualEntries = useMemo<VirtualListEntry[]>(() => {
-    if (!triageGroupingActive) {
-      return filteredItems.map((item) => ({ kind: "message", item }));
-    }
-    const clusters = groupItemClusters(filteredItems);
-    const pinned: WebmailItem[][] = [];
-    const unread: WebmailItem[][] = [];
-    const read: WebmailItem[][] = [];
-    for (const cluster of clusters) {
-      const head = cluster[0];
-      if (head.isStarred) pinned.push(cluster);
-      else if (head.isUnread) unread.push(cluster);
-      else read.push(cluster);
-    }
-    const nonEmptyBuckets = [pinned, unread, read].filter(
-      (b) => b.length > 0,
-    ).length;
-    if (nonEmptyBuckets <= 1) {
-      return filteredItems.map((item) => ({ kind: "message", item }));
-    }
-    const entries: VirtualListEntry[] = [];
-    const pushSection = (
-      id: TriageSectionId,
-      label: string,
-      bucket: WebmailItem[][],
-    ) => {
-      if (bucket.length === 0) return;
-      const collapsed = collapsedSections.has(id);
-      entries.push({
-        kind: "section",
-        id,
-        label,
-        count: bucket.length,
-        hasMore: id === "read" && Boolean(hasMore),
-        collapsed,
-      });
-      if (!collapsed) {
-        for (const cluster of bucket) {
-          for (const item of cluster) {
-            entries.push({ kind: "message", item });
-          }
-        }
-      }
-    };
-    pushSection("pinned", t("webmail_next.section_pinned", "Pinned"), pinned);
-    pushSection("unread", t("webmail_next.section_unread", "Unread"), unread);
-    pushSection("read", t("webmail_next.section_read", "Read"), read);
-    return entries;
-  }, [triageGroupingActive, filteredItems, collapsedSections, hasMore, t]);
 
   const toggleSectionCollapse = (id: TriageSectionId) => {
     setCollapsedSections((prev) => {
@@ -1054,7 +1091,7 @@ export function WebmailMessageList({
 
   const handleToggleSelectAll = () => {
     if (bulkBusy) return;
-    if (isAllSelected) clearSelection();
+    if (count > 0) clearSelection();
     else selectAll();
   };
 
@@ -1412,7 +1449,7 @@ export function WebmailMessageList({
           aria-busy={bulkBusy}
           inert={bulkBusy || undefined}
           data-testid="webmail-bulk-bar"
-          className="h-10 px-3 border-b border-[var(--um-border)] bg-[var(--um-ink)] text-[var(--um-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
+          className="h-9 max-md:h-10 px-2.5 border-b border-[var(--um-border)] bg-[var(--um-ink)] text-[var(--um-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
         >
           <div className="flex items-center gap-2">
             <Button
@@ -1422,16 +1459,14 @@ export function WebmailMessageList({
               size="icon"
               onClick={handleToggleSelectAll}
               className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
-              aria-label={
-                isAllSelected
-                  ? t("webmail_next.deselect_all")
-                  : t("webmail_next.select_loaded")
-              }
+              aria-checked={isAllSelected ? "true" : "mixed"}
+              aria-label={t("webmail_next.deselect_all")}
+              title={t("webmail_next.deselect_all")}
             >
               {isAllSelected ? (
                 <CheckSquare className="w-3.5 h-3.5" />
               ) : (
-                <Square className="w-3.5 h-3.5" />
+                <MinusSquare className="w-3.5 h-3.5" />
               )}
             </Button>
             <span data-testid="bulk-selected-label">
@@ -1678,7 +1713,7 @@ export function WebmailMessageList({
         </div>
       ) : (
         <div
-          className={`@container/list-header h-8 max-md:h-9 px-2.5 gap-1.5 ${
+          className={`@container/list-header h-9 max-md:h-10 px-2.5 gap-1.5 ${
             isSearchView ? "border-b border-[var(--um-border)]" : ""
           } bg-[var(--ws-mail-list-bg)] flex flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0`}
         >
@@ -1688,19 +1723,13 @@ export function WebmailMessageList({
               type="button"
               variant="ghost"
               size="icon"
+              disabled={keys.length === 0 || bulkBusy}
               onClick={handleToggleSelectAll}
-              className="touch-target h-7 w-7 shrink-0 p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--ws-mail-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
-              aria-label={
-                isAllSelected
-                  ? t("webmail_next.deselect_all")
-                  : t("webmail_next.select_loaded")
-              }
+              className="touch-target h-7 w-7 shrink-0 p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--ws-mail-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-40 transition-colors ws-press"
+              aria-label={t("webmail_next.select_loaded")}
+              title={t("webmail_next.select_loaded")}
             >
-              {isAllSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
+              <Square className="w-3.5 h-3.5" />
             </Button>
             <span
               data-testid="folder-name-header"

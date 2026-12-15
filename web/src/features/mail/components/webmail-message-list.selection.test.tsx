@@ -46,3 +46,59 @@ it("reports selection count changes for the mobile FAB yield", () => {
   fireEvent.click(screen.getByTestId("select-all-button"));
   expect(onSelectionCountChange).toHaveBeenLastCalledWith(0);
 });
+
+it("shows indeterminate state on partial selection and clears selection in one click", () => {
+  const onSelectionCountChange = vi.fn();
+  renderList(onSelectionCountChange);
+  fireEvent.click(screen.getByTestId("mail-check-1"));
+  expect(onSelectionCountChange).toHaveBeenLastCalledWith(1);
+  const selectAll = screen.getByTestId("select-all-button");
+  expect(selectAll.getAttribute("aria-checked")).toBe("mixed");
+  // Clicking indeterminate checkbox exits multi-select instead of selecting all
+  fireEvent.click(selectAll);
+  expect(onSelectionCountChange).toHaveBeenLastCalledWith(0);
+  expect(screen.queryByTestId("webmail-bulk-bar")).toBeNull();
+});
+
+it("clears selection when switching folder or quick filter and only selects visible filtered rows", () => {
+  const unreadMsg: MessageSummary = { ...msg(10), flags: [] };
+  const readMsg: MessageSummary = { ...msg(11), flags: ["\\Seen"] };
+  const onSelectionCountChange = vi.fn();
+  const { rerender } = render(
+    <WebmailMessageList
+      folderName="Inbox"
+      activeFolderEnc="INBOX"
+      messages={[unreadMsg, readMsg]}
+      activeUid={null}
+      onSelectMessage={vi.fn()}
+      density="comfortable"
+      sort="date"
+      order="desc"
+      onSortChange={vi.fn()}
+      onSelectionCountChange={onSelectionCountChange}
+    />,
+  );
+
+  // Switch to Unread quick filter (client-side) and select all -> only 1 visible row selected
+  fireEvent.click(screen.getByTestId("quick-filter-unread"));
+  fireEvent.click(screen.getByTestId("select-all-button"));
+  expect(onSelectionCountChange).toHaveBeenLastCalledWith(1);
+
+  // Switching folder clears stale selection
+  rerender(
+    <WebmailMessageList
+      folderName="Sent"
+      activeFolderEnc="Sent"
+      messages={[unreadMsg, readMsg]}
+      activeUid={null}
+      onSelectMessage={vi.fn()}
+      density="comfortable"
+      sort="date"
+      order="desc"
+      onSortChange={vi.fn()}
+      onSelectionCountChange={onSelectionCountChange}
+    />,
+  );
+  expect(onSelectionCountChange).toHaveBeenLastCalledWith(0);
+  expect(screen.queryByTestId("webmail-bulk-bar")).toBeNull();
+});

@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   MailOpen,
   Mail,
+  Check,
   CheckSquare,
   Square,
   AlarmClock,
@@ -589,14 +590,19 @@ function WebmailMessageRowView({
                   event.stopPropagation();
                   onToggleCheck(event);
                 }}
-                className={`absolute inset-0 flex items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
-                  showCheckboxForce ? "opacity-100" : "opacity-0"
-                }`}
+                className={`absolute inset-0 flex items-center justify-center rounded-full border transition-all duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
+                  isSelected
+                    ? "border-[var(--um-ink)] bg-[var(--um-ink)] text-[var(--um-cta-foreground)]"
+                    : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:border-[var(--um-ink)]"
+                } ${showCheckboxForce ? "opacity-100" : "opacity-0"}`}
               >
                 {isSelected ? (
-                  <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
+                  <Check className="w-4 h-4" strokeWidth={2.5} />
                 ) : (
-                  <Square className="w-4 h-4" />
+                  <span
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 rounded-full border border-current opacity-60"
+                  />
                 )}
               </button>
             </div>
@@ -642,7 +648,7 @@ function WebmailMessageRowView({
                 event.stopPropagation();
                 onToggleCheck(event);
               }}
-              className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] after:content-[''] after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 ${
+              className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] [@media(hover:none)]:after:content-[''] [@media(hover:none)]:after:absolute [@media(hover:none)]:after:left-1/2 [@media(hover:none)]:after:top-1/2 [@media(hover:none)]:after:h-11 [@media(hover:none)]:after:w-11 [@media(hover:none)]:after:-translate-x-1/2 [@media(hover:none)]:after:-translate-y-1/2 ${
                 showCheckboxForce ? "opacity-100" : "opacity-0"
               }`}
             >

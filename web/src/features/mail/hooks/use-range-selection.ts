@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 /** Keys include mailbox and generation so a recycled IMAP UID cannot inherit selection. */
 export function useRangeSelection(keys: string[]) {
@@ -23,10 +23,10 @@ export function useRangeSelection(keys: string[]) {
     });
     setAnchor(key);
   }
-  function clear() {
+  const clear = useCallback(() => {
     setSelected(new Set());
     setAnchor(null);
-  }
+  }, []);
   return {
     selected,
     toggle,
