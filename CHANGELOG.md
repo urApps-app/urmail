@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.9.2] - 2026-12-15
+
+### 修复与优化
+- **MIME Base64 正文解析**：解码邮件 MIME Base64 正文时忽略 ASCII 空白字符，避免因换行或空格导致正文解码失败。
+- **插件目录同步容错与错误透出**：当 `index.json` 与签名文件命中 CDN 缓存分裂导致验签不匹配时自动重试，并将目录同步失败原因直接透出至控制台。
+- **应用集合与插件 i18n 刷新**：修复应用集合成员连接池误报 `503` 的问题，并在插件安装、升级或启停后自动刷新前端 i18n 词典目录。
+- **插件配置表单国际化**：`JsonSchemaForm` 支持字段级 `title_key`、`description_key` 与枚举项（`enum`）本地化文案。
+
 ## [2.9.1] - 2026-12-15
 
 ### 修复与优化
