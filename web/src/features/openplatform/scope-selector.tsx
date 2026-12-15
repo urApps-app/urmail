@@ -8,6 +8,7 @@ interface ScopeOption {
   group: string;
   requiredPerm?: string;
   bodyRead?: boolean;
+  descKey?: string;
 }
 
 const ADMIN_SCOPES: ScopeOption[] = [
@@ -98,13 +99,116 @@ const ADMIN_SCOPES: ScopeOption[] = [
   { scope: "attachments:read", group: "forbidden_body", bodyRead: true },
 ];
 
-const PAT_SCOPES: ScopeOption[] = [
-  { scope: "mail:read", group: "mailbox" },
-  { scope: "mail:send", group: "mailbox" },
-  { scope: "messages:read", group: "mailbox" },
-  { scope: "attachments:read", group: "mailbox" },
-  { scope: "pats:read", group: "credentials" },
-  { scope: "pats:write", group: "credentials" },
+export const PAT_SCOPES: ScopeOption[] = [
+  { scope: "mail:read", group: "mail", descKey: "oauth.scope_mail_read" },
+  { scope: "mail:write", group: "mail", descKey: "oauth.scope_mail_write" },
+  { scope: "mail:draft", group: "mail", descKey: "oauth.scope_mail_draft" },
+  { scope: "mail:send", group: "mail", descKey: "oauth.scope_mail_send" },
+  { scope: "mail:delete", group: "mail", descKey: "oauth.scope_mail_delete" },
+  {
+    scope: "calendar:read",
+    group: "calendar",
+    descKey: "oauth.scope_calendar_read",
+  },
+  {
+    scope: "calendar:write",
+    group: "calendar",
+    descKey: "oauth.scope_calendar_write",
+  },
+  {
+    scope: "calendar:delete",
+    group: "calendar",
+    descKey: "oauth.scope_calendar_delete",
+  },
+  {
+    scope: "contacts:read",
+    group: "contacts",
+    descKey: "oauth.scope_contacts_read",
+  },
+  {
+    scope: "contacts:write",
+    group: "contacts",
+    descKey: "oauth.scope_contacts_write",
+  },
+  {
+    scope: "contacts:delete",
+    group: "contacts",
+    descKey: "oauth.scope_contacts_delete",
+  },
+  {
+    scope: "directory:read",
+    group: "contacts",
+    descKey: "oauth.scope_directory_read",
+  },
+  { scope: "tasks:read", group: "tasks", descKey: "oauth.scope_tasks_read" },
+  { scope: "tasks:write", group: "tasks", descKey: "oauth.scope_tasks_write" },
+  {
+    scope: "tasks:delete",
+    group: "tasks",
+    descKey: "oauth.scope_tasks_delete",
+  },
+  { scope: "notes:read", group: "notes", descKey: "oauth.scope_notes_read" },
+  { scope: "notes:write", group: "notes", descKey: "oauth.scope_notes_write" },
+  {
+    scope: "notes:delete",
+    group: "notes",
+    descKey: "oauth.scope_notes_delete",
+  },
+  { scope: "apps:read", group: "apps", descKey: "oauth.scope_apps_read" },
+  { scope: "apps:write", group: "apps", descKey: "oauth.scope_apps_write" },
+  {
+    scope: "apps:destructive",
+    group: "apps",
+    descKey: "oauth.scope_apps_destructive",
+  },
+  {
+    scope: "pats:read",
+    group: "credentials",
+    descKey: "oauth.scope_pats_read",
+  },
+  {
+    scope: "pats:write",
+    group: "credentials",
+    descKey: "oauth.scope_pats_write",
+  },
+];
+
+const PAT_SCOPE_GROUPS: { id: string; labelKey: string; fallback: string }[] = [
+  {
+    id: "mail",
+    labelKey: "page.open_platform.pats.scope_group.mail",
+    fallback: "Mail",
+  },
+  {
+    id: "calendar",
+    labelKey: "page.open_platform.pats.scope_group.calendar",
+    fallback: "Calendar",
+  },
+  {
+    id: "contacts",
+    labelKey: "page.open_platform.pats.scope_group.contacts",
+    fallback: "Contacts & Directory",
+  },
+  {
+    id: "tasks",
+    labelKey: "page.open_platform.pats.scope_group.tasks",
+    fallback: "Tasks",
+  },
+  {
+    id: "notes",
+    labelKey: "page.open_platform.pats.scope_group.notes",
+    fallback: "Notes",
+  },
+  {
+    id: "apps",
+    labelKey: "page.open_platform.pats.scope_group.apps",
+    fallback: "Apps",
+  },
+  {
+    id: "credentials",
+    labelKey: "page.open_platform.pats.scope_group.credentials",
+    fallback: "Credentials",
+  },
 ];
 
 interface ScopeSelectorProps {
@@ -140,36 +244,58 @@ export function ScopeSelector({
     }
   };
 
+  const renderOption = (opt: ScopeOption) => {
+    const active = selected.includes(opt.scope);
+    const disabled = kind === "api_key" && Boolean(opt.bodyRead);
+    const title = disabled
+      ? t("page.open_platform.api_keys.body_read_forbidden_hint")
+      : opt.descKey
+        ? t(opt.descKey, { defaultValue: opt.scope })
+        : opt.scope;
+    return (
+      <button
+        key={opt.scope}
+        type="button"
+        disabled={disabled}
+        onClick={() => toggle(opt.scope, disabled)}
+        title={title}
+        className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-mono border transition-colors ${
+          disabled
+            ? "opacity-45 cursor-not-allowed border-dashed border-muted-foreground/40 text-muted-foreground"
+            : active
+              ? "bg-primary text-primary-foreground border-primary cursor-pointer"
+              : "bg-background hover:bg-muted border-border text-foreground cursor-pointer"
+        }`}
+      >
+        <span>{opt.scope}</span>
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-1.5 rounded-md border bg-muted/20 p-2.5">
-        {options.map((opt) => {
-          const active = selected.includes(opt.scope);
-          const disabled = kind === "api_key" && Boolean(opt.bodyRead);
-          return (
-            <button
-              key={opt.scope}
-              type="button"
-              disabled={disabled}
-              onClick={() => toggle(opt.scope, disabled)}
-              title={
-                disabled
-                  ? t("page.open_platform.api_keys.body_read_forbidden_hint")
-                  : opt.scope
-              }
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-mono border transition-colors ${
-                disabled
-                  ? "opacity-45 cursor-not-allowed border-dashed border-muted-foreground/40 text-muted-foreground"
-                  : active
-                    ? "bg-primary text-primary-foreground border-primary cursor-pointer"
-                    : "bg-background hover:bg-muted border-border text-foreground cursor-pointer"
-              }`}
-            >
-              <span>{opt.scope}</span>
-            </button>
-          );
-        })}
-      </div>
+      {kind === "pat" ? (
+        <div className="space-y-2.5 rounded-md border bg-muted/20 p-2.5">
+          {PAT_SCOPE_GROUPS.map((grp) => {
+            const groupOptions = options.filter((o) => o.group === grp.id);
+            if (groupOptions.length === 0) return null;
+            return (
+              <div key={grp.id} className="space-y-1">
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  {t(grp.labelKey, { defaultValue: grp.fallback })}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {groupOptions.map(renderOption)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-1.5 rounded-md border bg-muted/20 p-2.5">
+          {options.map(renderOption)}
+        </div>
+      )}
       {kind === "api_key" && (
         <p className="flex items-center gap-1.5 text-[11px] text-[var(--console-status-warn-text)]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

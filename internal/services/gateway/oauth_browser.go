@@ -15,6 +15,8 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 var (
@@ -112,6 +114,7 @@ type OAuthBrowserOptions struct {
 	Issuer          string
 	DeviceStore     DeviceCodeStore
 	SessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	MCPServerSource plugin.MCPServerSource
 	Now             func() time.Time
 }
 
@@ -121,6 +124,7 @@ type OAuthBrowserHandler struct {
 	issuer          string
 	deviceStore     DeviceCodeStore
 	sessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	mcpServerSource plugin.MCPServerSource
 	now             func() time.Time
 }
 
@@ -138,7 +142,16 @@ func NewOAuthBrowserHandler(opts OAuthBrowserOptions) *OAuthBrowserHandler {
 		issuer:          strings.TrimRight(strings.TrimSpace(opts.Issuer), "/"),
 		deviceStore:     store,
 		sessionResolver: opts.SessionResolver,
+		mcpServerSource: opts.MCPServerSource,
 		now:             now,
+	}
+}
+
+// SetMCPServerSource configures the plugin source used to determine whether the
+// singleton mcp.server@1 provider is active for /.well-known/oauth-protected-resource/mcp.
+func (h *OAuthBrowserHandler) SetMCPServerSource(src plugin.MCPServerSource) {
+	if h != nil {
+		h.mcpServerSource = src
 	}
 }
 
@@ -226,7 +239,7 @@ func (h *OAuthBrowserHandler) HandleAuthorizationServerMetadata(c *gin.Context) 
 		"grant_types_supported":                 []string{"authorization_code", "client_credentials", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
-		"scopes_supported":                      defaultOAuthScopes(),
+		"scopes_supported":                      oauth.SupportedMemberScopes(),
 	})
 }
 
@@ -238,7 +251,28 @@ func (h *OAuthBrowserHandler) HandleProtectedResourceMetadata(c *gin.Context) {
 		"resource":                 issuer + "/api/open/v1",
 		"authorization_servers":    []string{issuer},
 		"bearer_methods_supported": []string{"header"},
-		"scopes_supported":         defaultOAuthScopes(),
+		"scopes_supported":         oauth.SupportedMemberScopes(),
+	})
+}
+
+// HandleProtectedResourceMetadataMCP serves RFC 9728 path-scoped discovery for /mcp:
+// GET /.well-known/oauth-protected-resource/mcp.
+// Returns 404 when no active mcp.server@1 plugin is installed/enabled.
+func (h *OAuthBrowserHandler) HandleProtectedResourceMetadataMCP(c *gin.Context) {
+	if _, err := plugin.ResolveActiveMCPServerFromStore(c.Request.Context(), h.mcpServerSource); err != nil {
+		if errors.Is(err, plugin.ErrMCPServerNotFound) {
+			problem.Write(c, problem.NotFound("MCP_NOT_ENABLED", "Not Found", "MCP server plugin is not installed or enabled"))
+			return
+		}
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "MCP server status unavailable"))
+		return
+	}
+	issuer := h.resolveIssuer(c)
+	c.JSON(http.StatusOK, gin.H{
+		"resource":                 issuer + "/mcp",
+		"authorization_servers":    []string{issuer},
+		"bearer_methods_supported": []string{"header"},
+		"scopes_supported":         oauth.SupportedMemberScopes(),
 	})
 }
 
@@ -373,17 +407,6 @@ func (h *OAuthBrowserHandler) resolveIssuer(c *gin.Context) string {
 		host = "localhost"
 	}
 	return scheme + "://" + host
-}
-
-func defaultOAuthScopes() []string {
-	return []string{
-		"domains:read", "domains:write",
-		"mailboxes:read", "mailboxes:write",
-		"aliases:read", "aliases:write",
-		"pats:read", "pats:write",
-		"oauth:read", "oauth:write",
-		"openmail:read", "openmail:send",
-	}
 }
 
 func randomHex(numBytes int) (string, error) {

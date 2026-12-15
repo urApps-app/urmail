@@ -1254,13 +1254,12 @@ func TestOpenAPIPluginConfigLegacyCiphertextFallback(t *testing.T) {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
 	mRaw := []byte(`{
-		"schema_version": 4,
+		"schema_version": 5,
 		"kind": "plugin",
 		"id": "legacy-cfg",
 		"version": "1.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", "urmail_version": ">=1.0.0"},
+		"compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "urmail_version": ">=2.0.0"},
 		"scopes": [],
-		"events": [],
 		"config_schema": {
 			"type": "object",
 			"properties": {

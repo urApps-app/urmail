@@ -509,17 +509,7 @@ func OfficialPublicClientRecord(now time.Time) *ClientRecord {
 			GrantRefreshToken,
 			GrantDeviceCode,
 		},
-		AllowedScopes: []string{
-			"mail:read",
-			"mail:draft",
-			"mail:send",
-			"mail:delete",
-			"contacts:read",
-			"contacts:write",
-			"calendar:read",
-			"calendar:write",
-			"offline_access",
-		},
+		AllowedScopes:     SupportedMemberScopes(),
 		DynamicRegistered: false,
 		Approved:          true,
 		TrustTier:         TrustTierOfficialPublic,
@@ -1534,6 +1524,11 @@ func isAdminScope(scope string) bool {
 	if scope == "*" || scope == "admin" {
 		return true
 	}
+	// directory:read is a canonical member scope for reading the organization directory;
+	// directory:sync (and any other directory:* scope) remains admin-only.
+	if scope == "directory:read" {
+		return false
+	}
 	adminPrefixes := []string{
 		"admin:",
 		"admins:",
@@ -1627,19 +1622,54 @@ type PRMetadata struct {
 	ScopesSupported        []string `json:"scopes_supported"`
 }
 
+// defaultSupportedScopes is the single source of truth for mailbox member OAuth 2.1 scopes.
 var defaultSupportedScopes = []string{
 	"mail:read",
+	"mail:write",
 	"mail:draft",
 	"mail:send",
 	"mail:delete",
-	"contacts:read",
-	"contacts:write",
 	"calendar:read",
 	"calendar:write",
+	"calendar:delete",
+	"contacts:read",
+	"contacts:write",
+	"contacts:delete",
+	"directory:read",
+	"tasks:read",
+	"tasks:write",
+	"tasks:delete",
+	"notes:read",
+	"notes:write",
+	"notes:delete",
 	"apps:read",
 	"apps:write",
 	"apps:destructive",
 	"offline_access",
+}
+
+// SupportedMemberScopes returns a fresh copy of the canonical member OAuth 2.1 scopes.
+func SupportedMemberScopes() []string {
+	return append([]string(nil), defaultSupportedScopes...)
+}
+
+// mailboxExtraPATScopes are additional scopes permitted on mailbox Personal Access Tokens (PATs).
+var mailboxExtraPATScopes = []string{
+	"pats:read",
+	"pats:write",
+	"ai:summarize",
+	"profile:read",
+	"profile:write",
+}
+
+// IsMailboxSafePATScope reports whether scope is allowed on a mailbox Personal Access Token (PAT).
+// It includes all canonical member scopes except offline_access (OAuth-only), plus PAT
+// self-management, AI summarize, and profile scopes.
+func IsMailboxSafePATScope(scope string) bool {
+	if scope == "" || scope == "offline_access" {
+		return false
+	}
+	return slices.Contains(defaultSupportedScopes, scope) || slices.Contains(mailboxExtraPATScopes, scope)
 }
 
 // AuthorizationServerMetadata constructs RFC 8414 metadata for the given issuer URL.
@@ -1657,7 +1687,7 @@ func AuthorizationServerMetadata(issuer string) *ASMetadata {
 		GrantTypesSupported:               []string{GrantAuthorizationCode, GrantRefreshToken, GrantClientCredentials, GrantDeviceCode},
 		CodeChallengeMethodsSupported:     []string{CodeChallengeMethodS256},
 		TokenEndpointAuthMethodsSupported: []string{TokenAuthMethodNone, TokenAuthMethodClientSecretBasic, TokenAuthMethodClientSecretPost},
-		ScopesSupported:                   append([]string(nil), defaultSupportedScopes...),
+		ScopesSupported:                   SupportedMemberScopes(),
 		ClientIDMetadataDocumentSupported: true,
 	}
 }
@@ -1670,7 +1700,7 @@ func ProtectedResourceMetadata(resourceURL, authServerURL string) *PRMetadata {
 		Resource:               res,
 		AuthorizationServers:   []string{auth},
 		BearerMethodsSupported: []string{"header"},
-		ScopesSupported:        append([]string(nil), defaultSupportedScopes...),
+		ScopesSupported:        SupportedMemberScopes(),
 	}
 }
 

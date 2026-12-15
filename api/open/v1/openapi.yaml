@@ -876,6 +876,26 @@ paths:
               schema:
                 $ref: "#/components/schemas/OAuthProtectedResourceMetadata"
 
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: getOAuthProtectedResourceMetadataMCP
+      summary: OAuth 2.0 Protected Resource Metadata for /mcp (RFC 9728)
+      description: Returns RFC 9728 metadata scoped to /mcp when an active official mcp.server@1 plugin is enabled, or 404 when not installed/enabled.
+      tags: [OAuth]
+      servers:
+        - url: /
+          description: Root well-known metadata endpoint
+      security: []
+      responses:
+        "200":
+          description: MCP protected resource metadata document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthProtectedResourceMetadata"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /oauth/device/code:
     post:
       operationId: requestOAuthDeviceCode

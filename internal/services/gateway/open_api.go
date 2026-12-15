@@ -3642,19 +3642,7 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 }
 
 func isMailboxSafePATScope(scope string) bool {
-	switch scope {
-	case "mail:read", "mail:write", "mail:send",
-		"calendar:read", "calendar:write",
-		"contacts:read", "contacts:write",
-		"tasks:read", "tasks:write",
-		"notes:read", "notes:write",
-		"pats:read", "pats:write",
-		"ai:summarize",
-		"profile:read", "profile:write":
-		return true
-	default:
-		return false
-	}
+	return oauth.IsMailboxSafePATScope(scope)
 }
 
 func parseBoolQuery(v string) bool {

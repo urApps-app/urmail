@@ -24,6 +24,10 @@ import {
 const HIGH_RISK_MAIL_SCOPES = new Set([
   "mail:send",
   "mail:delete",
+  "calendar:delete",
+  "contacts:delete",
+  "tasks:delete",
+  "notes:delete",
   "apps:destructive",
 ]);
 
@@ -39,6 +43,78 @@ const SCOPE_DESCRIPTIONS: Record<
   string,
   { key: string; defaultValue: string }
 > = {
+  "mail:read": {
+    key: "oauth.scope_mail_read",
+    defaultValue: "读取邮件、文件夹、会话与标签",
+  },
+  "mail:write": {
+    key: "oauth.scope_mail_write",
+    defaultValue: "管理邮件（移动邮件、修改标签与状态标记）",
+  },
+  "mail:draft": {
+    key: "oauth.scope_mail_draft",
+    defaultValue: "创建并保存邮件草稿",
+  },
+  "mail:send": {
+    key: "oauth.scope_mail_send",
+    defaultValue: "代表你发送邮件",
+  },
+  "mail:delete": {
+    key: "oauth.scope_mail_delete",
+    defaultValue: "将邮件移至回收站或永久删除邮件",
+  },
+  "calendar:read": {
+    key: "oauth.scope_calendar_read",
+    defaultValue: "读取你的日历与日程事件",
+  },
+  "calendar:write": {
+    key: "oauth.scope_calendar_write",
+    defaultValue: "创建并修改日程事件",
+  },
+  "calendar:delete": {
+    key: "oauth.scope_calendar_delete",
+    defaultValue: "删除日程事件",
+  },
+  "contacts:read": {
+    key: "oauth.scope_contacts_read",
+    defaultValue: "读取你的个人联系人",
+  },
+  "contacts:write": {
+    key: "oauth.scope_contacts_write",
+    defaultValue: "创建并修改个人联系人",
+  },
+  "contacts:delete": {
+    key: "oauth.scope_contacts_delete",
+    defaultValue: "删除个人联系人",
+  },
+  "directory:read": {
+    key: "oauth.scope_directory_read",
+    defaultValue: "搜索并查看组织通讯录成员",
+  },
+  "tasks:read": {
+    key: "oauth.scope_tasks_read",
+    defaultValue: "读取你的任务项目与待办事项",
+  },
+  "tasks:write": {
+    key: "oauth.scope_tasks_write",
+    defaultValue: "创建并修改待办任务",
+  },
+  "tasks:delete": {
+    key: "oauth.scope_tasks_delete",
+    defaultValue: "删除待办任务",
+  },
+  "notes:read": {
+    key: "oauth.scope_notes_read",
+    defaultValue: "读取你的笔记",
+  },
+  "notes:write": {
+    key: "oauth.scope_notes_write",
+    defaultValue: "创建并修改笔记",
+  },
+  "notes:delete": {
+    key: "oauth.scope_notes_delete",
+    defaultValue: "删除笔记",
+  },
   "apps:read": {
     key: "oauth.scope_apps_read",
     defaultValue: "调用你已启用应用的只读工具",
@@ -50,6 +126,10 @@ const SCOPE_DESCRIPTIONS: Record<
   "apps:destructive": {
     key: "oauth.scope_apps_destructive",
     defaultValue: "可请求应用执行破坏性工具调用（删除或不可逆修改数据）",
+  },
+  offline_access: {
+    key: "oauth.scope_offline_access",
+    defaultValue: "离线保持访问权限（签发刷新令牌）",
   },
 };
 
@@ -103,7 +183,7 @@ export function WebmailOAuthAuthorizePage() {
     return Array.from(new Set(parts));
   }, [searchParams]);
 
-  // High-risk scopes (mail:send, mail:delete, apps:destructive) MUST be
+  // High-risk scopes (mail:send, *:delete, apps:destructive) MUST be
   // unchecked by default.
   const [selectedScopes, setSelectedScopes] = useState<Record<string, boolean>>(
     () =>
@@ -309,7 +389,7 @@ export function WebmailOAuthAuthorizePage() {
               <p className="text-xs text-foreground">
                 {t("oauth.destructive_warning_body", {
                   defaultValue:
-                    "授予后，该应用可以请求你已启用的应用执行删除或不可逆修改数据的操作。每一次破坏性调用仍会先被拦下，等你在 urMail（工作台 > 应用 > 待确认调用）里逐条批准才会执行，但误批准无法撤销。请仅在信任该应用时继续。",
+                    "授予后，该应用可以请求你已启用的应用执行删除或不可逆修改数据的操作。每一次破坏性调用仍会先被拦下，等你在 urMail 中逐条批准才会执行，但误批准无法撤销。请仅在信任该应用时继续。",
                 })}
               </p>
               <label className="flex items-start gap-2 text-xs cursor-pointer">

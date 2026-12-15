@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 func newOAuthBrowserTestRouter(h *OAuthBrowserHandler) *gin.Engine {
@@ -20,6 +23,7 @@ func newOAuthBrowserTestRouter(h *OAuthBrowserHandler) *gin.Engine {
 	r.GET("/oauth/authorize", h.HandleAuthorize)
 	r.GET("/.well-known/oauth-authorization-server", h.HandleAuthorizationServerMetadata)
 	r.GET("/.well-known/oauth-protected-resource", h.HandleProtectedResourceMetadata)
+	r.GET("/.well-known/oauth-protected-resource/mcp", h.HandleProtectedResourceMetadataMCP)
 	r.POST("/api/open/v1/oauth/device/code", h.HandleDeviceCode)
 	r.POST("/api/open/v1/oauth/device/approve", h.HandleDeviceApprove)
 	return r
@@ -62,7 +66,11 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 }
 
 func TestOAuthDiscoveryMetadata(t *testing.T) {
-	h := NewOAuthBrowserHandler(OAuthBrowserOptions{Issuer: "https://mail.example.com"})
+	src := &stubMCPServerSource{}
+	h := NewOAuthBrowserHandler(OAuthBrowserOptions{
+		Issuer:          "https://mail.example.com",
+		MCPServerSource: src,
+	})
 	r := newOAuthBrowserTestRouter(h)
 
 	// RFC 8414
@@ -80,19 +88,53 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 		t.Fatalf("unexpected RFC 8414 metadata: %+v", asMeta)
 	}
 
-	// RFC 9728
+	// RFC 9728 (root)
 	reqPR := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-protected-resource", nil)
 	recPR := httptest.NewRecorder()
 	r.ServeHTTP(recPR, reqPR)
 	if recPR.Code != http.StatusOK {
 		t.Fatalf("RFC 9728 status = %d, want 200", recPR.Code)
 	}
-	var prMeta map[string]any
+	var prMeta struct {
+		Resource        string   `json:"resource"`
+		ScopesSupported []string `json:"scopes_supported"`
+	}
 	if err := json.Unmarshal(recPR.Body.Bytes(), &prMeta); err != nil {
 		t.Fatalf("unmarshal RFC 9728: %v", err)
 	}
-	if prMeta["resource"] != "https://mail.example.com/api/open/v1" {
+	if prMeta.Resource != "https://mail.example.com/api/open/v1" {
 		t.Fatalf("unexpected RFC 9728 metadata: %+v", prMeta)
+	}
+	if !slices.Equal(prMeta.ScopesSupported, oauth.SupportedMemberScopes()) {
+		t.Fatalf("RFC 9728 scopes_supported mismatch: got %v, want %v", prMeta.ScopesSupported, oauth.SupportedMemberScopes())
+	}
+
+	// RFC 9728 (/mcp) -> 404 when no active mcp.server@1 plugin.
+	reqMCP404 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil)
+	recMCP404 := httptest.NewRecorder()
+	r.ServeHTTP(recMCP404, reqMCP404)
+	if recMCP404.Code != http.StatusNotFound {
+		t.Fatalf("RFC 9728 /mcp without plugin status = %d, want 404", recMCP404.Code)
+	}
+
+	// RFC 9728 (/mcp) -> 200 when mcp.server@1 plugin is active.
+	src.recs = []plugin.PluginRecord{activeMCPServerRecord()}
+	reqMCP200 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil)
+	recMCP200 := httptest.NewRecorder()
+	r.ServeHTTP(recMCP200, reqMCP200)
+	if recMCP200.Code != http.StatusOK {
+		t.Fatalf("RFC 9728 /mcp with plugin status = %d, want 200", recMCP200.Code)
+	}
+	var mcpPR struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+		ScopesSupported      []string `json:"scopes_supported"`
+	}
+	if err := json.Unmarshal(recMCP200.Body.Bytes(), &mcpPR); err != nil {
+		t.Fatalf("unmarshal RFC 9728 /mcp: %v", err)
+	}
+	if mcpPR.Resource != "https://mail.example.com/mcp" || !slices.Equal(mcpPR.AuthorizationServers, []string{"https://mail.example.com"}) || !slices.Equal(mcpPR.ScopesSupported, oauth.SupportedMemberScopes()) {
+		t.Fatalf("unexpected RFC 9728 /mcp metadata: %+v", mcpPR)
 	}
 }
 

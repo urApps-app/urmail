@@ -177,6 +177,71 @@ describe("WebmailOAuthAuthorizePage", () => {
     );
     expect(secondBody.scopes).toEqual(["mail:read", "mail:send"]);
   });
+
+  it("leaves calendar:delete, contacts:delete, tasks:delete, and notes:delete unchecked by default and shows descriptions", async () => {
+    setMailboxSession({
+      token: "mb-tok",
+      address: "alice@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: "mb-code",
+          expires_at: "2099-01-01T00:00:00Z",
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/webmail/oauth/authorize?client_id=cli_2&client_name=Workspace+MCP&trusted=true&scope=calendar:read+calendar:delete+contacts:delete+directory:read+tasks:delete+notes:delete+offline_access",
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/webmail/oauth/authorize"
+            element={<WebmailOAuthAuthorizePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    for (const safe of ["calendar:read", "directory:read", "offline_access"]) {
+      expect(
+        screen.getByRole("checkbox", { name: safe }).getAttribute("data-state"),
+      ).toBe("checked");
+    }
+    for (const highRisk of [
+      "calendar:delete",
+      "contacts:delete",
+      "tasks:delete",
+      "notes:delete",
+    ]) {
+      expect(
+        screen
+          .getByRole("checkbox", { name: highRisk })
+          .getAttribute("data-state"),
+      ).toBe("unchecked");
+    }
+    expect(screen.getByText("搜索并查看组织通讯录成员")).toBeTruthy();
+    expect(screen.getByText("删除日程事件")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "批准授权" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0][1] as RequestInit).body as string,
+    );
+    expect(body.scopes).toEqual([
+      "calendar:read",
+      "directory:read",
+      "offline_access",
+    ]);
+  });
   describe("apps:destructive (MCP destructive app tools)", () => {
     function renderConsent(scope: string) {
       setMailboxSession({
