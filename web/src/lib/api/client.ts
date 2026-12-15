@@ -45,6 +45,28 @@ export function parseApiErrorPayload(body: unknown): ApiError | null {
     };
   }
 
+  // Flat plugin RPC error payload: { error: "human message", message_key?: "plugin.foo.bar", code?: "..." }
+  if (typeof err === "string" && err.trim().length > 0) {
+    const resolvedCode =
+      typeof record.code === "string" && record.code.trim().length > 0
+        ? record.code.trim()
+        : "PLUGIN_ERROR";
+    const messageKey =
+      typeof record.message_key === "string" &&
+      record.message_key.trim().length > 0
+        ? record.message_key.trim()
+        : undefined;
+    return {
+      error: {
+        code: resolvedCode,
+        message: err,
+        ...(messageKey !== undefined
+          ? { params: { message_key: messageKey } }
+          : {}),
+      },
+    };
+  }
+
   // RFC 9457 Problem JSON: { type, title, status, detail, instance, code }
   const { code, detail, title, status } = record;
   if (

@@ -35,6 +35,7 @@ import {
   type BridgeDataRequest,
 } from "./workspace-bridge-data";
 import { cn } from "@/lib/utils";
+import { ApiRequestError, looksLikeI18nKey } from "@/lib/api/client";
 
 /**
  * Returns the normalized in-app path for an iframe-requested `navigate`, or null.
@@ -885,7 +886,7 @@ export function WorkspaceAppFrame({
           }
         }
       } catch (err) {
-        const message =
+        let message =
           err instanceof Error ? err.message : "Plugin bridge request failed";
         const code =
           err &&
@@ -893,10 +894,34 @@ export function WorkspaceAppFrame({
           typeof (err as BridgeError).code === "string"
             ? (err as BridgeError).code
             : undefined;
+        const messageKey =
+          err instanceof ApiRequestError &&
+          typeof err.params?.message_key === "string" &&
+          err.params.message_key.trim().length > 0
+            ? err.params.message_key.trim()
+            : undefined;
+        if (err instanceof ApiRequestError && looksLikeI18nKey(message)) {
+          const translated = String(
+            current.t(
+              message,
+              err.params as Record<string, string> | undefined,
+            ) ?? "",
+          );
+          if (translated && translated !== message) {
+            message = translated;
+          }
+        }
+        const errorPayload: {
+          message: string;
+          code?: string;
+          message_key?: string;
+        } = { message };
+        if (code) errorPayload.code = code;
+        if (messageKey) errorPayload.message_key = messageKey;
         postBridgeReply(event.source, {
           channel: PLUGIN_UI_BRIDGE_CHANNEL,
           id,
-          error: code ? { message, code } : { message },
+          error: errorPayload,
         });
       }
     };

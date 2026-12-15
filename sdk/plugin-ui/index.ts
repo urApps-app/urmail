@@ -465,9 +465,19 @@ export function createPluginUIBridge(
         typeof data.error === "string"
           ? data.error
           : data.error?.message || "Plugin UI bridge error";
-      const err = new Error(msg);
-      if (typeof data.error === "object" && data.error?.code) {
-        (err as Error & { code?: string }).code = data.error.code;
+      const err = new Error(msg) as Error & {
+        code?: string;
+        message_key?: string;
+      };
+      if (typeof data.error === "object" && data.error) {
+        if (data.error.code) {
+          err.code = data.error.code;
+        }
+        const messageKey = (data.error as { message_key?: unknown })
+          .message_key;
+        if (typeof messageKey === "string" && messageKey) {
+          err.message_key = messageKey;
+        }
       }
       entry.reject(err);
       return;

@@ -127,11 +127,35 @@ describe("API error contracts", () => {
         error: { code: "X", params: { a: 1 } },
       })?.error.params,
     ).toEqual({ a: 1 });
+    expect(
+      parseApiErrorPayload({
+        error: "oauth token exchange failed (400): invalid_grant",
+        message_key: "plugin.external_mail.error.reauth_required",
+      }),
+    ).toEqual({
+      error: {
+        code: "PLUGIN_ERROR",
+        message: "oauth token exchange failed (400): invalid_grant",
+        params: { message_key: "plugin.external_mail.error.reauth_required" },
+      },
+    });
+    expect(
+      parseApiErrorPayload({
+        error: "redirect_uri must be a valid https URL",
+      }),
+    ).toEqual({
+      error: {
+        code: "PLUGIN_ERROR",
+        message: "redirect_uri must be a valid https URL",
+      },
+    });
   });
   it("parseApiErrorPayload rejects malformed envelopes", () => {
     expect(parseApiErrorPayload(null)).toBeNull();
     expect(parseApiErrorPayload("<html>")).toBeNull();
     expect(parseApiErrorPayload({})).toBeNull();
+    expect(parseApiErrorPayload({ error: "" })).toBeNull();
+    expect(parseApiErrorPayload({ error: "   " })).toBeNull();
     expect(parseApiErrorPayload({ error: {} })).toBeNull();
     expect(parseApiErrorPayload({ error: { code: 5 } })).toBeNull();
     expect(

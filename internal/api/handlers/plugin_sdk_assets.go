@@ -607,8 +607,13 @@ const pluginSDKUIJS = `/**
             ? data.error
             : (data.error && data.error.message) || "Plugin UI bridge error";
         var err = new Error(msg);
-        if (typeof data.error === "object" && data.error && data.error.code) {
-          err.code = data.error.code;
+        if (typeof data.error === "object" && data.error) {
+          if (data.error.code) {
+            err.code = data.error.code;
+          }
+          if (data.error.message_key) {
+            err.message_key = data.error.message_key;
+          }
         }
         entry.reject(err);
         return;

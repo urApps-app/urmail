@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,
@@ -27,8 +28,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) =>
-      (opts?.defaultValue as string | undefined) ?? key,
+    t: (key: string, opts?: Record<string, unknown>) => {
+      if (key === "error.INTERNAL_ERROR") return "Internal server error";
+      return (opts?.defaultValue as string | undefined) ?? key;
+    },
     i18n: { language: "en" },
   }),
 }));
@@ -276,6 +279,43 @@ describe("Host Bridge data.query / data.write", () => {
       send("data.query", { target: "workspace", op: "mail.list" }),
     );
     expect(res.error?.code).toBe("SCOPE_DENIED");
+  });
+
+  it("forwards plugin message_key and translates core i18n error keys for rpc errors", async () => {
+    mocks.mailboxRequest.mockRejectedValueOnce(
+      new ApiRequestError(401, {
+        error: {
+          code: "PLUGIN_ERROR",
+          message: "oauth token exchange failed (400): invalid_grant",
+          params: { message_key: "plugin.external_mail.error.reauth_required" },
+        },
+      }),
+    );
+    const { send, reply } = mountFrame();
+    const res1 = await reply(
+      send("rpc", { method: "POST", path: "accounts/a1/sync", body: {} }),
+    );
+    expect(res1.error).toEqual({
+      code: "PLUGIN_ERROR",
+      message: "oauth token exchange failed (400): invalid_grant",
+      message_key: "plugin.external_mail.error.reauth_required",
+    });
+
+    mocks.mailboxRequest.mockRejectedValueOnce(
+      new ApiRequestError(500, {
+        error: {
+          code: "INTERNAL_ERROR",
+          message: "error.INTERNAL_ERROR",
+        },
+      }),
+    );
+    const res2 = await reply(
+      send("rpc", { method: "POST", path: "oauth/start", body: {} }),
+    );
+    expect(res2.error).toEqual({
+      code: "INTERNAL_ERROR",
+      message: "Internal server error",
+    });
   });
 
   it("validates target, op, payload shape and size before any request", async () => {
