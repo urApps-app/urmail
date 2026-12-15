@@ -5,7 +5,7 @@ import {
   Search,
   SlidersHorizontal,
   MoreHorizontal,
-  Sparkles,
+  Command,
   SquarePen,
   X,
 } from "lucide-react";
@@ -131,7 +131,7 @@ export function WebmailHeader({
             }
             className={`w-full min-w-0 h-8 pl-8.5 max-md:pl-8 bg-[var(--um-surface-muted)] rounded-full text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] border border-transparent shadow-none focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary)] focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/20 transition-colors ${
               searchQuery.length > 0 && onOpenAdvancedSearch
-                ? "pr-16"
+                ? "pr-[4.5rem]"
                 : onOpenAdvancedSearch || searchQuery.length > 0
                   ? "pr-9"
                   : "pr-3"
@@ -148,7 +148,7 @@ export function WebmailHeader({
                 searchInputRef.current?.focus();
               }}
               className={`absolute top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface)] hover:text-[var(--um-ink)] ws-press ${
-                onOpenAdvancedSearch ? "right-8" : "right-1"
+                onOpenAdvancedSearch ? "right-9" : "right-1"
               }`}
               aria-label={t("webmail_next.clear_search", "Clear search")}
               title={t("webmail_next.clear_search", "Clear search")}
@@ -164,7 +164,7 @@ export function WebmailHeader({
               onClick={onOpenAdvancedSearch}
               onPointerEnter={warmAdvancedSearchPopover}
               onFocus={warmAdvancedSearchPopover}
-              className="absolute right-1 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] before:content-[''] before:absolute before:-inset-2"
+              className="absolute right-1 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               aria-label={t("webmail_next.advanced_filter")}
               title={t("webmail_next.advanced_filter")}
             >
@@ -199,7 +199,7 @@ export function WebmailHeader({
             type="button"
             size="icon"
             onClick={onCompose}
-            className="h-8 w-8 rounded-full bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ws-mail-list-bg)] shrink-0"
+            className="max-md:hidden h-8 w-8 rounded-full bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ws-mail-list-bg)] shrink-0"
             aria-label={t("webmail_next.compose")}
             title={t("webmail_next.compose")}
           >
@@ -239,8 +239,8 @@ export function WebmailHeader({
                     onOpenCommands();
                   }}
                 >
-                  <Sparkles className="w-4 h-4" />
-                  <span>{t("page.webmail.ai_copilot")}</span>
+                  <Command className="w-4 h-4" />
+                  <span>{t("webmail_next.command_palette")}</span>
                 </Button>
               </div>
             )}

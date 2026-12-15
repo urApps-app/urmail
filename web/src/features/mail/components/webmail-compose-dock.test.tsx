@@ -807,4 +807,17 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
       window.open = originalOpen;
     }
   });
+
+  it("shows draft_unsaved instead of external-local-only notice for primary-account unsaved drafts (#51 #14)", () => {
+    render(
+      <WebmailComposeDock
+        isOpen
+        onClose={vi.fn()}
+        initialSubject="Primary draft"
+      />,
+    );
+    const status = screen.getByTestId("draft-status-indicator");
+    expect(status.textContent).toBe("webmail_next.draft_unsaved");
+    expect(status.textContent).not.toContain("draft_external_local_only");
+  });
 });

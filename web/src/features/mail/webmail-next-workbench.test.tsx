@@ -55,6 +55,9 @@ vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
     createMailboxFolder: vi.fn(),
     flagMessages: vi.fn(),
     listScheduledSends: vi.fn(),
+    listMailboxLabels: vi.fn().mockResolvedValue({ labels: [] }),
+    listMailboxSnoozes: vi.fn().mockResolvedValue({ snoozes: [] }),
+    hasMailboxSession: vi.fn(() => actual.hasMailboxSession()),
     crossFolderSearch: vi.fn(),
   };
 });
@@ -1485,13 +1488,8 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
             : action === "read"
               ? "webmail_next.mark_unread"
               : "webmail_next.delete";
-        fireEvent.click(
-          row.querySelector(`[aria-label="${label}"]`) as HTMLElement,
-        );
-        // Zero-write for unknown provenance, via either side-effect path.
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 30));
-        });
+        // Dead hover quick-action buttons are hidden on unknown-provenance rows.
+        expect(row.querySelector(`[aria-label="${label}"]`)).toBeNull();
         expect(vi.mocked(mailboxApi.flagMessages).mock.calls.length).toBe(0);
         expect(vi.mocked(mailboxApi.moveMessages).mock.calls.length).toBe(0);
       }
@@ -3937,5 +3935,244 @@ describe("WebmailNextEntry theme bootstrap options", () => {
     const styleEl = document.getElementById("urmail-theme-tokens");
     expect(styleEl?.textContent).toContain("--brand-primary: #e11d48;");
     expect(styleEl?.textContent).toContain("--brand-primary: #fb7185;");
+  });
+});
+
+describe("Mail UX bug regression guards (#50 & #51)", () => {
+  const sampleInboxRow: mailboxApi.MessageSummary = {
+    uid: 148,
+    uid_validity: 777,
+    subject: "Inbox sample",
+    from: [{ name: "Alice", email: "alice@example.com" }],
+    date: "2026-11-06T10:00:00Z",
+    flags: ["\\Seen"],
+    size: 512,
+    folder: "INBOX",
+    folder_enc: "INBOX",
+  };
+
+  function renderFreshWorkbench(retry: number | boolean = false) {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry, retryDelay: 0 } },
+    });
+    return render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <WebmailNextWorkbench />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(mailboxApi.hasMailboxSession).mockReturnValue(true);
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        { name: "INBOX", name_enc: "INBOX", delimiter: "/", flags: ["\\Inbox"] },
+        { name: "Sent", name_enc: "Sent", delimiter: "/", flags: ["\\Sent"] },
+        { name: "Trash", name_enc: "Trash", delimiter: "/", flags: ["\\Trash"] },
+      ],
+    } as never);
+    vi.mocked(mailboxApi.listMessages).mockResolvedValue({
+      messages: [sampleInboxRow],
+      total: 1,
+      uid_validity: 777,
+    } as never);
+    vi.mocked(mailboxApi.listMailboxLabels).mockResolvedValue({
+      labels: [],
+    } as never);
+    vi.mocked(mailboxApi.listMailboxSnoozes).mockResolvedValue({
+      snoozes: [],
+    } as never);
+  });
+
+  afterEach(() => {
+    vi.mocked(mailboxApi.hasMailboxSession).mockReturnValue(false);
+    cleanup();
+  });
+
+  it("does not retry HTTP 4xx list errors and surfaces the error code", async () => {
+    const { ApiRequestError } = await import("@/lib/api/client");
+    vi.mocked(mailboxApi.listMessages).mockRejectedValue(
+      new ApiRequestError(400, {
+        error: { code: "INVALID_SEARCH_QUERY", message: "bad query" },
+      }),
+    );
+
+    renderFreshWorkbench(3);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("list-load-error").textContent).toContain(
+        "error.INVALID_SEARCH_QUERY",
+      );
+    });
+    expect(vi.mocked(mailboxApi.listMessages)).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles a row label with explicit activeFolder and list uid_validity even when no message is open", async () => {
+    vi.mocked(mailboxApi.listMailboxLabels).mockResolvedValue({
+      labels: [
+        {
+          id: 1,
+          name: "VIP",
+          keyword: "$urmail_l_vip",
+          color_idx: 2,
+          sort: 1,
+        },
+      ],
+    } as never);
+    vi.mocked(mailboxApi.flagMessages).mockResolvedValue({
+      updated: 1,
+    } as never);
+
+    renderFreshWorkbench();
+    const labelBtn = await screen.findByTestId("row-label-148");
+    fireEvent.click(labelBtn);
+    const quickMenu = await screen.findByTestId("row-quick-action-menu");
+    fireEvent.click(within(quickMenu).getByText("VIP"));
+
+    await waitFor(() => {
+      expect(mailboxApi.flagMessages).toHaveBeenCalledWith(
+        "INBOX",
+        expect.objectContaining({
+          uids: [148],
+          uid_validity: 777,
+          add: ["$urmail_l_vip"],
+        }),
+      );
+    });
+  });
+
+  it("opens a clicked snoozed message without wiping opened state during folder transition", async () => {
+    vi.mocked(mailboxApi.listMailboxSnoozes).mockResolvedValue({
+      snoozes: [
+        {
+          id: 99,
+          folder: "INBOX",
+          folder_enc: "INBOX",
+          uid: 148,
+          subject: "Snoozed follow-up",
+          from_name: "Alice",
+          from_email: "alice@example.com",
+          snooze_until: "2026-12-20T09:00:00Z",
+          status: "snoozed",
+        },
+      ],
+    } as never);
+    vi.mocked(mailboxApi.getMessage).mockResolvedValue({
+      uid: 148,
+      uid_validity: 777,
+      subject: "Snoozed follow-up",
+      from: [{ name: "Alice", email: "alice@example.com" }],
+      to: [{ name: "Me", email: "me@example.com" }],
+      date: "2026-11-06T10:00:00Z",
+      flags: ["\\Seen"],
+      text: "Hello from snooze",
+      attachments: [],
+    } as never);
+
+    renderFreshWorkbench();
+    fireEvent.click(await screen.findByTestId("nav-folder-snoozed"));
+    const snoozedRow = await screen.findByTestId("snoozed-row-99");
+    fireEvent.click(snoozedRow);
+
+    await waitFor(() => {
+      expect(mailboxApi.getMessage).toHaveBeenCalledWith(
+        "INBOX",
+        148,
+        expect.anything(),
+      );
+    });
+    expect(await screen.findByText("Hello from snooze")).toBeTruthy();
+  });
+
+  it("archives, moves, and reports spam on cross-folder reading messages (auto-creating Junk)", async () => {
+    const sentHit: mailboxApi.MessageSummary = {
+      uid: 305,
+      uid_validity: 888,
+      folder: "Sent",
+      folder_enc: "Sent",
+      subject: "Sent cross-folder hit",
+      from: [{ name: "Me", email: "me@example.com" }],
+      date: "2026-11-06T10:00:00Z",
+      flags: ["\\Seen"],
+      size: 256,
+    };
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [sentHit],
+      total: 1,
+      q: "cross",
+    } as never);
+    vi.mocked(mailboxApi.getMessage).mockResolvedValue({
+      uid: 305,
+      uid_validity: 888,
+      subject: "Sent cross-folder hit",
+      from: [{ name: "Me", email: "me@example.com" }],
+      to: [{ name: "Bob", email: "bob@example.com" }],
+      date: "2026-11-06T10:00:00Z",
+      flags: ["\\Seen"],
+      text: "Sent body",
+      attachments: [],
+    } as never);
+    vi.mocked(mailboxApi.createMailboxFolder).mockResolvedValue({
+      folder: {
+        name: "Junk",
+        name_enc: "Junk",
+        delimiter: "/",
+        flags: ["\\Junk"],
+      },
+    } as never);
+    vi.mocked(mailboxApi.moveMessages).mockResolvedValue({
+      moved: 1,
+      destination_uids: [901],
+      destination_uid_validity: 44,
+    } as never);
+
+    renderFreshWorkbench();
+    const search = screen.getByTestId("webmail-search-input");
+    fireEvent.change(search, { target: { value: "cross" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    fireEvent.click(await screen.findByTestId("mail-row-305"));
+    await screen.findByText("Sent body");
+
+    // Report spam creates Junk folder and moves from Sent (not INBOX)
+    const moreBtn = screen.getByTestId("reading-more-actions-button");
+    fireEvent.keyDown(moreBtn, { key: "Enter" });
+    fireEvent.click(await screen.findByTestId("reading-spam-button"));
+
+    await waitFor(() => {
+      expect(mailboxApi.createMailboxFolder).toHaveBeenCalledWith("Junk");
+      expect(mailboxApi.moveMessages).toHaveBeenCalledWith(
+        "Sent",
+        expect.objectContaining({
+          uids: [305],
+          to: "Junk",
+          uid_validity: 888,
+        }),
+      );
+    });
+  });
+
+  it("g i shortcut exits active search and restores plain Inbox", async () => {
+    vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+      messages: [sampleInboxRow],
+      total: 1,
+      q: "invoice",
+    } as never);
+    renderFreshWorkbench();
+    const search = screen.getByTestId("webmail-search-input") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "invoice" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await screen.findByTestId("mail-row-148");
+    search.blur();
+
+    fireEvent.keyDown(window, { key: "g" });
+    fireEvent.keyDown(window, { key: "i" });
+
+    await waitFor(() => {
+      expect(search.value).toBe("");
+    });
   });
 });

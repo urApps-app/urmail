@@ -101,12 +101,16 @@ export function MailboxAIPanel({
       setGrantApp(selected.app);
       return;
     }
+    const trimmedInstruction = instruction.trim();
+    const effectiveRegenerate =
+      regenerate || (task === "summary" && Boolean(trimmedInstruction));
     const body = {
       message,
       draft,
-      instruction: task === "summary" && !regenerate ? "" : instruction,
+      instruction:
+        task === "summary" && !effectiveRegenerate ? "" : instruction,
       target_language: task === "translate" ? language : "",
-      regenerate,
+      regenerate: effectiveRegenerate,
     };
     const args = JSON.stringify([task, body]);
     if (attempt.current?.args !== args) {
@@ -256,11 +260,7 @@ export function MailboxAIPanel({
               type="button"
               size="sm"
               className={wsBtnPrimarySm}
-              disabled={
-                busy ||
-                locked ||
-                (!onAdopt && task === "summary" && !!instruction.trim())
-              }
+              disabled={busy || locked}
               onClick={() => void run()}
             >
               {t(

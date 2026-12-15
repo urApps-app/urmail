@@ -810,7 +810,9 @@ export function WebmailNavigationRail({
                     variant="ghost"
                     onClick={() => onSelectFolder(SNOOZED_VIEW)}
                     className={itemClass(
-                      !isPinnedViewActive && activeFolder === SNOOZED_VIEW,
+                      !isPinnedViewActive &&
+                        !activeLabelKeyword &&
+                        activeFolder === SNOOZED_VIEW,
                     )}
                     title={t("webmail_next.folder_snoozed", "Snoozed")}
                   >
@@ -833,7 +835,9 @@ export function WebmailNavigationRail({
                     variant="ghost"
                     onClick={() => onSelectFolder(SCHEDULED_VIEW)}
                     className={itemClass(
-                      !isPinnedViewActive && activeFolder === SCHEDULED_VIEW,
+                      !isPinnedViewActive &&
+                        !activeLabelKeyword &&
+                        activeFolder === SCHEDULED_VIEW,
                     )}
                     title={t("webmail_next.scheduled")}
                   >

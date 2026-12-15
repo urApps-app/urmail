@@ -4,7 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   CheckSquare,
   Square,
-  SlidersHorizontal,
+  ArrowUpDown,
   RefreshCw,
   Archive,
   Trash2,
@@ -22,6 +22,7 @@ import {
   Columns3,
   Rows3,
 } from "lucide-react";
+import { ApiRequestError } from "@/lib/api/client";
 import { wsSelectSm } from "@/features/workspace/components/vellum";
 import { WorkspaceSegmentedControl } from "@/features/workspace/components/segmented-control";
 import type { DesktopLayoutMode } from "../use-webmail-preferences";
@@ -194,6 +195,9 @@ interface WebmailMessageListProps {
   loadError?: Error | null;
   onNearEnd?: () => void;
   onLoadedUids?: (uids: number[]) => void;
+  onVisibleEntriesChange?: (
+    entries: Array<{ uid: number; folder_enc?: string }>,
+  ) => void;
   /** Test and embedding override. Production measures the scroller. */
   viewportHeight?: number;
   /** B2-2 空态三场景：当前视图为搜索（无结果时展示 SearchX 空态）。 */
@@ -231,6 +235,7 @@ type VirtualListEntry =
       id: TriageSectionId;
       label: string;
       count: number;
+      hasMore?: boolean;
       collapsed: boolean;
     }
   | {
@@ -269,7 +274,6 @@ export function WebmailMessageList({
   sort,
   order,
   onSortChange,
-  onOpenFilters,
   onRefresh,
   hideHeaderRefresh = false,
   isRefreshing = false,
@@ -315,6 +319,7 @@ export function WebmailMessageList({
   loadError = null,
   onNearEnd,
   onLoadedUids,
+  onVisibleEntriesChange,
   viewportHeight,
   isSearchView = false,
   onClearSearch,
@@ -627,6 +632,7 @@ export function WebmailMessageList({
           : undefined,
 
       uid,
+      subject: target.subject,
       // Bind the menu to the row's known folder at OPEN time. A legacy
       // row may borrow the browsing box ONLY in a trusted single-box view;
       // in search/mixed context its box is unknowable (menu refused above
@@ -745,6 +751,12 @@ export function WebmailMessageList({
       else if (head.isUnread) unread.push(cluster);
       else read.push(cluster);
     }
+    const nonEmptyBuckets = [pinned, unread, read].filter(
+      (b) => b.length > 0,
+    ).length;
+    if (nonEmptyBuckets <= 1) {
+      return filteredItems.map((item) => ({ kind: "message", item }));
+    }
     const entries: VirtualListEntry[] = [];
     const pushSection = (
       id: TriageSectionId,
@@ -758,6 +770,7 @@ export function WebmailMessageList({
         id,
         label,
         count: bucket.length,
+        hasMore: id === "read" && Boolean(hasMore),
         collapsed,
       });
       if (!collapsed) {
@@ -772,7 +785,7 @@ export function WebmailMessageList({
     pushSection("unread", t("webmail_next.section_unread", "Unread"), unread);
     pushSection("read", t("webmail_next.section_read", "Read"), read);
     return entries;
-  }, [triageGroupingActive, filteredItems, collapsedSections, t]);
+  }, [triageGroupingActive, filteredItems, collapsedSections, hasMore, t]);
 
   const toggleSectionCollapse = (id: TriageSectionId) => {
     setCollapsedSections((prev) => {
@@ -851,11 +864,19 @@ export function WebmailMessageList({
 
   useEffect(() => {
     const visibleUids: number[] = [];
+    const visibleEntries: Array<{ uid: number; folder_enc?: string }> = [];
     for (const entry of virtualEntries) {
-      if (entry.kind === "message") visibleUids.push(entry.item.uid);
+      if (entry.kind === "message") {
+        visibleUids.push(entry.item.uid);
+        visibleEntries.push({
+          uid: entry.item.uid,
+          folder_enc: entry.item.folderEnc,
+        });
+      }
     }
     onLoadedUids?.(visibleUids);
-  }, [virtualEntries, onLoadedUids]);
+    onVisibleEntriesChange?.(visibleEntries);
+  }, [virtualEntries, onLoadedUids, onVisibleEntriesChange]);
 
   useEffect(() => {
     if (cursorUid == null) return;
@@ -1064,6 +1085,46 @@ export function WebmailMessageList({
     setMoveOpen(false);
   };
 
+  const dragStartUids = (item: WebmailItem, fallbackUids: number[]) => {
+    if (onDragTarget) {
+      const row = candidates.find((m) => messageKey(m) === itemKey(item));
+      if (!row || bulkBusy) return [];
+      const partOfSelection = selected.has(itemKey(item));
+      const rows = partOfSelection ? selectedRows : [row];
+      onDragTarget(rowTarget(rows, partOfSelection ? snapshot : undefined));
+      return rows.map((m) => m.uid);
+    }
+    // Folder-scoped move may only start from a row whose box is known
+    // (foreign/unknown provenance must never start a write chain).
+    if (
+      isForeignRow(item, activeFolderEnc) ||
+      isUnknownProvenance(item, isCrossFolder)
+    ) {
+      return [];
+    }
+    // Dragging a member of the selection carries the whole selection;
+    // otherwise it carries just this row.
+    if (
+      snapshot ||
+      selectedRows.some(
+        (m) => !sameMailbox(m.folder_enc ?? activeFolderEnc, activeFolderEnc),
+      )
+    )
+      return [];
+    const uids = selected.has(itemKey(item)) ? selectedList : fallbackUids;
+    return uids;
+  };
+
+  const clampQuickMenuY = (rect: DOMRect, itemCount: number) => {
+    const estimatedHeight = Math.min(280, Math.max(96, itemCount * 32 + 12));
+    const maxY = Math.max(8, window.innerHeight - estimatedHeight - 8);
+    if (rect.bottom + 4 <= maxY) return rect.bottom + 4;
+    if (rect.top - estimatedHeight - 4 >= 8) {
+      return rect.top - estimatedHeight - 4;
+    }
+    return maxY;
+  };
+
   const rowActionsRef = useRef({
     onSelectMessage,
     toggleSelect,
@@ -1074,6 +1135,8 @@ export function WebmailMessageList({
     onToggleRead,
     openContextMenu,
     runConversationAction,
+    dragStartUids,
+    onDragTarget,
   });
   rowActionsRef.current = {
     onSelectMessage,
@@ -1085,6 +1148,8 @@ export function WebmailMessageList({
     onToggleRead,
     openContextMenu,
     runConversationAction,
+    dragStartUids,
+    onDragTarget,
   };
 
   const rowKey = (item: WebmailItem) => itemKey(item);
@@ -1098,7 +1163,12 @@ export function WebmailMessageList({
     const rowEnc = item.folderEnc ?? activeFolderEnc;
     return rowEnc == null || sameMailbox(rowEnc, highlightEnc);
   };
-  const renderMessageRow = (item: WebmailItem, showDivider = false) => (
+  const renderMessageRow = (item: WebmailItem, showDivider = false) => {
+    const foreign = isForeignRow(item, activeFolderEnc);
+    const unknownProv = isUnknownProvenance(item, isCrossFolder);
+    const canFolderQuickAct =
+      (!foreign && !unknownProv) || Boolean(item.conversationId && onBatch);
+    return (
     <WebmailMessageRow
       item={item}
       showArrival={shownSort === "arrival"}
@@ -1125,36 +1195,32 @@ export function WebmailMessageList({
       }
       density={density}
       onSelect={() => {
-        if (isUnknownProvenance(item, isCrossFolder)) {
+        if (unknownProv) {
           rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc, true);
         } else {
           rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
         }
       }}
       onToggleCheck={(event) => {
-        if (
-          (!onBatch && isForeignRow(item, activeFolderEnc)) ||
-          isUnknownProvenance(item, isCrossFolder)
-        )
-          return;
+        if ((!onBatch && foreign) || unknownProv) return;
         rowActionsRef.current.toggleSelect(item, event.shiftKey);
       }}
-      onToggleStar={(event) => {
-        event.stopPropagation();
-        if (
-          rowActionsRef.current.runConversationAction(
-            item,
-            item.isStarred ? "unstar" : "star",
-          )
-        )
-          return;
-        if (
-          isForeignRow(item, activeFolderEnc) ||
-          isUnknownProvenance(item, isCrossFolder)
-        )
-          return; // folder-scoped op
-        rowActionsRef.current.onToggleStar?.(item.uid);
-      }}
+      onToggleStar={
+        canFolderQuickAct
+          ? (event) => {
+              event.stopPropagation();
+              if (
+                rowActionsRef.current.runConversationAction(
+                  item,
+                  item.isStarred ? "unstar" : "star",
+                )
+              )
+                return;
+              if (foreign || unknownProv) return; // folder-scoped op
+              rowActionsRef.current.onToggleStar?.(item.uid);
+            }
+          : undefined
+      }
       onToggleThread={(event) => {
         event.stopPropagation();
         if (item.conversationId) {
@@ -1190,9 +1256,7 @@ export function WebmailMessageList({
         );
       }}
       onArchive={
-        onArchiveMessage &&
-        !isForeignRow(item, activeFolderEnc) &&
-        !isUnknownProvenance(item, isCrossFolder)
+        onArchiveMessage && !foreign && !unknownProv
           ? (event) => {
               event.stopPropagation();
               if (rowActionsRef.current.runConversationAction(item, "archive"))
@@ -1201,36 +1265,35 @@ export function WebmailMessageList({
             }
           : undefined
       }
-      onDelete={(event) => {
-        event.stopPropagation();
-        if (rowActionsRef.current.runConversationAction(item, "trash")) return;
-        if (
-          isForeignRow(item, activeFolderEnc) ||
-          isUnknownProvenance(item, isCrossFolder)
-        )
-          return; // folder-scoped op
-        rowActionsRef.current.onDeleteMessage?.(item.uid);
-      }}
-      onToggleRead={(event) => {
-        event.stopPropagation();
-        if (
-          rowActionsRef.current.runConversationAction(
-            item,
-            item.isUnread ? "read" : "unread",
-          )
-        )
-          return;
-        if (
-          isForeignRow(item, activeFolderEnc) ||
-          isUnknownProvenance(item, isCrossFolder)
-        )
-          return; // folder-scoped op
-        rowActionsRef.current.onToggleRead?.(item.uid);
-      }}
+      onDelete={
+        canFolderQuickAct
+          ? (event) => {
+              event.stopPropagation();
+              if (rowActionsRef.current.runConversationAction(item, "trash"))
+                return;
+              if (foreign || unknownProv) return; // folder-scoped op
+              rowActionsRef.current.onDeleteMessage?.(item.uid);
+            }
+          : undefined
+      }
+      onToggleRead={
+        canFolderQuickAct
+          ? (event) => {
+              event.stopPropagation();
+              if (
+                rowActionsRef.current.runConversationAction(
+                  item,
+                  item.isUnread ? "read" : "unread",
+                )
+              )
+                return;
+              if (foreign || unknownProv) return; // folder-scoped op
+              rowActionsRef.current.onToggleRead?.(item.uid);
+            }
+          : undefined
+      }
       onSnooze={
-        onSnoozeRow &&
-        !isForeignRow(item, activeFolderEnc) &&
-        !isUnknownProvenance(item, isCrossFolder)
+        onSnoozeRow && !foreign && !unknownProv
           ? (e) => {
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
@@ -1239,17 +1302,14 @@ export function WebmailMessageList({
                 uid: item.uid,
                 folderEnc: item.folderEnc,
                 flags: item.flags ?? [],
-                x: Math.min(rect.left, window.innerWidth - 200),
-                y: rect.bottom + 4,
+                x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+                y: clampQuickMenuY(rect, 3),
               });
             }
           : undefined
       }
       onLabel={
-        onToggleRowLabel &&
-        labels.length > 0 &&
-        !isForeignRow(item, activeFolderEnc) &&
-        !isUnknownProvenance(item, isCrossFolder)
+        onToggleRowLabel && labels.length > 0 && !foreign && !unknownProv
           ? (e) => {
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
@@ -1258,21 +1318,17 @@ export function WebmailMessageList({
                 uid: item.uid,
                 folderEnc: item.folderEnc,
                 flags: item.flags ?? [],
-                x: Math.min(rect.left, window.innerWidth - 200),
-                y: rect.bottom + 4,
+                x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+                y: clampQuickMenuY(rect, labels.length),
               });
             }
           : undefined
       }
       onContextMenu={
-        isUnknownProvenance(item, isCrossFolder)
+        unknownProv
           ? undefined
           : (x, y) => {
-              if (
-                (!onBatch && isForeignRow(item, activeFolderEnc)) ||
-                isUnknownProvenance(item, isCrossFolder)
-              )
-                return; // menu actions are folder-scoped
+              if ((!onBatch && foreign) || unknownProv) return; // menu actions are folder-scoped
               rowActionsRef.current.openContextMenu(
                 item.uid,
                 x,
@@ -1281,39 +1337,17 @@ export function WebmailMessageList({
               );
             }
       }
-      onEndDrag={onDragTarget ? () => onDragTarget(null) : undefined}
-      onDragStartUids={(fallbackUids) => {
-        if (onDragTarget) {
-          const row = candidates.find((m) => messageKey(m) === itemKey(item));
-          if (!row || bulkBusy) return [];
-          const partOfSelection = selected.has(itemKey(item));
-          const rows = partOfSelection ? selectedRows : [row];
-          onDragTarget(rowTarget(rows, partOfSelection ? snapshot : undefined));
-          return rows.map((m) => m.uid);
-        }
-        // Folder-scoped move may only start from a row whose box is known
-        // (foreign/unknown provenance must never start a write chain).
-        if (
-          isForeignRow(item, activeFolderEnc) ||
-          isUnknownProvenance(item, isCrossFolder)
-        ) {
-          return [];
-        }
-        // Dragging a member of the selection carries the whole selection;
-        // otherwise it carries just this row.
-        if (
-          snapshot ||
-          selectedRows.some(
-            (m) =>
-              !sameMailbox(m.folder_enc ?? activeFolderEnc, activeFolderEnc),
-          )
-        )
-          return [];
-        const uids = selected.has(itemKey(item)) ? selectedList : fallbackUids;
-        return uids;
-      }}
+      onEndDrag={
+        onDragTarget
+          ? () => rowActionsRef.current.onDragTarget?.(null)
+          : undefined
+      }
+      onDragStartUids={(fallbackUids) =>
+        rowActionsRef.current.dragStartUids(item, fallbackUids)
+      }
     />
-  );
+    );
+  };
 
   return (
     <div
@@ -1487,7 +1521,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in"
+                  className="ws-mail-glass rounded-xl absolute right-0 top-7 max-md:top-auto max-md:bottom-9 z-20 min-w-36 py-1 text-[var(--um-ink)] ws-popover-in"
                 >
                   {moveFolders
                     .filter(
@@ -1505,7 +1539,7 @@ export function WebmailMessageList({
                         key={folder.name_enc}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           if (!runSelection("move", folder)) {
                             onBulkMove?.(selectedList, folder.name);
@@ -1526,24 +1560,29 @@ export function WebmailMessageList({
                   ref={bulkLabelButtonRef}
                   type="button"
                   data-testid="bulk-label"
-                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10"
+                  disabled={Boolean(snapshot)}
+                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10 disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label={t("webmail_next.labels_title", "Labels")}
-                  title={t("webmail_next.labels_title", "Labels")}
+                  title={
+                    snapshot
+                      ? t("webmail_next.bulk_snapshot_unsupported")
+                      : t("webmail_next.labels_title", "Labels")
+                  }
                   onClick={() => setBulkLabelOpen((open) => !open)}
                 >
                   <Tag className="w-3.5 h-3.5" />
                 </button>
-                {bulkLabelOpen && (
+                {bulkLabelOpen && !snapshot && (
                   <div
                     data-testid="bulk-label-menu"
-                    className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in"
+                    className="ws-mail-glass rounded-xl absolute right-0 top-7 max-md:top-auto max-md:bottom-9 z-20 min-w-40 py-1 text-[var(--um-ink)] ws-popover-in"
                   >
                     {labels.map((lbl) => (
                       <Button
                         key={lbl.id}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal flex items-center gap-2 text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal flex items-center gap-2 text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           onBulkLabel(selectedList, lbl.keyword);
                           clearSelection();
@@ -1566,17 +1605,22 @@ export function WebmailMessageList({
                   ref={bulkSnoozeButtonRef}
                   type="button"
                   data-testid="bulk-snooze"
-                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10"
+                  disabled={Boolean(snapshot)}
+                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10 disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label={t("webmail_next.snooze", "Snooze")}
-                  title={t("webmail_next.snooze", "Snooze")}
+                  title={
+                    snapshot
+                      ? t("webmail_next.bulk_snapshot_unsupported")
+                      : t("webmail_next.snooze", "Snooze")
+                  }
                   onClick={() => setBulkSnoozeOpen((open) => !open)}
                 >
                   <AlarmClock className="w-3.5 h-3.5" />
                 </button>
-                {bulkSnoozeOpen && (
+                {bulkSnoozeOpen && !snapshot && (
                   <div
                     data-testid="bulk-snooze-menu"
-                    className="ws-mail-glass rounded-xl absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in"
+                    className="ws-mail-glass rounded-xl absolute right-0 top-7 max-md:top-auto max-md:bottom-9 z-20 min-w-44 py-1 text-[var(--um-ink)] ws-popover-in"
                   >
                     {[
                       {
@@ -1616,7 +1660,7 @@ export function WebmailMessageList({
                         key={opt.label}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           onBulkSnooze(selectedList, opt.at().toISOString());
                           clearSelection();
@@ -1717,7 +1761,7 @@ export function WebmailMessageList({
                 aria-label={t("webmail_next.view_menu", "View & Sort")}
                 title={t("webmail_next.view_menu", "View & Sort")}
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <ArrowUpDown className="h-3.5 w-3.5" />
               </button>
               {viewMenuOpen && (
                 <div
@@ -1840,7 +1884,8 @@ export function WebmailMessageList({
                   )}
 
                   {/* Layout & Utility actions */}
-                  {(onToggleDesktopLayout || onOpenFilters || onRefresh) && (
+                  {(onToggleDesktopLayout ||
+                    (onRefresh && hideHeaderRefresh)) && (
                     <div className="pt-1.5 border-t border-[var(--um-border-subtle)] space-y-0.5">
                       {onToggleDesktopLayout && (
                         <button
@@ -1863,22 +1908,7 @@ export function WebmailMessageList({
                           </span>
                         </button>
                       )}
-                      {onOpenFilters && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="list-filter-button"
-                          onClick={() => {
-                            setViewMenuOpen(false);
-                            onOpenFilters();
-                          }}
-                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
-                          <span>{t("webmail_next.advanced_filter")}</span>
-                        </button>
-                      )}
-                      {onRefresh && (
+                      {onRefresh && hideHeaderRefresh && (
                         <button
                           type="button"
                           role="menuitem"
@@ -1962,13 +1992,15 @@ export function WebmailMessageList({
               <Mail className="w-6 h-6 opacity-40" />
               <p>
                 <span>
-                  {t(
-                    folderUnavailable
-                      ? "webmail_next.folder_unavailable"
-                      : catchupFailed
-                        ? "webmail_next.list_catchup_failed"
-                        : "webmail_next.list_load_failed",
-                  )}
+                  {folderUnavailable
+                    ? t("webmail_next.folder_unavailable")
+                    : catchupFailed
+                      ? t("webmail_next.list_catchup_failed")
+                      : loadError instanceof ApiRequestError && loadError.code
+                        ? t(`error.${loadError.code}`, {
+                            defaultValue: t("webmail_next.list_load_failed"),
+                          })
+                        : t("webmail_next.list_load_failed")}
                 </span>
               </p>
               {onRefresh && (
@@ -2008,8 +2040,14 @@ export function WebmailMessageList({
               <WebmailEmptyState
                 testId="empty-quick-filter"
                 icon={SearchX}
-                title={t("webmail_next.empty_search_title")}
-                description={t("webmail_next.empty_search_body")}
+                title={t(
+                  quickFilter === "unread"
+                    ? "webmail_next.empty_unread_title"
+                    : quickFilter === "pinned"
+                      ? "webmail_next.empty_pinned_title"
+                      : "webmail_next.empty_attachments_title",
+                )}
+                description={t("webmail_next.empty_quick_filter_body")}
                 actionLabel={t("webmail_next.filter_all", "All")}
                 onAction={() => setQuickFilter("all")}
               />
@@ -2031,8 +2069,16 @@ export function WebmailMessageList({
             <WebmailEmptyState
               testId="empty-quick-filter"
               icon={SearchX}
-              title={t("webmail_next.empty_search_title")}
-              description={t("webmail_next.empty_search_body")}
+              title={t(
+                quickFilter === "unread"
+                  ? "webmail_next.empty_unread_title"
+                  : quickFilter === "pinned"
+                    ? "webmail_next.empty_pinned_title"
+                    : quickFilter === "attachments"
+                      ? "webmail_next.empty_attachments_title"
+                      : "webmail_next.empty_search_title",
+              )}
+              description={t("webmail_next.empty_quick_filter_body")}
               actionLabel={t("webmail_next.filter_all", "All")}
               onAction={() => setQuickFilter("all")}
             />
@@ -2083,6 +2129,7 @@ export function WebmailMessageList({
                       </span>
                       <span className="px-1.5 py-0.5 rounded-full bg-[var(--um-surface-muted)] text-[10.5px] font-medium text-[var(--um-ink-muted)] tabular-nums leading-none">
                         {entry.count}
+                        {entry.hasMore ? "+" : ""}
                       </span>
                     </button>
                   </div>
@@ -2139,6 +2186,7 @@ export function WebmailMessageList({
                     </span>
                     <span className="text-[10.5px] text-[var(--um-ink-muted)] tabular-nums">
                       {entry.count}
+                      {entry.hasMore ? "+" : ""}
                     </span>
                   </button>
                 </div>

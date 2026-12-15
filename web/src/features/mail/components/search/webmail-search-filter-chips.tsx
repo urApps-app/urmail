@@ -2,13 +2,17 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { X, Paperclip, Calendar, User, Folder, FileText } from "lucide-react";
 import { getFolderDisplayName } from "../../lib/folder-names";
-import type { MailboxFolder } from "@/features/mailbox/mailbox-api";
+import type {
+  MailboxFolder,
+  MailboxLabel,
+} from "@/features/mailbox/mailbox-api";
 import type { AdvancedSearchParams } from "./webmail-advanced-search-popover";
 import { Button } from "@/components/ui/button";
 
 interface WebmailSearchFilterChipsProps {
   params: AdvancedSearchParams;
   folders?: MailboxFolder[];
+  labels?: MailboxLabel[];
   onRemoveParam: (key: keyof AdvancedSearchParams) => void;
   onClearAll: () => void;
 }
@@ -16,6 +20,7 @@ interface WebmailSearchFilterChipsProps {
 export function WebmailSearchFilterChips({
   params,
   folders = [],
+  labels = [],
   onRemoveParam,
   onClearAll,
 }: WebmailSearchFilterChipsProps) {
@@ -66,13 +71,15 @@ export function WebmailSearchFilterChips({
   if (params.isFlagged)
     chips.push({
       key: "isFlagged",
-      label: t("search.is_flagged", "Starred only"),
+      label: t("search.is_flagged", "Pinned only"),
     });
-  if (params.label)
+  if (params.label) {
+    const matchedLabel = labels.find((lbl) => lbl.keyword === params.label);
     chips.push({
       key: "label",
-      label: `${t("webmail_next.labels_title", "Labels")}: ${params.label}`,
+      label: `${t("webmail_next.labels_title", "Labels")}: ${matchedLabel?.name ?? params.label}`,
     });
+  }
 
   if (params.hasAttachment || params.filenameExt) {
     chips.push({

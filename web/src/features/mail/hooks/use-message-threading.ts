@@ -1,5 +1,6 @@
 // web/src/features/mail/hooks/use-message-threading.ts
 import { useMemo, useState, useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { usableMessageDate } from "@/features/mailbox/message-date";
 import type { MessageSummary } from "@/features/mailbox/mailbox-api";
 import type { WebmailItem } from "../types";
@@ -56,6 +57,9 @@ export function useMessageThreading(
   followServerOrder = false,
   serverRows = false,
 ) {
+  const { t } = useTranslation();
+  const unknownSenderLabel = t("webmail_next.unknown_sender", "Unknown");
+  const noSubjectLabel = t("webmail_next.no_subject", "(No subject)");
   // Q3 final-state ratification (interview 2026-11-26): children start
   // COLLAPSED by default (this in-memory Set fills only on an explicit
   // pill click), including system-sender true-chain threads (Q1: grouping
@@ -115,7 +119,7 @@ export function useMessageThreading(
     const toWebmailItem = (m: MessageSummary, isChild = false): WebmailItem => {
       const senderObj = m.from?.[0];
       const senderName =
-        senderObj?.name || senderObj?.email?.split("@")[0] || "Unknown";
+        senderObj?.name || senderObj?.email?.split("@")[0] || unknownSenderLabel;
       const flags = Array.isArray(m.flags) ? m.flags : [];
       const isUnread = !flags.includes("\\Seen");
       const isStarred = flags.includes("\\Flagged");
@@ -123,7 +127,7 @@ export function useMessageThreading(
       return {
         uid: m.uid,
         uid_validity: m.uid_validity,
-        subject: m.subject || "(No subject)",
+        subject: m.subject || noSubjectLabel,
         sender: senderName,
         senderEmail: senderObj?.email || "",
         date: m.date,
@@ -240,6 +244,8 @@ export function useMessageThreading(
     followServerOrder,
     serverRows,
     expandedThreadIds,
+    unknownSenderLabel,
+    noSubjectLabel,
   ]);
 
   return {

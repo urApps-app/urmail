@@ -353,7 +353,7 @@ export function WebmailRowContextMenu({
         !single || state.isUnread
           ? t("webmail_next.mark_read")
           : t("webmail_next.mark_unread"),
-        state.isUnread ? (
+        !single || state.isUnread ? (
           <MailOpen className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
         ) : (
           <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />

@@ -2,7 +2,13 @@ import {
   useWorkspaceUIActionList,
   WorkspaceUIActions,
 } from "@/features/workspace/ui-actions";
-import { decodeFolderName } from "../lib/folder-names";
+import {
+  decodeFolderName,
+  getFolderDisplayName,
+  isHiddenInternalFolder,
+  sameMailbox,
+} from "../lib/folder-names";
+import { resolveSpecialFolder } from "../lib/special-folders";
 import { MailboxAIPanel } from "@/features/mailbox/mailbox-ai-panel";
 import {
   useMessageAISummaries,
@@ -1095,6 +1101,16 @@ export function WebmailReadingPane({
     );
   }
 
+  if (isLoading && !message) {
+    return (
+      <div
+        key="reading-loading"
+        data-testid="reading-loading"
+        className="flex-1 h-full ws-mail-canvas"
+      />
+    );
+  }
+
   if (!message) {
     return (
       <div
@@ -1429,7 +1445,7 @@ export function WebmailReadingPane({
           <span>{t("webmail_next.create_event_from_mail")}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {message.html && onToggleMailPaperLight && (
+        {isDarkDocument && message.html && onToggleMailPaperLight && (
           <DropdownMenuItem
             data-testid="toggle-mail-paper-light"
             onSelect={onToggleMailPaperLight}
@@ -2112,22 +2128,37 @@ export function WebmailReadingPane({
                     data-testid="reading-move-menu"
                     className="absolute right-0 sm:left-0 sm:right-auto top-10 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ws-mail-glass rounded-xl"
                   >
-                    {folders
-                      .filter((f) => f.name_enc !== folderEnc)
-                      .map((f) => (
-                        <Button
-                          key={f.name_enc}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => {
-                            setMoveMenuOpen(false);
-                            onMoveToFolder(message.uid, f.name_enc, folderEnc);
-                          }}
-                          className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] truncate"
-                        >
-                          {f.name}
-                        </Button>
-                      ))}
+                    {(() => {
+                      const trashFolder = resolveSpecialFolder(
+                        folders,
+                        "\\Trash",
+                        "Trash",
+                      );
+                      return folders
+                        .filter(
+                          (f) =>
+                            !sameMailbox(f.name_enc, folderEnc) &&
+                            !isHiddenInternalFolder(f, trashFolder),
+                        )
+                        .map((f) => (
+                          <Button
+                            key={f.name_enc}
+                            type="button"
+                            variant="ghost"
+                            onClick={() => {
+                              setMoveMenuOpen(false);
+                              onMoveToFolder(
+                                message.uid,
+                                f.name_enc,
+                                folderEnc,
+                              );
+                            }}
+                            className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] truncate"
+                          >
+                            {getFolderDisplayName(f.name_enc, folders, t)}
+                          </Button>
+                        ));
+                    })()}
                   </div>
                 )}
               </div>
@@ -2418,21 +2449,6 @@ export function WebmailReadingPane({
                     <DropdownMenuItem onSelect={() => onForward?.(message)}>
                       <Forward className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                       <span>{t("webmail_next.forward")}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={rawToolBusy || !message.uid_validity}
-                      onSelect={() => void handleRawMessageTool("headers")}
-                    >
-                      <FileCode2 className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                      <span>{t("page.webmail.view_headers")}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={rawToolBusy || !message.uid_validity}
-                      onSelect={() => void handleRawMessageTool("download")}
-                    >
-                      <Download className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                      <span>{t("page.webmail.download_eml")}</span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

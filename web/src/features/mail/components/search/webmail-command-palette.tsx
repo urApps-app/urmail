@@ -12,13 +12,18 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import type { MailboxLabel } from "@/features/mailbox/mailbox-api";
+import type {
+  MailboxFolder,
+  MailboxLabel,
+} from "@/features/mailbox/mailbox-api";
+import { resolveSpecialFolder } from "../../lib/special-folders";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 interface WebmailCommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  folders?: MailboxFolder[];
   labels?: MailboxLabel[];
   isDark?: boolean;
   onApplySearch: (query: string) => void;
@@ -32,6 +37,7 @@ interface WebmailCommandPaletteProps {
 export function WebmailCommandPalette({
   open,
   onClose,
+  folders = [],
   labels = [],
   isDark = false,
   onApplySearch,
@@ -90,7 +96,9 @@ export function WebmailCommandPalette({
       label: t("webmail_next.folder_sent", "Sent"),
       icon: Send,
       run: () => {
-        onNavigateFolder("Sent");
+        const sentEnc =
+          resolveSpecialFolder(folders, "\\Sent", "Sent")?.name_enc ?? "Sent";
+        onNavigateFolder(sentEnc);
         onClose();
       },
     },

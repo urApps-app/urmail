@@ -211,3 +211,53 @@ it("renders directly without a nested details wrapper when embedded", async () =
   expect(container.querySelector("details")).toBeNull();
   expect(await screen.findByText("workspace.ai.run")).toBeTruthy();
 });
+
+it("passes custom instruction on first summary run with regenerate enabled", async () => {
+  state.request.mockImplementation(async (path: string) => {
+    if (path.endsWith("/tasks")) {
+      return {
+        tasks: [
+          {
+            task: "summary@1",
+            app: "app",
+            delegated: true,
+            cloud_consent: false,
+          },
+        ],
+      };
+    }
+    if (path.endsWith("/summaries")) return { summaries: [] };
+    if (path.endsWith("/tasks/summary@1")) {
+      return {
+        status: "completed",
+        result: { bullets: ["Custom focus"] },
+      };
+    }
+    throw new Error("unexpected request " + path);
+  });
+
+  render(
+    <MailboxAIPanel
+      embedded
+      message={{ folder: "INBOX", uid: 22, uid_validity: 5 }}
+    />,
+  );
+  const input = await screen.findByPlaceholderText("workspace.ai.instruction");
+  fireEvent.change(input, { target: { value: "Focus on deadlines" } });
+  const runBtn = screen.getByRole("button", {
+    name: "workspace.ai.run",
+  }) as HTMLButtonElement;
+  expect(runBtn.disabled).toBe(false);
+  fireEvent.click(runBtn);
+
+  await waitFor(() => {
+    const taskCall = state.request.mock.calls.find(([path]) =>
+      String(path).endsWith("/tasks/summary@1"),
+    );
+    expect(taskCall).toBeTruthy();
+    expect(taskCall?.[1]?.body).toMatchObject({
+      instruction: "Focus on deadlines",
+      regenerate: true,
+    });
+  });
+});

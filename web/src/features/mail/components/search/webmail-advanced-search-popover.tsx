@@ -209,6 +209,8 @@ export function WebmailAdvancedSearchPopover({
   const popoverNode = (
     <div
       ref={popoverRef}
+      role="dialog"
+      aria-label={t("search.advanced_filter_title", "Advanced Mail Filters")}
       data-testid="advanced-search-popover"
       /* DEF-6: Escape must close the popover even if some other window
          listener swallows the event before the global hook sees it —
@@ -452,7 +454,7 @@ export function WebmailAdvancedSearchPopover({
               checked={isFlagged}
               onCheckedChange={(checked) => setIsFlagged(checked === true)}
             />
-            {t("search.is_flagged", "Starred only")}
+            {t("search.is_flagged", "Pinned only")}
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <Checkbox

@@ -75,6 +75,7 @@ import {
 import {
   decodeFolderName,
   getFolderDisplayName,
+  isHiddenInternalFolder,
   mailboxKey,
   sameMailbox,
 } from "./lib/folder-names";
@@ -344,6 +345,10 @@ function WebmailNextWorkbenchDefault({
     setOpened((current) => (current?.scope === activeFolder ? current : null));
   }, [activeFolder]);
   const loadedUidsRef = useRef<number[]>([]);
+  const visibleEntriesRef = useRef<Array<{
+    uid: number;
+    folder_enc?: string;
+  }> | null>(null);
   const [cursorUid, setCursorUid] = useState<number | null>(null);
   // Composite cursor identity: numeric uid is per-folder and cross-folder
   // results can hold the same uid from two boxes (QA sequence: j must be
@@ -932,14 +937,25 @@ function WebmailNextWorkbenchDefault({
   };
 
   const handleRemoveFilterChip = (key: keyof AdvancedSearchParams) => {
-    setSearchParams((prev) => {
-      const copy = { ...prev };
-      delete copy[key];
-      if (key === "hasAttachment") {
-        delete copy.filenameExt;
-      }
-      return copy;
-    });
+    const copy = { ...searchParams };
+    delete copy[key];
+    if (key === "hasAttachment") {
+      delete copy.filenameExt;
+    }
+    if (key === "dateRange") {
+      delete copy.dateFrom;
+      delete copy.dateTo;
+    }
+    if (key === "folder") {
+      delete copy.allFolders;
+    }
+    if (!buildSearchQuery(searchText, copy)) {
+      setSearchParams({});
+      setDebouncedParams({});
+      setSearchPhase("idle");
+      return;
+    }
+    setSearchParams(copy);
     setSearchPhase("pending");
   };
 
@@ -963,12 +979,7 @@ function WebmailNextWorkbenchDefault({
     if (buildSearchQuery(searchDraft, params)) setSearchPhase("pending");
   };
 
-  const isCrossFolder = Boolean(
-    activeQuery &&
-    !debouncedParams.folder &&
-    (debouncedParams.allFolders ||
-      !Object.values(debouncedParams).some(Boolean)),
-  );
+  const isCrossFolder = Boolean(activeQuery && !debouncedParams.folder);
   const messageListKey = useMemo(
     () =>
       mailListQueryKey({
@@ -1003,7 +1014,11 @@ function WebmailNextWorkbenchDefault({
   } = useInfiniteQuery({
     queryKey: messageListKey,
     retry: (count, error) => {
-      if (error instanceof ApiRequestError && error.status === 401) {
+      if (
+        error instanceof ApiRequestError &&
+        error.status >= 400 &&
+        error.status < 500
+      ) {
         return false;
       }
       if (folderAccessLost(error)) return false;
@@ -1199,6 +1214,13 @@ function WebmailNextWorkbenchDefault({
     loadedUidsRef.current = uids;
   }, []);
 
+  const rememberVisibleEntries = useCallback(
+    (entries: Array<{ uid: number; folder_enc?: string }>) => {
+      visibleEntriesRef.current = entries;
+    },
+    [],
+  );
+
   // Search-503 recovery (REVIEW-UIUX-004): any of the three exits — sidebar
   // folder click, clearing the query, closing the advanced panel — fully
   // abandons the search (committed text, advanced params, phase, in-flight
@@ -1226,7 +1248,7 @@ function WebmailNextWorkbenchDefault({
     searchDraftRef.current = searchDraft;
     if (searchDraft.trim() !== "" || was.trim() === "") return;
     if (!searchText && searchPhase === "idle") return;
-    if (Object.keys(searchParams).length === 0) {
+    if (!buildSearchQuery("", searchParams)) {
       exitSearch();
       return;
     }
@@ -1290,6 +1312,7 @@ function WebmailNextWorkbenchDefault({
     fromStack = false,
     unknownProvenance = false,
     userInitiated = false,
+    scopeOverride?: string,
   ) => {
     // Fail-closed FIRST, before any state change: an unknown-provenance
     // row (cross-folder, no folder identity) cannot be safely resolved to
@@ -1380,7 +1403,7 @@ function WebmailNextWorkbenchDefault({
       }
     }
     setOpened({
-      scope: activeFolder,
+      scope: scopeOverride ?? activeFolder,
       conversationAnchor: fromStack
         ? opened?.conversationAnchor
         : message?.conversation_id && (message.uid_validity || listValidity)
@@ -2234,7 +2257,7 @@ function WebmailNextWorkbenchDefault({
     source: string,
     uids: number[],
     validity: number | undefined,
-    flag: "\\Archive" | "\\Trash",
+    flag: "\\Archive" | "\\Trash" | "\\Junk",
     fallbackName: string,
     labelKey: string,
   ) => {
@@ -2440,43 +2463,36 @@ function WebmailNextWorkbenchDefault({
     return uids.every((uid) => currentFolderUidAllowed(uid, sourceFolderEnc));
   };
 
-  /** Move UIDs to an arbitrary folder by enc; same pipeline as bulk move. */
-  const handleMoveToFolder = async (
+  const moveFromFolder = async (
+    source: string,
+    targets: number[],
+    validity: number | undefined,
     folder: ContextMenuFolder | { name: string; name_enc: string },
-    uids?: number[],
   ) => {
-    let targets = uids ?? targetUids();
-    // Stale-selection filter via the shared predicate (drag/drop + move
-    // end): vanished/unknown uids are dropped before the request.
-    targets = targets.filter((uid) =>
-      currentFolderUidAllowed(uid, activeFolder),
-    );
-    // Restore original early-exit guards (empty/scheduled/no validity).
-    if (targets.length === 0 || isScheduledView || !listValidity) return;
-    const source = activeFolder;
-    if (sameMailbox(source, folder.name_enc)) return;
+    if (targets.length === 0 || isScheduledView || !validity) return false;
+    if (sameMailbox(source, folder.name_enc)) return false;
     if (
       isTrashMailbox(folders, source) &&
       isTrashMailbox(folders, folder.name_enc)
     )
-      return;
+      return false;
     try {
       if (isTrashMailbox(folders, source)) {
         return await transfer(
           source,
           targets,
-          listValidity,
+          validity,
           "restore",
           folder.name_enc,
         );
       }
       if (isTrashMailbox(folders, folder.name_enc)) {
-        return await transfer(source, targets, listValidity, "trash");
+        return await transfer(source, targets, validity, "trash");
       }
       const response = await moveMessages(source, {
         uids: targets,
         to: folder.name,
-        uid_validity: listValidity,
+        uid_validity: validity,
       });
       const undo = moveUndoFromResponse(
         source,
@@ -2484,10 +2500,12 @@ function WebmailNextWorkbenchDefault({
         targets,
         response,
       );
-      finishRemoval(source, targets, listValidity);
+      finishRemoval(source, targets, validity);
       invalidateMailAfterMutation();
-      const targetMsg = messages.find((m: MessageSummary) =>
-        targets.includes(m.uid),
+      const targetMsg = messages.find(
+        (m: MessageSummary) =>
+          targets.includes(m.uid) &&
+          sameMailbox(m.folder_enc ?? activeFolder, source),
       );
       const sender = targetMsg?.from?.[0]?.email || "";
       const ruleSuggestion = sender
@@ -2500,6 +2518,20 @@ function WebmailNextWorkbenchDefault({
       reportMutationError(error);
       return false;
     }
+  };
+
+  /** Move UIDs to an arbitrary folder by enc; same pipeline as bulk move. */
+  const handleMoveToFolder = async (
+    folder: ContextMenuFolder | { name: string; name_enc: string },
+    uids?: number[],
+  ) => {
+    let targets = uids ?? targetUids();
+    // Stale-selection filter via the shared predicate (drag/drop + move
+    // end): vanished/unknown uids are dropped before the request.
+    targets = targets.filter((uid) =>
+      currentFolderUidAllowed(uid, activeFolder),
+    );
+    return moveFromFolder(activeFolder, targets, listValidity, folder);
   };
 
   // --- P1-2: drop UIDs from the list onto a rail folder. ---
@@ -2737,24 +2769,79 @@ function WebmailNextWorkbenchDefault({
     }
   };
 
+  const resolveReadingSource = (uid: number, folderEncHint?: string) => {
+    const source = folderEncHint || readingFolder;
+    const member = findStackMember(uid, source);
+    const validity =
+      member?.uid_validity ??
+      (messageDetail?.uid === uid && sameMailbox(source, readingFolder)
+        ? messageDetail.uid_validity
+        : undefined) ??
+      (sameMailbox(source, readingFolder) ? opened?.validity : undefined) ??
+      (sameMailbox(source, activeFolder) ? listValidity : undefined);
+    return { source, validity };
+  };
+
   const handleToggleLabel = async (
     uid: number,
     keyword: string,
     active: boolean,
     folderEncHint?: string,
   ) => {
-    const targetFolder = folderEncHint || readingFolder || activeFolder;
+    const { source: targetFolder, validity } = resolveReadingSource(
+      uid,
+      folderEncHint,
+    );
+    if (!validity) {
+      setMoveNotice(t("error.INTERNAL"));
+      return;
+    }
     try {
       await flagMessages(targetFolder, {
         uids: [uid],
-        uid_validity: messageDetail?.uid_validity ?? opened?.validity,
+        uid_validity: validity,
         add: active ? [] : [keyword],
         remove: active ? [keyword] : [],
       });
       refetchMessages();
       refetchDetail();
-    } catch {
+    } catch (error) {
+      reportMutationError(error);
+    }
+  };
+
+  const handleToggleRowLabel = async (
+    uid: number,
+    keyword: string,
+    active: boolean,
+    folderEncHint?: string,
+  ) => {
+    const targetFolder = folderEncHint || activeFolder;
+    const row = messages.find(
+      (m: MessageSummary) =>
+        m.uid === uid &&
+        sameMailbox(m.folder_enc ?? activeFolder, targetFolder),
+    );
+    const validity =
+      row?.uid_validity ??
+      (sameMailbox(targetFolder, activeFolder) ? listValidity : undefined);
+    if (!validity) {
       setMoveNotice(t("error.INTERNAL"));
+      return;
+    }
+    try {
+      await flagMessages(targetFolder, {
+        uids: [uid],
+        uid_validity: validity,
+        add: active ? [] : [keyword],
+        remove: active ? [keyword] : [],
+      });
+      refetchMessages();
+      if (selectedUid === uid && sameMailbox(readingFolder, targetFolder)) {
+        refetchDetail();
+      }
+    } catch (error) {
+      reportMutationError(error);
     }
   };
 
@@ -2770,12 +2857,37 @@ function WebmailNextWorkbenchDefault({
         uid,
         snooze_until: untilIso,
       });
-      if (selectedUid === uid) clearReading();
+      if (selectedUid === uid && sameMailbox(readingFolder, targetFolder)) {
+        clearReading();
+      }
       invalidateMailAfterMutation();
       void snoozesQuery.refetch();
       showMoved(t("webmail_next.folder_snoozed", "Snoozed"));
-    } catch {
-      setMoveNotice(t("error.INTERNAL"));
+    } catch (error) {
+      reportMutationError(error);
+    }
+  };
+
+  const handleSnoozeRow = async (
+    uid: number,
+    untilIso: string,
+    folderEncHint?: string,
+  ) => {
+    const targetFolder = folderEncHint || activeFolder;
+    try {
+      await createMailboxSnooze({
+        folder_enc: targetFolder,
+        uid,
+        snooze_until: untilIso,
+      });
+      if (selectedUid === uid && sameMailbox(readingFolder, targetFolder)) {
+        clearReading();
+      }
+      invalidateMailAfterMutation();
+      void snoozesQuery.refetch();
+      showMoved(t("webmail_next.folder_snoozed", "Snoozed"));
+    } catch (error) {
+      reportMutationError(error);
     }
   };
 
@@ -2887,13 +2999,16 @@ function WebmailNextWorkbenchDefault({
       : messages.map((message) => message.uid);
 
   const moveCursor = (delta: number) => {
-    // Entry-based navigation: cross-folder results can hold the same
-    // numeric uid from two boxes, and a bare-uid indexOf would stick on
-    // the first copy, making j unable to advance past it (QA/UIUX).
-    const entries = messages.map((message) => ({
-      uid: message.uid,
-      folder_enc: message.folder_enc,
-    }));
+    // Entry-based navigation: follow visible virtualEntries order (triage
+    // sections + collapsed state) so j/k matches what is on screen and skips
+    // collapsed sections. Cross-folder results can hold the same numeric uid
+    // from two boxes, so match by composite folder+uid identity.
+    const entries =
+      visibleEntriesRef.current ??
+      messages.map((message) => ({
+        uid: message.uid,
+        folder_enc: message.folder_enc,
+      }));
     if (entries.length === 0) return;
     const currentKey = `${cursorFolderEnc ?? ""}:${cursorUid ?? ""}`;
     let index = entries.findIndex(
@@ -2923,11 +3038,14 @@ function WebmailNextWorkbenchDefault({
       ?.focus();
   };
 
-  const menuFolders = folders.map((folder) => ({
-    name: folder.name,
-    name_enc: folder.name_enc,
-    displayName: getFolderDisplayName(folder.name_enc, folders, t),
-  }));
+  const trashFolder = resolveSpecialFolder(folders, "\\Trash", "Trash");
+  const menuFolders = folders
+    .filter((folder) => !isHiddenInternalFolder(folder, trashFolder))
+    .map((folder) => ({
+      name: folder.name,
+      name_enc: folder.name_enc,
+      displayName: getFolderDisplayName(folder.name_enc, folders, t),
+    }));
   const bulk = useMailboxBulkActions({
     probe:
       opened?.validity && selectedUid
@@ -3091,12 +3209,14 @@ function WebmailNextWorkbenchDefault({
       } else if (action === "focus-search") focusSearch();
       else if (action === "help") setIsHelpOpen(true);
       else if (action === "go-inbox") {
+        exitSearch();
         setActiveFolder(inboxEnc);
         clearReading();
       } else if (action === "send") setSendNonce((nonce) => nonce + 1);
       else if (action === "close-compose") setIsComposeOpen(false);
       else if (action === "close-overlay") {
-        if (isHelpOpen) setIsHelpOpen(false);
+        if (isAdvancedSearchOpen) setIsAdvancedSearchOpen(false);
+        else if (isHelpOpen) setIsHelpOpen(false);
         else if (selectedUid !== null) clearReading();
       } else if (action === "close-reading" && selectedUid !== null) {
         clearReading();
@@ -3113,6 +3233,8 @@ function WebmailNextWorkbenchDefault({
       messageDetail,
       inboxEnc,
       isHelpOpen,
+      isAdvancedSearchOpen,
+      exitSearch,
       activeFolder,
       folders,
       listValidity,
@@ -3125,7 +3247,7 @@ function WebmailNextWorkbenchDefault({
 
   useMailboxShortcuts({
     composeOpen: isComposeOpen || activeModule !== "mail" || sourceView,
-    overlayOpen: isHelpOpen,
+    overlayOpen: isHelpOpen || isAdvancedSearchOpen,
     onAction: (action) => {
       if (sourceView && !isComposeOpen) return;
       onShortcut(action);
@@ -3712,11 +3834,18 @@ function WebmailNextWorkbenchDefault({
                   activeLabelKeyword={
                     searchText.startsWith("label:")
                       ? searchText.slice("label:".length)
-                      : null
+                      : searchParams.label || null
                   }
                   onSelectLabel={(keyword) => {
+                    setMobileFoldersOpen(false);
+                    if (sourceView || isScheduledView || isSnoozedView) {
+                      setActiveFolder(inboxEnc);
+                    }
+                    clearReading();
                     const q = `label:${keyword}`;
                     setQuickFilter("all");
+                    setSearchParams({});
+                    setDebouncedParams({});
                     setSearchDraft(q);
                     setSearchText(q);
                     setDebouncedText(q);
@@ -3795,6 +3924,7 @@ function WebmailNextWorkbenchDefault({
                     {/* Active Filter Chips Bar */}
                     <WebmailSearchFilterChips
                       folders={folders}
+                      labels={labels}
                       params={searchParams}
                       onRemoveParam={handleRemoveFilterChip}
                       onClearAll={handleClearAllFilters}
@@ -3869,6 +3999,7 @@ function WebmailNextWorkbenchDefault({
                                   false,
                                   false,
                                   true,
+                                  targetFolder,
                                 );
                               }}
                               onKeyDown={(e) => {
@@ -3883,6 +4014,7 @@ function WebmailNextWorkbenchDefault({
                                     false,
                                     false,
                                     true,
+                                    targetFolder,
                                   );
                                 }
                               }}
@@ -4191,6 +4323,7 @@ function WebmailNextWorkbenchDefault({
                           }
                           onNearEnd={loadMore}
                           onLoadedUids={rememberLoadedUids}
+                          onVisibleEntriesChange={rememberVisibleEntries}
                           density={effectiveDensity}
                           onSelectionCountChange={(count) =>
                             setBulkActive(count > 0)
@@ -4230,10 +4363,15 @@ function WebmailNextWorkbenchDefault({
                           onBulkLabel={handleBulkLabel}
                           onBulkSnooze={handleBulkSnooze}
                           onSnoozeRow={(uid, untilIso, fEnc) =>
-                            void handleSnoozeMessage(uid, untilIso, fEnc)
+                            void handleSnoozeRow(uid, untilIso, fEnc)
                           }
                           onToggleRowLabel={(uid, keyword, active, fEnc) =>
-                            void handleToggleLabel(uid, keyword, active, fEnc)
+                            void handleToggleRowLabel(
+                              uid,
+                              keyword,
+                              active,
+                              fEnc,
+                            )
                           }
                           moveFolders={menuFolders}
                           onBindSelection={(api) => {
@@ -4402,40 +4540,64 @@ function WebmailNextWorkbenchDefault({
                         onSnooze={(uid, untilIso, fEnc) =>
                           void handleSnoozeMessage(uid, untilIso, fEnc)
                         }
-                        onArchive={(uid) =>
-                          void handleMoveSpecial(
+                        onArchive={(uid, fEnc) => {
+                          const { source, validity } = resolveReadingSource(
+                            uid,
+                            fEnc,
+                          );
+                          void moveSpecialFrom(
+                            source,
+                            [uid],
+                            validity,
                             "\\Archive",
                             "Archive",
                             "webmail_next.folder_archive",
-                            [uid],
-                          )
-                        }
-                        onMoveToFolder={(uid, targetFolderEnc) => {
-                          const dest = folders.find(
-                            (f) => f.name_enc === targetFolderEnc,
                           );
-                          if (dest) void handleMoveToFolder(dest, [uid]);
+                        }}
+                        onMoveToFolder={(uid, targetFolderEnc, fEnc) => {
+                          const dest = folders.find((f) =>
+                            sameMailbox(f.name_enc, targetFolderEnc),
+                          );
+                          if (!dest) return;
+                          const { source, validity } = resolveReadingSource(
+                            uid,
+                            fEnc,
+                          );
+                          void moveFromFolder(source, [uid], validity, dest);
                         }}
                         folders={folders}
-                        onMarkUnread={(uid) => {
-                          void flagMessages(readingFolder, {
+                        onMarkUnread={(uid, fEnc) => {
+                          const { source: targetFolder, validity } =
+                            resolveReadingSource(uid, fEnc);
+                          applyOptimisticSeenState(targetFolder, [uid], false);
+                          clearReading();
+                          void flagMessages(targetFolder, {
                             uids: [uid],
-                            uid_validity:
-                              messageDetail?.uid_validity ?? opened?.validity,
+                            uid_validity: validity,
                             add: [],
                             remove: ["\\Seen"],
-                          }).then(() => {
-                            invalidateReadState(readingFolder);
-                            clearReading();
-                          });
+                          })
+                            .then(() => {
+                              invalidateReadState(targetFolder);
+                            })
+                            .catch((error) => {
+                              invalidateReadState(targetFolder);
+                              reportMutationError(error);
+                            });
                         }}
-                        onReportSpam={(uid) => {
-                          const junk = resolveSpecialFolder(
-                            folders,
+                        onReportSpam={(uid, fEnc) => {
+                          const { source, validity } = resolveReadingSource(
+                            uid,
+                            fEnc,
+                          );
+                          void moveSpecialFrom(
+                            source,
+                            [uid],
+                            validity,
                             "\\Junk",
                             "Junk",
+                            "webmail_next.junk",
                           );
-                          if (junk) void handleMoveToFolder(junk, [uid]);
                         }}
                         onCreateRuleFromMessage={(msg) => {
                           const sender = msg.from?.[0]?.email || "";
@@ -4616,9 +4778,17 @@ function WebmailNextWorkbenchDefault({
             <WebmailCommandPalette
               open={isCommandPaletteOpen}
               onClose={() => setIsCommandPaletteOpen(false)}
+              folders={folders}
               labels={labels}
               isDark={themeMode === "dark"}
               onApplySearch={(q) => {
+                if (sourceView || isScheduledView || isSnoozedView) {
+                  setActiveFolder(inboxEnc);
+                }
+                clearReading();
+                setQuickFilter("all");
+                setSearchParams({});
+                setDebouncedParams({});
                 setSearchDraft(q);
                 setSearchText(q);
                 setDebouncedText(q);

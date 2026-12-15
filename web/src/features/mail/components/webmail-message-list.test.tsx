@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { WebmailMessageList } from "./webmail-message-list";
+import { ApiRequestError } from "@/lib/api/client";
 import type { MessageSummary } from "@/features/mailbox/mailbox-api";
 
 vi.mock("react-i18next", () => ({
@@ -1074,5 +1075,187 @@ describe("empty-state flash guard (REVIEW-UIUX-015)", () => {
       />,
     );
     expect(screen.getByTestId("empty-folder")).toBeTruthy();
+  });
+});
+
+describe("Mail list UX fixes (#50 & #51)", () => {
+  const baseProps = {
+    folderName: "Inbox",
+    activeFolderEnc: "INBOX",
+    isInbox: true,
+    groupingMode: "grouped" as const,
+    activeUid: null,
+    density: "comfortable" as const,
+    sort: "date" as const,
+    order: "desc" as const,
+    onSortChange: vi.fn(),
+    onSelectMessage: vi.fn(),
+  };
+
+  it("omits triage section header when only read messages exist (#50 #1)", () => {
+    const readOnly: MessageSummary[] = [
+      {
+        uid: 1,
+        subject: "Read one",
+        from: [{ name: "Alice", email: "a@example.com" }],
+        date: "2026-11-06T10:00:00Z",
+        flags: ["\\Seen"],
+        size: 100,
+      },
+      {
+        uid: 2,
+        subject: "Read two",
+        from: [{ name: "Bob", email: "b@example.com" }],
+        date: "2026-11-05T10:00:00Z",
+        flags: ["\\Seen"],
+        size: 100,
+      },
+    ];
+    render(<WebmailMessageList {...baseProps} messages={readOnly} />);
+    expect(screen.queryByTestId("triage-section-read")).toBeNull();
+    expect(screen.queryByTestId("triage-section-unread")).toBeNull();
+    expect(screen.queryByTestId("triage-section-pinned")).toBeNull();
+    expect(screen.getByTestId("mail-row-1")).toBeTruthy();
+    expect(screen.getByTestId("mail-row-2")).toBeTruthy();
+  });
+
+  it("appends + to read section count when hasMore is true (#51 #17)", () => {
+    const mixed: MessageSummary[] = [
+      {
+        uid: 1,
+        subject: "Unread one",
+        from: [{ name: "Alice", email: "a@example.com" }],
+        date: "2026-11-06T10:00:00Z",
+        flags: [],
+        size: 100,
+      },
+      {
+        uid: 2,
+        subject: "Read one",
+        from: [{ name: "Bob", email: "b@example.com" }],
+        date: "2026-11-05T10:00:00Z",
+        flags: ["\\Seen"],
+        size: 100,
+      },
+    ];
+    render(<WebmailMessageList {...baseProps} messages={mixed} hasMore />);
+    expect(screen.getByTestId("triage-section-read").textContent).toContain(
+      "1+",
+    );
+  });
+
+  it("uses ArrowUpDown for View & Sort and omits duplicate filter/refresh items (#50 #4)", () => {
+    render(
+      <WebmailMessageList
+        {...baseProps}
+        messages={mockMessages}
+        onOpenFilters={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    const btn = screen.getByTestId("webmail-view-menu-btn");
+    expect(btn.querySelector("svg")?.getAttribute("class")).toContain(
+      "lucide-arrow-up-down",
+    );
+    fireEvent.click(btn);
+    expect(screen.queryByTestId("list-filter-button")).toBeNull();
+    expect(
+      screen.getByTestId("webmail-view-menu").textContent,
+    ).not.toContain("webmail_next.refresh");
+  });
+
+  it("renders ApiRequestError error code and per-quick-filter empty states (#50 #2, #51 #17)", () => {
+    const { rerender } = render(
+      <WebmailMessageList
+        {...baseProps}
+        messages={[]}
+        loadError={
+          new ApiRequestError(400, {
+            error: { code: "INVALID_SEARCH_QUERY", message: "bad" },
+          })
+        }
+      />,
+    );
+    expect(screen.getByTestId("list-load-error").textContent).toContain(
+      "error.INVALID_SEARCH_QUERY",
+    );
+
+    rerender(
+      <WebmailMessageList
+        {...baseProps}
+        messages={[]}
+        quickFilter="unread"
+        onQuickFilterChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("empty-quick-filter").textContent).toContain(
+      "webmail_next.empty_unread_title",
+    );
+  });
+
+  it("sets readable text and upward mobile positioning on bulk popovers and disables label/snooze on snapshot (#51 #5)", async () => {
+    const onSelectMatching = vi.fn().mockResolvedValue({
+      token: "tok-1",
+      count: 100,
+      trash_count: 0,
+    });
+    render(
+      <WebmailMessageList
+        {...baseProps}
+        uidValidity={100}
+        messages={mockMessages}
+        totalCount={100}
+        onBatch={vi.fn()}
+        onSelectMatching={onSelectMatching}
+        onBulkLabel={vi.fn()}
+        onBulkSnooze={vi.fn()}
+        labels={[{ id: 1, name: "Work", keyword: "$work", color_idx: 1, sort: 1 }]}
+        moveFolders={[{ name: "Archive", name_enc: "Archive" }]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("select-all-button"));
+    fireEvent.click(screen.getByTestId("bulk-move"));
+    const moveMenu = screen.getByTestId("bulk-move-menu");
+    expect(moveMenu.className).toContain("text-[var(--um-ink)]");
+    expect(moveMenu.className).toContain("max-md:bottom-9");
+
+    fireEvent.click(screen.getByTestId("bulk-label"));
+    const labelMenu = screen.getByTestId("bulk-label-menu");
+    expect(labelMenu.className).toContain("text-[var(--um-ink)]");
+    expect(labelMenu.className).toContain("max-md:bottom-9");
+
+    // Activate snapshot ("select all matching"): label & snooze must disable
+    fireEvent.click(screen.getByTestId("select-matching"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("bulk-label") as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByTestId("bulk-snooze") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+  });
+
+  it("passes target email subject into right-click context menu for Create Event (#51 #11)", () => {
+    const onCreateEvent = vi.fn();
+    render(
+      <WebmailMessageList
+        {...baseProps}
+        messages={mockMessages}
+        contextHandlers={{
+          onOpen: vi.fn(),
+          onReply: vi.fn(),
+          onForward: vi.fn(),
+          onArchive: vi.fn(),
+          onDelete: vi.fn(),
+          onToggleRead: vi.fn(),
+          onMoveTo: vi.fn(),
+          onCreateEvent,
+        }}
+      />,
+    );
+    fireEvent.contextMenu(screen.getByTestId("mail-row-103"));
+    fireEvent.click(screen.getByTestId("ctx-create-event"));
+    expect(onCreateEvent).toHaveBeenCalledWith(103, "INBOX", "Standalone Note");
   });
 });

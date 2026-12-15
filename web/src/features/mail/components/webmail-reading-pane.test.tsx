@@ -989,13 +989,73 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("reading-create-rule-button")).toBeTruthy();
       expect(screen.getByTestId("reading-create-event-button")).toBeTruthy();
-      expect(screen.getByTestId("toggle-mail-paper-light")).toBeTruthy();
+      // Light mode: paper-light toggle is a no-op and must stay hidden
+      expect(screen.queryByTestId("toggle-mail-paper-light")).toBeNull();
       expect(screen.getByTestId("reading-print-button")).toBeTruthy();
       expect(screen.getByTestId("reading-spam-button")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByTestId("reading-create-rule-button"));
     expect(onCreateRule).toHaveBeenCalledWith(mockMessage);
+  });
+
+  it("shows paper-light toggle in dark mode, hides internal folders in Move to, and avoids empty-state flash while loading", async () => {
+    // Loading guard: never flash empty reading state before skeleton delay
+    const { rerender } = render(
+      <WebmailReadingPane message={null} folderEnc="INBOX" isLoading={true} />,
+    );
+    expect(screen.getByTestId("reading-loading")).toBeTruthy();
+    expect(screen.queryByText("webmail_next.empty_reading_title")).toBeNull();
+
+    // Dark mode shows paper-light toggle; Move to hides Snoozed & Trash.Deleted-* and current folder
+    document.documentElement.classList.add("dark");
+    try {
+      const onMoveToFolder = vi.fn();
+      rerender(
+        <WebmailReadingPane
+          message={{ ...mockMessage, html: "<p>Dark body</p>" }}
+          folderEnc="INBOX"
+          folders={[
+            { name: "INBOX", name_enc: "INBOX", delimiter: "/" },
+            {
+              name: "Archive",
+              name_enc: "Archive",
+              delimiter: "/",
+              flags: ["\\Archive"],
+            },
+            {
+              name: "Trash",
+              name_enc: "Trash",
+              delimiter: "/",
+              flags: ["\\Trash"],
+            },
+            {
+              name: "Trash.Deleted-2026",
+              name_enc: "Trash.Deleted-2026",
+              delimiter: ".",
+            },
+            { name: "Snoozed", name_enc: "Snoozed", delimiter: "/" },
+          ]}
+          onMoveToFolder={onMoveToFolder}
+          onToggleMailPaperLight={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId("reading-move-button"));
+      const moveMenu = screen.getByTestId("reading-move-menu");
+      expect(moveMenu.textContent).not.toContain("Snoozed");
+      expect(moveMenu.textContent).not.toContain("Deleted-2026");
+      expect(moveMenu.textContent).not.toContain("INBOX");
+      expect(moveMenu.textContent).toContain("webmail_next.archive");
+
+      const moreTrigger = screen.getByTestId("reading-more-actions-button");
+      fireEvent.keyDown(moreTrigger, { key: "Enter" });
+      await waitFor(() => {
+        expect(screen.getByTestId("toggle-mail-paper-light")).toBeTruthy();
+      });
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
   });
 
   it("renders Vellum Editorial canvas, elevated card, collapsible header details, and docked reply pills", () => {

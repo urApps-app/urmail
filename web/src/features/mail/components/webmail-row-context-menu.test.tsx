@@ -105,4 +105,19 @@ describe("webmail row context menu", () => {
     fireEvent.mouseDown(screen.getByTestId("outside"));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("uses MailOpen icon for multi-select mark-read even when clicked row is already read", () => {
+    render(
+      <WebmailRowContextMenu
+        state={{ uid: 7, x: 10, y: 10, isUnread: false, count: 3 }}
+        folders={folders}
+        handlers={handlers}
+        onClose={vi.fn()}
+      />,
+    );
+    const btn = screen.getByTestId("ctx-toggle-read");
+    expect(btn.querySelector("svg")?.getAttribute("class")).toContain(
+      "lucide-mail-open",
+    );
+  });
 });

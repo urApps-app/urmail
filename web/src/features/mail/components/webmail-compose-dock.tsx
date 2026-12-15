@@ -1588,7 +1588,7 @@ export function WebmailComposeDock({
                             (draft.subject.trim() ||
                               draft.text.trim() ||
                               draft.to.length > 0)
-                          ? t("webmail_next.draft_external_local_only")
+                          ? t("webmail_next.draft_unsaved")
                           : ""}
                     </span>
                   )}

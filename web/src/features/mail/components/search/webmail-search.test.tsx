@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { WebmailAdvancedSearchPopover } from "./webmail-advanced-search-popover";
+import { WebmailCommandPalette } from "./webmail-command-palette";
 import { WebmailSearchFilterChips } from "./webmail-search-filter-chips";
 
 vi.mock("react-i18next", () => ({
@@ -86,6 +87,7 @@ describe("WebmailAdvancedSearch", () => {
       </div>,
     );
     const popover = screen.getByTestId("advanced-search-popover");
+    expect(popover.getAttribute("role")).toBe("dialog");
     expect(popover.parentElement).toBe(document.body);
     expect(container.contains(popover)).toBe(false);
     expect(popover.className).toContain("fixed");
@@ -188,6 +190,56 @@ describe("WebmailAdvancedSearch", () => {
       });
       expect(queryCustom).toContain("since:2026-11-01");
       expect(queryCustom).toContain("before:2026-11-11");
+    });
+
+    it("renders human-readable label name in filter chips and resolves Sent folder dynamically in command palette", () => {
+      render(
+        <WebmailSearchFilterChips
+          params={{ label: "$urmail_l_abc" }}
+          labels={[
+            {
+              id: 1,
+              name: "Finance",
+              keyword: "$urmail_l_abc",
+              color_idx: 0,
+              sort: 1,
+            },
+          ]}
+          onRemoveParam={vi.fn()}
+          onClearAll={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId("filter-chip-label").textContent).toContain(
+        "Finance",
+      );
+      expect(screen.getByTestId("filter-chip-label").textContent).not.toContain(
+        "$urmail_l_abc",
+      );
+
+      const onNavigateFolder = vi.fn();
+      render(
+        <WebmailCommandPalette
+          open={true}
+          onClose={vi.fn()}
+          folders={[
+            { name: "INBOX", name_enc: "INBOX", delimiter: "/" },
+            {
+              name: "Sent Items",
+              name_enc: "Sent%20Items",
+              delimiter: "/",
+              flags: ["\\Sent"],
+            },
+          ]}
+          onApplySearch={vi.fn()}
+          onCompose={vi.fn()}
+          onNavigateFolder={onNavigateFolder}
+          onToggleTheme={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenCitationMessage={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByText("Sent"));
+      expect(onNavigateFolder).toHaveBeenCalledWith("Sent%20Items");
     });
   });
 });

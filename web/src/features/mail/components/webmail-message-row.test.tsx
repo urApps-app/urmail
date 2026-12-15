@@ -75,6 +75,18 @@ describe("webmailMessageRowPropsAreEqual", () => {
     expect(
       webmailMessageRowPropsAreEqual(base, { ...base, isActive: true }),
     ).toBe(false);
+    expect(
+      webmailMessageRowPropsAreEqual(base, {
+        ...base,
+        item: { ...item, flags: ["$label1"] },
+      }),
+    ).toBe(false);
+    expect(
+      webmailMessageRowPropsAreEqual(base, {
+        ...base,
+        labels: [{ id: 1, name: "Work", keyword: "$work", color_idx: 0, sort: 1 }],
+      }),
+    ).toBe(false);
   });
 
   it("still renders the snippet inside the row", () => {

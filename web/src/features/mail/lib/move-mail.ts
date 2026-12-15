@@ -62,7 +62,7 @@ export interface SpecialMoveResult {
 }
 
 /**
- * Move UIDs to Archive or Trash. Creates the real mailbox name when missing.
+ * Move UIDs to Archive, Trash, or Junk. Creates the real mailbox name when missing.
  * Never calls delete. Undo is available only when the response includes a
  * destination_uids list the same length as the request.
  */
@@ -71,7 +71,7 @@ export async function moveToSpecialFolder(
   sourceEnc: string,
   uids: number[],
   uidValidity: number | undefined,
-  flag: "\\Archive" | "\\Trash",
+  flag: "\\Archive" | "\\Trash" | "\\Junk",
   fallbackName: string,
   deps: MoveDeps,
 ): Promise<SpecialMoveResult | null> {

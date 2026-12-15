@@ -44,7 +44,7 @@ interface WebmailMessageRowProps {
   badges?: WorkspaceRowBadge[];
   onSelect: (e: React.MouseEvent) => void;
   onToggleCheck: (e: React.MouseEvent) => void;
-  onToggleStar: (e: React.MouseEvent) => void;
+  onToggleStar?: (e: React.MouseEvent) => void;
   onToggleThread?: (e: React.MouseEvent) => void;
   onArchive?: (e: React.MouseEvent) => void;
   onDelete?: (e: React.MouseEvent) => void;
@@ -273,22 +273,31 @@ function WebmailMessageRowView({
       {item.hasAttachments && (
         <Paperclip className="w-3.5 h-3.5 text-[var(--um-ink-muted)] shrink-0" />
       )}
-      <button
-        type="button"
-        data-testid={`mail-pin-${item.uid}`}
-        onClick={onToggleStar}
-        className={`touch-target shrink-0 p-0.5 rounded transition-opacity ${
-          item.isStarred
-            ? "ws-mail-pin-active"
-            : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:text-[var(--um-ink)]"
-        }`}
-        aria-label={pinLabel}
-        title={pinLabel}
-      >
-        <Pin
-          className={`w-3.5 h-3.5 ${item.isStarred ? "fill-current" : ""}`}
-        />
-      </button>
+      {onToggleStar ? (
+        <button
+          type="button"
+          data-testid={`mail-pin-${item.uid}`}
+          onClick={onToggleStar}
+          className={`touch-target shrink-0 p-0.5 rounded transition-opacity ${
+            item.isStarred
+              ? "ws-mail-pin-active"
+              : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:text-[var(--um-ink)]"
+          }`}
+          aria-label={pinLabel}
+          title={pinLabel}
+        >
+          <Pin
+            className={`w-3.5 h-3.5 ${item.isStarred ? "fill-current" : ""}`}
+          />
+        </button>
+      ) : item.isStarred ? (
+        <span
+          className="shrink-0 p-0.5 ws-mail-pin-active"
+          aria-hidden="true"
+        >
+          <Pin className="w-3.5 h-3.5 fill-current" />
+        </span>
+      ) : null}
     </>
   );
 
@@ -684,6 +693,15 @@ function WebmailMessageRowView({
   );
 }
 
+function sameStringArray(a?: string[], b?: string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function webmailMessageRowPropsAreEqual(
   prev: WebmailMessageRowProps,
   next: WebmailMessageRowProps,
@@ -701,6 +719,7 @@ export function webmailMessageRowPropsAreEqual(
     a.snippet === b.snippet &&
     a.isUnread === b.isUnread &&
     a.isStarred === b.isStarred &&
+    sameStringArray(a.flags, b.flags) &&
     a.hasAttachments === b.hasAttachments &&
     a.threadId === b.threadId &&
     a.threadCount === b.threadCount &&
@@ -712,6 +731,8 @@ export function webmailMessageRowPropsAreEqual(
     a.weakAggregation === b.weakAggregation &&
     a.senderEmail === b.senderEmail &&
     a.folder === b.folder &&
+    a.folderEnc === b.folderEnc &&
+    prev.labels === next.labels &&
     prev.badges === next.badges &&
     prev.isSelected === next.isSelected &&
     prev.isActive === next.isActive &&
@@ -720,8 +741,14 @@ export function webmailMessageRowPropsAreEqual(
     prev.accountColorClass === next.accountColorClass &&
     Boolean(prev.isCursor) === Boolean(next.isCursor) &&
     prev.density === next.density &&
-    prev.onContextMenu === next.onContextMenu &&
-    prev.onDragStartUids === next.onDragStartUids
+    Boolean(prev.onToggleStar) === Boolean(next.onToggleStar) &&
+    Boolean(prev.onArchive) === Boolean(next.onArchive) &&
+    Boolean(prev.onDelete) === Boolean(next.onDelete) &&
+    Boolean(prev.onToggleRead) === Boolean(next.onToggleRead) &&
+    Boolean(prev.onSnooze) === Boolean(next.onSnooze) &&
+    Boolean(prev.onLabel) === Boolean(next.onLabel) &&
+    Boolean(prev.onContextMenu) === Boolean(next.onContextMenu) &&
+    Boolean(prev.onDragStartUids) === Boolean(next.onDragStartUids)
   );
 }
 
