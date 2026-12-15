@@ -13,8 +13,16 @@ import (
 
 // 以平台库连接池装配运行时。HTTP 处理器（成员数据面）与网关（提醒执行器）共用，避免两处各拼一份。
 
+func collectionServiceOptions(app []*db.Pool) []collectionsvc.Option {
+	if len(app) > 0 && app[0] != nil && app[0].Pool != nil {
+		return []collectionsvc.Option{collectionsvc.WithMemberPool(app[0].Pool)}
+	}
+	return nil
+}
+
 // NewPGRuntime 装配成员数据面运行时。pool 为空时返回错误。
-func NewPGRuntime(platform *db.Pool) (*Runtime, error) {
+// 可选的 app 连接池用于集合成员路径事务（urmail_app 角色）。
+func NewPGRuntime(platform *db.Pool, app ...*db.Pool) (*Runtime, error) {
 	if platform == nil || platform.Pool == nil {
 		return nil, errors.New("declarative: platform pool is required")
 	}
@@ -41,7 +49,7 @@ func NewPGRuntime(platform *db.Pool) (*Runtime, error) {
 	return &Runtime{
 		Plugins:     plugins,
 		Access:      access,
-		Collections: collectionsvc.NewService(pool),
+		Collections: collectionsvc.NewService(pool, collectionServiceOptions(app)...),
 		Workspace:   ws,
 		Notifier:    workspace.Notifications{Pool: platform, Access: access},
 		Directory:   NewPGDirectory(pool),
@@ -50,7 +58,8 @@ func NewPGRuntime(platform *db.Pool) (*Runtime, error) {
 }
 
 // NewPGReminderRunner 装配提醒执行器（运行期复核用）。
-func NewPGReminderRunner(platform *db.Pool) *ReminderRunner {
+// 可选的 app 连接池用于集合成员路径事务（urmail_app 角色）。
+func NewPGReminderRunner(platform *db.Pool, app ...*db.Pool) *ReminderRunner {
 	if platform == nil || platform.Pool == nil {
 		return nil
 	}
@@ -58,7 +67,7 @@ func NewPGReminderRunner(platform *db.Pool) *ReminderRunner {
 	access := plugin.NewPGWorkspaceAccessStore(pool)
 	return &ReminderRunner{
 		Plugins:     plugin.NewPGStore(pool),
-		Collections: collectionsvc.NewService(pool),
+		Collections: collectionsvc.NewService(pool, collectionServiceOptions(app)...),
 		Notifier:    workspace.Notifications{Pool: platform, Access: access},
 		Directory:   NewPGDirectory(pool),
 	}

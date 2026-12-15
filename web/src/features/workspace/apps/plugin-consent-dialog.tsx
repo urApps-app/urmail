@@ -28,6 +28,7 @@ import {
   wsBtnSecondary,
   wsDialogContent,
 } from "@/features/workspace/components/vellum";
+import { refreshI18nCatalogue } from "@/app/providers";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";
@@ -137,12 +138,15 @@ export function PluginConsentDialog({
     onSuccess: async (_res, target) => {
       clearApiEtagCache();
       const mailboxScope = (getMailboxAddress() || "").toLowerCase();
-      await queryClient.invalidateQueries({
-        queryKey: workspaceKeys.apps(mailboxScope),
-      });
-      await queryClient.invalidateQueries({
-        queryKey: ["mailbox", "ai", "target"],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: workspaceKeys.apps(mailboxScope),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["mailbox", "ai", "target"],
+        }),
+        refreshI18nCatalogue(),
+      ]);
       toast.success(
         t("workspace.apps.grant_success", {
           name: target.pluginName || target.pluginId,

@@ -63,6 +63,7 @@ import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/mailbox/mailbox-api";
+import { refreshI18nCatalogue } from "@/app/providers";
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";
@@ -348,6 +349,7 @@ export function WorkspaceAppsPage() {
       queryClient.resetQueries({
         queryKey: workspaceKeys.appContributions(mailboxScope),
       }),
+      refreshI18nCatalogue(),
     ]);
   }
 
@@ -632,7 +634,9 @@ export function WorkspaceAppsPage() {
               size="sm"
               className={wsBtnSecondarySm}
               disabled={appsQuery.isFetching}
-              onClick={() => appsQuery.refetch()}
+              onClick={() => {
+                void refreshGrantedApps();
+              }}
               data-testid="workspace-apps-refresh-btn"
             >
               <RefreshCw

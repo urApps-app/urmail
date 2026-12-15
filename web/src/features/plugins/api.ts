@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { refreshI18nCatalogue } from "@/app/providers";
 import { request } from "@/lib/api/client";
 import type { PluginVisibilityPolicy } from "@/features/openplatform/plugin-visibility-panel";
 import {
@@ -58,6 +59,7 @@ export async function invalidateConsolePluginQueries(
     queryClient.invalidateQueries({
       queryKey: ["console", "context-plugin-updates"],
     }),
+    refreshI18nCatalogue(),
   ]);
 }
 

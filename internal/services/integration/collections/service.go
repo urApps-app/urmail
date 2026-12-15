@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -52,8 +53,9 @@ func (c Caller) validate() error {
 
 // Service 是集合服务。零值不可用，请用 NewService。
 type Service struct {
-	pool Pool
-	now  func() time.Time
+	pool       Pool
+	memberPool Pool
+	now        func() time.Time
 }
 
 // Option 调整 Service。
@@ -61,6 +63,16 @@ type Option func(*Service)
 
 // WithClock 注入时钟（测试用）。
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithMemberPool 注入成员路径连接池（URMAIL_DATABASE_URL，以 urmail_app 登录）；
+// 未设置时成员事务回退到主连接池（兼容测试与超级用户连接）。
+func WithMemberPool(pool Pool) Option {
+	return func(s *Service) {
+		if pool != nil {
+			s.memberPool = pool
+		}
+	}
+}
 
 // NewService 构造服务。
 func NewService(pool Pool, opts ...Option) *Service {
@@ -88,10 +100,17 @@ func (s *Service) scopedMemberTx(ctx context.Context, tenantID, mailboxID int64,
 	if tenantID <= 0 || mailboxID <= 0 {
 		return nil, dc.NewError(dc.CodeForbidden, "a mailbox principal is required")
 	}
-	if s == nil || s.pool == nil {
+	if s == nil {
 		return nil, dc.NewError(dc.CodeUnavailable, "collections service is not configured")
 	}
-	tx, err := s.pool.Begin(ctx)
+	p := s.memberPool
+	if p == nil {
+		p = s.pool
+	}
+	if p == nil {
+		return nil, dc.NewError(dc.CodeUnavailable, "collections service is not configured")
+	}
+	tx, err := p.Begin(ctx)
 	if err != nil {
 		return nil, dc.NewError(dc.CodeUnavailable, "database is unavailable")
 	}
@@ -104,6 +123,7 @@ func (s *Service) scopedMemberTx(ctx context.Context, tenantID, mailboxID int64,
 		return fail("cannot publish the request scope")
 	}
 	if _, err = tx.Exec(ctx, `SET LOCAL ROLE urmail_app`); err != nil {
+		slog.Error("collections: SET LOCAL ROLE urmail_app failed", "err", err)
 		return fail("cannot enter the tenant role")
 	}
 	return tx, nil

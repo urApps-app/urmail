@@ -30,7 +30,7 @@ import (
 var officialAppIDs = []string{"external-mail", "telegram-bot", "urmail-ai"}
 
 // regressionCoreVersion 固定用于黄金文件的核心版本，避免随 VERSION 变动而抖动。
-const regressionCoreVersion = "2.6.0"
+const regressionCoreVersion = "2.9.1"
 
 const goldenPath = "testdata/official_apps_golden.json"
 
@@ -219,9 +219,16 @@ func resolveManifestAgainstRegistry(t *testing.T, id string, m Manifest, core co
 	if m.Providers == nil {
 		return
 	}
+	descs := contracts.BuiltinDescriptors()
 	for _, c := range m.Providers.CallableContracts() {
-		if e, ok := core.Providers[c]; !ok || e.State == contracts.StateRemoved {
-			t.Errorf("%s: provider contract %q missing/removed in core registry (state=%q)", id, c, e.State)
+		if e, ok := core.Providers[c]; ok {
+			if e.State == contracts.StateRemoved {
+				t.Errorf("%s: provider contract %q removed in core registry", id, c)
+			}
+			continue
+		}
+		if d, ok := descs.Lookup(c); !ok || d.Status == contracts.StateRemoved {
+			t.Errorf("%s: provider contract %q missing/removed in core registry (status=%q)", id, c, d.Status)
 		}
 	}
 	for _, a := range m.Providers.UIActions {

@@ -243,6 +243,9 @@ type MailboxAddressResolver func(ctx context.Context, tenantID, mailboxID int64)
 type PluginCallBuildEnv struct {
 	// Pool 是平台库连接池（可能为 nil，工厂应返回 (nil, nil) 表示跳过注册）。
 	Pool *pgxpool.Pool
+	// AppPool 是租户/成员库连接池（URMAIL_DATABASE_URL，以 urmail_app 登录）；
+	// nil 时回退到 Pool（测试或超级用户连接）。
+	AppPool *pgxpool.Pool
 	// Logger 是网关日志。
 	Logger *zap.Logger
 	// MailOps 是 core:mail@1 能力实现（由 urmaild 注入；nil 时跳过注册）。

@@ -302,6 +302,16 @@ export function clearApiEtagCache(): void {
   etagCache.clear();
 }
 
+/** Drop cached ETag entries whose request path starts with `pathPrefix`. */
+export function clearApiEtagCacheForPathPrefix(pathPrefix: string): void {
+  const needle = ` ${pathPrefix}`;
+  for (const key of etagCache.keys()) {
+    if (key.includes(needle)) {
+      etagCache.delete(key);
+    }
+  }
+}
+
 /** Test hook: drop every cached ETag entry. */
 export function clearEtagCacheForTests(): void {
   clearApiEtagCache();

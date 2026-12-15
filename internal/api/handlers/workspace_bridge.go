@@ -71,6 +71,8 @@ type bridgeCollections interface {
 type WorkspaceBridgeHandler struct {
 	recovery     recoveryHolder
 	PlatformPool *db.Pool
+	// AppPool 是租户/成员库连接池（urmail_app 角色），供集合成员路径事务使用；nil 时回退到 PlatformPool。
+	AppPool *db.Pool
 	// Plugins 解析应用记录；为空时按 PlatformPool 构造。
 	Plugins PluginResolver
 	// Access 复核启用范围与成员授予 scope；为空时按 PlatformPool 构造。
@@ -120,7 +122,11 @@ func (h *WorkspaceBridgeHandler) build() {
 			}
 		}
 		if h.Collections == nil {
-			h.Collections = collectionsBridge{svc: collectionsvc.NewService(pool.Pool)}
+			var opts []collectionsvc.Option
+			if h.AppPool != nil && h.AppPool.Pool != nil {
+				opts = append(opts, collectionsvc.WithMemberPool(h.AppPool.Pool))
+			}
+			h.Collections = collectionsBridge{svc: collectionsvc.NewService(pool.Pool, opts...)}
 		}
 	})
 }

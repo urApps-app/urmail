@@ -561,6 +561,7 @@ func New(opts Options) *gin.Engine {
 		syncHandler := &handlers.WorkspaceSyncHandler{Engine: opts.SyncEngine, Pool: opts.PlatformPool, Auth: mailboxNative.Auth}
 		workspacePlatformHandler := &handlers.WorkspacePlatformHandler{
 			PlatformPool: opts.PlatformPool,
+			AppPool:      opts.AppPool,
 			Native:       mailboxNative,
 			Provider:     davSources.Provider,
 			Sync:         syncHandler,
@@ -744,9 +745,9 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
 			// Host Bridge data.query / data.write: member-delegated access for iframe apps (M2-C).
-			(&handlers.WorkspaceBridgeHandler{PlatformPool: opts.PlatformPool}).RegisterRoutes(mailboxAuthed)
+			(&handlers.WorkspaceBridgeHandler{PlatformPool: opts.PlatformPool, AppPool: opts.AppPool}).RegisterRoutes(mailboxAuthed)
 			// 声明式应用（local.*）的成员数据面：views / query / actions（M2-B）。
-			(&handlers.DeclarativeRuntimeHandler{PlatformPool: opts.PlatformPool}).RegisterRoutes(mailboxAuthed)
+			(&handlers.DeclarativeRuntimeHandler{PlatformPool: opts.PlatformPool, AppPool: opts.AppPool}).RegisterRoutes(mailboxAuthed)
 			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
@@ -1398,11 +1399,10 @@ func i18nCatalog(opts Options) gin.HandlerFunc {
 				raw = mergePluginI18nDicts(raw, pluginLocalesList, locale)
 			}
 		}
-		// REVIEW-FE-002: the 214KB locale catalog was re-downloaded on
-		// every cold start with no caching. Content-hash ETag + immutable
-		// cache headers: the catalog is build-constant, so a matching
-		// If-None-Match answers 304 with zero body and browsers keep the
-		// cached copy for the asset lifetime.
+		// Content-hash ETag + no-cache: the catalog dynamically merges plugin
+		// i18n dictionaries from PostgreSQL, so clients must revalidate on each
+		// request (304 with zero body when unchanged) while immediately picking
+		// up plugin installs, upgrades, and removals.
 		body, err := json.Marshal(raw)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
@@ -1411,7 +1411,7 @@ func i18nCatalog(opts Options) gin.HandlerFunc {
 		sum := sha256.Sum256(body)
 		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 		c.Header("ETag", etag)
-		c.Header("Cache-Control", "public, max-age=3600, must-revalidate")
+		c.Header("Cache-Control", "public, no-cache")
 		if matches := c.Request.Header.Get("If-None-Match"); matches != "" {
 			for _, candidate := range strings.Split(matches, ",") {
 				if strings.TrimSpace(candidate) == etag {

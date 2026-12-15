@@ -332,14 +332,21 @@ func TestOfficialManifestsStillPass(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: ParseManifest: %v", name, err)
 		}
-		if len(m.EventsPublished) != 0 || (m.Providers != nil && len(m.Providers.Ext) != 0) {
-			t.Fatalf("%s must not use new fields", name)
+		if len(m.EventsPublished) != 0 {
+			t.Fatalf("%s must not publish custom events yet", name)
 		}
-		for _, core := range []contracts.CoreContracts{
-			contracts.CurrentCoreContracts("2.6.0"),
+		if name != "external-mail" && m.Providers != nil && len(m.Providers.Ext) != 0 {
+			t.Fatalf("%s must not use providers.ext", name)
+		}
+		cores := []contracts.CoreContracts{
 			contracts.CurrentCoreContracts("2.7.0"),
 			contracts.CurrentContracts("2.7.0", contracts.ExtensionSnapshot{}),
-		} {
+			contracts.CurrentCoreContracts("2.9.1"),
+		}
+		if name != "external-mail" {
+			cores = append([]contracts.CoreContracts{contracts.CurrentCoreContracts("2.6.0")}, cores...)
+		}
+		for _, core := range cores {
 			rep := evaluateManifestCompat(core, m)
 			if !rep.Compatible || len(rep.ContractStates) != 0 {
 				t.Fatalf("%s on core %s: %+v", name, core.UrmailVersion, rep)

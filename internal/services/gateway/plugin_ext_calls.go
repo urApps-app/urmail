@@ -18,14 +18,14 @@ import (
 
 func init() {
 	RegisterPluginCallFactory(func(env PluginCallBuildEnv) (PluginCallHandler, error) {
-		ext := pluginExtFor(env.Pool, env.Logger)
+		ext := pluginExtFor(env.Pool, env.Logger, env.AppPool)
 		if ext == nil {
 			return nil, ErrPluginCallHandlerUnavailable
 		}
 		return &jobsCallHandler{svc: ext.jobs}, nil
 	})
 	RegisterPluginCallFactory(func(env PluginCallBuildEnv) (PluginCallHandler, error) {
-		ext := pluginExtFor(env.Pool, env.Logger)
+		ext := pluginExtFor(env.Pool, env.Logger, env.AppPool)
 		if ext == nil {
 			return nil, ErrPluginCallHandlerUnavailable
 		}

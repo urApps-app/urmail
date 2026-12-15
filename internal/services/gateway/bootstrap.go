@@ -344,7 +344,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:            pluginSvc,
-		Calls:                   BuildPluginCallRegistry(PluginCallBuildEnv{Pool: platformPool, Logger: logger, MailOps: opts.MailOps, AppTools: appToolsSvc, MailboxAddress: opts.MailboxAddress}),
+		Calls:                   BuildPluginCallRegistry(PluginCallBuildEnv{Pool: platformPool, AppPool: pool, Logger: logger, MailOps: opts.MailOps, AppTools: appToolsSvc, MailboxAddress: opts.MailboxAddress}),
 		PluginHostBaseURL:       pluginHostBaseURL,
 		PluginHostControlSecret: pluginsecret.HostControl(os.Getenv, nil),
 		SiteBaseURL:             siteBaseURL,
@@ -426,7 +426,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		PluginHostBaseURL:  pluginHostBaseURL,
 		PluginHost:         pluginHostDeps,
 		PluginSafeMode:     &pgPluginHookSafeModeStore{pool: platformPool},
-		PluginExt:          pluginExtFor(platformPool, logger),
+		PluginExt:          pluginExtFor(platformPool, logger, pool),
 		PluginHostControl: &PluginHostControlDeps{
 			InternalSecret: pluginHostControlSecret(logger),
 			Store: &pgPluginHostControlStore{

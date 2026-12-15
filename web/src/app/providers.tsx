@@ -15,7 +15,7 @@ import {
 } from "react";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { request } from "@/lib/api/client";
+import { clearApiEtagCacheForPathPrefix, request } from "@/lib/api/client";
 
 /**
  * The message catalogue is served by the backend so that there is exactly one
@@ -75,6 +75,39 @@ async function loadCatalogue(locale: string): Promise<Record<string, string>> {
 
   inFlightCatalogueLoads.set(locale, task);
   return task;
+}
+
+/**
+ * Drop cached i18n catalogues (including `/api/v1/i18n/*` ETag entries),
+ * re-fetch the active locale from the backend, and notify React subscribers so
+ * newly installed/upgraded plugin translations appear immediately without a
+ * full page reload.
+ */
+export async function refreshI18nCatalogue(
+  targetLocale?: string,
+): Promise<void> {
+  const locale = targetLocale || i18n.language || preferredLocale();
+  adaptedCatalogueCache.clear();
+  inFlightCatalogueLoads.clear();
+  clearApiEtagCacheForPathPrefix("/api/v1/i18n/");
+  if (i18n.isInitialized) {
+    for (const candidate of ["zh-CN", "en"]) {
+      if (
+        candidate !== locale &&
+        i18n.hasResourceBundle(candidate, "translation")
+      ) {
+        i18n.removeResourceBundle(candidate, "translation");
+      }
+    }
+  }
+  const catalogue = await loadCatalogue(locale);
+  if (!i18n.isInitialized || Object.keys(catalogue).length === 0) {
+    return;
+  }
+  i18n.addResourceBundle(locale, "translation", catalogue, false, true);
+  if (i18n.language === locale) {
+    await i18n.changeLanguage(locale);
+  }
 }
 
 export function I18nProvider({

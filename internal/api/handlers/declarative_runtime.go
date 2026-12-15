@@ -29,6 +29,8 @@ import (
 type DeclarativeRuntimeHandler struct {
 	recovery     recoveryHolder
 	PlatformPool *db.Pool
+	// AppPool 是租户/成员库连接池（urmail_app 角色），供声明式集合成员路径事务使用；nil 时回退到 PlatformPool。
+	AppPool *db.Pool
 	// Runtime 可注入（测试）；为空时由 PlatformPool 装配。
 	Runtime *declarative.Runtime
 
@@ -51,7 +53,7 @@ func (h *DeclarativeRuntimeHandler) runtime() *declarative.Runtime {
 		if h.Runtime != nil {
 			return
 		}
-		rt, err := declarative.NewPGRuntime(h.PlatformPool)
+		rt, err := declarative.NewPGRuntime(h.PlatformPool, h.AppPool)
 		if err != nil || rt == nil {
 			h.buildErr = true
 			return

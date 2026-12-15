@@ -45,10 +45,14 @@ var collectionOps = map[string]PluginCallOpMeta{
 
 func init() {
 	RegisterPluginCallFactory(func(env PluginCallBuildEnv) (PluginCallHandler, error) {
-		if env.Pool == nil {
+		if env.Pool == nil && env.AppPool == nil {
 			return nil, ErrPluginCallHandlerUnavailable
 		}
-		return &collectionsCallHandler{svc: collectionsvc.NewService(env.Pool)}, nil
+		var opts []collectionsvc.Option
+		if env.AppPool != nil {
+			opts = append(opts, collectionsvc.WithMemberPool(env.AppPool))
+		}
+		return &collectionsCallHandler{svc: collectionsvc.NewService(env.Pool, opts...)}, nil
 	})
 }
 

@@ -43,6 +43,21 @@ func TestHealthzAndOpenRoutes(t *testing.T) {
 	if w2.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", w2.Code)
 	}
+	if cc := w2.Header().Get("Cache-Control"); cc != "public, no-cache" {
+		t.Errorf("Cache-Control = %q, want %q", cc, "public, no-cache")
+	}
+	etag := w2.Header().Get("ETag")
+	if etag == "" {
+		t.Errorf("expected non-empty ETag on /api/v1/i18n/zh-CN")
+	} else {
+		w2NotMod := httptest.NewRecorder()
+		req2NotMod, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/i18n/zh-CN", nil)
+		req2NotMod.Header.Set("If-None-Match", etag)
+		engine.ServeHTTP(w2NotMod, req2NotMod)
+		if w2NotMod.Code != http.StatusNotModified {
+			t.Errorf("expected 304 for matching ETag, got %d", w2NotMod.Code)
+		}
+	}
 
 	// 3. Test Protected Route without token -> 401 Unauthorized
 	w3 := httptest.NewRecorder()

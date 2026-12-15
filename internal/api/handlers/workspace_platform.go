@@ -40,6 +40,8 @@ type WorkspacePlatformHandler struct {
 	recovery     recoveryHolder
 	badges       badgeGuard
 	PlatformPool *db.Pool
+	// AppPool 是租户/成员库连接池（urmail_app 角色），供集合搜索成员路径事务使用；nil 时回退到 PlatformPool。
+	AppPool *db.Pool
 	Native       *MailboxNativeHandler
 	Directory    *org.Service
 	Provider     WorkspaceProviderCaller
@@ -528,7 +530,11 @@ func (h *WorkspacePlatformHandler) collectionsSearchSource(sess mailbox.Session,
 		if h.PlatformPool == nil || h.PlatformPool.Pool == nil {
 			return workspace.SearchSource{}, false
 		}
-		svc = collectionsvc.NewService(h.PlatformPool.Pool)
+		var opts []collectionsvc.Option
+		if h.AppPool != nil && h.AppPool.Pool != nil {
+			opts = append(opts, collectionsvc.WithMemberPool(h.AppPool.Pool))
+		}
+		svc = collectionsvc.NewService(h.PlatformPool.Pool, opts...)
 	}
 	return workspace.SearchSource{
 		ID:        "collections",

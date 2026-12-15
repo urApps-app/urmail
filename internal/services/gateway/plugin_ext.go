@@ -46,7 +46,8 @@ var (
 )
 
 // pluginExtFor 返回 pool 对应的装配单例；pool 为 nil 时返回 nil。
-func pluginExtFor(pool *pgxpool.Pool, logger *zap.Logger) *pluginExt {
+// 可选的 appPool 用于声明式集合的成员路径事务（urmail_app 角色）。
+func pluginExtFor(pool *pgxpool.Pool, logger *zap.Logger, appPool ...*pgxpool.Pool) *pluginExt {
 	if pool == nil {
 		return nil
 	}
@@ -71,16 +72,24 @@ func pluginExtFor(pool *pgxpool.Pool, logger *zap.Logger) *pluginExt {
 		logger.Warn("plugin broker activity record failed", zap.Error(err))
 	}}
 	platform := &db.Pool{Pool: pool}
+	var memberPool *db.Pool
+	if len(appPool) > 0 && appPool[0] != nil {
+		memberPool = &db.Pool{Pool: appPool[0]}
+	}
 	jobs := &appext.JobService{Store: jobStore, Plugins: plugins, Access: access}
 	// 声明式应用没有插件宿主：local.* 的任务在核心内执行，其余任务照旧交给宿主。
 	var jobHost appext.JobExecutor = host
-	if rr := declarative.NewPGReminderRunner(platform); rr != nil {
+	if rr := declarative.NewPGReminderRunner(platform, memberPool); rr != nil {
 		jobHost = &declarative.JobExecutor{Fallback: host, Runner: rr}
+	}
+	var scannerOpts []collectionsvc.Option
+	if memberPool != nil {
+		scannerOpts = append(scannerOpts, collectionsvc.WithMemberPool(memberPool.Pool))
 	}
 	ext := &pluginExt{
 		jobs: jobs,
 		reminders: &declarative.Scheduler{
-			Apps: plugins, Scanner: collectionsvc.NewService(pool), Jobs: jobs,
+			Apps: plugins, Scanner: collectionsvc.NewService(pool, scannerOpts...), Jobs: jobs,
 			Directory: declarative.NewPGDirectory(pool), Logger: logger.Named("declarative-reminders"),
 			Paused: config.RestoreQuarantined,
 		},
