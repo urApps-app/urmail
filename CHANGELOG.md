@@ -2,6 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.9.0] - 2026-12-15
+
+### 新特性与架构演进
+- **MCP 独立插件化（`mcp.server@1` 单例契约与核心薄网关）**：将 MCP 协议层、工具路由与破坏性操作二次确认从核心彻底剥离为官方独立 WASM 插件 `urmail-mcp`（导出 `on_mcp_http`，仅限官方签名包 `urmail-official`，要求 `compatibility.urmail_version: ">=2.9.0"`）。核心仅保留薄网关 `/mcp`（仅认 OAuth 2.1 Bearer 与 PAT `urp_`，拒收浏览器 Cookie 与管理员 `urk_` 密钥，响应头白名单过滤，Safe Mode 返回 `503`）与路径级 RFC 9728 发现 `/.well-known/oauth-protected-resource/mcp`；未安装或未启用 `mcp.server@1` 插件时均直接返回 `404`。
+- **新增 `core:mail@1` 与 `core:app_tools@1` 宿主能力**：经通用 `host_call` 提供成员邮箱统一数据与发信操作（`folders.list` / `messages.*` / `threads.get` / `labels.*` / `drafts.create` / `recipients.check_known`，基于 `MasterUserDialer` 与 master-auth SMTP，不依赖 `plugin_account_links`）及跨插件 `mcp.tool@1` 安全代理（`tools.list` / `tools.call`，4 层鉴权、单工具 30/min 与单邮箱 120/min 限流、Safe Mode 拦截、输出截断与脱敏元数据审计）。
+- **三方 Scope 交集硬拦截**：转发 `/mcp` 至 `on_mcp_http` 时将调用方令牌的 `CallerScopes` 与 `EnforceCallerScopes: true` 签入 `X-Urmail-Call-Context`，在 `POST /api/plugin/v1/call` 强制校验「调用方令牌 ∩ 插件获批 ∩ 成员委托」三方交集（`*:delete` 与 `apps:destructive` 拒绝通配符，空 Scope 默认 fail-closed），并在 `on_mcp_http` 内封堵旧 `host_api_call` 旁路（仅放行 `GET /api/plugin/v1/self/config`）。
+- **统一 22 项成员 OAuth 2.1 / PAT Scope**：对齐服务端授权、RFC 9728 / Authorization Server 元数据、PAT 签发、Webmail OAuth 授权页与前端选择器及双语 i18n，覆盖邮件、日历、联系人、组织目录、任务、笔记、个人资料与插件工具（`apps:read` / `apps:write` / `apps:destructive`）。
+- **核心清理与迁移 `0272`**：移除内置 `internal/services/mcp`、`internal/services/integration/mcptools` 及前端 `/workspace/mcp-confirmations` 页面与关联 i18n；新增可逆迁移 `0272_drop_mcp_tool_confirmations` 删除核心 `integration.mcp_tool_confirmations` 表。
+
 ## [2.8.0] - 2026-12-14
 
 ### 新特性与优化

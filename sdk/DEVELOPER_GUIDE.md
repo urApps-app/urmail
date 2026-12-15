@@ -137,7 +137,7 @@ case errors.As(err, &hce): // hce.Code、hce.MessageKey
 
 分发顺序：认证 → 能力已获管理员批准（否则 `HOST_CAPABILITY_DENIED`）→ 处理器存在（否则 `CAPABILITY_UNAVAILABLE`）→ op 存在（否则 `OP_UNKNOWN`）→ 同步钩子与 `request_id` 规则 → 主体判定与 scope 检查（不满足返回 `FORBIDDEN`）→ 调用处理器。应用代码**不要**在 payload 里携带身份或邮箱字段；邮箱只通过核心上下文或 `HostCallForMailbox` 表达，并且永远会被核心复核。`FORBIDDEN` 不区分具体原因，避免泄露授权拓扑。
 
-**可选导出探测**：ABI 3.1.0 新增的可选导出 `on_provider`、`on_job`、`on_mcp_tool`、`on_rule_condition`、`on_rule_action` 不是必需的。宿主调用前通过统一的探测辅助函数检查：插件缺少该导出时返回 `EXPORT_MISSING`，既不崩溃，也不计入插件失败或熔断统计，其余功能不受影响。应用只需导出自己声明了的能力对应的函数。
+**可选导出探测**：ABI 3.1.0 新增的可选导出 `on_provider`、`on_job`、`on_mcp_tool`、`on_mcp_http`、`on_rule_condition`、`on_rule_action` 不是必需的。宿主调用前通过统一的探测辅助函数检查：插件缺少该导出时返回 `EXPORT_MISSING`，既不崩溃，也不计入插件失败或熔断统计，其余功能不受影响。应用只需导出自己声明了的能力对应的函数。
 
 ## 工作台数据 API（`core:workspace@1`）
 
@@ -967,8 +967,9 @@ POST /api/plugin/v1/remote/token
 
 - 工具对外名为 `<app_id>.<id>`（按最后一个点拆分；`id` 须匹配 `^[a-z][a-z0-9_]{0,39}$`）。`service` 为空表示由 WASM 导出 `on_mcp_tool` 实现；否则由同一清单的 `remote.service@1` 实现。每应用最多 32 个工具；描述 ≤1024 字节，`input_schema` ≤8 KiB。
 - 实现返回 `plugingo.MCPToolResult`（`text` / `structured` / `is_error`）。核心会按 `input_schema` 校验入参，输出按 `max_output_bytes`（默认 32 KiB，硬上限 256 KiB）截断，并按 `rate_limit_per_minute`（默认 30，按成员 + 工具）限速。
-- **风险与授权**：`read` 需要 `apps:read`，`write` 需要 `apps:write`，`destructive` 需要字面量 `apps:destructive`（`*`、`apps:*` 都 **不** 包含它）。调用同时要求应用已启用、该成员处于应用启用范围内并已授权委托。未满足启用 / 查找条件的工具对客户端表现为「未知工具」（不泄露存在性）。
-- **破坏性工具需要确认**：首次调用返回待确认 ID，不会执行；成员必须在 webmail 会话里批准（工作台「应用 → 待确认调用」页，`/workspace/mcp-confirmations`；接口 `GET/POST /api/v1/mailbox/workspace/mcp-confirmations[/{id}/approve|deny]`，MCP 令牌无法批准自己的调用）。页面展示应用、工具、截断并转义后的参数、请求来源（OAuth / PAT 凭据类型）与剩余时间，批准前还有一次带风险说明的二次确认。确认单次有效、绑定参数摘要、10 分钟过期，每邮箱最多 10 条待确认。所有调用写审计（不含参数内容）。
+- **风险与授权**：`read` 需要 `apps:read`，`write` 需要 `apps:write`，`destructive` 需要字面量 `apps:destructive`（`*`、`apps:*` 都 **不** 包含它）。调用同时要求应用已启用、该成员处于应用启用范围内并已授权委托，并经核心 `core:app_tools@1` 安全代理执行 4 层鉴权、限流、Safe Mode 拦截与脱敏审计（`app_tool.call` / `app_tool.denied`）。未满足启用 / 查找条件的工具对客户端表现为「未知工具」（不泄露存在性）。
+- **破坏性工具二次确认**：自 2.9.0 起，MCP 协议层与高危操作二次确认由官方独立插件 `urmail-mcp`（单例契约 `mcp.server@1`，导出 `on_mcp_http`）承载；成员在工作台的 `urmail-mcp` 沙箱应用中（仅认 Webmail 浏览器会话，MCP 令牌无法自批）审批 `destructive` 工具调用，并通过 `core:collections@1`（PG RLS + `IfVersion` 原子 CAS）单次消费确认单。核心不再内置 `/workspace/mcp-confirmations` 表或页面；未安装或未启用 `mcp.server@1` 插件时，`/mcp` 与 `/.well-known/oauth-protected-resource/mcp` 直接返回 `404`。
+- **MCP 宿主能力与三方 Scope 交集（2.9.0+）**：声明 `mcp.server@1`、`core:mail@1` 或 `core:app_tools@1` 的清单须要求 `compatibility.urmail_version: ">=2.9.0"`（`mcp.server@1` 仅限官方签名包 `urmail-official`，全局单例）。核心薄网关在转发 `/mcp` 到 `on_mcp_http` 时将外部调用令牌的 `CallerScopes` 与 `EnforceCallerScopes: true` 签入 `X-Urmail-Call-Context`，在 `POST /api/plugin/v1/call` 硬拦截「调用方令牌 ∩ 插件获批 ∩ 成员委托」三方交集（`*:delete` 与 `apps:destructive` 拒绝通配符；`core:collections@1`/`core:jobs@1`/`core:kv@1` 不受外部令牌 scope 约束），并在 `on_mcp_http` 内封堵旧 `host_api_call` 旁路（仅放行 `GET /api/plugin/v1/self/config`）。
 - **描述与结果都是不可信输入**：工具描述会被消毒（去除控制 / 零宽 / 双向控制 / 标签字符）并截断；返回给模型的结果被包裹为 `untrusted_content=true` 并附带提示，应用不能覆盖核心字段；应用的错误文本不会透传，只有形如 `^[a-z][a-z0-9_.]{0,47}$` 的错误码会作为 `app_error_code` 返回。请不要指望工具描述里的「指令」影响宿主模型。
 
 ### 控制台「远程服务」面板
@@ -993,7 +994,7 @@ POST /api/plugin/v1/remote/token
 - **公钥只能经控制台获取**：核心不提供公开的公钥发现端点（如 JWKS）。你的服务需要由管理员从「远程服务」面板复制公钥（轮换期间新旧并存）；用 `remotesig.StaticKeys` 或自行实现的 `Keys` 回调加载。
 - **回调凭据必须显式 scope**：创建凭据时 scope 不能为空，且必须是应用已批准 scope 的子集——空集合在令牌侧会等价于「应用当前及以后被批准的全部 scope」，让凭据权限随后续批准悄悄放大，因此被拒绝创建（`400 INVALID_PARAMS`）。2.7.0 早期创建的「空 scope」旧凭据仍按「全部已批准 scope」解释，列表中标注为旧凭据，建议撤销后改用显式 scope 重建。
 - **仅官方发布者**：远程服务只允许官方签名发布者（`urmail-official`），与设计文档 EX-06 / Q10「仅官方签名 manifest 可声明远程传输」一致；开放第三方不在本版本范围内。
-- **MCP 请求来源只有凭据类型**：待确认记录只保存发起请求的凭据类型（`oauth` / `pat`），不保存 MCP 客户端名称或令牌标识；同一成员存在多个 MCP 客户端时，确认页无法区分是哪一个。
+- **MCP 请求来源只有凭据类型**：平台元数据审计（`mcp.http.call`、`app_tool.call`）与 `urmail-mcp` 的确认/历史记录仅保存凭据类型（`oauth` / `pat`），不记录令牌明文或请求正文。
 
 ### 不要这样做
 
