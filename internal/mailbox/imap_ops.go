@@ -80,7 +80,15 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	filtered := criteria != "ALL" || onlyUndated || hasAttachment
 	criteria = visibleSearchCriteria(criteria)
 
-	var ordered []uint32
+	var (
+		ordered             []uint32
+		page                []uint32
+		next                uint32
+		cursorReset         bool
+		total               int
+		paginatedAttachment bool
+		attachmentTruncated bool
+	)
 	serverSorted := false
 	// allSummaries caches summaries fetched for sort/thread fallbacks.
 	var allSummaries []MessageSummary
@@ -91,13 +99,31 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	if opts.SortBy != "" && opts.SortBy != "date" {
 		if uids, sortErr := c.uidSort(ctx, criteria, imapSortKey(opts.SortBy, opts.SortDesc)); sortErr == nil && uids != nil {
 			if hasAttachment || filenameFilter != "" {
-				uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
-				if err != nil {
-					return ListResult{}, err
+				if len(uids) > MaxFullAttachmentScanUIDs {
+					res, scanErr := c.filterAttachmentUIDsPaginated(ctx, folder, uids, filenameFilter, onlyUndated, opts.CursorUID, opts.Offset, opts.Limit)
+					if scanErr != nil {
+						return ListResult{}, scanErr
+					}
+					page, next, total, cursorReset, attachmentTruncated = res.page, res.nextCursor, res.total, res.cursorReset, res.truncated
+					paginatedAttachment = true
+					ordered = page
+					if ordered == nil {
+						ordered = []uint32{}
+					}
+					serverSorted = true
+					matched = len(uids)
+				} else {
+					uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
+					if err != nil {
+						return ListResult{}, err
+					}
+					ordered, serverSorted = uids, true
+					matched = len(uids)
 				}
+			} else {
+				ordered, serverSorted = uids, true
+				matched = len(uids)
 			}
-			ordered, serverSorted = uids, true
-			matched = len(uids)
 		} else if c.closed {
 			if ctx.Err() != nil {
 				return ListResult{}, ctx.Err()
@@ -110,63 +136,82 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		if err != nil {
 			return ListResult{}, err
 		}
-		if hasAttachment || filenameFilter != "" {
-			uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
-			if err != nil {
-				return ListResult{}, err
+		if (hasAttachment || filenameFilter != "") && len(uids) > MaxFullAttachmentScanUIDs {
+			// Scan newest-first (descending UIDs) unless ascending order was requested.
+			if opts.SortBy == "" || opts.SortDesc {
+				for i, j := 0, len(uids)-1; i < j; i, j = i+1, j-1 {
+					uids[i], uids[j] = uids[j], uids[i]
+				}
 			}
-		}
-		// Newest first for arrival order; SortSummaries reorders as needed.
-		for i, j := 0, len(uids)-1; i < j; i, j = i+1, j-1 {
-			uids[i], uids[j] = uids[j], uids[i]
-		}
-		ordered = uids
-		matched = len(uids)
-		if opts.SortBy != "" && opts.SortBy != "date" {
-			// Keep full summaries only when a bounded thread fallback may reuse them.
-			if opts.Thread && matched > 0 && matched <= MaxSortScan {
-				if allSummaries, err = c.uidFetchSummaries(ctx, ordered); err != nil {
+			res, scanErr := c.filterAttachmentUIDsPaginated(ctx, folder, uids, filenameFilter, onlyUndated, opts.CursorUID, opts.Offset, opts.Limit)
+			if scanErr != nil {
+				return ListResult{}, scanErr
+			}
+			page, next, total, cursorReset, attachmentTruncated = res.page, res.nextCursor, res.total, res.cursorReset, res.truncated
+			paginatedAttachment = true
+			ordered = page
+			if ordered == nil {
+				ordered = []uint32{}
+			}
+			matched = len(uids)
+		} else {
+			if hasAttachment || filenameFilter != "" {
+				uids, err = c.filterAttachmentUIDsWithFilter(ctx, uids, filenameFilter)
+				if err != nil {
 					return ListResult{}, err
 				}
-				SortSummaries(allSummaries, opts.SortBy, opts.SortDesc)
-				ordered = ordered[:0]
-				for _, s := range allSummaries {
-					ordered = append(ordered, s.UID)
+			}
+			// Newest first for arrival order; SortSummaries reorders as needed.
+			for i, j := 0, len(uids)-1; i < j; i, j = i+1, j-1 {
+				uids[i], uids[j] = uids[j], uids[i]
+			}
+			ordered = uids
+			matched = len(uids)
+			if opts.SortBy != "" && opts.SortBy != "date" {
+				// Keep full summaries only when a bounded thread fallback may reuse them.
+				if opts.Thread && matched > 0 && matched <= MaxSortScan {
+					if allSummaries, err = c.uidFetchSummaries(ctx, ordered); err != nil {
+						return ListResult{}, err
+					}
+					SortSummaries(allSummaries, opts.SortBy, opts.SortDesc)
+					ordered = ordered[:0]
+					for _, s := range allSummaries {
+						ordered = append(ordered, s.UID)
+					}
+				} else if ordered, err = c.sortMatchingUIDs(ctx, ordered, opts.SortBy, opts.SortDesc); err != nil {
+					return ListResult{}, err
 				}
-			} else if ordered, err = c.sortMatchingUIDs(ctx, ordered, opts.SortBy, opts.SortDesc); err != nil {
-				return ListResult{}, err
 			}
 		}
 	}
 
-	if opts.SortBy == "date" || onlyUndated {
-		ordered, err = c.senderDateOrder(ctx, folder, ordered, opts.SortBy == "date", opts.SortDesc, onlyUndated)
-		if err != nil {
-			return ListResult{}, err
-		}
-	}
-	total := len(ordered)
-	var page []uint32
-	var next uint32
-	var cursorReset bool
-	if opts.CursorUID != 0 {
-		page, next, cursorReset = PageAfterCursor(ordered, opts.CursorUID, opts.Limit)
-	} else {
-		if opts.Offset >= len(ordered) {
-			page = nil
-		} else {
-			end := opts.Offset + opts.Limit
-			if end > len(ordered) {
-				end = len(ordered)
+	if !paginatedAttachment {
+		if opts.SortBy == "date" || onlyUndated {
+			ordered, err = c.senderDateOrder(ctx, folder, ordered, opts.SortBy == "date", opts.SortDesc, onlyUndated)
+			if err != nil {
+				return ListResult{}, err
 			}
-			page = ordered[opts.Offset:end]
-			if end < len(ordered) {
-				next = ordered[end-1]
+		}
+		total = len(ordered)
+		if opts.CursorUID != 0 {
+			page, next, cursorReset = PageAfterCursor(ordered, opts.CursorUID, opts.Limit)
+		} else {
+			if opts.Offset >= len(ordered) {
+				page = nil
+			} else {
+				end := opts.Offset + opts.Limit
+				if end > len(ordered) {
+					end = len(ordered)
+				}
+				page = ordered[opts.Offset:end]
+				if end < len(ordered) {
+					next = ordered[end-1]
+				}
 			}
 		}
 	}
 	if len(page) == 0 {
-		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset}, nil
+		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset, Truncated: attachmentTruncated}, nil
 	}
 	// Establish the risk before fetching the page: if counting fails, a
 	// successful subsequent page FETCH is required before degrading safely.
@@ -289,6 +334,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		Total:        total,
 		NextCursor:   next,
 		CursorReset:  cursorReset,
+		Truncated:    attachmentTruncated,
 		Sort:         opts.SortBy,
 		ServerSorted: serverSorted,
 		ThreadMode:   threadMode,
@@ -687,6 +733,48 @@ func (c *imapConn) selectMailbox(ctx context.Context, folder string, required bo
 	}
 }
 
+// writeCriteriaCommand writes a tagged IMAP command whose trailing criteria may
+// contain non-ASCII quoted strings, upgrading them to RFC 3501 synchronizing
+// literals and (when charsetOpt is true) inserting CHARSET UTF-8.
+func (c *imapConn) writeCriteriaCommand(tag, prefix, criteria string, charsetOpt bool) error {
+	segments, literals, hasNonASCII := splitIMAPCriteriaLiterals(criteria)
+	first := prefix
+	if charsetOpt && hasNonASCII {
+		first += "CHARSET UTF-8 "
+	}
+	first += segments[0] + "\r\n"
+	if _, err := io.WriteString(c.conn, first); err != nil {
+		return err
+	}
+	for i, lit := range literals {
+		for {
+			line, err := c.r.ReadString('\n')
+			if err != nil {
+				return err
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if strings.HasPrefix(line, "+") {
+				break
+			}
+			if strings.HasPrefix(line, "* ") {
+				continue
+			}
+			if strings.HasPrefix(line, tag+" ") {
+				return imapCommandRejected(line)
+			}
+			return fmt.Errorf("unexpected imap continuation: %s", line)
+		}
+		tail := segments[i+1] + "\r\n"
+		buf := make([]byte, 0, len(lit)+len(tail))
+		buf = append(buf, lit...)
+		buf = append(buf, tail...)
+		if _, err := c.conn.Write(buf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *imapConn) uidSearch(ctx context.Context, criteria string) (_ []uint32, resultErr error) {
 	defer func() { c.finishIMAPError(ctx, resultErr) }()
 	finish := c.guardIO(ctx)
@@ -698,8 +786,9 @@ func (c *imapConn) uidSearch(ctx context.Context, criteria string) (_ []uint32, 
 		criteria = "ALL"
 	}
 	tag := c.nextTag()
-	// criteria is produced only by BuildSearchCriteria (quoted literals).
-	if _, err := io.WriteString(c.conn, tag+" UID SEARCH "+criteria+"\r\n"); err != nil {
+	// criteria originates from BuildSearchCriteria; non-ASCII values trigger
+	// CHARSET UTF-8 and RFC 3501 synchronizing literals.
+	if err := c.writeCriteriaCommand(tag, tag+" UID SEARCH ", criteria, true); err != nil {
 		return nil, err
 	}
 	var lines []string

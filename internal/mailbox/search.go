@@ -3,6 +3,7 @@ package mailbox
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -37,13 +38,23 @@ const (
 //   - text:<text>        → TEXT "<quoted>" (header+body substring)
 //   - bare text / "phr"  → OR SUBJECT "<q>" FROM "<q>" (AND with other criteria)
 //
-// Multiple criteria are ANDed. String literals are always quoteIMAP-escaped;
-// control characters and unknown key: prefixes are rejected. Callers must not
-// append raw user input to the IMAP command — only the returned criteria.
+// Multiple criteria are ANDed. String values are always quoteIMAP-escaped (and
+// transmitted as RFC 3501 literals when non-ASCII); control characters and
+// invalid values for known operators are rejected, while unknown colon-containing
+// tokens (e.g. "Re:", "Fwd:", "14:30", "https://...") are treated as bare search
+// text. Callers must not append raw user input to the IMAP command — only the
+// returned criteria.
 // ListMessages also applies the metadata filter returned by buildSearchPlan.
 func BuildSearchCriteria(q string) (string, error) {
 	criteria, _, err := buildSearchPlan(q)
 	return criteria, err
+}
+
+// QueryHasAttachmentFilter reports whether q requires BODYSTRUCTURE inspection
+// (has:attachment or filename:...). Invalid queries return false.
+func QueryHasAttachmentFilter(q string) bool {
+	_, hasAttachment, filenameFilter, _, err := buildSearchPlanWithMeta(q)
+	return err == nil && (hasAttachment || filenameFilter != "")
 }
 
 func buildSearchPlan(q string) (string, bool, error) {
@@ -89,6 +100,8 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, bool, error) {
 			onlyUndated = true
 		case lower == "has:attachment":
 			hasAttachment = true
+		case hasSearchField(tok, "has"):
+			return "", false, "", false, fmt.Errorf("%w: unsupported has filter", ErrInvalidSearchQuery)
 		case hasSearchField(tok, "label"):
 			val := strings.TrimSpace(searchFieldValue(tok, "label"))
 			if val == "" {
@@ -140,9 +153,6 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, bool, error) {
 				return "", false, "", false, fmt.Errorf("%w: empty text", ErrInvalidSearchQuery)
 			}
 			parts = append(parts, "TEXT "+quoteIMAP(val))
-		case strings.Contains(tok, ":"):
-			// Reject unknown key: prefixes so users cannot smuggle IMAP ops.
-			return "", false, "", false, fmt.Errorf("%w: unsupported field", ErrInvalidSearchQuery)
 		default:
 			bare = append(bare, tok)
 		}
@@ -275,4 +285,49 @@ func tokenizeSearchQuery(q string) ([]string, error) {
 	}
 	flush()
 	return tokens, nil
+}
+
+// splitIMAPCriteriaLiterals converts any non-ASCII quoted strings in an IMAP
+// SEARCH/SORT/THREAD criteria fragment into RFC 3501 synchronizing literals
+// ({N}\r\n<octets>). Pure 7-bit ASCII criteria stay single-segment inline
+// quoted strings with zero continuations.
+func splitIMAPCriteriaLiterals(criteria string) (segments []string, literals [][]byte, hasNonASCII bool) {
+	var cur strings.Builder
+	for i := 0; i < len(criteria); {
+		if criteria[i] == '"' {
+			val, rest, ok := readIMAPString(criteria[i:])
+			if ok {
+				consumed := len(criteria[i:]) - len(rest)
+				if containsNonASCII(val) {
+					hasNonASCII = true
+					cur.WriteByte('{')
+					cur.WriteString(strconv.Itoa(len(val)))
+					cur.WriteByte('}')
+					segments = append(segments, cur.String())
+					cur.Reset()
+					literals = append(literals, []byte(val))
+				} else {
+					cur.WriteString(criteria[i : i+consumed])
+				}
+				i += consumed
+				continue
+			}
+		}
+		if criteria[i] >= 0x80 {
+			hasNonASCII = true
+		}
+		cur.WriteByte(criteria[i])
+		i++
+	}
+	segments = append(segments, cur.String())
+	return segments, literals, hasNonASCII
+}
+
+func containsNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
 }

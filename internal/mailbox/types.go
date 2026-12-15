@@ -120,6 +120,9 @@ type ListResult struct {
 	NextCursor uint32 `json:"next_cursor,omitempty"`
 	// CursorReset indicates that the requested anchor vanished and this is a fresh first page.
 	CursorReset bool `json:"cursor_reset,omitempty"`
+	// Truncated indicates that a bounded metadata scan (e.g. has:attachment on
+	// a large mailbox) stopped early after filling the page or hitting its time budget.
+	Truncated bool `json:"truncated,omitempty"`
 	// Sort is the effective sort key ("" for arrival order); ServerSorted
 	// reports whether IMAP SORT produced the ordering.
 	Sort         string `json:"sort,omitempty"`

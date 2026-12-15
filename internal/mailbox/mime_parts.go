@@ -113,6 +113,7 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	if err == nil && dispParams["filename"] != "" {
 		filename = dispParams["filename"]
 	}
+	filename = decodeMIMEHeader(filename)
 	contentID := strings.Trim(header.Get("Content-ID"), "<> \t\r\n")
 	// Leaf reads are bounded: metadata walks allow the full decoded bound,
 	// attachment downloads pass a tighter per-part cap so an oversized part

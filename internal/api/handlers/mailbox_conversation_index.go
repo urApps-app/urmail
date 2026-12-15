@@ -225,6 +225,12 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client mailbox.Client
 		return false
 	}
 	s := v.scopes[folder]
+	// Large folders with has:attachment / filename: cannot scan every message's
+	// BODYSTRUCTURE up front for the conversation index; fall back to the
+	// newest-first paginated ListMessages path so page 1 returns immediately.
+	if mailbox.QueryHasAttachmentFilter(opts.Query) && s.MessageCount > mailbox.MaxFullAttachmentScanUIDs {
+		return false
+	}
 	scope := s
 	scope.Revision = 0 // The signed cursor carries its independently checked snapshot version.
 	scopeID := conversationScopeID([]ci.Scope{scope}, "list", opts.Query, opts.SortBy, strconv.FormatBool(opts.SortDesc))
@@ -253,6 +259,9 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client mailbox.Client
 	matches, err := v.matches(s, opts.Query)
 	if err != nil {
 		if errors.Is(err, mailbox.ErrInvalidSearchQuery) {
+			if mailbox.QueryHasAttachmentFilter(opts.Query) {
+				return false
+			}
 			authError(c, http.StatusBadRequest, "INVALID_SEARCH_QUERY")
 			return true
 		}

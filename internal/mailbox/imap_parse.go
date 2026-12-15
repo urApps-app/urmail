@@ -396,11 +396,11 @@ func summaryFromAttrs(attrs map[string]string) (MessageSummary, error) {
 	references := fetchReferences(attrs)
 	// Parse the same header both in list rows and in the date index. Dovecot
 	// may unfold or normalize ENVELOPE independently of the original header.
+	// Preserve the ENVELOPE date if header parsing fails on a malformed block.
 	for key, value := range attrs {
 		if !strings.HasPrefix(key, "BODY[HEADER.FIELDS (") || !strings.Contains(key, "DATE") {
 			continue
 		}
-		date = time.Time{}
 		if header, err := mail.ReadMessage(strings.NewReader(nstring(value))); err == nil {
 			date = parseIMAPDate(header.Header.Get("Date"))
 			if strings.Contains(key, "REFERENCES") {

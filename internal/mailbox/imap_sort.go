@@ -3,7 +3,6 @@ package mailbox
 import (
 	"cmp"
 	"context"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,8 +24,9 @@ func (c *imapConn) uidSort(ctx context.Context, criteria, key string) (_ []uint3
 	if criteria == "" {
 		criteria = "ALL"
 	}
-	// criteria originates from BuildSearchCriteria (quoted literals only).
-	if _, err := io.WriteString(c.conn, tag+" UID SORT ("+key+") UTF-8 "+criteria+"\r\n"); err != nil {
+	// criteria originates from BuildSearchCriteria; non-ASCII values are sent
+	// as RFC 3501 synchronizing literals.
+	if err := c.writeCriteriaCommand(tag, tag+" UID SORT ("+key+") UTF-8 ", criteria, false); err != nil {
 		return nil, err
 	}
 	var uids []uint32
@@ -128,7 +128,7 @@ func (c *imapConn) uidThread(ctx context.Context, criteria string) (_ map[uint32
 	if criteria == "" {
 		criteria = "ALL"
 	}
-	if _, err := io.WriteString(c.conn, tag+" UID THREAD REFERENCES UTF-8 "+criteria+"\r\n"); err != nil {
+	if err := c.writeCriteriaCommand(tag, tag+" UID THREAD REFERENCES UTF-8 ", criteria, false); err != nil {
 		return nil, nil, err
 	}
 	var lines []string

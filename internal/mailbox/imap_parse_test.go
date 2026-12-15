@@ -203,3 +203,48 @@ func TestSummaryAttachmentsUseMIMEMetadataNotSize(t *testing.T) {
 		})
 	}
 }
+
+func TestParseMIMEBodyRFC2047AttachmentFilename(t *testing.T) {
+	raw := "MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=bnd\r\n\r\n" +
+		"--bnd\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello\r\n" +
+		"--bnd\r\nContent-Type: application/pdf; name=\"=?UTF-8?B?5ZCI5ZCMMjAyNi5wZGY=?=\"\r\n" +
+		"Content-Disposition: attachment; filename=\"=?UTF-8?B?5ZCI5ZCMMjAyNi5wZGY=?=\"\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		"UERGREFUQQ==\r\n" +
+		"--bnd\r\nContent-Type: application/pdf; name=\"=?GBK?B?us/NrC5wZGY=?=\"\r\n" +
+		"Content-Disposition: attachment\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		"UERGREFUQQ==\r\n" +
+		"--bnd--\r\n"
+	_, _, atts := parseMIMEBody([]byte(raw))
+	if len(atts) != 2 {
+		t.Fatalf("expected 2 attachments, got %#v", atts)
+	}
+	if atts[0].Filename != "合同2026.pdf" {
+		t.Fatalf("atts[0].Filename = %q, want %q", atts[0].Filename, "合同2026.pdf")
+	}
+	if atts[1].Filename != "合同.pdf" {
+		t.Fatalf("atts[1].Filename = %q, want %q", atts[1].Filename, "合同.pdf")
+	}
+	fn, _, data, err := extractMIMEPart([]byte(raw), "2")
+	if err != nil || fn != "合同2026.pdf" || string(data) != "PDFDATA" {
+		t.Fatalf("extractMIMEPart(2) = (%q, %q, %v)", fn, string(data), err)
+	}
+}
+
+func TestSummaryFromAttrsPreservesEnvelopeDateOnMalformedHeader(t *testing.T) {
+	attrs := map[string]string{
+		"UID":                                   "15",
+		"INTERNALDATE":                          `" 2-Dec-2026 16:54:34 +0800"`,
+		"ENVELOPE":                              `("Thu, 3 Dec 2026 11:01:02 +0800" "alert" NIL NIL NIL NIL NIL NIL NIL NIL)`,
+		"BODY[HEADER.FIELDS (REFERENCES DATE)]": quoteIMAP("MalformedHeaderLineWithoutColon\r\n\r\n"),
+	}
+	m, err := summaryFromAttrs(attrs)
+	if err != nil {
+		t.Fatalf("summaryFromAttrs err=%v", err)
+	}
+	if m.Date == nil || m.Date.UTC().Format(time.RFC3339) != "2026-12-03T03:01:02Z" {
+		t.Fatalf("expected ENVELOPE date preserved on malformed header, got %+v", m.Date)
+	}
+}

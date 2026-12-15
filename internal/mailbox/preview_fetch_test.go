@@ -772,3 +772,133 @@ func TestListMessagesRFC8970PreviewRejectionFallsBackToBodyFetch(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePreviewAttr(t *testing.T) {
+	cases := []struct {
+		raw    string
+		want   string
+		wantOK bool
+	}{
+		{`"Instant cached preview"`, "Instant cached preview", true},
+		{`NIL`, "", false},
+		{``, "", false},
+		{`(FUZZY "You're almost out of credits...")`, "You're almost out of credits...", true},
+		{`(FUZZY "百智办公：审批通知")`, "百智办公：审批通知", true},
+		{`(FUZZY NIL)`, "", false},
+		{`(FUZZY "")`, "", false},
+		{`(LAZY "Lazy preview text")`, "Lazy preview text", true},
+		{`(LAZY NIL)`, "", false},
+		{`()`, "", false},
+		{`(FUZZY)`, "", false},
+	}
+	for _, tc := range cases {
+		got, ok := parsePreviewAttr(tc.raw)
+		if ok != tc.wantOK || string(got) != tc.want {
+			t.Fatalf("parsePreviewAttr(%q) = (%q, %v), want (%q, %v)", tc.raw, string(got), ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestListMessagesDovecotFuzzyPreviewWireFormat(t *testing.T) {
+	bodies := map[uint32][]byte{
+		1: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nUnused fallback 1\r\n"),
+		2: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nUnused fallback 2\r\n"),
+		3: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nFallback body rescued cleanly\r\n"),
+		4: []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nUnused fallback 4\r\n"),
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cmds := make(chan string, 64)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		w := bufio.NewWriter(conn)
+		r := bufio.NewReader(conn)
+		_, _ = io.WriteString(w, "* OK ready\r\n")
+		_ = w.Flush()
+		for {
+			line, readErr := r.ReadString('\n')
+			if readErr != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			tag := fields[0]
+			select {
+			case cmds <- strings.TrimSpace(line):
+			default:
+			}
+			switch {
+			case strings.Contains(line, "CAPABILITY"):
+				_, _ = io.WriteString(w, "* CAPABILITY IMAP4rev1 UIDPLUS PREVIEW=FUZZY LITERAL+\r\n"+tag+" OK Capability completed\r\n")
+			case strings.Contains(line, "SELECT"):
+				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "UID SEARCH"):
+				_, _ = io.WriteString(w, "* SEARCH 1 2 3 4\r\n"+tag+" OK\r\n")
+			case strings.Contains(line, "PREVIEW (FUZZY)"):
+				// Dovecot 2.3 wire format: parenthesized (FUZZY <nstring>)
+				_, _ = io.WriteString(w, "* 1 FETCH (UID 1 PREVIEW (FUZZY \"You're almost out of credits...\"))\r\n")
+				lit := "百智办公：合同审批通知"
+				_, _ = fmt.Fprintf(w, "* 2 FETCH (UID 2 PREVIEW (FUZZY {%d}\r\n%s))\r\n", len(lit), lit)
+				_, _ = io.WriteString(w, "* 3 FETCH (UID 3 PREVIEW (FUZZY NIL))\r\n")
+				_, _ = io.WriteString(w, "* 4 FETCH (UID 4 PREVIEW (LAZY \"Lazy preview text\"))\r\n")
+				_, _ = io.WriteString(w, tag+" OK Preview fetch completed\r\n")
+			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):
+				writePreviewFetch(w, line, tag, bodies)
+			case strings.Contains(line, "UID FETCH"):
+				for _, uid := range []uint32{1, 2, 3, 4} {
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (UID %d FLAGS () RFC822.SIZE %d ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL))\r\n", uid, len(bodies[uid]))
+				}
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			default:
+				_, _ = io.WriteString(w, tag+" OK\r\n")
+			}
+			_ = w.Flush()
+			if strings.Contains(line, "LOGOUT") {
+				return
+			}
+		}
+	}()
+
+	client := dialTestClient(t, ln.Addr().String())
+	result, err := client.ListMessages(context.Background(), "INBOX", ListOpts{Preview: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[uint32]string{
+		1: "You're almost out of credits...",
+		2: "百智办公：合同审批通知",
+		3: "Fallback body rescued cleanly",
+		4: "Lazy preview text",
+	}
+	for _, msg := range result.Messages {
+		if msg.Preview != want[msg.UID] {
+			t.Fatalf("uid %d preview = %q, want %q", msg.UID, msg.Preview, want[msg.UID])
+		}
+		if strings.Contains(msg.Preview, "FUZZY") || strings.Contains(msg.Preview, "LAZY") {
+			t.Fatalf("uid %d leaked preview algorithm wrapper: %q", msg.UID, msg.Preview)
+		}
+	}
+
+	var fallbackCmd string
+	for _, cmd := range drainCommands(cmds, 300*time.Millisecond) {
+		if strings.Contains(cmd, "BODY.PEEK[TEXT]<") {
+			fallbackCmd = cmd
+		}
+	}
+	if fallbackCmd == "" {
+		t.Fatal("expected body fallback for (FUZZY NIL)")
+	}
+	if got := requestUIDSet(fallbackCmd); len(got) != 1 || got[0] != 3 {
+		t.Fatalf("fallback command %q must fetch only UID 3, got %v", fallbackCmd, got)
+	}
+}

@@ -169,6 +169,9 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		"thread_mode":   result.ThreadMode,
 		"thread_scope":  result.ThreadScope,
 	}
+	if result.Truncated {
+		body["truncated"] = true
+	}
 	if indexed {
 		body["conversation_mode"] = "individual"
 		body["total_messages"] = result.Total

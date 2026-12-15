@@ -215,11 +215,11 @@ func (c *imapConn) uidFetchServerPreviews(ctx context.Context, uids []uint32) (_
 		if uidErr != nil {
 			continue
 		}
-		rawVal := strings.TrimSpace(attrs["PREVIEW"])
-		if rawVal == "" || strings.EqualFold(rawVal, "NIL") {
+		previewBytes, ok := parsePreviewAttr(attrs["PREVIEW"])
+		if !ok {
 			continue
 		}
-		if cleaned := snippetFromPlainText(string(fetchAttrBytes(rawVal))); cleaned != "" {
+		if cleaned := snippetFromPlainText(string(previewBytes)); cleaned != "" {
 			previews[uid] = cleaned
 		}
 	}
@@ -335,6 +335,36 @@ func quoteIMAPBytes(buf []byte) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// parsePreviewAttr unwraps both flat RFC 8970 PREVIEW values (`"..."`, `NIL`)
+// and parenthesized algorithm-tagged values (`(FUZZY "...")`, `(FUZZY NIL)`,
+// `(LAZY "...")`) emitted by Dovecot 2.3+. Missing, NIL, or empty values return
+// (nil, false) so the caller falls back to body-head extraction.
+func parsePreviewAttr(raw string) ([]byte, bool) {
+	val := strings.TrimSpace(raw)
+	if val == "" || strings.EqualFold(val, "NIL") {
+		return nil, false
+	}
+	if inner, ok := stripOuterParens(val); ok {
+		parts := splitTopLevel(inner)
+		val = ""
+		for i := 1; i < len(parts); i += 2 {
+			cand := strings.TrimSpace(parts[i])
+			if cand != "" && !strings.EqualFold(cand, "NIL") {
+				val = cand
+				break
+			}
+		}
+		if val == "" {
+			return nil, false
+		}
+	}
+	data := fetchAttrBytes(val)
+	if len(data) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 // fetchAttrBytes decodes one FETCH attribute value (NIL, quoted string or atom)

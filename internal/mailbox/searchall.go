@@ -62,18 +62,29 @@ func SearchAllSorted(ctx context.Context, client FolderLister, q string, folders
 		ctx, cancel = context.WithTimeout(ctx, DefaultSearchDeadline)
 		defer cancel()
 	}
+	hasAttQuery := QueryHasAttachmentFilter(q)
 	var merged []MessageSummary
-	for _, name := range names {
+	for i, name := range names {
 		if ctx.Err() != nil {
 			truncated = true
 			break
 		}
-		res, listErr := client.ListMessages(ctx, name, ListOpts{Limit: perFolder, Query: q, SortBy: sortBy, SortDesc: desc})
+		folderCtx := ctx
+		if hasAttQuery && len(names) > 1 {
+			if deadline, ok := ctx.Deadline(); ok {
+				remainingFolders := len(names) - i
+				if rem := time.Until(deadline); rem > 0 && remainingFolders > 0 {
+					perFolderBudget := max(rem/time.Duration(remainingFolders), 500*time.Millisecond)
+					folderCtx = withAttachmentScanBudget(ctx, perFolderBudget)
+				}
+			}
+		}
+		res, listErr := client.ListMessages(folderCtx, name, ListOpts{Limit: perFolder, Query: q, SortBy: sortBy, SortDesc: desc})
 		if listErr != nil || ctx.Err() != nil {
 			truncated = true
 			continue // best-effort per folder
 		}
-		truncated = truncated || res.NextCursor != 0 || res.Total > len(res.Messages)
+		truncated = truncated || res.Truncated || res.NextCursor != 0 || res.Total > len(res.Messages)
 		for _, m := range res.Messages {
 			m.UIDValidity = res.UIDValidity
 			m.Folder = name
