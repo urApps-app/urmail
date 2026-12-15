@@ -3,7 +3,7 @@ import {
   vellumNavItemActive,
 } from "@/features/workspace/components/vellum";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import {
   useQuery,
   useInfiniteQuery,
@@ -25,9 +25,9 @@ import {
   Mail,
   MailOpen,
   Paperclip,
+  Pin,
   Reply,
   Send,
-  Star,
   Tag,
   Trash2,
   type LucideIcon,
@@ -47,6 +47,7 @@ import {
   type ExternalFolderRole,
   type NormalizedExternalFolder,
 } from "../lib/folder-names";
+import { avatarInitial } from "../lib/avatar-initial";
 import { formatFullDate, formatListDate } from "../lib/format-list-date";
 import type { DensityMode } from "../types";
 import { WebmailEmptyState } from "./webmail-empty-state";
@@ -73,6 +74,16 @@ export interface MailSourceComposeRequest {
   inReplyTo?: string;
 }
 
+function avatarToneClass(seed: string): string {
+  const normalized = (seed || "?").trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `ws-mail-avatar-${(hash >>> 0) % 8}`;
+}
+
 function resolveRoleIcon(role: ExternalFolderRole): LucideIcon {
   switch (role) {
     case "inbox":
@@ -88,7 +99,7 @@ function resolveRoleIcon(role: ExternalFolderRole): LucideIcon {
     case "trash":
       return Trash2;
     case "starred":
-      return Star;
+      return Pin;
     case "important":
       return Bookmark;
     case "category_personal":
@@ -100,6 +111,27 @@ function resolveRoleIcon(role: ExternalFolderRole): LucideIcon {
       return Tag;
     default:
       return Folder;
+  }
+}
+
+function resolveRoleIconColorClass(role: ExternalFolderRole): string {
+  switch (role) {
+    case "inbox":
+      return "ws-mail-icon-inbox";
+    case "starred":
+      return "ws-mail-icon-pin";
+    case "drafts":
+      return "ws-mail-icon-drafts";
+    case "sent":
+      return "ws-mail-icon-sent";
+    case "archive":
+      return "ws-mail-icon-archive";
+    case "junk":
+      return "ws-mail-icon-junk";
+    case "trash":
+      return "ws-mail-icon-trash";
+    default:
+      return "";
   }
 }
 
@@ -199,6 +231,7 @@ export function SourceAccountFolderList({
     const key = sourceFolderKey(account, folder.id);
     const isActive = activeFolder === key;
     const Icon = resolveRoleIcon(role);
+    const iconColor = resolveRoleIconColorClass(role);
     const unread = folder.unseen ?? folder.unread ?? folder.unread_count ?? 0;
     const tooltipLabel = `${label}${unread > 0 ? ` (${unread})` : ""}`;
     return (
@@ -214,7 +247,7 @@ export function SourceAccountFolderList({
             isCollapsed ? "justify-center" : "justify-start"
           } ${isActive ? vellumNavItemActive : ""}`}
         >
-          <Icon className="w-4 h-4 shrink-0" />
+          <Icon className={`w-4 h-4 shrink-0 ${iconColor}`} />
           {!isCollapsed && (
             <div className="flex-1 flex items-center justify-between overflow-hidden">
               <span className="truncate">{label}</span>
@@ -336,6 +369,21 @@ function formatAddressList(
     .join(", ");
 }
 
+function primaryRecipientSummary(
+  value: MailboxAddress[] | string | undefined,
+  fallback: string,
+): string {
+  if (!value) return fallback;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || fallback;
+  }
+  if (value.length === 0) return fallback;
+  const first = value[0]?.name || value[0]?.email || "";
+  if (!first) return fallback;
+  return value.length > 1 ? `${first} +${value.length - 1}` : first;
+}
+
 function quotePlainText(text: string): string {
   if (!text) return "";
   return text
@@ -355,6 +403,7 @@ export function MailSourceView({
   onOpenFolders,
   onComposeExternal,
   onRefreshingChange,
+  topBarSlot,
 }: {
   accounts: SourceAccount[];
   activeFolder: string;
@@ -366,10 +415,12 @@ export function MailSourceView({
   onOpenFolders: () => void;
   onComposeExternal?: (request: MailSourceComposeRequest) => void;
   onRefreshingChange?: (refreshing: boolean) => void;
+  topBarSlot?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<SourceMessage | null>(null);
+  const [headerDetailsOpen, setHeaderDetailsOpen] = useState(false);
   const activeSource = parseSourceFolder(activeFolder, accounts);
   const feeds: Feed[] = activeSource
     ? [
@@ -428,11 +479,17 @@ export function MailSourceView({
     return () => onRefreshingChange?.(false);
   }, [page.isRefetching, onRefreshingChange]);
 
+  const selectedKey = selected ? mailKey(selected) : null;
+
+  useEffect(() => {
+    setHeaderDetailsOpen(false);
+  }, [selectedKey]);
+
   const detail = useQuery({
     queryKey: [
       ...workspaceKeys.appContributions(mailbox),
       "mail-source-detail",
-      selected && mailKey(selected),
+      selectedKey,
     ],
     enabled: Boolean(selected?.account),
     retry: false,
@@ -556,22 +613,36 @@ export function MailSourceView({
   const showListPane = isSplit ? true : !selected;
   const showReadingPane = isSplit ? true : Boolean(selected);
 
-  const selectedKey = selected ? mailKey(selected) : null;
+  const selectedSenderName = selected
+    ? cleanSenderName(m?.from ?? selected.from) ||
+      activeSource?.account.email ||
+      "?"
+    : "";
+  const selectedSenderEmail =
+    (m?.from ?? selected?.from)?.[0]?.email?.trim() || "";
+  const selectedAvatarTone = avatarToneClass(
+    selectedSenderEmail || selectedSenderName,
+  );
   const recipientDisplay = formatAddressList(m?.to ?? selected?.to);
+  const recipientShort = primaryRecipientSummary(
+    m?.to ?? selected?.to,
+    t("webmail_next.to_me"),
+  );
   const senderDisplayFull = formatAddressList(m?.from ?? selected?.from);
+  const replyToDisplay = formatAddressList(m?.reply_to);
 
   return (
     <section
       data-testid="mail-source-view"
       data-layout={layout}
       data-density={density}
-      className="flex min-w-0 flex-1 h-full overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
+      className="flex min-w-0 min-h-0 flex-1 h-full overflow-hidden bg-[var(--um-surface)] text-[var(--um-ink)]"
     >
       {/* Pane 2: Message List */}
       <div
         data-testid="mail-source-list-pane"
         style={isSplit ? { width: `${listWidth}px` } : undefined}
-        className={`h-full min-w-0 flex-col border-r border-[var(--um-border)] bg-[var(--um-ground)] ${
+        className={`h-full min-w-0 min-h-0 flex-col border-r border-[var(--um-border)] bg-[var(--ws-mail-list-bg,var(--um-surface))] ${
           !showListPane
             ? "hidden"
             : selected && isSplit
@@ -581,7 +652,8 @@ export function MailSourceView({
                 : "flex flex-1"
         }`}
       >
-        <header className="min-h-[52px] px-4 py-3 border-b border-[var(--um-border)] flex items-center gap-2 shrink-0 bg-[var(--um-ground)]">
+        {topBarSlot}
+        <header className="min-h-[52px] px-4 py-3 border-b border-[var(--um-border)] flex items-center gap-2 shrink-0">
           <Button
             size="sm"
             variant="outline"
@@ -590,7 +662,7 @@ export function MailSourceView({
           >
             {t("page.webmail.folders")}
           </Button>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {activeSource && (
               <span
                 aria-hidden="true"
@@ -599,11 +671,11 @@ export function MailSourceView({
               />
             )}
             <div className="min-w-0">
-              <h2 className="truncate text-base font-semibold leading-tight tracking-[-0.02em] text-[var(--um-ink)]">
+              <h2 className="truncate text-[15px] font-semibold leading-tight tracking-[-0.02em] text-[var(--um-ink-emphasis)]">
                 {activeFolderLabel || activeSource?.account.email}
               </h2>
               {activeSource && (
-                <p className="truncate text-[11px] text-[var(--um-ink-secondary)]">
+                <p className="truncate text-[11px] text-[var(--um-ink-muted)]">
                   {activeSource.account.email}
                 </p>
               )}
@@ -640,7 +712,15 @@ export function MailSourceView({
               {messages.map((msg) => {
                 const key = mailKey(msg);
                 const isSelected = selectedKey === key;
-                const senderName = cleanSenderName(msg.from);
+                const senderName =
+                  cleanSenderName(msg.from) ||
+                  activeSource?.account.email ||
+                  "?";
+                const senderEmail = msg.from?.[0]?.email || "";
+                const avatarTone = avatarToneClass(senderEmail || senderName);
+                const rowAccent = msg.account
+                  ? getAccountColorClass(msg.account, accounts)
+                  : accentClass;
                 const dateShort = formatListDate(msg.date, i18n?.language, {
                   yesterday: t("webmail_next.date_yesterday"),
                 });
@@ -648,7 +728,7 @@ export function MailSourceView({
                 return (
                   <li key={key} className="relative">
                     {isSelected && (
-                      <div className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--brand-primary)]" />
+                      <div className="absolute left-0 top-2 bottom-2 rounded-full w-[3px] bg-[var(--brand-primary)]" />
                     )}
                     <div
                       role="button"
@@ -668,51 +748,51 @@ export function MailSourceView({
                           setSelected(msg);
                         }
                       }}
-                      className={`group flex items-start gap-2 rounded-[10px] cursor-pointer select-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${rowPaddingClass} ${
+                      className={`group flex items-start gap-2.5 rounded-xl cursor-pointer select-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${rowPaddingClass} ${
                         isSelected
-                          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
-                          : "hover:bg-[var(--um-row-hover)]"
+                          ? "ws-mail-row-focus-selected"
+                          : "hover:bg-[var(--ws-mail-row-hover,var(--um-row-hover))]"
                       }`}
                     >
-                      {/* Unread dot + Star slot */}
-                      <div className="flex items-center gap-1.5 pt-1 shrink-0">
-                        <span
-                          className="w-1.5 h-1.5 flex items-center justify-center shrink-0"
-                          aria-hidden={msg.read}
-                        >
-                          {!msg.read && (
+                      {/* Vertical account accent bar + avatar (comfortable) or unread dot */}
+                      {density === "comfortable" ? (
+                        <div className="flex items-center gap-1.5 pt-0.5 shrink-0">
+                          {rowAccent && (
                             <span
-                              data-testid={`source-unread-dot-${msg.id}`}
-                              className="w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]"
+                              aria-hidden="true"
+                              className={`h-7 w-[3px] rounded-full shrink-0 ${rowAccent}`}
                             />
                           )}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid={`source-star-${msg.id}`}
-                          aria-label={t(
-                            msg.starred
-                              ? "workspace.mail_sources.unstar"
-                              : "webmail_next.star",
-                          )}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            operation.mutate({
-                              message: msg,
-                              action: "mark_starred",
-                            });
-                          }}
-                          className="p-0.5 rounded hover:text-[var(--um-star)] transition-colors"
-                        >
-                          <Star
-                            className={`w-3.5 h-3.5 ${
-                              msg.starred
-                                ? "fill-[var(--um-star)] text-[var(--um-star)]"
-                                : "text-[var(--um-ink-secondary)] opacity-60 group-hover:opacity-100"
-                            }`}
-                          />
-                        </button>
-                      </div>
+                          <div className="relative">
+                            <div
+                              aria-hidden="true"
+                              className={`w-8 h-8 rounded-full text-xs font-semibold flex items-center justify-center ${avatarTone}`}
+                            >
+                              {avatarInitial(senderName, senderEmail)}
+                            </div>
+                            {!msg.read && (
+                              <span
+                                data-testid={`source-unread-dot-${msg.id}`}
+                                className="absolute -top-0.5 -left-0.5 w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 pt-1 shrink-0">
+                          <span
+                            className="w-1.5 h-1.5 flex items-center justify-center shrink-0"
+                            aria-hidden={msg.read}
+                          >
+                            {!msg.read && (
+                              <span
+                                data-testid={`source-unread-dot-${msg.id}`}
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]"
+                              />
+                            )}
+                          </span>
+                        </div>
+                      )}
 
                       {/* Main text stack */}
                       <div className="min-w-0 flex-1">
@@ -721,16 +801,16 @@ export function MailSourceView({
                             className={`truncate text-[13px] leading-5 ${
                               msg.read
                                 ? "font-normal text-[var(--um-ink-secondary)]"
-                                : "font-semibold text-[var(--um-ink)]"
+                                : "font-semibold text-[var(--um-ink-emphasis)]"
                             }`}
                           >
-                            {senderName || activeSource?.account.email}
+                            {senderName}
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
                             {msg.has_attachments && (
                               <Paperclip
                                 data-testid={`source-attachment-icon-${msg.id}`}
-                                className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0"
+                                className="w-3.5 h-3.5 text-[var(--um-ink-muted)] shrink-0"
                               />
                             )}
                             <time
@@ -743,18 +823,53 @@ export function MailSourceView({
                           </div>
                         </div>
 
-                        <div
-                          className={`truncate text-[13.5px] leading-5 ${
-                            msg.read
-                              ? "font-normal text-[var(--um-ink)]"
-                              : "font-semibold text-[var(--um-ink)]"
-                          }`}
-                        >
-                          {msg.subject || t("page.webmail.no_subject")}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div
+                            className={`truncate text-[13px] leading-5 ${
+                              msg.read
+                                ? "font-normal text-[var(--um-ink)]"
+                                : "font-semibold text-[var(--um-ink-emphasis)]"
+                            }`}
+                          >
+                            {msg.subject || t("page.webmail.no_subject")}
+                          </div>
+                          <button
+                            type="button"
+                            data-testid={`source-star-${msg.id}`}
+                            aria-label={t(
+                              msg.starred
+                                ? "workspace.mail_sources.unstar"
+                                : "webmail_next.star",
+                            )}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              operation.mutate({
+                                message: msg,
+                                action: "mark_starred",
+                              });
+                            }}
+                            className={`p-0.5 rounded transition-opacity shrink-0 ${
+                              msg.starred
+                                ? "ws-mail-pin-active opacity-100"
+                                : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--um-ink)]"
+                            }`}
+                          >
+                            <Pin
+                              className={`w-3.5 h-3.5 ${
+                                msg.starred ? "fill-current" : ""
+                              }`}
+                            />
+                          </button>
                         </div>
 
                         {density !== "list_only" && msg.snippet && (
-                          <p className="truncate text-xs leading-4 text-[var(--um-ink-muted)] mt-0.5">
+                          <p
+                            className={`text-xs leading-[1.4] text-[var(--um-ink-muted)] mt-0.5 ${
+                              density === "comfortable"
+                                ? "line-clamp-2"
+                                : "truncate"
+                            }`}
+                          >
                             {msg.snippet}
                           </p>
                         )}
@@ -781,10 +896,10 @@ export function MailSourceView({
         </div>
       </div>
 
-      {/* Pane 3: Reading Pane */}
+      {/* Pane 3: Vellum Editorial Reading Pane */}
       <div
         data-testid="mail-source-reading-pane"
-        className={`flex-1 min-w-0 h-full flex-col bg-[var(--um-surface)] overflow-hidden ${
+        className={`flex-1 min-w-0 h-full flex-col ws-mail-canvas overflow-hidden ${
           !showReadingPane
             ? "hidden"
             : !selected && isSplit
@@ -801,187 +916,315 @@ export function MailSourceView({
           />
         ) : (
           <>
-            {/* Reading Toolbar */}
-            <div className="min-h-[50px] px-6 py-2 border-b border-[var(--um-border)] flex flex-wrap items-center gap-1.5 shrink-0 bg-[var(--um-surface)]">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setSelected(null)}
-                className={`h-7 px-2 text-xs gap-1 ${isSplit ? "md:hidden" : ""}`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                {t("action.back")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={!onComposeExternal}
-                onClick={handleReply}
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-              >
-                <Reply className="w-3.5 h-3.5" />
-                {t("webmail_next.reply")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={!onComposeExternal}
-                onClick={handleForward}
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-              >
-                <Forward className="w-3.5 h-3.5" />
-                {t("webmail_next.forward")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={operation.isPending}
-                onClick={() =>
-                  operation.mutate({
-                    message: selected,
-                    action: "mark_starred",
-                  })
-                }
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-              >
-                <Star
-                  className={`w-3.5 h-3.5 ${
+            {/* Minimalist Floating Top Icon Toolbar */}
+            <div className="h-12 px-3 sm:px-5 flex items-center justify-between gap-1.5 shrink-0">
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSelected(null)}
+                  aria-label={t("action.back")}
+                  title={t("action.back")}
+                  className={`ws-mail-toolbar-btn ${isSplit ? "md:hidden" : ""}`}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={operation.isPending}
+                  aria-pressed={selected.starred}
+                  aria-label={t(
                     selected.starred
-                      ? "fill-[var(--um-star)] text-[var(--um-star)]"
-                      : ""
+                      ? "workspace.mail_sources.unstar"
+                      : "webmail_next.star",
+                  )}
+                  title={t(
+                    selected.starred
+                      ? "workspace.mail_sources.unstar"
+                      : "webmail_next.star",
+                  )}
+                  onClick={() =>
+                    operation.mutate({
+                      message: selected,
+                      action: "mark_starred",
+                    })
+                  }
+                  className={`ws-mail-toolbar-btn ${
+                    selected.starred ? "ws-mail-pin-active" : ""
                   }`}
-                />
-                {t(
-                  selected.starred
-                    ? "workspace.mail_sources.unstar"
-                    : "webmail_next.star",
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={operation.isPending}
-                onClick={() =>
-                  operation.mutate({ message: selected, action: "mark_read" })
-                }
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-              >
-                {selected.read ? (
-                  <Mail className="w-3.5 h-3.5" />
-                ) : (
-                  <MailOpen className="w-3.5 h-3.5" />
-                )}
-                {t(
-                  selected.read
-                    ? "webmail_next.mark_unread"
-                    : "webmail_next.mark_read",
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={operation.isPending}
-                onClick={() =>
-                  operation.mutate({ message: selected, action: "delete" })
-                }
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)]"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {t("action.delete")}
-              </Button>
+                >
+                  <Pin
+                    className={`w-4 h-4 ${
+                      selected.starred ? "fill-current" : ""
+                    }`}
+                  />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={operation.isPending}
+                  aria-label={t(
+                    selected.read
+                      ? "webmail_next.mark_unread"
+                      : "webmail_next.mark_read",
+                  )}
+                  title={t(
+                    selected.read
+                      ? "webmail_next.mark_unread"
+                      : "webmail_next.mark_read",
+                  )}
+                  onClick={() =>
+                    operation.mutate({ message: selected, action: "mark_read" })
+                  }
+                  className="ws-mail-toolbar-btn"
+                >
+                  {selected.read ? (
+                    <Mail className="w-4 h-4" />
+                  ) : (
+                    <MailOpen className="w-4 h-4" />
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={operation.isPending}
+                  aria-label={t("action.delete")}
+                  title={t("action.delete")}
+                  onClick={() =>
+                    operation.mutate({ message: selected, action: "delete" })
+                  }
+                  className="ws-mail-toolbar-btn hover:text-[var(--um-danger-strong)]"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
             </div>
 
             {(detail.isError || operation.isError || attachment.isError) && (
               <div
                 role="alert"
-                className="px-4 py-2 text-xs text-[var(--um-danger-strong)] bg-[var(--um-danger-fill)] border-b border-[var(--um-danger-border)]"
+                className="mx-3 sm:mx-7 mb-2 px-3.5 py-2 rounded-xl text-xs text-[var(--um-danger-strong)] bg-[var(--um-danger-fill)] border border-[var(--um-danger-border)]"
               >
                 {t("error.SOURCE_UNAVAILABLE")}
               </div>
             )}
 
-            {/* Message Metadata Header */}
-            <div className="px-9 pt-7 pb-4 shrink-0">
-              <div className="mx-auto w-full max-w-[68ch] space-y-3">
-                <h3 className="text-[21px] font-semibold leading-[1.35] tracking-[-0.025em] text-[var(--um-ink)] select-text">
-                  {selected.subject || t("page.webmail.no_subject")}
-                </h3>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--um-border)] py-3.5 text-xs text-[var(--um-ink-secondary)]">
-                  <div className="min-w-0 space-y-0.5 select-text">
-                    <p className="truncate">
-                      <span className="font-medium text-[var(--um-ink)]">
-                        {senderDisplayFull}
+            {/* Scrollable Vellum Editorial Reading Surface */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-7 pt-1 pb-8">
+              <div className="mx-auto w-full max-w-[820px] space-y-3">
+                {/* Unified Editorial Subject Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
+                  <h3 className="text-[19px] font-semibold leading-[1.32] tracking-[-0.02em] text-[var(--um-ink-emphasis)] break-words select-text min-w-0 flex-1">
+                    {selected.subject || t("page.webmail.no_subject")}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {activeFolderLabel && (
+                      <span className="ws-mail-folder-pill">
+                        {activeFolderLabel}
                       </span>
-                    </p>
-                    {recipientDisplay && (
-                      <p className="truncate">
-                        {t("page.webmail.to")}: {recipientDisplay}
-                      </p>
+                    )}
+                    {activeSource && (
+                      <span className="ws-mail-folder-pill inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full ${accentClass}`}
+                        />
+                        <span className="truncate max-w-[160px]">
+                          {activeSource.account.email}
+                        </span>
+                      </span>
                     )}
                   </div>
-                  <time
-                    dateTime={selected.date || undefined}
-                    className="text-xs text-[var(--um-ink-muted)] tabular-nums shrink-0"
-                  >
-                    {formatFullDate(selected.date, i18n?.language)}
-                  </time>
                 </div>
 
-                {m?.attachments && m.attachments.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {m.attachments.map((part) => (
-                      <Button
-                        key={part.part_id}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={attachment.isPending}
-                        onClick={() => attachment.mutate(part)}
-                        className="h-auto rounded-[10px] border-[var(--um-border)] bg-[var(--um-ground)] px-3.5 py-2 text-[12.5px] font-normal gap-2 text-[var(--um-ink-secondary)]"
+                {/* Elevated White Message Card */}
+                <article
+                  data-testid="mail-source-message-card"
+                  className="ws-mail-card rounded-xl overflow-hidden"
+                >
+                  {/* Collapsible Minimalist Header */}
+                  <div className="px-4 sm:px-6 pt-4 pb-3.5 flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div
+                        aria-hidden="true"
+                        className={`w-9 h-9 rounded-full font-semibold text-sm flex items-center justify-center shrink-0 ${selectedAvatarTone}`}
                       >
-                        <Paperclip className="w-3 h-3 shrink-0" />
-                        <span className="truncate max-w-[200px]">
-                          {part.filename}
-                        </span>
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
+                        {avatarInitial(selectedSenderName, selectedSenderEmail)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[14px] font-semibold leading-5 text-[var(--um-ink-emphasis)]">
+                          {selectedSenderName}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="source-header-details-toggle"
+                          aria-expanded={headerDetailsOpen}
+                          aria-label={
+                            headerDetailsOpen
+                              ? t("webmail_next.header_hide_details")
+                              : t("webmail_next.header_show_details")
+                          }
+                          onClick={() => setHeaderDetailsOpen((prev) => !prev)}
+                          className="mt-0.5 inline-flex items-center gap-1 max-w-full text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded px-1 -ml-1 py-0.5 transition-colors"
+                        >
+                          <ChevronRight
+                            className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                              headerDetailsOpen ? "rotate-90" : ""
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {t("webmail_next.header_to_prefix")}{" "}
+                            {recipientShort}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
 
-            {/* Message Body (prefer HTML over plain text) */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-auto">
-              {detail.isPending ? (
-                <div
-                  role="status"
-                  className="p-6 text-xs text-[var(--um-ink-secondary)]"
-                >
-                  {t("state.loading")}
-                </div>
-              ) : m?.html_body ? (
-                <iframe
-                  data-testid="source-message-html-frame"
-                  sandbox=""
-                  referrerPolicy="no-referrer"
-                  title={selected.subject || t("page.webmail.no_subject")}
-                  className="w-full flex-1 min-h-[420px] border-0 bg-[var(--um-surface)]"
-                  srcDoc={sanitizeHtmlMail(m.html_body)}
-                />
-              ) : m?.text_body ? (
-                <div
-                  data-testid="source-message-text-body"
-                  className="mx-auto w-full max-w-[68ch] px-9 pb-9 pt-2 whitespace-pre-wrap text-[15px] leading-[1.78] text-[var(--um-ink)] select-text"
-                >
-                  {m.text_body}
-                </div>
-              ) : null}
+                    <div className="shrink-0 flex items-center gap-1">
+                      <time
+                        dateTime={selected.date || undefined}
+                        className="text-xs text-[var(--um-ink-muted)] tabular-nums mr-1 whitespace-nowrap"
+                      >
+                        {formatFullDate(selected.date, i18n?.language)}
+                      </time>
+                      {onComposeExternal && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={handleReply}
+                          aria-label={t("page.webmail.compose_reply")}
+                          title={t("page.webmail.compose_reply")}
+                          className="ws-mail-toolbar-btn"
+                        >
+                          <Reply className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Smooth Disclosure Header Details */}
+                  <div
+                    data-testid="source-header-details-panel"
+                    data-open={headerDetailsOpen ? "true" : "false"}
+                    className="ws-disclosure"
+                  >
+                    <div className="ws-disclosure-inner">
+                      <div className="px-4 sm:px-6 py-3 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 text-xs space-y-1.5 select-text">
+                        {senderDisplayFull && (
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-[var(--um-ink-muted)] shrink-0">
+                              {t("webmail_next.from_label", "From")}:
+                            </span>
+                            <span className="text-[var(--um-ink)] break-all">
+                              {senderDisplayFull}
+                            </span>
+                          </div>
+                        )}
+                        {recipientDisplay && (
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-[var(--um-ink-muted)] shrink-0">
+                              {t("webmail_next.header_to_prefix")}
+                            </span>
+                            <span className="text-[var(--um-ink-secondary)] break-all">
+                              {recipientDisplay}
+                            </span>
+                          </div>
+                        )}
+                        {replyToDisplay && (
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-[var(--um-ink-muted)] shrink-0">
+                              {t("webmail_next.header_reply_to")}
+                            </span>
+                            <span className="text-[var(--um-ink-secondary)] break-all">
+                              {replyToDisplay}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Message Body + Attachments */}
+                  <div className="px-4 sm:px-6 py-4 border-t border-[var(--um-border-subtle)]">
+                    {detail.isPending ? (
+                      <div
+                        role="status"
+                        className="py-6 text-xs text-[var(--um-ink-secondary)]"
+                      >
+                        {t("state.loading")}
+                      </div>
+                    ) : m?.html_body ? (
+                      <iframe
+                        data-testid="source-message-html-frame"
+                        sandbox=""
+                        referrerPolicy="no-referrer"
+                        title={selected.subject || t("page.webmail.no_subject")}
+                        className="w-full min-h-[420px] border-0 bg-[var(--um-surface)] rounded-md"
+                        srcDoc={sanitizeHtmlMail(m.html_body)}
+                      />
+                    ) : m?.text_body ? (
+                      <div
+                        data-testid="source-message-text-body"
+                        className="whitespace-pre-wrap text-[15px] leading-[1.78] text-[var(--um-ink)] select-text max-w-[68ch]"
+                      >
+                        {m.text_body}
+                      </div>
+                    ) : null}
+
+                    {m?.attachments && m.attachments.length > 0 && (
+                      <div className="mt-4 pt-3.5 border-t border-[var(--um-border-subtle)] flex flex-wrap gap-2">
+                        {m.attachments.map((part) => (
+                          <Button
+                            key={part.part_id}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={attachment.isPending}
+                            onClick={() => attachment.mutate(part)}
+                            className="h-auto rounded-xl border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3.5 py-2 text-[12.5px] font-normal gap-2 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+                          >
+                            <Paperclip className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[200px]">
+                              {part.filename}
+                            </span>
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Bottom Docked Reply / Forward Pills */}
+                    {onComposeExternal && (
+                      <div className="mt-6 pt-4 border-t border-[var(--um-border-subtle)] flex flex-wrap items-center justify-center gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="source-reply-button"
+                          onClick={handleReply}
+                          className="ws-mail-reply-pill ws-press"
+                        >
+                          <Reply className="w-3.5 h-3.5" />
+                          <span>{t("webmail_next.reply")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="source-forward-button"
+                          onClick={handleForward}
+                          className="ws-mail-reply-pill ws-press"
+                        >
+                          <Forward className="w-3.5 h-3.5" />
+                          <span>{t("webmail_next.forward")}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              </div>
             </div>
           </>
         )}

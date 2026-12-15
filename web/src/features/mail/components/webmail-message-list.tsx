@@ -10,18 +10,24 @@ import {
   Trash2,
   Mail,
   MailOpen,
-  Star,
+  Pin,
   FolderInput,
   Inbox,
   SearchX,
   CheckCircle2,
   AlarmClock,
   Tag,
+  ChevronDown,
+  Check,
+  Columns3,
+  Rows3,
 } from "lucide-react";
 import {
   wsPopoverContent,
   wsSelectSm,
 } from "@/features/workspace/components/vellum";
+import { WorkspaceSegmentedControl } from "@/features/workspace/components/segmented-control";
+import type { DesktopLayoutMode } from "../use-webmail-preferences";
 import { WebmailMessageRow } from "./webmail-message-row";
 import {
   useWorkspaceRowBadges,
@@ -202,6 +208,50 @@ interface WebmailMessageListProps {
   /** B2-3：批量选择数量变化上报（移动端写信 FAB 让位批量条）。 */
   onSelectionCountChange?: (count: number) => void;
   labels?: MailboxLabel[];
+  /** Embedded search + compose control bar rendered at top of the list pane. */
+  topBarSlot?: React.ReactNode;
+  /** True when browsing the primary Inbox (enables triage grouping by default). */
+  isInbox?: boolean;
+  /** Inbox triage grouping mode (persisted by workbench). */
+  groupingMode?: "grouped" | "chronological";
+  onGroupingModeChange?: (mode: "grouped" | "chronological") => void;
+  onSetDensity?: (mode: DensityMode) => void;
+  desktopLayout?: DesktopLayoutMode;
+  onToggleDesktopLayout?: () => void;
+  /** Optional account accent color class (`um-label-dot-*`). */
+  accountColorClass?: string;
+}
+
+type QuickFilter = "all" | "unread" | "pinned" | "attachments";
+type TriageSectionId = "pinned" | "unread" | "read";
+type VirtualListEntry =
+  | {
+      kind: "section";
+      id: TriageSectionId;
+      label: string;
+      count: number;
+      collapsed: boolean;
+    }
+  | {
+      kind: "message";
+      item: WebmailItem;
+    };
+
+const SECTION_HEADER_HEIGHT = 34;
+
+/** Group flat WebmailItem[] (parent + its consecutive expanded children) into
+ * clusters so quick filters and triage sections never detach thread children
+ * from their parent row. */
+function groupItemClusters(list: WebmailItem[]): WebmailItem[][] {
+  const clusters: WebmailItem[][] = [];
+  for (const item of list) {
+    if (item.isThreadChild && clusters.length > 0) {
+      clusters[clusters.length - 1].push(item);
+    } else {
+      clusters.push([item]);
+    }
+  }
+  return clusters;
 }
 
 export function WebmailMessageList({
@@ -270,8 +320,34 @@ export function WebmailMessageList({
   onCompose,
   onSelectionCountChange,
   labels = [],
+  topBarSlot,
+  isInbox = false,
+  groupingMode,
+  onGroupingModeChange,
+  onSetDensity,
+  desktopLayout = "split",
+  onToggleDesktopLayout,
+  accountColorClass,
 }: WebmailMessageListProps) {
   const { t } = useTranslation();
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [collapsedSections, setCollapsedSections] = useState<
+    Set<TriageSectionId>
+  >(() => new Set());
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  const viewMenuButtonRef = useRef<HTMLButtonElement>(null);
+  useDismissable(
+    viewMenuOpen,
+    viewMenuRef,
+    () => setViewMenuOpen(false),
+    viewMenuButtonRef,
+  );
+  useEffect(() => {
+    setQuickFilter("all");
+  }, [activeFolderEnc, query]);
+  const effectiveGroupingMode =
+    groupingMode ?? (isInbox ? "grouped" : "chronological");
   const { items, toggleThreadExpand } = useMessageThreading(
     messages,
     isCrossFolder ? undefined : activeFolderEnc,
@@ -542,6 +618,7 @@ export function WebmailMessageList({
       x,
       y,
       isUnread: target.isUnread,
+      isPinned: target.isStarred,
     });
   };
 
@@ -607,12 +684,92 @@ export function WebmailMessageList({
     !!snapshot || (keys.length > 0 && selectedRows.length === keys.length);
   const parentRef = useRef<HTMLDivElement>(null);
   const rowHeight =
-    density === "comfortable" ? 80 : density === "list_only" ? 34 : 58;
+    density === "comfortable" ? 94 : density === "list_only" ? 34 : 58;
   // B2-2 防闪：in-flight >300ms 才渲染骨架（<300ms 直接空→内容）。
   const showInitialSkeleton = useDelayedFlag(isInitialLoading, 300);
+
+  const filteredItems = useMemo(() => {
+    if (quickFilter === "all") return items;
+    const clusters = groupItemClusters(items);
+    const out: WebmailItem[] = [];
+    for (const cluster of clusters) {
+      const head = cluster[0];
+      const matches =
+        quickFilter === "unread"
+          ? head.isUnread
+          : quickFilter === "pinned"
+            ? head.isStarred
+            : head.hasAttachments;
+      if (matches) out.push(...cluster);
+    }
+    return out;
+  }, [items, quickFilter]);
+
+  const triageGroupingActive =
+    isInbox &&
+    !isSearchView &&
+    !isCrossFolder &&
+    quickFilter === "all" &&
+    sort === "date" &&
+    order === "desc" &&
+    effectiveGroupingMode === "grouped";
+
+  const virtualEntries = useMemo<VirtualListEntry[]>(() => {
+    if (!triageGroupingActive) {
+      return filteredItems.map((item) => ({ kind: "message", item }));
+    }
+    const clusters = groupItemClusters(filteredItems);
+    const pinned: WebmailItem[][] = [];
+    const unread: WebmailItem[][] = [];
+    const read: WebmailItem[][] = [];
+    for (const cluster of clusters) {
+      const head = cluster[0];
+      if (head.isStarred) pinned.push(cluster);
+      else if (head.isUnread) unread.push(cluster);
+      else read.push(cluster);
+    }
+    const entries: VirtualListEntry[] = [];
+    const pushSection = (
+      id: TriageSectionId,
+      label: string,
+      bucket: WebmailItem[][],
+    ) => {
+      if (bucket.length === 0) return;
+      const collapsed = collapsedSections.has(id);
+      entries.push({
+        kind: "section",
+        id,
+        label,
+        count: bucket.length,
+        collapsed,
+      });
+      if (!collapsed) {
+        for (const cluster of bucket) {
+          for (const item of cluster) {
+            entries.push({ kind: "message", item });
+          }
+        }
+      }
+    };
+    pushSection("pinned", t("webmail_next.section_pinned", "Pinned"), pinned);
+    pushSection("unread", t("webmail_next.section_unread", "Unread"), unread);
+    pushSection("read", t("webmail_next.section_read", "Read"), read);
+    return entries;
+  }, [triageGroupingActive, filteredItems, collapsedSections, t]);
+
+  const toggleSectionCollapse = (id: TriageSectionId) => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   // B2-2 场景三「全部已处理」：列表非空、全部已读、非搜索视图时在列表末尾提示。
   const allCaughtUp =
     !isSearchView &&
+    quickFilter === "all" &&
     items.length > 0 &&
     (totalCount == null || messages.length >= totalCount) &&
     messages.every((m) =>
@@ -621,9 +778,12 @@ export function WebmailMessageList({
         : m.conversation_unread === 0,
     );
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: virtualEntries.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: (index) =>
+      virtualEntries[index]?.kind === "section"
+        ? SECTION_HEADER_HEIGHT
+        : rowHeight,
     overscan: 8,
     initialRect: { width: 380, height: viewportHeight ?? 640 },
     ...(viewportHeight
@@ -638,6 +798,15 @@ export function WebmailMessageList({
         }
       : {}),
   });
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [
+    virtualizer,
+    rowHeight,
+    triageGroupingActive,
+    collapsedSections,
+    quickFilter,
+  ]);
   // Never let a refreshed projection widen an existing selection. Preserve the
   // first visible conversation and its scroll offset when it still exists.
   const previousView = useRef({ revision: conversationRevision, items });
@@ -664,21 +833,29 @@ export function WebmailMessageList({
   virtualizerRef.current = virtualizer;
 
   useEffect(() => {
-    onLoadedUids?.(items.map((item) => item.uid));
-  }, [items, onLoadedUids]);
+    const visibleUids: number[] = [];
+    for (const entry of virtualEntries) {
+      if (entry.kind === "message") visibleUids.push(entry.item.uid);
+    }
+    onLoadedUids?.(visibleUids);
+  }, [virtualEntries, onLoadedUids]);
 
   useEffect(() => {
     if (cursorUid == null) return;
-    const index = items.findIndex(
-      (item) =>
-        item.uid === cursorUid &&
+    const index = virtualEntries.findIndex(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.item.uid === cursorUid &&
         (!cursorFolderEnc ||
-          sameMailbox(item.folderEnc ?? activeFolderEnc, cursorFolderEnc)),
+          sameMailbox(
+            entry.item.folderEnc ?? activeFolderEnc,
+            cursorFolderEnc,
+          )),
     );
     if (index >= 0) {
       virtualizerRef.current.scrollToIndex(index, { align: "auto" });
     }
-  }, [cursorUid, cursorFolderEnc, activeFolderEnc, items]);
+  }, [cursorUid, cursorFolderEnc, activeFolderEnc, virtualEntries]);
 
   useEffect(() => {
     const element = parentRef.current;
@@ -913,6 +1090,8 @@ export function WebmailMessageList({
       }
       isSelected={selected.has(itemKey(item))}
       isActive={isRowActive(item)}
+      selectionActive={count > 0}
+      accountColorClass={accountColorClass}
       isCursor={
         cursorUid === item.uid &&
         (cursorFolderEnc == null ||
@@ -1113,8 +1292,9 @@ export function WebmailMessageList({
   return (
     <div
       data-testid="webmail-message-list"
-      className="h-full flex flex-col bg-[var(--um-surface)] overflow-hidden select-none"
+      className="flex-1 min-h-0 flex flex-col bg-[var(--ws-mail-list-bg)] overflow-hidden select-none"
     >
+      {topBarSlot}
       {catchupFailed && !nextPageFailed && items.length > 0 && (
         <div
           role="alert"
@@ -1265,7 +1445,7 @@ export function WebmailMessageList({
               aria-label={t("webmail_next.bulk_star")}
               onClick={() => runBulk("star", onBulkStar)}
             >
-              <Star className="w-3.5 h-3.5" />
+              <Pin className="w-3.5 h-3.5" />
             </Button>
             <div className="relative" ref={bulkMoveRef}>
               <button
@@ -1281,7 +1461,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className={`absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
+                  className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
                 >
                   {moveFolders
                     .filter(
@@ -1330,7 +1510,7 @@ export function WebmailMessageList({
                 {bulkLabelOpen && (
                   <div
                     data-testid="bulk-label-menu"
-                    className={`absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in ${wsPopoverContent}`}
+                    className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-40 py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {labels.map((lbl) => (
                       <Button
@@ -1370,7 +1550,7 @@ export function WebmailMessageList({
                 {bulkSnoozeOpen && (
                   <div
                     data-testid="bulk-snooze-menu"
-                    className={`absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
+                    className={`ws-mail-glass absolute right-0 top-7 z-20 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
                   >
                     {[
                       {
@@ -1427,7 +1607,11 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="@container/list-header min-h-11 max-md:min-h-9 max-md:h-9 px-3 max-md:px-2.5 py-1.5 max-md:py-0 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
+        <div
+          className={`@container/list-header min-h-10 max-md:min-h-9 max-md:h-9 px-3 max-md:px-2.5 py-1 max-md:py-0 gap-x-2 gap-y-1 ${
+            isSearchView ? "border-b border-[var(--um-border)]" : ""
+          } bg-[var(--ws-mail-list-bg)] flex flex-wrap max-md:flex-nowrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0`}
+        >
           <div className="flex flex-auto basis-max max-w-full min-w-0 flex-wrap max-md:flex-nowrap items-center gap-x-2 gap-y-0.5">
             <Button
               data-testid="select-all-button"
@@ -1435,7 +1619,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               onClick={handleToggleSelectAll}
-              className="touch-target h-7 w-7 shrink-0 p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
+              className="touch-target h-7 w-7 shrink-0 p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--ws-mail-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1450,7 +1634,7 @@ export function WebmailMessageList({
             </Button>
             <span
               data-testid="folder-name-header"
-              className="max-w-full truncate text-[15px] max-md:text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]"
+              className="max-w-full truncate text-[14.5px] max-md:text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)]"
             >
               {decodeFolderName(folderName)}
             </span>
@@ -1467,7 +1651,7 @@ export function WebmailMessageList({
             </span>
           </div>
 
-          <div className="ml-auto flex items-center gap-1.5 shrink-0">
+          <div className="ml-auto flex items-center gap-1 shrink-0">
             {activeFolderEnc && !isCrossFolder && (
               <WorkspaceUIActions
                 point="mail.folder.actions"
@@ -1475,62 +1659,254 @@ export function WebmailMessageList({
                 buttonClassName="h-7 rounded-full px-2.5 text-xs"
               />
             )}
-            {onOpenFilters && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-testid="list-filter-button"
-                onClick={onOpenFilters}
-                className="max-md:hidden h-7 w-7 rounded-[var(--um-radius-md)] p-1.5 hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press"
-                aria-label={t("webmail_next.advanced_filter")}
-                title={t("webmail_next.advanced_filter")}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            <select
-              data-testid="sort-toggle-button"
-              aria-label={t("page.webmail.sort_by")}
-              title={sortLabel(shownSort, shownOrder)}
-              value={`${shownSort}:${shownOrder}`}
-              onChange={(event) => {
-                const [field, direction] = event.target.value.split(":");
-                onSortChange(
-                  field as MailboxSortKey,
-                  direction as "asc" | "desc",
-                );
-              }}
-              className={`${wsSelectSm} !h-7 w-auto max-md:max-w-[152px] truncate shrink-0 text-xs whitespace-nowrap hover:bg-[var(--um-row-hover)]`}
-            >
-              {sortFields.map((field) =>
-                (["desc", "asc"] as const).map((direction) => (
-                  <option
-                    key={`${field}:${direction}`}
-                    value={`${field}:${direction}`}
-                  >
-                    {sortLabel(field, direction)}
-                  </option>
-                )),
-              )}
-            </select>
-
             {onRefresh && !hideHeaderRefresh && (
               <Button
+                data-testid="webmail-refresh-btn"
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className={`h-7 w-7 touch-target p-1.5 rounded-[var(--um-radius-md)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ws-press ${
-                  isRefreshing ? "animate-spin" : ""
-                }`}
+                className="ws-mail-toolbar-btn h-7 w-7 touch-target p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] ws-press"
                 aria-label={t("webmail_next.refresh")}
+                title={t("webmail_next.refresh")}
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+                />
               </Button>
             )}
+
+            {/* Consolidated View & Sort frosted popover menu */}
+            <div className="relative" ref={viewMenuRef}>
+              <button
+                ref={viewMenuButtonRef}
+                data-testid="webmail-view-menu-btn"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={viewMenuOpen}
+                onClick={() => setViewMenuOpen((open) => !open)}
+                className="ws-mail-toolbar-btn h-7 w-7 inline-flex items-center justify-center p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                aria-label={t("webmail_next.view_menu", "View & Sort")}
+                title={t("webmail_next.view_menu", "View & Sort")}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+              {viewMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="webmail-view-menu"
+                  className={`ws-mail-glass ws-popover-in absolute right-0 top-8 z-40 w-60 p-2 space-y-2 text-xs text-[var(--um-ink)] ${wsPopoverContent}`}
+                >
+                  {/* Sort selector */}
+                  <div className="space-y-1">
+                    <label className="block px-1 text-[11px] font-medium text-[var(--um-ink-muted)]">
+                      {t("page.webmail.sort_by")}
+                    </label>
+                    <select
+                      data-testid="sort-toggle-button"
+                      aria-label={t("page.webmail.sort_by")}
+                      title={sortLabel(shownSort, shownOrder)}
+                      value={`${shownSort}:${shownOrder}`}
+                      onChange={(event) => {
+                        const [field, direction] =
+                          event.target.value.split(":");
+                        onSortChange(
+                          field as MailboxSortKey,
+                          direction as "asc" | "desc",
+                        );
+                      }}
+                      className={`${wsSelectSm} !h-7 w-full text-xs whitespace-nowrap`}
+                    >
+                      {sortFields.map((field) =>
+                        (["desc", "asc"] as const).map((direction) => (
+                          <option
+                            key={`${field}:${direction}`}
+                            value={`${field}:${direction}`}
+                          >
+                            {sortLabel(field, direction)}
+                          </option>
+                        )),
+                      )}
+                    </select>
+                  </div>
+
+                  {/* Inbox Grouping toggle */}
+                  {isInbox && onGroupingModeChange && (
+                    <div className="pt-1.5 border-t border-[var(--um-border-subtle)] space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={effectiveGroupingMode === "grouped"}
+                        data-testid="webmail-grouping-grouped"
+                        onClick={() => {
+                          onGroupingModeChange("grouped");
+                          setViewMenuOpen(false);
+                        }}
+                        className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center justify-between gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                      >
+                        <span className="truncate">
+                          {t(
+                            "webmail_next.view_grouped",
+                            "Grouped (Pinned / Unread / Read)",
+                          )}
+                        </span>
+                        {effectiveGroupingMode === "grouped" && (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={effectiveGroupingMode === "chronological"}
+                        data-testid="webmail-grouping-chronological"
+                        onClick={() => {
+                          onGroupingModeChange("chronological");
+                          setViewMenuOpen(false);
+                        }}
+                        className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center justify-between gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                      >
+                        <span className="truncate">
+                          {t(
+                            "webmail_next.view_chronological",
+                            "Chronological",
+                          )}
+                        </span>
+                        {effectiveGroupingMode === "chronological" && (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Density selector */}
+                  {onSetDensity && (
+                    <div
+                      data-testid="webmail-density-menu"
+                      className="pt-1.5 border-t border-[var(--um-border-subtle)] space-y-0.5"
+                    >
+                      <div className="px-1 text-[11px] font-medium text-[var(--um-ink-muted)]">
+                        {t("webmail_next.density_menu")}
+                      </div>
+                      {(["comfortable", "compact", "list_only"] as const).map(
+                        (mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={density === mode}
+                            data-testid={`webmail-density-${mode}`}
+                            onClick={() => {
+                              onSetDensity(mode);
+                              setViewMenuOpen(false);
+                            }}
+                            className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center justify-between gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                          >
+                            <span>{t(`webmail_next.density_${mode}`)}</span>
+                            {density === mode && (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  )}
+
+                  {/* Layout & Utility actions */}
+                  {(onToggleDesktopLayout || onOpenFilters || onRefresh) && (
+                    <div className="pt-1.5 border-t border-[var(--um-border-subtle)] space-y-0.5">
+                      {onToggleDesktopLayout && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="webmail-layout-toggle-btn"
+                          onClick={() => {
+                            onToggleDesktopLayout();
+                            setViewMenuOpen(false);
+                          }}
+                          className="max-md:hidden w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                        >
+                          {desktopLayout === "split" ? (
+                            <Rows3 className="w-3.5 h-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
+                          ) : (
+                            <Columns3 className="w-3.5 h-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
+                          )}
+                          <span>
+                            {t("webmail_next.toggle_layout", "Switch Layout")}
+                          </span>
+                        </button>
+                      )}
+                      {onOpenFilters && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="list-filter-button"
+                          onClick={() => {
+                            setViewMenuOpen(false);
+                            onOpenFilters();
+                          }}
+                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
+                          <span>{t("webmail_next.advanced_filter")}</span>
+                        </button>
+                      )}
+                      {onRefresh && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setViewMenuOpen(false);
+                            onRefresh();
+                          }}
+                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] flex items-center gap-2 text-left hover:bg-[var(--ws-mail-row-hover)] transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
+                          <span>{t("webmail_next.refresh")}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Quick filter tabs */}
+      {count === 0 && !isSearchView && (
+        <div className="px-2.5 pb-2 pt-0.5 border-b border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] shrink-0">
+          <WorkspaceSegmentedControl<QuickFilter>
+            testId="webmail-quick-filters"
+            role="tablist"
+            size="sm"
+            fullWidth
+            value={quickFilter}
+            onValueChange={setQuickFilter}
+            options={[
+              {
+                value: "all",
+                label: t("webmail_next.filter_all", "All"),
+                testId: "quick-filter-all",
+              },
+              {
+                value: "unread",
+                label: t("webmail_next.filter_unread", "Unread"),
+                testId: "quick-filter-unread",
+              },
+              {
+                value: "pinned",
+                label: t("webmail_next.filter_pinned", "Pinned"),
+                testId: "quick-filter-pinned",
+              },
+              {
+                value: "attachments",
+                label: t("webmail_next.filter_attachments", "Attachments"),
+                testId: "quick-filter-attachments",
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -1612,6 +1988,17 @@ export function WebmailMessageList({
               />
             </div>
           )
+        ) : virtualEntries.length === 0 ? (
+          <div key="list-empty-filter" className="h-full">
+            <WebmailEmptyState
+              testId="empty-quick-filter"
+              icon={SearchX}
+              title={t("webmail_next.empty_search_title")}
+              description={t("webmail_next.empty_search_body")}
+              actionLabel={t("webmail_next.filter_all", "All")}
+              onAction={() => setQuickFilter("all")}
+            />
+          </div>
         ) : virtualItems.length > 0 ? (
           <div
             key="list-virtual"
@@ -1622,11 +2009,50 @@ export function WebmailMessageList({
             }}
           >
             {virtualItems.map((virtualRow) => {
-              const item = items[virtualRow.index];
-              if (!item) return null;
+              const entry = virtualEntries[virtualRow.index];
+              if (!entry) return null;
+              if (entry.kind === "section") {
+                return (
+                  <div
+                    key={`section:${entry.id}`}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: SECTION_HEADER_HEIGHT,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className="box-border px-2.5 flex items-center"
+                  >
+                    <button
+                      type="button"
+                      data-testid={`triage-section-${entry.id}`}
+                      aria-expanded={!entry.collapsed}
+                      onClick={() => toggleSectionCollapse(entry.id)}
+                      className="w-full h-7 px-1.5 rounded-[var(--um-radius-sm)] flex items-center justify-between gap-2 text-[11.5px] font-semibold tracking-tight text-[var(--um-ink-secondary)] hover:bg-[var(--ws-mail-row-hover)] hover:text-[var(--um-ink)] transition-colors"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 text-[var(--um-ink-muted)] transition-transform duration-[160ms] ease-[var(--ws-ease-out)] ${
+                            entry.collapsed ? "-rotate-90" : ""
+                          }`}
+                        />
+                        {entry.id === "pinned" && (
+                          <Pin className="w-3 h-3 shrink-0 ws-mail-pin-active fill-current" />
+                        )}
+                        <span className="truncate">{entry.label}</span>
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-[var(--um-surface-muted)] text-[10.5px] font-medium text-[var(--um-ink-muted)] tabular-nums leading-none">
+                        {entry.count}
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
               return (
                 <div
-                  key={rowKey(item)}
+                  key={rowKey(entry.item)}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -1637,18 +2063,48 @@ export function WebmailMessageList({
                   }}
                   className="box-border px-2 py-px"
                 >
-                  {renderMessageRow(item)}
+                  {renderMessageRow(entry.item)}
                 </div>
               );
             })}
           </div>
         ) : (
           <div key="list-flat">
-            {items.map((item) => (
-              <div key={rowKey(item)} className="contents">
-                {renderMessageRow(item)}
-              </div>
-            ))}
+            {virtualEntries.map((entry) =>
+              entry.kind === "section" ? (
+                <div
+                  key={`section:${entry.id}`}
+                  className="px-2.5 h-[34px] flex items-center"
+                >
+                  <button
+                    type="button"
+                    data-testid={`triage-section-${entry.id}`}
+                    aria-expanded={!entry.collapsed}
+                    onClick={() => toggleSectionCollapse(entry.id)}
+                    className="w-full h-7 px-1.5 rounded-[var(--um-radius-sm)] flex items-center justify-between gap-2 text-[11.5px] font-semibold text-[var(--um-ink-secondary)] hover:bg-[var(--ws-mail-row-hover)]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          entry.collapsed ? "-rotate-90" : ""
+                        }`}
+                      />
+                      {entry.id === "pinned" && (
+                        <Pin className="w-3 h-3 ws-mail-pin-active fill-current" />
+                      )}
+                      <span>{entry.label}</span>
+                    </span>
+                    <span className="text-[10.5px] text-[var(--um-ink-muted)] tabular-nums">
+                      {entry.count}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div key={rowKey(entry.item)} className="contents">
+                  {renderMessageRow(entry.item)}
+                </div>
+              ),
+            )}
           </div>
         )}
         {allCaughtUp && (
@@ -1719,7 +2175,7 @@ export function WebmailMessageList({
         <div
           ref={quickRowMenuRef}
           data-testid="row-quick-action-menu"
-          className={`fixed z-50 w-48 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
+          className={`ws-mail-glass fixed z-50 w-48 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
           style={{ left: quickRowMenu.x, top: quickRowMenu.y }}
         >
           {quickRowMenu.type === "snooze" &&

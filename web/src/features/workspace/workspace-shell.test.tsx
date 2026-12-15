@@ -1484,4 +1484,43 @@ describe("WorkspaceShell", () => {
     fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
     expect(screen.getByTestId("workspace-mobile-menu")).toBeTruthy();
   });
+
+  it("enables data-mail-dark-rail on workspace-app-rail only on mail routes", () => {
+    const renderRoute = (initialPath: string) =>
+      renderWithQuery(
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div>Home View</div>} />
+              <Route path="mail/*" element={<div>Mail View</div>} />
+              <Route path="calendar" element={<div>Calendar View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    const first = renderRoute("/workspace/mail");
+    expect(
+      screen
+        .getByTestId("workspace-app-rail")
+        .getAttribute("data-mail-dark-rail"),
+    ).toBe("true");
+    first.unmount();
+
+    const second = renderRoute("/workspace/mail/folder/INBOX");
+    expect(
+      screen
+        .getByTestId("workspace-app-rail")
+        .getAttribute("data-mail-dark-rail"),
+    ).toBe("true");
+    second.unmount();
+
+    const third = renderRoute("/workspace/calendar");
+    expect(
+      screen
+        .getByTestId("workspace-app-rail")
+        .getAttribute("data-mail-dark-rail"),
+    ).toBeNull();
+    third.unmount();
+  });
 });

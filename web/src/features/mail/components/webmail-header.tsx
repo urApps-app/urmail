@@ -4,13 +4,9 @@ import {
   PanelLeft,
   Search,
   SlidersHorizontal,
-  RefreshCw,
-  LayoutList,
-  Check,
   MoreHorizontal,
   Sparkles,
-  Columns3,
-  Rows3,
+  SquarePen,
   X,
 } from "lucide-react";
 import type { DensityMode } from "../types";
@@ -24,7 +20,6 @@ import type {
   MailboxFolder,
   MailboxLabel,
 } from "@/features/mailbox/mailbox-api";
-import { WebmailReminderBell } from "@/features/mailbox/mailbox-reminders";
 import {
   wsIconBtn,
   wsPopoverContent,
@@ -43,15 +38,18 @@ const warmAdvancedSearchPopover = () => {
   void loadAdvancedSearchPopover();
 };
 
-interface WebmailHeaderProps {
-  onToggleRail: () => void;
+export interface WebmailHeaderProps {
+  onToggleRail?: () => void;
+  /** Show the drawer toggle inside the list header (compact / mobile viewports). */
+  showRailToggle?: boolean;
+  onCompose?: () => void;
   onRefresh?: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSubmitSearch?: () => void;
   onOpenAdvancedSearch?: () => void;
-  density: DensityMode;
-  onSetDensity: (mode: DensityMode) => void;
+  density?: DensityMode;
+  onSetDensity?: (mode: DensityMode) => void;
   isRefreshing?: boolean;
   onOpenCalendar?: () => void;
   onOpenCommands?: () => void;
@@ -68,15 +66,12 @@ interface WebmailHeaderProps {
 
 export function WebmailHeader({
   onToggleRail,
-  onRefresh,
+  showRailToggle = false,
+  onCompose,
   searchQuery,
   onSearchChange,
   onSubmitSearch,
   onOpenAdvancedSearch,
-  density,
-  onSetDensity,
-  isRefreshing = false,
-  onOpenCalendar,
   onOpenCommands,
   isAdvancedSearchOpen = false,
   onCloseAdvancedSearch,
@@ -85,32 +80,14 @@ export function WebmailHeader({
   searchParams,
   defaultFilterFolder,
   onApplyAdvancedSearch,
-  desktopLayout = "split",
-  onToggleDesktopLayout,
 }: WebmailHeaderProps) {
   const { t } = useTranslation();
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const densityRef = useRef<HTMLDivElement>(null);
-  const densityButtonRef = useRef<HTMLButtonElement>(null);
-  const [densityOpen, setDensityOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const advSearchButtonRef = useRef<HTMLButtonElement>(null);
-  // B2-3：<md 视口密度按钮 icon-only（顶栏高度有限，防「舒适」折行）。
   const mobileViewport = useIsMobileViewport();
-  const densityLabel: Record<DensityMode, string> = {
-    comfortable: t("webmail_next.density_comfortable"),
-    compact: t("webmail_next.density_compact"),
-    list_only: t("webmail_next.density_list_only"),
-  };
-
-  useDismissable(
-    densityOpen,
-    densityRef,
-    () => setDensityOpen(false),
-    densityButtonRef,
-  );
 
   useDismissable(moreOpen, moreRef, () => setMoreOpen(false), moreButtonRef);
 
@@ -118,24 +95,24 @@ export function WebmailHeader({
     <header
       data-testid="webmail-header"
       data-um-topbar=""
-      className="um-topbar h-[var(--ws-header-height)] max-md:h-11 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-3 max-md:px-2 flex items-center justify-between gap-2 max-md:gap-1 select-none z-30 shrink-0"
+      className="um-topbar h-[var(--ws-header-height)] max-md:h-11 border-b border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] px-2.5 flex items-center gap-2 select-none z-30 shrink-0"
     >
-      <div className="flex items-center gap-2 shrink-0">
+      {showRailToggle && onToggleRail && (
         <Button
           data-testid="rail-toggle-button"
           type="button"
           variant="ghost"
           size="icon"
           onClick={onToggleRail}
-          className={`${wsIconBtn} max-md:h-11 max-md:w-11`}
+          className={`${wsIconBtn} lg:hidden shrink-0 max-md:h-9 max-md:w-9`}
           aria-label={t("webmail_next.toggle_navigation")}
           title={t("webmail_next.toggle_navigation")}
         >
           <PanelLeft className="w-[18px] h-[18px]" />
         </Button>
-      </div>
+      )}
 
-      <div className="flex-1 min-w-0 max-w-xl mx-3 max-md:mx-1 relative">
+      <div className="flex-1 min-w-0 relative">
         <div className="relative flex w-full min-w-0 items-center">
           <Search className="w-3.5 h-3.5 text-[var(--um-ink-muted)] absolute left-3 max-md:left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
@@ -218,93 +195,21 @@ export function WebmailHeader({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 max-md:gap-0.5 shrink-0">
-        {onRefresh && (
+      <div className="flex items-center gap-1 shrink-0">
+        {onCompose && (
           <Button
-            data-testid="webmail-refresh-btn"
+            data-testid="webmail-compose-button"
             type="button"
-            variant="ghost"
             size="icon"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className={`${wsIconBtn} max-md:h-11 max-md:w-11`}
-            aria-label={t("webmail_next.refresh")}
-            title={t("webmail_next.refresh")}
+            onClick={onCompose}
+            className="h-8 w-8 rounded-full bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ws-mail-list-bg)] shrink-0"
+            aria-label={t("webmail_next.compose")}
+            title={t("webmail_next.compose")}
           >
-            <RefreshCw
-              className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
-            />
+            <SquarePen className="w-3.5 h-3.5" />
           </Button>
         )}
-        <div className="relative" ref={densityRef}>
-          <button
-            ref={densityButtonRef}
-            data-testid="webmail-density-toggle"
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={densityOpen}
-            onClick={() => setDensityOpen((open) => !open)}
-            title={mobileViewport ? densityLabel[density] : undefined}
-            className={`flex items-center text-xs rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
-              mobileViewport
-                ? "h-11 w-11 justify-center border-transparent bg-transparent"
-                : "h-8 gap-1.5 px-2.5"
-            }`}
-            aria-label={t("webmail_next.density_menu")}
-          >
-            <LayoutList className="w-3.5 h-3.5" />
-            {!mobileViewport && <span>{densityLabel[density]}</span>}
-          </button>
-          {densityOpen && (
-            <div
-              role="menu"
-              data-testid="webmail-density-menu"
-              className={`absolute right-0 top-9 z-40 min-w-36 py-1 ws-popover-in ${wsPopoverContent}`}
-            >
-              {(Object.keys(densityLabel) as DensityMode[]).map((mode) => (
-                <Button
-                  key={mode}
-                  type="button"
-                  variant="ghost"
-                  role="menuitemradio"
-                  aria-checked={density === mode}
-                  data-testid={`webmail-density-${mode}`}
-                  className="w-full h-8 rounded-none font-normal flex items-center justify-between gap-3 px-3 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
-                  onClick={() => {
-                    onSetDensity(mode);
-                    setDensityOpen(false);
-                  }}
-                >
-                  <span>{densityLabel[mode]}</span>
-                  {density === mode && <Check className="w-3.5 h-3.5" />}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-        {onToggleDesktopLayout && (
-          <Button
-            data-testid="webmail-layout-toggle-btn"
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onToggleDesktopLayout}
-            className={`max-md:hidden ${wsIconBtn}`}
-            aria-label={t("webmail_next.toggle_layout", "Switch Layout")}
-            title={t("webmail_next.toggle_layout", "Switch Layout")}
-          >
-            {desktopLayout === "split" ? (
-              <Rows3 className="w-4 h-4" />
-            ) : (
-              <Columns3 className="w-4 h-4" />
-            )}
-          </Button>
-        )}
-        {onOpenCalendar && (
-          <div className="max-md:hidden">
-            <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
-          </div>
-        )}
+
         {onOpenCommands && (
           <div className="relative md:hidden" ref={moreRef}>
             <button
@@ -314,7 +219,7 @@ export function WebmailHeader({
               aria-haspopup="menu"
               aria-expanded={moreOpen}
               onClick={() => setMoreOpen((open) => !open)}
-              className={`${wsIconBtn} h-11 w-11`}
+              className={`${wsIconBtn} h-9 w-9`}
               aria-label={t("webmail_next.more_actions")}
               title={t("webmail_next.more_actions")}
             >
@@ -324,14 +229,14 @@ export function WebmailHeader({
               <div
                 role="menu"
                 data-testid="webmail-more-menu"
-                className={`absolute right-0 top-11 z-40 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
+                className={`ws-mail-glass absolute right-0 top-10 z-40 min-w-44 py-1 ws-popover-in ${wsPopoverContent}`}
               >
                 <Button
                   type="button"
                   variant="ghost"
                   role="menuitem"
                   data-testid="webmail-more-commands"
-                  className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                  className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-10 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   onClick={() => {
                     setMoreOpen(false);
                     onOpenCommands();

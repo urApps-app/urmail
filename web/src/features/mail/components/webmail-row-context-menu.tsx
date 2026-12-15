@@ -15,6 +15,7 @@ import {
   Reply,
   Forward,
   ExternalLink,
+  Pin,
 } from "lucide-react";
 import type {
   BatchTarget,
@@ -47,6 +48,7 @@ export interface RowContextMenuState {
   x: number;
   y: number;
   isUnread: boolean;
+  isPinned?: boolean;
 }
 
 export interface RowContextMenuActionHandlers {
@@ -56,6 +58,7 @@ export interface RowContextMenuActionHandlers {
   onArchive: (uids: number[], folderEnc?: string) => void;
   onDelete: (uids: number[], folderEnc?: string) => void;
   onToggleRead: (uid: number, folderEnc?: string) => void;
+  onTogglePin?: (uid: number, folderEnc?: string) => void;
   onMoveTo: (
     uids: number[],
     folder: ContextMenuFolder,
@@ -224,7 +227,7 @@ export function WebmailRowContextMenu({
       }}
       aria-label={t("webmail_next.context_menu")}
       data-testid="webmail-row-context-menu"
-      className={`ws-popover-in fixed z-50 py-1 select-none ${wsPopoverContent}`}
+      className={`ws-popover-in ws-mail-glass fixed z-50 py-1 select-none ${wsPopoverContent}`}
       style={{ left: pos.x, top: pos.y, width: MENU_WIDTH }}
     >
       {!single && (
@@ -315,6 +318,24 @@ export function WebmailRowContextMenu({
         () => run("archive", () => handlers.onArchive(uids, state.folder_enc)),
         "ctx-archive",
       )}
+      {(handlers.onTogglePin || state.batch) &&
+        item(
+          state.isPinned
+            ? t("webmail_next.remove_star")
+            : t("webmail_next.star"),
+          <Pin
+            className={`w-3.5 h-3.5 ${
+              state.isPinned
+                ? "ws-mail-pin-active fill-current"
+                : "text-[var(--um-ink-secondary)]"
+            }`}
+          />,
+          () =>
+            run(state.isPinned ? "unstar" : "star", () =>
+              handlers.onTogglePin?.(state.uid, state.folder_enc),
+            ),
+          "ctx-pin",
+        )}
       {item(
         t(
           state.isTrash
@@ -387,7 +408,7 @@ export function WebmailRowContextMenu({
             role="menu"
             aria-label={moveLabel}
             data-testid="ctx-move-submenu"
-            className="absolute rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1"
+            className="ws-mail-glass absolute rounded-lg border border-[var(--um-border)] shadow-lg py-1"
             style={{
               left:
                 window.innerWidth < MENU_WIDTH + MOVE_SUB_WIDTH + 16

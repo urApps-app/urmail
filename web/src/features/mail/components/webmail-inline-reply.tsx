@@ -15,8 +15,6 @@ import {
 } from "lucide-react";
 import {
   wsBtnPrimarySm,
-  wsIconBtn,
-  wsPopoverContent,
   wsSelectSm,
 } from "@/features/workspace/components/vellum";
 import { WebmailRecipientChips } from "./webmail-recipient-chips";
@@ -474,11 +472,11 @@ export function WebmailInlineReply({
           void handleSend();
         }
       }}
-      className="ws-view-enter mt-4 rounded-[var(--um-radius-lg)] border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden"
+      className="ws-view-enter ws-mail-card mt-4 rounded-xl overflow-hidden"
     >
       <div
         inert={submissionLocked || undefined}
-        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-surface-subtle)]"
+        className="px-4 py-2.5 border-b border-[var(--um-border-subtle)] flex items-center justify-between gap-2 bg-[var(--um-surface-subtle)]/70"
       >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
@@ -497,7 +495,7 @@ export function WebmailInlineReply({
               </select>
             </div>
           )}
-          <span className="text-xs text-[var(--um-ink-secondary)] truncate">
+          <span className="text-xs font-medium text-[var(--um-ink-secondary)] truncate">
             {subject}
           </span>
         </div>
@@ -521,7 +519,7 @@ export function WebmailInlineReply({
                 draftSource: savedDraft.current ?? undefined,
               })
             }
-            className={`${wsIconBtn} h-7 w-7`}
+            className="ws-mail-toolbar-btn !h-7 !w-7"
             title={t("webmail_next.popout_dock", "Pop out to dock")}
             aria-label={t("webmail_next.popout_dock", "Pop out to dock")}
           >
@@ -532,7 +530,7 @@ export function WebmailInlineReply({
             variant="ghost"
             size="icon"
             onClick={handlePopOutWindow}
-            className={`${wsIconBtn} h-7 w-7`}
+            className="ws-mail-toolbar-btn !h-7 !w-7"
             title={t("webmail_next.popout_window", "Open in new window")}
             aria-label={t("webmail_next.popout_window", "Open in new window")}
           >
@@ -543,7 +541,7 @@ export function WebmailInlineReply({
 
       <div
         inert={submissionLocked || undefined}
-        className="px-4 pt-2 border-b border-[var(--um-border)] space-y-0.5"
+        className="px-4 pt-2 border-b border-[var(--um-border-subtle)] space-y-0.5"
       >
         <div className="relative">
           <WebmailRecipientChips
@@ -613,11 +611,11 @@ export function WebmailInlineReply({
       </div>
 
       {attachments.length > 0 && (
-        <div className="px-4 py-2 border-t border-[var(--um-border)] flex flex-wrap gap-1.5 bg-[var(--um-surface-muted)]">
+        <div className="px-4 py-2 border-t border-[var(--um-border-subtle)] flex flex-wrap gap-1.5 bg-[var(--um-surface-subtle)]/50">
           {attachments.map((att, idx) => (
             <span
               key={`${att.filename}-${idx}`}
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-xs text-[var(--um-ink)]"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-xs text-[var(--um-ink)]"
             >
               <span className="truncate max-w-[160px]">{att.filename}</span>
               <Button
@@ -646,7 +644,7 @@ export function WebmailInlineReply({
         </div>
       )}
 
-      <div className="px-4 py-2 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] flex items-center justify-between gap-2">
+      <div className="px-4 py-2.5 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
           {pendingScheduleId != null ? (
             <Button
@@ -701,16 +699,14 @@ export function WebmailInlineReply({
                 <span>{t("webmail_next.snippets", "Snippets")}</span>
               </button>
               {snippetsOpen && (
-                <div
-                  className={`ws-popover-in absolute bottom-8 left-0 z-30 w-56 py-1 ${wsPopoverContent}`}
-                >
+                <div className="ws-popover-in ws-mail-glass rounded-xl absolute bottom-9 left-0 z-30 w-56 py-1">
                   {snippets.map((s) => (
                     <Button
                       key={s.id}
                       type="button"
                       variant="ghost"
                       onClick={() => insertSnippet(s)}
-                      className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--um-surface-muted)]"
+                      className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--um-row-hover)]"
                     >
                       <div className="font-medium text-[var(--um-ink)] truncate">
                         {s.title}
@@ -772,7 +768,7 @@ export function WebmailInlineReply({
             }
             if (mounted.current) onDiscard();
           }}
-          className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)]"
+          className="ws-mail-toolbar-btn !h-7 !w-7 hover:text-[var(--um-danger-strong)]"
           title={t("webmail_next.discard_draft", "Discard")}
           aria-label={t("webmail_next.discard_draft", "Discard")}
         >

@@ -2,18 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebmailHeader } from "./webmail-header";
 
-function stubMatchMedia(matches: boolean) {
-  const media = {
-    matches,
-    media: "(max-width: 767px)",
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn(() => media),
-  );
-}
 afterEach(() => vi.unstubAllGlobals());
 
 vi.mock("react-i18next", () => ({
@@ -27,16 +15,17 @@ vi.mock("@/components/brand/public-brand", () => ({
 function renderHeader(
   overrides: Partial<{
     onOpenCommands: () => void;
+    onCompose: () => void;
+    showRailToggle: boolean;
   }> = {},
 ) {
   return render(
     <WebmailHeader
       onToggleRail={vi.fn()}
-      onRefresh={vi.fn()}
+      showRailToggle={overrides.showRailToggle ?? true}
+      onCompose={overrides.onCompose ?? vi.fn()}
       searchQuery=""
       onSearchChange={vi.fn()}
-      density="comfortable"
-      onSetDensity={vi.fn()}
       onOpenCommands={overrides.onOpenCommands}
       onOpenAdvancedSearch={vi.fn()}
     />,
@@ -54,8 +43,13 @@ describe("WebmailHeader icon buttons", () => {
       screen.getByTestId("btn-open-advanced-search").getAttribute("aria-label"),
     ).toBe("webmail_next.advanced_filter");
     expect(
-      screen.getByTestId("webmail-refresh-btn").getAttribute("aria-label"),
-    ).toBe("webmail_next.refresh");
+      screen.getByTestId("webmail-compose-button").getAttribute("aria-label"),
+    ).toBe("webmail_next.compose");
+  });
+
+  it("hides the rail drawer toggle on desktop when showRailToggle is false", () => {
+    renderHeader({ showRailToggle: false });
+    expect(screen.queryByTestId("rail-toggle-button")).toBeNull();
   });
 
   it("renders search clear button when searchQuery is non-empty", () => {
@@ -63,11 +57,8 @@ describe("WebmailHeader icon buttons", () => {
     render(
       <WebmailHeader
         onToggleRail={vi.fn()}
-        onRefresh={vi.fn()}
         searchQuery="invoice"
         onSearchChange={onSearchChange}
-        density="comfortable"
-        onSetDensity={vi.fn()}
         onOpenAdvancedSearch={vi.fn()}
       />,
     );
@@ -98,67 +89,15 @@ describe("WebmailHeader icon buttons", () => {
     render(
       <WebmailHeader
         onToggleRail={vi.fn()}
-        onRefresh={vi.fn()}
         searchQuery=""
         onSearchChange={vi.fn()}
-        density="comfortable"
-        onSetDensity={vi.fn()}
       />,
     );
     expect(screen.queryByTestId("webmail-more-btn")).toBeNull();
   });
 });
 
-describe("WebmailHeader density toggle (B2-3)", () => {
-  it("keeps the label on desktop (≥md)", () => {
-    stubMatchMedia(false);
-    render(
-      <WebmailHeader
-        onToggleRail={vi.fn()}
-        searchQuery=""
-        onSearchChange={vi.fn()}
-        density="comfortable"
-        onSetDensity={vi.fn()}
-      />,
-    );
-    expect(screen.getByTestId("webmail-density-toggle").textContent).toContain(
-      "webmail_next.density_comfortable",
-    );
-  });
-
-  it("goes icon-only with a title below md (no wrapping label)", () => {
-    stubMatchMedia(true);
-    render(
-      <WebmailHeader
-        onToggleRail={vi.fn()}
-        searchQuery=""
-        onSearchChange={vi.fn()}
-        density="comfortable"
-        onSetDensity={vi.fn()}
-      />,
-    );
-    const toggle = screen.getByTestId("webmail-density-toggle");
-    expect(toggle.textContent).not.toContain(
-      "webmail_next.density_comfortable",
-    );
-    expect(toggle.getAttribute("title")).toBe(
-      "webmail_next.density_comfortable",
-    );
-    expect(toggle.getAttribute("aria-label")).toBe("webmail_next.density_menu");
-  });
-});
-
 describe("WebmailHeader menu dismissal (B3-1)", () => {
-  it("closes the density menu on Escape and returns focus to the toggle", () => {
-    renderHeader();
-    const toggle = screen.getByTestId("webmail-density-toggle");
-    fireEvent.click(toggle);
-    expect(screen.getByTestId("webmail-density-menu")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("webmail-density-menu")).toBeNull();
-    expect(document.activeElement).toBe(toggle);
-  });
-
   it("closes the more menu on Escape and returns focus to the button", () => {
     renderHeader({ onOpenCommands: vi.fn() });
     const more = screen.getByTestId("webmail-more-btn");

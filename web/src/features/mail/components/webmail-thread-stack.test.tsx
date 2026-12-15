@@ -232,14 +232,43 @@ describe("§11-5 single-message actions", () => {
     expect(onDelete).toHaveBeenCalledWith(203, undefined);
   });
 
-  it("reflects the starred state via fill and aria-pressed", () => {
+  it("reflects the pinned state via ws-mail-pin-active, fill, and aria-pressed", () => {
     const starred = members.map((m) =>
       m.uid === 203 ? { ...m, flags: [...m.flags, "\\Flagged"] } : m,
     );
     renderStack({ members: starred, onToggleStar: vi.fn() });
-    const star = screen.getByTestId("thread-card-star-203");
-    expect(star.getAttribute("aria-pressed")).toBe("true");
-    expect(star.querySelector("svg")?.getAttribute("class")).toContain("fill-");
+    const pin = screen.getByTestId("thread-card-star-203");
+    expect(pin.getAttribute("aria-pressed")).toBe("true");
+    expect(pin.className).toContain("ws-mail-pin-active");
+    expect(pin.querySelector("svg")?.getAttribute("class")).toContain("fill-");
+  });
+
+  it("uses Vellum Editorial canvas, elevated cards, and collapsible recipient details", () => {
+    const multiDetail = {
+      ...members[2],
+      to: [
+        { name: "Alice", email: "alice@example.com" },
+        { name: "Bob", email: "bob@example.com" },
+      ],
+      text: "Final body copy",
+    } as never;
+    renderStack({ expandedDetail: multiDetail, folderName: "Inbox" });
+
+    expect(screen.getByTestId("thread-stack").className).toContain(
+      "ws-mail-canvas",
+    );
+    expect(screen.getByTestId("thread-card-203").className).toContain(
+      "ws-mail-card",
+    );
+    expect(screen.getByTestId("reading-folder-pill").textContent).toBe("Inbox");
+    expect(screen.getByTestId("thread-card-reply-all").className).toContain(
+      "ws-mail-reply-pill",
+    );
+
+    const detailsPanel = screen.getByTestId("thread-header-details-panel");
+    expect(detailsPanel.getAttribute("data-open")).toBe("false");
+    fireEvent.click(screen.getByTestId("thread-header-details-toggle"));
+    expect(detailsPanel.getAttribute("data-open")).toBe("true");
   });
 
   it("focuses the relayed card header when focusUid is set", () => {

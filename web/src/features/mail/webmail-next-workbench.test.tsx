@@ -320,14 +320,13 @@ describe("WebmailNextWorkbench Layout", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const densityBtn = screen.getByTestId("webmail-density-toggle");
-    expect(densityBtn.textContent).toMatch(/compact/i);
-    fireEvent.click(densityBtn);
+    const viewMenuBtn = screen.getByTestId("webmail-view-menu-btn");
+    fireEvent.click(viewMenuBtn);
     const comfortable = screen.getByTestId("webmail-density-comfortable");
     expect(comfortable.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(comfortable);
     expect(document.documentElement.className).toContain("density-comfortable");
-    fireEvent.click(densityBtn);
+    fireEvent.click(viewMenuBtn);
     expect(
       screen
         .getByTestId("webmail-density-comfortable")

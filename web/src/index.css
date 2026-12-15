@@ -597,6 +597,7 @@ html[data-console-surface] [aria-hidden="true"].animate-pulse:not(svg),
   .ws-check-draw,
   .ws-row-exit,
   .ws-undo-progress,
+  .ws-disclosure,
   .console-view-enter,
   .console-enter,
   .console-stagger > *,
@@ -725,6 +726,28 @@ html[data-console-surface] [aria-hidden="true"].animate-pulse:not(svg),
   .ws-undo-progress {
     transform-origin: left center;
     animation: ws-undo-progress var(--ws-undo-duration, 5000ms) linear forwards;
+  }
+
+  /* Pure CSS Grid 0fr -> 1fr accordion disclosure */
+  .ws-disclosure {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      grid-template-rows var(--ws-dur-panel, 240ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      opacity var(--ws-dur-fast, 160ms)
+        var(--ws-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+  .ws-disclosure[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ws-disclosure-inner {
+    overflow: hidden;
+    min-height: 0;
   }
 
   /* Hover quick-actions reveal with horizontal slide; touch keeps actions visible */

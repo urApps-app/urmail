@@ -1,6 +1,4 @@
 import {
-  vellumNavItem,
-  vellumNavItemActive,
   wsBtnPrimarySm,
   wsBtnQuiet,
 } from "@/features/workspace/components/vellum";
@@ -22,7 +20,6 @@ import {
   AlertOctagon,
   Trash2,
   Archive,
-  SquarePen,
   Folder,
   FolderPlus,
   MoreHorizontal,
@@ -34,6 +31,9 @@ import {
   Settings,
   ChevronDown,
   ChevronUp,
+  Pin,
+  PanelLeftClose,
+  PanelLeftOpen,
   type LucideIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
@@ -49,6 +49,7 @@ import type {
   MailboxFolder,
   MailboxLabel,
 } from "@/features/mailbox/mailbox-api";
+import { WebmailReminderBell } from "@/features/mailbox/mailbox-reminders";
 import {
   resolveSpecialFolder,
   SCHEDULED_VIEW,
@@ -81,6 +82,7 @@ function CollapsedTooltip({
 
 interface WebmailNavigationRailProps {
   isCollapsed: boolean;
+  onToggleRail?: () => void;
   activeFolder: string;
   onFolderAction?: (
     action: "read" | "expunge",
@@ -88,7 +90,7 @@ interface WebmailNavigationRailProps {
   ) => void;
   onSelectFolder: (folderEnc: string) => void;
   folders: MailboxFolder[];
-  onCompose: () => void;
+  onCompose?: () => void;
   inboxUnread?: number;
   quota?: { used_bytes: number; quota_bytes: number } | null;
   /** P1-2: move dropped UIDs; resolves false when the move failed. */
@@ -121,31 +123,29 @@ interface WebmailNavigationRailProps {
     patch: { name?: string; color_idx?: number },
   ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
+  isPinnedViewActive?: boolean;
+  onSelectPinned?: () => void;
+  onOpenCalendar?: () => void;
   sourceAccounts?: SourceAccount[];
   mailboxAddress?: string;
   mailboxScope?: string;
   onOpenAccountSettings?: () => void;
 }
 
-const SYSTEM: Array<{
+const SYSTEM_SECONDARY: Array<{
   flag: string;
   fallback: string;
   labelKey: string;
   icon: LucideIcon;
+  iconClass: string;
   testId: string;
 }> = [
-  {
-    flag: "\\Inbox",
-    fallback: "INBOX",
-    labelKey: "webmail_next.inbox",
-    icon: Inbox,
-    testId: "inbox",
-  },
   {
     flag: "\\Drafts",
     fallback: "Drafts",
     labelKey: "webmail_next.drafts",
     icon: FileText,
+    iconClass: "ws-mail-icon-drafts",
     testId: "drafts",
   },
   {
@@ -153,13 +153,23 @@ const SYSTEM: Array<{
     fallback: "Sent",
     labelKey: "webmail_next.sent",
     icon: Send,
+    iconClass: "ws-mail-icon-sent",
     testId: "sent",
+  },
+  {
+    flag: "\\Archive",
+    fallback: "Archive",
+    labelKey: "webmail_next.archive",
+    icon: Archive,
+    iconClass: "ws-mail-icon-archive",
+    testId: "archive",
   },
   {
     flag: "\\Junk",
     fallback: "Junk",
     labelKey: "webmail_next.junk",
     icon: AlertOctagon,
+    iconClass: "ws-mail-icon-junk",
     testId: "junk",
   },
   {
@@ -167,14 +177,8 @@ const SYSTEM: Array<{
     fallback: "Trash",
     labelKey: "webmail_next.trash",
     icon: Trash2,
+    iconClass: "ws-mail-icon-trash",
     testId: "trash",
-  },
-  {
-    flag: "\\Archive",
-    fallback: "Archive",
-    labelKey: "webmail_next.archive",
-    icon: Archive,
-    testId: "archive",
   },
 ];
 
@@ -193,11 +197,11 @@ function formatBytes(value: number): string {
 
 export function WebmailNavigationRail({
   isCollapsed,
+  onToggleRail,
   activeFolder,
   onSelectFolder,
   onFolderAction,
   folders,
-  onCompose,
   inboxUnread = 0,
   quota = null,
   onDropUids,
@@ -211,6 +215,9 @@ export function WebmailNavigationRail({
   onCreateLabel,
   onUpdateLabel,
   onDeleteLabel,
+  isPinnedViewActive = false,
+  onSelectPinned,
+  onOpenCalendar,
   sourceAccounts = [],
   mailboxAddress = "",
   mailboxScope = "",
@@ -226,13 +233,14 @@ export function WebmailNavigationRail({
   const [editingLabelColor, setEditingLabelColor] = useState(0);
   const [pendingDeleteLabel, setPendingDeleteLabel] =
     useState<MailboxLabel | null>(null);
-  const resolved = SYSTEM.map((item) => ({
+
+  const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
+  const secondaryResolved = SYSTEM_SECONDARY.map((item) => ({
     ...item,
     folder: resolveSpecialFolder(folders, item.flag, item.fallback),
   })).filter((item) => item.folder);
-  const primaryInboxEnc =
-    resolved.find((item) => item.flag === "\\Inbox")?.folder?.name_enc ??
-    "INBOX";
+
+  const primaryInboxEnc = inboxFolder?.name_enc ?? "INBOX";
   const activeSource = parseSourceFolder(activeFolder, sourceAccounts);
   const activeSourceAccount = activeSource?.account ?? null;
   const primaryLabel = mailboxAddress || t("webmail_next.inbox");
@@ -245,11 +253,14 @@ export function WebmailNavigationRail({
       : sourceAccounts.slice(0, maxVisibleAccounts - 1);
   const hiddenAccountCount =
     sourceAccounts.length - visibleExternalAccounts.length;
+
   const systemEnc = new Set(
-    resolved.map((item) => item.folder?.name_enc.toLowerCase()),
+    [inboxFolder, ...secondaryResolved.map((item) => item.folder)]
+      .filter((f): f is MailboxFolder => Boolean(f))
+      .map((f) => f.name_enc.toLowerCase()),
   );
   const trashFolder =
-    resolved.find((item) => item.flag === "\\Trash")?.folder ?? null;
+    secondaryResolved.find((item) => item.flag === "\\Trash")?.folder ?? null;
   const custom = folders.filter(
     (folder) =>
       !systemEnc.has(folder.name_enc.toLowerCase()) &&
@@ -298,11 +309,15 @@ export function WebmailNavigationRail({
   };
 
   const itemClass = (active: boolean, hasMenu = false) =>
-    `${vellumNavItem} h-auto gap-2.5 font-normal ${
-      isCollapsed ? "justify-center" : "justify-start"
+    `w-full flex items-center h-auto gap-2.5 px-2.5 py-[6.5px] rounded-[var(--um-radius-md)] text-[13px] transition-colors ws-press ${
+      isCollapsed ? "justify-center px-0" : "justify-start"
     } ${
       hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
-    } ${active ? vellumNavItemActive : ""}`;
+    } ${
+      active
+        ? "bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] font-semibold"
+        : "font-normal text-[var(--ws-mail-rail-ink-muted)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
+    }`;
 
   const folderMenuHandlers = (
     folder: MailboxFolder,
@@ -346,7 +361,7 @@ export function WebmailNavigationRail({
         size="icon"
         aria-haspopup="menu"
         aria-label={t("webmail_next.folder_menu_label", { folder: name })}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--um-row-hover)]"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 text-[var(--ws-mail-rail-ink-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setFolderMenu({
@@ -383,7 +398,6 @@ export function WebmailNavigationRail({
             if (uids.length === 0) return;
             const ok = await onDropUids?.(folderEnc, uids);
             if (ok === false) {
-              // Failure keeps the list as-is (source rows never moved).
               return;
             }
           },
@@ -426,51 +440,127 @@ export function WebmailNavigationRail({
     }
   };
 
+  const inboxActive =
+    !activeSourceAccount &&
+    !isPinnedViewActive &&
+    !activeLabelKeyword &&
+    sameMailbox(activeFolder, primaryInboxEnc);
+  const inboxUnreadShown = inboxFolder?.unseen ?? inboxUnread;
+  const inboxMenu = !isCollapsed && Boolean(onFolderAction);
+  const inboxLabel = `${t("webmail_next.inbox")}${inboxUnreadShown > 0 ? ` (${inboxUnreadShown})` : ""}`;
+
   return (
     <TooltipProvider delayDuration={250}>
       <aside
         data-testid="webmail-navigation-rail"
         data-collapsed={isCollapsed ? "true" : "false"}
         data-um-sidebar=""
-        className={`um-sidebar border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex flex-col justify-between transition-[width] duration-[220ms] ease-[var(--ws-ease-out)] shrink-0 select-none ${
+        className={`um-sidebar ws-mail-dark-rail border-r border-[var(--ws-mail-rail-border)] flex flex-col justify-between transition-[width] duration-[220ms] ease-[var(--ws-ease-out)] shrink-0 select-none ${
           isCollapsed ? "w-16 items-center" : "w-[var(--ws-subnav-width)]"
         }`}
       >
-        <div className="px-3 pt-3 pb-1 w-full shrink-0">
-          <CollapsedTooltip
-            enabled={isCollapsed}
-            label={t("webmail_next.compose")}
-          >
-            <Button
-              data-testid="webmail-compose-button"
-              type="button"
-              onClick={onCompose}
-              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] font-medium rounded-[var(--um-radius-md)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--um-sidebar)] ${
-                isCollapsed ? "h-9 px-0" : "h-9 px-3.5"
-              }`}
-              aria-label={t("webmail_next.compose")}
-              title={t("webmail_next.compose")}
+        {/* Top rail header with collapse/expand toggle */}
+        <div
+          className={`h-[var(--ws-header-height)] px-3 flex items-center shrink-0 border-b border-[var(--ws-mail-rail-border)] w-full ${
+            isCollapsed ? "justify-center px-1" : "justify-between gap-2"
+          }`}
+        >
+          {!isCollapsed && (
+            <span className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--ws-mail-rail-ink)] pl-1">
+              {t("workspace.nav.mail", "Mail")}
+            </span>
+          )}
+          {onToggleRail && (
+            <CollapsedTooltip
+              enabled={isCollapsed}
+              label={t("webmail_next.toggle_navigation")}
             >
-              <SquarePen className="w-4 h-4 shrink-0" />
-              {!isCollapsed && (
-                <span className="text-[13px] font-semibold tracking-[-0.01em]">
-                  {t("webmail_next.compose")}
-                </span>
-              )}
-            </Button>
-          </CollapsedTooltip>
+              <Button
+                data-testid="rail-toggle-button"
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onToggleRail}
+                className="h-7 w-7 rounded-full text-[var(--ws-mail-rail-ink-muted)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)] transition-colors ws-press shrink-0"
+                aria-label={t("webmail_next.toggle_navigation")}
+                title={t("webmail_next.toggle_navigation")}
+              >
+                {isCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </Button>
+            </CollapsedTooltip>
+          )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 w-full">
+        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 w-full">
+          {/* Primary Inbox + Indented Multi-Account Hierarchy (when external accounts exist) */}
+          {!activeSourceAccount && inboxFolder && (
+            <div className="group relative flex items-center">
+              <CollapsedTooltip enabled={isCollapsed} label={inboxLabel}>
+                <Button
+                  data-testid="nav-folder-inbox"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => onSelectFolder(inboxFolder.name_enc)}
+                  aria-current={inboxActive ? "page" : undefined}
+                  className={itemClass(inboxActive, inboxMenu)}
+                  style={
+                    dropTargetEnc === inboxFolder.name_enc
+                      ? { backgroundColor: "var(--um-nav-active)" }
+                      : undefined
+                  }
+                  title={t("webmail_next.inbox")}
+                  {...folderMenuHandlers(
+                    inboxFolder,
+                    t("webmail_next.inbox"),
+                    true,
+                    false,
+                  )}
+                  {...dropHandlers(inboxFolder.name_enc)}
+                >
+                  <Inbox className="w-4 h-4 shrink-0 ws-mail-icon-inbox" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between overflow-hidden">
+                      <span className="truncate">
+                        {t("webmail_next.inbox")}
+                      </span>
+                      {inboxUnreadShown > 0 && (
+                        <span
+                          data-testid="inbox-unread-badge"
+                          className="px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--ws-mail-rail-badge-bg)] text-[var(--ws-mail-rail-ink)] tabular-nums leading-none"
+                        >
+                          {inboxUnreadShown}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </Button>
+              </CollapsedTooltip>
+              {moreFolderActions(
+                inboxFolder,
+                t("webmail_next.inbox"),
+                true,
+                false,
+              )}
+            </div>
+          )}
+
           {sourceAccounts.length > 0 && (
             <section
               data-testid="account-switcher"
               aria-label={t("workspace.mail_sources.accounts")}
-              className="mt-3 pb-2.5 border-b border-[var(--um-border)] space-y-1"
+              className={`${
+                !isCollapsed
+                  ? "mt-1 pl-3 ml-1 border-l border-[var(--ws-mail-rail-border)]"
+                  : "mt-2"
+              } pb-2 mb-2 space-y-0.5`}
             >
               {!isCollapsed ? (
                 <>
-                  <div className="px-2 flex items-center justify-between text-[11px] font-medium text-[var(--um-ink-secondary)]">
+                  <div className="px-2 pb-0.5 flex items-center justify-between text-[11px] font-medium text-[var(--ws-mail-rail-ink-subtle)]">
                     <span className="truncate">
                       {t("workspace.mail_sources.accounts")}
                     </span>
@@ -481,7 +571,7 @@ export function WebmailNavigationRail({
                         size="icon"
                         data-testid="account-switcher-settings"
                         onClick={onOpenAccountSettings}
-                        className="h-5 w-5 p-0.5 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                        className="h-5 w-5 p-0.5 rounded text-[var(--ws-mail-rail-ink-subtle)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                         aria-label={t("webmail_next.settings")}
                         title={t("webmail_next.settings")}
                       >
@@ -499,16 +589,16 @@ export function WebmailNavigationRail({
                       }
                       title={primaryLabel}
                       onClick={() => onSelectFolder(primaryInboxEnc)}
-                      className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-lg text-[13px] transition-colors ${
+                      className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1 rounded-[var(--um-radius-md)] text-[12.5px] transition-colors ${
                         activeSourceAccount === null
-                          ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
-                          : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                          ? "bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] font-semibold"
+                          : "font-normal text-[var(--ws-mail-rail-ink-muted)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                       }`}
                     >
                       <span
                         aria-hidden="true"
                         data-testid="account-bar-primary"
-                        className={`w-[3px] h-4 rounded-full shrink-0 ${primaryColorClass}`}
+                        className={`w-[3px] h-3.5 rounded-full shrink-0 ${primaryColorClass}`}
                       />
                       <span className="flex-1 truncate text-left">
                         {primaryLabel}
@@ -516,7 +606,7 @@ export function WebmailNavigationRail({
                       {inboxUnread > 0 && (
                         <span
                           data-testid="account-primary-unread"
-                          className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold tabular-nums leading-none shrink-0"
+                          className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--ws-mail-rail-badge-bg)] text-[var(--ws-mail-rail-ink)] font-medium tabular-nums leading-none shrink-0"
                         >
                           {inboxUnread}
                         </span>
@@ -554,16 +644,16 @@ export function WebmailNavigationRail({
                           onClick={() =>
                             onSelectFolder(sourceFolderKey(account, "INBOX"))
                           }
-                          className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-lg text-[13px] transition-colors ${
+                          className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1 rounded-[var(--um-radius-md)] text-[12.5px] transition-colors ${
                             isActive
-                              ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
-                              : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                              ? "bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] font-semibold"
+                              : "font-normal text-[var(--ws-mail-rail-ink-muted)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                           }`}
                         >
                           <span
                             aria-hidden="true"
                             data-testid={`account-bar-${account.id}`}
-                            className={`w-[3px] h-4 rounded-full shrink-0 ${colorClass}`}
+                            className={`w-[3px] h-3.5 rounded-full shrink-0 ${colorClass}`}
                           />
                           <span className="flex-1 truncate text-left">
                             {label}
@@ -571,7 +661,7 @@ export function WebmailNavigationRail({
                           {unread > 0 && (
                             <span
                               data-testid={`account-unread-${account.id}`}
-                              className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold tabular-nums leading-none shrink-0"
+                              className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--ws-mail-rail-badge-bg)] text-[var(--ws-mail-rail-ink)] font-medium tabular-nums leading-none shrink-0"
                             >
                               {unread}
                             </span>
@@ -586,7 +676,7 @@ export function WebmailNavigationRail({
                         data-testid="account-switcher-toggle"
                         aria-expanded={accountsExpanded}
                         onClick={() => setAccountsExpanded((prev) => !prev)}
-                        className="w-full h-auto justify-start flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                        className="w-full h-auto justify-start flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-normal text-[var(--ws-mail-rail-ink-subtle)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                       >
                         {accountsExpanded ? (
                           <>
@@ -620,13 +710,13 @@ export function WebmailNavigationRail({
                       onClick={() => onSelectFolder(primaryInboxEnc)}
                       className={`h-7 w-7 rounded-md ${
                         activeSourceAccount === null
-                          ? "bg-[var(--um-nav-active)]"
-                          : "hover:bg-[var(--um-row-hover)]"
+                          ? "bg-[var(--ws-mail-rail-active)]"
+                          : "hover:bg-[var(--ws-mail-rail-hover)]"
                       }`}
                     >
                       <span
                         aria-hidden="true"
-                        className={`w-[3px] h-4 rounded-full ${primaryColorClass}`}
+                        className={`w-[3px] h-3.5 rounded-full ${primaryColorClass}`}
                       />
                     </Button>
                   </CollapsedTooltip>
@@ -659,13 +749,13 @@ export function WebmailNavigationRail({
                           }
                           className={`h-7 w-7 rounded-md ${
                             isActive
-                              ? "bg-[var(--um-nav-active)]"
-                              : "hover:bg-[var(--um-row-hover)]"
+                              ? "bg-[var(--ws-mail-rail-active)]"
+                              : "hover:bg-[var(--ws-mail-rail-hover)]"
                           }`}
                         >
                           <span
                             aria-hidden="true"
-                            className={`w-[3px] h-4 rounded-full ${colorClass}`}
+                            className={`w-[3px] h-3.5 rounded-full ${colorClass}`}
                           />
                         </Button>
                       </CollapsedTooltip>
@@ -686,14 +776,87 @@ export function WebmailNavigationRail({
             />
           ) : (
             <>
-              <nav className="mt-3 space-y-0.5 w-full">
-                {resolved.map((item) => {
+              <nav className="mt-0.5 space-y-0.5 w-full">
+                {/* Pinned quick view */}
+                {onSelectPinned && (
+                  <CollapsedTooltip
+                    enabled={isCollapsed}
+                    label={t("webmail_next.pinned_folder", "Pinned")}
+                  >
+                    <Button
+                      data-testid="nav-folder-pinned"
+                      type="button"
+                      variant="ghost"
+                      onClick={onSelectPinned}
+                      aria-current={isPinnedViewActive ? "page" : undefined}
+                      className={itemClass(isPinnedViewActive)}
+                      title={t("webmail_next.pinned_folder", "Pinned")}
+                    >
+                      <Pin className="w-4 h-4 shrink-0 ws-mail-icon-pin" />
+                      {!isCollapsed && (
+                        <span className="truncate">
+                          {t("webmail_next.pinned_folder", "Pinned")}
+                        </span>
+                      )}
+                    </Button>
+                  </CollapsedTooltip>
+                )}
+
+                <CollapsedTooltip
+                  enabled={isCollapsed}
+                  label={t("webmail_next.folder_snoozed", "Snoozed")}
+                >
+                  <Button
+                    data-testid="nav-folder-snoozed"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => onSelectFolder(SNOOZED_VIEW)}
+                    className={itemClass(
+                      !isPinnedViewActive && activeFolder === SNOOZED_VIEW,
+                    )}
+                    title={t("webmail_next.folder_snoozed", "Snoozed")}
+                  >
+                    <AlarmClock className="w-4 h-4 shrink-0 ws-mail-icon-snooze" />
+                    {!isCollapsed && (
+                      <span className="truncate">
+                        {t("webmail_next.folder_snoozed", "Snoozed")}
+                      </span>
+                    )}
+                  </Button>
+                </CollapsedTooltip>
+
+                <CollapsedTooltip
+                  enabled={isCollapsed}
+                  label={t("webmail_next.scheduled")}
+                >
+                  <Button
+                    data-testid="nav-folder-scheduled"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => onSelectFolder(SCHEDULED_VIEW)}
+                    className={itemClass(
+                      !isPinnedViewActive && activeFolder === SCHEDULED_VIEW,
+                    )}
+                    title={t("webmail_next.scheduled")}
+                  >
+                    <Clock className="w-4 h-4 shrink-0 ws-mail-icon-scheduled" />
+                    {!isCollapsed && (
+                      <span className="truncate">
+                        {t("webmail_next.scheduled")}
+                      </span>
+                    )}
+                  </Button>
+                </CollapsedTooltip>
+
+                {secondaryResolved.map((item) => {
                   const folder = item.folder;
                   if (!folder) return null;
                   const Icon = item.icon;
-                  const isActive = sameMailbox(activeFolder, folder.name_enc);
-                  const isInbox = item.flag === "\\Inbox";
-                  const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
+                  const isActive =
+                    !isPinnedViewActive &&
+                    !activeLabelKeyword &&
+                    sameMailbox(activeFolder, folder.name_enc);
+                  const unread = folder.unseen ?? 0;
                   const hasMenu = !isCollapsed && Boolean(onFolderAction);
                   const systemLabel = `${t(item.labelKey)}${unread > 0 ? ` (${unread})` : ""}`;
                   return (
@@ -726,7 +889,9 @@ export function WebmailNavigationRail({
                           )}
                           {...dropHandlers(folder.name_enc)}
                         >
-                          <Icon className="w-4 h-4 shrink-0" />
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${item.iconClass}`}
+                          />
                           {!isCollapsed && (
                             <div className="flex-1 flex items-center justify-between overflow-hidden">
                               <span className="truncate">
@@ -734,12 +899,8 @@ export function WebmailNavigationRail({
                               </span>
                               {unread > 0 && (
                                 <span
-                                  data-testid={
-                                    isInbox
-                                      ? "inbox-unread-badge"
-                                      : "folder-unread-badge"
-                                  }
-                                  className="text-[11.5px] font-normal text-[var(--um-ink-muted)] tabular-nums leading-none"
+                                  data-testid="folder-unread-badge"
+                                  className="text-[11.5px] font-normal text-[var(--ws-mail-rail-ink-subtle)] tabular-nums leading-none"
                                 >
                                   {unread}
                                 </span>
@@ -757,54 +918,12 @@ export function WebmailNavigationRail({
                     </div>
                   );
                 })}
-
-                <CollapsedTooltip
-                  enabled={isCollapsed}
-                  label={t("webmail_next.scheduled")}
-                >
-                  <Button
-                    data-testid="nav-folder-scheduled"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => onSelectFolder(SCHEDULED_VIEW)}
-                    className={itemClass(activeFolder === SCHEDULED_VIEW)}
-                    title={t("webmail_next.scheduled")}
-                  >
-                    <Clock className="w-4 h-4 shrink-0" />
-                    {!isCollapsed && (
-                      <span className="truncate">
-                        {t("webmail_next.scheduled")}
-                      </span>
-                    )}
-                  </Button>
-                </CollapsedTooltip>
-
-                <CollapsedTooltip
-                  enabled={isCollapsed}
-                  label={t("webmail_next.folder_snoozed", "Snoozed")}
-                >
-                  <Button
-                    data-testid="nav-folder-snoozed"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => onSelectFolder(SNOOZED_VIEW)}
-                    className={itemClass(activeFolder === SNOOZED_VIEW)}
-                    title={t("webmail_next.folder_snoozed", "Snoozed")}
-                  >
-                    <AlarmClock className="w-4 h-4 shrink-0" />
-                    {!isCollapsed && (
-                      <span className="truncate">
-                        {t("webmail_next.folder_snoozed", "Snoozed")}
-                      </span>
-                    )}
-                  </Button>
-                </CollapsedTooltip>
               </nav>
 
               {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
-                <div className="mt-3 pt-3 border-t border-[var(--um-border)] space-y-1">
+                <div className="mt-3 pt-3 border-t border-[var(--ws-mail-rail-border)] space-y-1">
                   {!isCollapsed && (
-                    <div className="px-2 pb-1 text-xs font-medium text-[var(--um-ink-secondary)]">
+                    <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--ws-mail-rail-ink-subtle)]">
                       {t("page.webmail.folders", "Folders")}
                     </div>
                   )}
@@ -824,7 +943,7 @@ export function WebmailNavigationRail({
                             if (event.key === "Enter") void submitRename();
                             if (event.key === "Escape") setRenaming(null);
                           }}
-                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--um-border-strong)] text-[13px] bg-[var(--um-surface)] shadow-none"
+                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--ws-mail-rail-border)] text-[13px] bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] shadow-none"
                           aria-label={t("webmail_next.rename_folder")}
                         />
                       ) : (
@@ -843,7 +962,9 @@ export function WebmailNavigationRail({
                               onClick={() => onSelectFolder(folder.name_enc)}
                               {...folderMenuHandlers(folder, folder.name)}
                               className={itemClass(
-                                sameMailbox(activeFolder, folder.name_enc),
+                                !isPinnedViewActive &&
+                                  !activeLabelKeyword &&
+                                  sameMailbox(activeFolder, folder.name_enc),
                                 true,
                               )}
                               style={
@@ -854,7 +975,7 @@ export function WebmailNavigationRail({
                               title={folder.name}
                               {...dropHandlers(folder.name_enc)}
                             >
-                              <Folder className="w-4 h-4 shrink-0" />
+                              <Folder className="w-4 h-4 shrink-0 text-[var(--ws-mail-rail-ink-muted)]" />
                               {!isCollapsed && (
                                 <div className="flex-1 flex items-center justify-between overflow-hidden">
                                   <span className="truncate">
@@ -863,7 +984,7 @@ export function WebmailNavigationRail({
                                   {!!folder.unseen && (
                                     <span
                                       data-testid="folder-unread-badge"
-                                      className="text-[11.5px] font-normal text-[var(--um-ink-muted)] tabular-nums leading-none"
+                                      className="text-[11.5px] font-normal text-[var(--ws-mail-rail-ink-subtle)] tabular-nums leading-none"
                                     >
                                       {folder.unseen}
                                     </span>
@@ -899,7 +1020,7 @@ export function WebmailNavigationRail({
                               setCreateName("");
                             }
                           }}
-                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--um-border-strong)] text-[13px] bg-[var(--um-surface)] shadow-none"
+                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--ws-mail-rail-border)] text-[13px] bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] placeholder:text-[var(--ws-mail-rail-ink-subtle)] shadow-none"
                         />
                       ) : (
                         <Button
@@ -910,7 +1031,7 @@ export function WebmailNavigationRail({
                             setCreateName("");
                             setCreateOpen(true);
                           }}
-                          className="w-full h-auto justify-start flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                          className="w-full h-auto justify-start flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-normal text-[var(--ws-mail-rail-ink-subtle)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                         >
                           <FolderPlus className="w-4 h-4 shrink-0" />
                           <span className="truncate">
@@ -925,8 +1046,8 @@ export function WebmailNavigationRail({
 
               {!isCollapsed &&
                 (onSelectLabel || labels.length > 0 || onCreateLabel) && (
-                  <div className="mt-4 pt-3 border-t border-[var(--um-border)] space-y-1">
-                    <div className="px-2 flex items-center justify-between text-xs font-medium text-[var(--um-ink-secondary)]">
+                  <div className="mt-4 pt-3 border-t border-[var(--ws-mail-rail-border)] space-y-1">
+                    <div className="px-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--ws-mail-rail-ink-subtle)]">
                       <span className="flex items-center gap-1.5">
                         <Tag className="w-3.5 h-3.5" />
                         <span>{t("webmail_next.labels_title", "Labels")}</span>
@@ -938,7 +1059,7 @@ export function WebmailNavigationRail({
                           size="icon"
                           data-testid="label-create-toggle"
                           onClick={() => setLabelFormOpen((o) => !o)}
-                          className="h-5 w-5 p-0.5 rounded hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                          className="h-5 w-5 p-0.5 rounded text-[var(--ws-mail-rail-ink-subtle)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                           title={t("webmail_next.label_new", "New label")}
                           aria-label={t("webmail_next.label_new", "New label")}
                         >
@@ -949,7 +1070,7 @@ export function WebmailNavigationRail({
 
                     {labelFormOpen && onCreateLabel && (
                       <form
-                        className="ws-popover-in p-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2 shadow-[var(--um-shadow-card)]"
+                        className="ws-popover-in p-2 rounded-[var(--um-radius-md)] border border-[var(--ws-mail-rail-border)] bg-[var(--ws-mail-rail-active)] space-y-2"
                         onSubmit={(e) => {
                           e.preventDefault();
                           const name = newLabelName.trim();
@@ -967,7 +1088,7 @@ export function WebmailNavigationRail({
                             "webmail_next.label_name_ph",
                             "Label name",
                           )}
-                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
+                          className="w-full h-7 px-2 rounded-[var(--um-radius-sm)] border-[var(--ws-mail-rail-border)] bg-[var(--ws-mail-rail-outer)] text-xs text-[var(--ws-mail-rail-ink)] placeholder:text-[var(--ws-mail-rail-ink-subtle)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                         />
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1">
@@ -980,7 +1101,7 @@ export function WebmailNavigationRail({
                                 onClick={() => setNewLabelColor(idx)}
                                 className={`w-3.5 h-3.5 p-0 rounded-full um-label-dot-${idx} ${
                                   newLabelColor === idx
-                                    ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
+                                    ? "ring-2 ring-offset-1 ring-[var(--ws-mail-rail-ink)]"
                                     : ""
                                 }`}
                                 aria-label={`Color ${idx}`}
@@ -1003,7 +1124,7 @@ export function WebmailNavigationRail({
                         <form
                           key={label.id}
                           data-testid={`label-edit-form-${label.id}`}
-                          className="p-2 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
+                          className="p-2 rounded-md border border-[var(--ws-mail-rail-border)] bg-[var(--ws-mail-rail-active)] space-y-2"
                           onSubmit={(e) => {
                             e.preventDefault();
                             const trimmed = editingLabelName.trim();
@@ -1025,7 +1146,7 @@ export function WebmailNavigationRail({
                               "webmail_next.label_name_ph",
                               "Label name",
                             )}
-                            className="w-full h-7 px-2 rounded border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
+                            className="w-full h-7 px-2 rounded border-[var(--ws-mail-rail-border)] bg-[var(--ws-mail-rail-outer)] text-xs text-[var(--ws-mail-rail-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                           />
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex items-center gap-1">
@@ -1038,7 +1159,7 @@ export function WebmailNavigationRail({
                                   onClick={() => setEditingLabelColor(idx)}
                                   className={`w-3.5 h-3.5 p-0 rounded-full um-label-dot-${idx} ${
                                     editingLabelColor === idx
-                                      ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
+                                      ? "ring-2 ring-offset-1 ring-[var(--ws-mail-rail-ink)]"
                                       : ""
                                   }`}
                                   aria-label={`Color ${idx}`}
@@ -1051,7 +1172,7 @@ export function WebmailNavigationRail({
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => setEditingLabelId(null)}
-                                className={`${wsBtnQuiet} h-6 px-1.5 text-xs font-normal`}
+                                className={`${wsBtnQuiet} h-6 px-1.5 text-xs font-normal text-[var(--ws-mail-rail-ink-muted)] hover:text-[var(--ws-mail-rail-ink)]`}
                               >
                                 {t("action.cancel")}
                               </Button>
@@ -1070,8 +1191,8 @@ export function WebmailNavigationRail({
                           key={label.id}
                           className={`group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] cursor-pointer transition-colors ${
                             activeLabelKeyword === label.keyword
-                              ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
-                              : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                              ? "bg-[var(--ws-mail-rail-active)] text-[var(--ws-mail-rail-ink)] font-semibold"
+                              : "text-[var(--ws-mail-rail-ink-muted)] hover:bg-[var(--ws-mail-rail-hover)] hover:text-[var(--ws-mail-rail-ink)]"
                           }`}
                           onClick={() => onSelectLabel?.(label.keyword)}
                         >
@@ -1094,7 +1215,7 @@ export function WebmailNavigationRail({
                                   setEditingLabelName(label.name);
                                   setEditingLabelColor(label.color_idx % 8);
                                 }}
-                                className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--um-ink)]"
+                                className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded text-[var(--ws-mail-rail-ink-muted)] hover:text-[var(--ws-mail-rail-ink)]"
                                 aria-label={t(
                                   "webmail_next.label_edit",
                                   "Edit label",
@@ -1113,7 +1234,7 @@ export function WebmailNavigationRail({
                                   e.stopPropagation();
                                   setPendingDeleteLabel(label);
                                 }}
-                                className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--um-danger-strong)]"
+                                className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded text-[var(--ws-mail-rail-ink-muted)] hover:text-[var(--um-danger-strong)]"
                                 aria-label={t("webmail_next.delete", "Delete")}
                               >
                                 <X className="w-3 h-3" />
@@ -1129,41 +1250,68 @@ export function WebmailNavigationRail({
           )}
         </div>
 
-        {showQuota && !activeSourceAccount && !isCollapsed && (
-          <div
-            data-testid="webmail-quota-bar"
-            className="px-3.5 py-3 border-t border-[var(--um-border)] bg-[var(--um-sidebar)]"
-          >
-            <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)] mb-1.5 font-medium tabular-nums">
-              <span>{t("webmail_next.storage")}</span>
-              <span>{quotaPercent}%</span>
-            </div>
-            <div className="w-full h-1.5 bg-[var(--um-border)] rounded-full overflow-hidden">
+        {/* Utility Footer: Quota + Calendar Reminder Bell */}
+        {(showQuota || onOpenCalendar) && !activeSourceAccount && (
+          <div className="border-t border-[var(--ws-mail-rail-border)] w-full shrink-0">
+            {showQuota && !isCollapsed && (
               <div
-                className={`h-full transition-all duration-300 ${
-                  quotaPercent > 95
-                    ? "bg-[var(--um-danger-strong)]"
-                    : quotaPercent > 80
-                      ? "bg-[var(--um-warning-strong)]"
-                      : "bg-[var(--um-ink-secondary)]"
-                }`}
-                style={{
-                  width: `${Math.min(100, Math.max(0, quotaPercent))}%`,
-                }}
-              />
-            </div>
-            <div className="mt-1 text-[11.5px] text-[var(--um-ink-muted)] truncate tabular-nums">
-              {quotaText}
-            </div>
-          </div>
-        )}
-        {showQuota && !activeSourceAccount && isCollapsed && (
-          <div
-            data-testid="webmail-quota-bar-mini"
-            className="p-3 border-t border-[var(--um-border)] flex justify-center"
-            title={quotaText}
-          >
-            <div className="w-2.5 h-2.5 rounded-full bg-[var(--um-ink-secondary)]" />
+                data-testid="webmail-quota-bar"
+                className="px-3.5 pt-2.5 pb-2"
+              >
+                <div className="flex justify-between items-center text-[11.5px] text-[var(--ws-mail-rail-ink-muted)] mb-1.5 font-medium tabular-nums">
+                  <span>{t("webmail_next.storage")}</span>
+                  <span>{quotaPercent}%</span>
+                </div>
+                <div className="w-full h-1 bg-[var(--ws-mail-rail-badge-bg)] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      quotaPercent > 95
+                        ? "bg-[var(--um-danger-strong)]"
+                        : quotaPercent > 80
+                          ? "bg-[var(--um-warning-strong)]"
+                          : "bg-[var(--ws-mail-rail-ink-muted)]"
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.max(0, quotaPercent))}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--ws-mail-rail-ink-subtle)] truncate tabular-nums">
+                    {quotaText}
+                  </span>
+                  {onOpenCalendar && (
+                    <div className="max-md:hidden shrink-0">
+                      <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {!showQuota && onOpenCalendar && !isCollapsed && (
+              <div className="px-3 py-2 flex items-center justify-end max-md:hidden">
+                <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+              </div>
+            )}
+            {showQuota && isCollapsed && (
+              <div
+                data-testid="webmail-quota-bar-mini"
+                className="p-2.5 flex flex-col items-center gap-2"
+                title={quotaText}
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-[var(--ws-mail-rail-ink-muted)]" />
+                {onOpenCalendar && (
+                  <div className="max-md:hidden">
+                    <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+                  </div>
+                )}
+              </div>
+            )}
+            {!showQuota && isCollapsed && onOpenCalendar && (
+              <div className="p-2 flex justify-center max-md:hidden">
+                <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
+              </div>
+            )}
           </div>
         )}
 

@@ -764,7 +764,7 @@ describe("§11-6 mail body bucket (DEF-3)", () => {
     );
   });
 
-  it("normalizes Move, Labels, and Snooze icon buttons to h-7 w-7 and uses local time for snooze min", () => {
+  it("normalizes Move, Labels, and Snooze icon buttons to ws-mail-toolbar-btn and uses local time for snooze min", () => {
     render(
       <WebmailReadingPane
         message={mockMessage}
@@ -788,9 +788,7 @@ describe("§11-6 mail body bucket (DEF-3)", () => {
       "reading-snooze-button",
     ]) {
       const btn = screen.getByTestId(id);
-      expect(btn.className).toContain("h-7");
-      expect(btn.className).toContain("w-7");
-      expect(btn.className).toContain("inline-flex");
+      expect(btn.className).toContain("ws-mail-toolbar-btn");
     }
 
     fireEvent.click(screen.getByTestId("reading-snooze-button"));
@@ -997,5 +995,109 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
 
     fireEvent.click(screen.getByTestId("reading-create-rule-button"));
     expect(onCreateRule).toHaveBeenCalledWith(mockMessage);
+  });
+
+  it("renders Vellum Editorial canvas, elevated card, collapsible header details, and docked reply pills", () => {
+    const onReply = vi.fn();
+    const onReplyAll = vi.fn();
+    const onForward = vi.fn();
+    const onToggleStar = vi.fn();
+
+    const { rerender } = render(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          flags: ["\\Seen", "\\Flagged"],
+          reply_to: [{ name: "Support", email: "support@company.com" }],
+        }}
+        folderEnc="INBOX"
+        folders={[{ name: "Inbox", name_enc: "INBOX", delimiter: "/" }]}
+        onReply={onReply}
+        onReplyAll={onReplyAll}
+        onForward={onForward}
+        onToggleStar={onToggleStar}
+      />,
+    );
+
+    const pane = screen.getByTestId("webmail-reading-pane");
+    expect(pane.className).toContain("ws-mail-canvas");
+    expect(screen.getByTestId("reading-message-card").className).toContain(
+      "ws-mail-card",
+    );
+    expect(screen.getByTestId("reading-folder-pill").className).toContain(
+      "ws-mail-folder-pill",
+    );
+    const pinBtn = screen.getByTestId("reading-pin-button");
+    expect(pinBtn.className).toContain("ws-mail-pin-active");
+    expect(pinBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(pinBtn);
+    expect(onToggleStar).toHaveBeenCalledWith(101, "INBOX");
+
+    // Normal message header details start collapsed and expand on toggle.
+    const detailsPanel = screen.getByTestId("reading-header-details-panel");
+    expect(detailsPanel.getAttribute("data-open")).toBe("false");
+    fireEvent.click(screen.getByTestId("reading-header-details-toggle"));
+    expect(detailsPanel.getAttribute("data-open")).toBe("true");
+    expect(
+      screen.getByTestId("reading-reply-to-recipients").textContent,
+    ).toContain("support@company.com");
+
+    // Single recipient hides Reply All; Reply & Forward pills work.
+    expect(screen.queryByTestId("reading-reply-all-button")).toBeNull();
+    fireEvent.click(screen.getByTestId("reading-reply-button"));
+    expect(onReply).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("reading-forward-button"));
+    expect(onForward).toHaveBeenCalledTimes(1);
+
+    // Multi-recipient message exposes Reply All pill; medium risk auto-expands details.
+    rerender(
+      <WebmailReadingPane
+        message={{
+          ...mockMessage,
+          uid: 109,
+          to: [
+            { name: "Team", email: "team@company.com" },
+            { name: "Ops", email: "ops@company.com" },
+          ],
+          risk_level: "medium",
+        }}
+        folderEnc="INBOX"
+        onReply={onReply}
+        onReplyAll={onReplyAll}
+        onForward={onForward}
+      />,
+    );
+    expect(
+      screen
+        .getByTestId("reading-header-details-panel")
+        .getAttribute("data-open"),
+    ).toBe("true");
+    const replyAllBtn = screen.getByTestId("reading-reply-all-button");
+    expect(replyAllBtn.className).toContain("ws-mail-reply-pill");
+    fireEvent.click(replyAllBtn);
+    expect(onReplyAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles AI panel from toolbar sparkle button and houses View Headers / Download EML in More menu", async () => {
+    render(
+      <WebmailReadingPane
+        message={{ ...mockMessage, uid_validity: 42 }}
+        folderEnc="INBOX"
+      />,
+    );
+
+    const aiDisclosure = screen.getByTestId("reading-ai-panel-disclosure");
+    expect(aiDisclosure.getAttribute("data-open")).toBe("false");
+
+    const aiToggle = screen.getByTestId("reading-ai-toggle");
+    fireEvent.click(aiToggle);
+    expect(aiDisclosure.getAttribute("data-open")).toBe("true");
+
+    const moreTrigger = screen.getByTestId("reading-more-actions-button");
+    fireEvent.keyDown(moreTrigger, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId("reading-view-headers-button")).toBeTruthy();
+      expect(screen.getByTestId("reading-download-eml-button")).toBeTruthy();
+    });
   });
 });

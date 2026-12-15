@@ -387,6 +387,10 @@ function WorkspaceShellDefault() {
     [builtinAccess, hiddenCoreApps],
   );
 
+  const isMailRoute =
+    location.pathname === "/workspace/mail" ||
+    location.pathname.startsWith("/workspace/mail/");
+
   return (
     <>
       <TooltipProvider delayDuration={300}>
@@ -401,6 +405,7 @@ function WorkspaceShellDefault() {
           <WorkspaceSidebar
             mode={sidebarMode}
             onToggleMode={handleToggleSidebarMode}
+            darkRail={isMailRoute}
             brandName={brandName}
             logoUrl={logoUrl}
             pathname={location.pathname}

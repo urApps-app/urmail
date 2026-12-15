@@ -26,7 +26,7 @@ import {
   ReplyAll,
   Forward,
   Trash2,
-  Star,
+  Pin,
   ShieldAlert,
   ArrowLeft,
   Calendar,
@@ -48,12 +48,13 @@ import {
   PanelRight,
   MoreHorizontal,
   ChevronRight,
+  Sparkles,
+  FileCode2,
+  Download,
 } from "lucide-react";
 import {
-  wsBtnQuiet,
   wsBtnSecondarySm,
-  wsIconBtn,
-  wsPopoverContent,
+  wsDialogContent,
 } from "@/features/workspace/components/vellum";
 import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
@@ -63,6 +64,12 @@ import { MailboxSecurityDetails } from "@/features/mailbox/mailbox-security-deta
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -71,7 +78,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { MailboxInvitationPanel } from "@/features/mailbox/mailbox-invitation-panel";
-import { MailboxMessageTools } from "@/features/mailbox/mailbox-message-tools";
 import {
   applyMailPaperSurface,
   sanitizeHtmlMail,
@@ -83,7 +89,11 @@ import {
 } from "@/features/mailbox/sanitize-html-mail-async";
 import {
   fetchAttachmentBlob,
+  getMailboxToken,
+  hasMailboxSession,
+  mailboxRequest,
   unsubscribeMessage,
+  type MailboxAddress,
   type MailboxLabel,
   type MailboxFolder,
   type MessageDetail,
@@ -104,10 +114,54 @@ import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 
 const EMPTY_INLINE_IMAGES: Record<string, string> = {};
+const EMPTY_SAVED_SUMMARY: string[] = [];
 
 function formatLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function avatarToneClass(seed: string): string {
+  const normalized = (seed || "?").trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `ws-mail-avatar-${(hash >>> 0) % 8}`;
+}
+
+function formatAddressList(list?: MailboxAddress[]): string {
+  if (!list || list.length === 0) return "";
+  return list
+    .map((addr) => {
+      const name = (addr.name || "").trim();
+      const email = (addr.email || "").trim();
+      if (name && email && name !== email) return `${name} <${email}>`;
+      return email || name;
+    })
+    .filter(Boolean)
+    .join(", ");
+}
+
+async function fetchRawMessageResponse(
+  folder: string,
+  uid: number,
+  validity: number,
+  signal: AbortSignal,
+) {
+  const token = getMailboxToken();
+  const response = await fetch(
+    `/api/v1/mailbox/folders/${encodeURIComponent(folder)}/messages/${uid}/raw?uid_validity=${validity}`,
+    {
+      headers: { Authorization: `Bearer ${token ?? ""}` },
+      signal,
+      credentials: "include",
+      cache: "no-store",
+    },
+  );
+  if (!response.ok || !response.body) throw Error("raw read failed");
+  return response;
 }
 
 interface WebmailReadingPaneProps {
@@ -433,7 +487,7 @@ function SanitizedHtmlFrame({
     <div
       data-testid="mail-body-bucket"
       data-mail-body-bucket="true"
-      className={`rounded-[var(--um-radius-md)] p-3 sm:p-4 max-w-full ${
+      className={`rounded-[var(--um-radius-md)] p-2 sm:p-3 max-w-full ${
         paperLight ? "bg-white" : "bg-[var(--um-surface)]"
       }`}
     >
@@ -531,6 +585,8 @@ export function WebmailReadingPane({
     useWorkspaceUIActionList("mail.reading.sidebar").length > 0;
   const hasToolbarPluginActions =
     useWorkspaceUIActionList("mail.message.toolbar").length > 0;
+  const hasBannerPluginActions =
+    useWorkspaceUIActionList("mail.message.banner").length > 0;
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
     (node: HTMLPreElement | null) => setBodyReady(Boolean(node)),
@@ -573,10 +629,18 @@ export function WebmailReadingPane({
     // Effect Events always see the latest callback without restarting the timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seen, bodyReady, readMarkDelay, isError]);
+
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
-  const [messageToolsOpen, setMessageToolsOpen] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [savedSummaryBullets, setSavedSummaryBullets] =
+    useState<string[]>(EMPTY_SAVED_SUMMARY);
+  const aiPanelHostRef = useRef<HTMLDivElement | null>(null);
+  const [rawHeaders, setRawHeaders] = useState<string | null>(null);
+  const [rawToolBusy, setRawToolBusy] = useState(false);
+  const [rawToolError, setRawToolError] = useState(false);
+  const rawControllerRef = useRef<AbortController | null>(null);
   const [customSnoozeAt, setCustomSnoozeAt] = useState("");
   const labelMenuRef = useRef<HTMLDivElement>(null);
   const labelButtonRef = useRef<HTMLButtonElement>(null);
@@ -602,6 +666,7 @@ export function WebmailReadingPane({
     () => setMoveMenuOpen(false),
     moveButtonRef,
   );
+
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [unsubscribedDone, setUnsubscribedDone] = useState(false);
   // B2-2 防闪：详情请求 in-flight >300ms 才渲染阅读区骨架。
@@ -612,6 +677,27 @@ export function WebmailReadingPane({
   const [contactError, setContactError] = useState<string | null>(null);
   const [contactToastVisible, setContactToastVisible] = useState(false);
   const contactToastTimerRef = useRef<number | null>(null);
+
+  const activePhishing = message?.phishing;
+  const activeRiskScore = activePhishing?.score;
+  const activeRiskLevel = activePhishing?.risk_level ?? message?.risk_level;
+  const activeIndicators = activePhishing?.indicators ?? message?.indicators;
+  const autoExpandSecurity = Boolean(
+    activeRiskLevel === "medium" ||
+    activeRiskLevel === "high" ||
+    activeRiskLevel === "critical" ||
+    (activeRiskScore != null && activeRiskScore >= 0.3) ||
+    message?.authentication?.status === "fail" ||
+    message?.authentication?.reason === "receive_proof_invalid" ||
+    message?.authentication?.reason === "receive_proof_content_changed",
+  );
+  const [headerDetailsOpen, setHeaderDetailsOpen] =
+    useState(autoExpandSecurity);
+
+  useEffect(() => {
+    setHeaderDetailsOpen(autoExpandSecurity);
+  }, [message?.uid, folderEnc, autoExpandSecurity]);
+
   const navigateToContacts = useCallback(
     (email?: string) => {
       setContactToastVisible(false);
@@ -674,18 +760,85 @@ export function WebmailReadingPane({
     setInlineImages(EMPTY_INLINE_IMAGES);
     setLabelMenuOpen(false);
     setSnoozeMenuOpen(false);
-    setMessageToolsOpen(false);
+    setMoveMenuOpen(false);
+    setAiPanelOpen(false);
+    setSavedSummaryBullets((prev) =>
+      prev.length === 0 ? prev : EMPTY_SAVED_SUMMARY,
+    );
+    setRawHeaders(null);
+    setRawToolError(false);
+    rawControllerRef.current?.abort();
     setUnsubscribing(false);
     setUnsubscribedDone(false);
   }, [message?.uid, folderEnc]);
 
   useEffect(() => {
     return () => {
+      rawControllerRef.current?.abort();
       if (contactToastTimerRef.current != null) {
         window.clearTimeout(contactToastTimerRef.current);
       }
     };
   }, []);
+
+  // Auto-surface a slim AI summary card only when a saved summary already exists.
+  useEffect(() => {
+    if (
+      !message?.uid ||
+      !message?.uid_validity ||
+      !folderEnc ||
+      !hasMailboxSession()
+    ) {
+      setSavedSummaryBullets((prev) =>
+        prev.length === 0 ? prev : EMPTY_SAVED_SUMMARY,
+      );
+      return;
+    }
+    const ac = new AbortController();
+    void mailboxRequest<{
+      summaries?: {
+        result?: { bullets?: string[] };
+        is_default?: boolean;
+      }[];
+    }>("/api/v1/mailbox/workspace/ai/summaries", {
+      method: "POST",
+      body: {
+        folder: decodeFolderName(folderEnc),
+        uid: message.uid,
+        uid_validity: message.uid_validity,
+      },
+      signal: ac.signal,
+    })
+      .then((res) => {
+        if (ac.signal.aborted) return;
+        const list = res?.summaries ?? [];
+        const preferred = list.find((s) => s.is_default) ?? list[0];
+        const bullets = preferred?.result?.bullets ?? [];
+        setSavedSummaryBullets(bullets.filter(Boolean));
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setSavedSummaryBullets([]);
+      });
+    return () => ac.abort();
+  }, [folderEnc, message?.uid, message?.uid_validity]);
+
+  // Expand the MailboxAIPanel <details> on toggle so clicking the toolbar
+  // Sparkle icon opens the AI controls immediately without a second click.
+  useEffect(() => {
+    if (!aiPanelOpen || !aiPanelHostRef.current) return;
+    const host = aiPanelHostRef.current;
+    const openDetails = () => {
+      const details = host.querySelector("details");
+      if (details && !details.open) {
+        details.querySelector("summary")?.click();
+      }
+    };
+    openDetails();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(openDetails);
+    observer.observe(host, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [aiPanelOpen]);
 
   useEffect(() => {
     const email = message?.from?.[0]?.email?.trim() || "";
@@ -851,17 +1004,94 @@ export function WebmailReadingPane({
     };
   }, [useWorker, message?.html, isImageAllowed, inlineImages]);
 
+  const handleRawMessageTool = useCallback(
+    async (mode: "headers" | "download") => {
+      if (!message?.uid_validity || rawToolBusy) return;
+      rawControllerRef.current?.abort();
+      const abort = new AbortController();
+      rawControllerRef.current = abort;
+      setRawToolBusy(true);
+      setRawToolError(false);
+      try {
+        const response = await fetchRawMessageResponse(
+          folderEnc,
+          message.uid,
+          message.uid_validity,
+          abort.signal,
+        );
+        const reader = response.body!.getReader();
+        let total = 0;
+        const chunks: Uint8Array[] = [];
+        let headerText = "";
+        const decoder = new TextDecoder();
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const previous = total;
+            total += value.length;
+            if (mode === "headers") {
+              headerText += decoder.decode(
+                value.subarray(0, Math.max(0, 128 * 1024 - previous)),
+                { stream: true },
+              );
+              const boundary = headerText.search(/\r?\n\r?\n/);
+              if (boundary >= 0) {
+                setRawHeaders(headerText.slice(0, boundary));
+                return;
+              }
+              if (total >= 128 * 1024)
+                throw Error("bounded header read exceeded");
+            } else {
+              if (total > 32 * 1024 * 1024)
+                throw Error("bounded raw read exceeded");
+              chunks.push(value);
+            }
+          }
+          if (mode === "headers") {
+            setRawHeaders(headerText);
+            return;
+          }
+          const bytes = new Uint8Array(total);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.length;
+          }
+          const url = URL.createObjectURL(
+            new Blob([bytes], { type: "message/rfc822" }),
+          );
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `message-${message.uid}.eml`;
+          link.rel = "noopener";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      } catch {
+        if (!abort.signal.aborted) setRawToolError(true);
+      } finally {
+        if (rawControllerRef.current === abort) setRawToolBusy(false);
+      }
+    },
+    [folderEnc, message?.uid, message?.uid_validity, rawToolBusy],
+  );
+
   if (showReadingSkeleton) {
     return (
       <div
         key="reading-skeleton"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full bg-[var(--um-surface)] p-6"
+        className="flex-1 h-full ws-mail-canvas p-6"
       >
-        <ReadingSkeleton
-          testId="reading-skeleton"
-          label={t("webmail_next.loading_message")}
-        />
+        <div className="max-w-[820px] mx-auto ws-mail-card rounded-xl p-6">
+          <ReadingSkeleton
+            testId="reading-skeleton"
+            label={t("webmail_next.loading_message")}
+          />
+        </div>
       </div>
     );
   }
@@ -872,9 +1102,9 @@ export function WebmailReadingPane({
         key="reading-error"
         data-testid="reading-load-error"
         role="alert"
-        className="flex-1 h-full flex flex-col items-center justify-center gap-2 bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)] px-6 text-center"
+        className="flex-1 h-full flex flex-col items-center justify-center gap-2 ws-mail-canvas text-xs text-[var(--um-ink-secondary)] px-6 text-center"
       >
-        <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-1">
+        <div className="w-12 h-12 rounded-full bg-[var(--um-surface)] border border-[var(--um-border)] flex items-center justify-center mb-1">
           <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
         </div>
         <p>
@@ -891,7 +1121,7 @@ export function WebmailReadingPane({
             size="sm"
             data-testid="reading-retry-button"
             onClick={onRetry}
-            className="h-auto px-3 py-1 rounded border-[var(--um-border)] text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] transition-colors"
+            className="h-auto px-3 py-1 rounded-full border-[var(--um-border)] bg-[var(--um-surface)] text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] transition-colors"
           >
             <span>{t("action.retry")}</span>
           </Button>
@@ -905,9 +1135,9 @@ export function WebmailReadingPane({
       <div
         key="reading-empty"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
+        className="flex-1 h-full flex flex-col items-center justify-center ws-mail-canvas text-xs text-[var(--um-ink-secondary)]"
       >
-        <div className="w-12 h-12 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] flex items-center justify-center mb-3">
+        <div className="w-12 h-12 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-center mb-3 shadow-[var(--um-shadow-card)]">
           <Mail className="w-5 h-5 text-[var(--um-ink-secondary)]" />
         </div>
         <span className="text-sm font-semibold leading-[22px] text-[var(--um-ink-emphasis)]">
@@ -923,6 +1153,7 @@ export function WebmailReadingPane({
   const sender = message.from?.[0];
   const senderEmail = sender?.email || "";
   const senderName = sender?.name || senderEmail;
+  const senderAvatarTone = avatarToneClass(senderEmail || senderName);
   // Context for declarative (DSL) app views only: lets a CRM card match the
   // sender and prefill a deal from the subject. Iframe apps never receive it.
   const slotViewContext = {
@@ -933,6 +1164,22 @@ export function WebmailReadingPane({
   const isStarred = Boolean(
     Array.isArray(message.flags) && message.flags.includes("\\Flagged"),
   );
+  const folderDisplayName =
+    threadFolderLabel?.(folderEnc) ||
+    folders.find((f) => f.name_enc === folderEnc)?.name ||
+    decodeFolderName(folderEnc);
+  const activeLabels = labels.filter((lbl) =>
+    (message.flags || []).includes(lbl.keyword),
+  );
+  const hasMultipleRecipients =
+    (message.to?.length ?? 0) + (message.cc?.length ?? 0) > 1;
+  const primaryRecipientLabel = (() => {
+    const toList = message.to ?? [];
+    if (toList.length === 0) return t("webmail_next.to_me");
+    const first = toList[0]?.name || toList[0]?.email || "";
+    const extra = toList.length - 1 + (message.cc?.length ?? 0);
+    return extra > 0 ? `${first} +${extra}` : first;
+  })();
 
   // Server SanitizeHTML drops the <img> and emits note "remote_images_blocked".
   // It does not leave a remote src or inject data-blocked-src. HTML markers
@@ -992,10 +1239,6 @@ export function WebmailReadingPane({
     }
   };
 
-  const activePhishing = message.phishing;
-  const activeRiskScore = activePhishing?.score;
-  const activeRiskLevel = activePhishing?.risk_level ?? message.risk_level;
-  const activeIndicators = activePhishing?.indicators ?? message.indicators;
   const primaryDateStr = usableMessageDate(message.date)
     ? formatFullDate(message.date, i18n.language)
     : "";
@@ -1054,6 +1297,216 @@ export function WebmailReadingPane({
     />
   );
 
+  const contactActionSlot = (
+    <>
+      {contactAdded ? (
+        <Button
+          data-testid="btn-contact-saved-pill"
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => navigateToContacts(senderEmail)}
+          className="h-auto flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-normal border-[var(--um-success-border)] text-[var(--um-success-text)] bg-[var(--um-success-fill)] hover:bg-[var(--um-success-fill)] hover:text-[var(--um-success-text)] hover:brightness-95 transition-colors"
+          aria-label={t("webmail_next.contacts_already_saved")}
+          title={t("webmail_next.contacts_already_saved")}
+        >
+          <Check className="w-3 h-3" />
+          <span>{t("webmail_next.contacts_already_saved")}</span>
+        </Button>
+      ) : (
+        <Button
+          data-testid="btn-add-contact"
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={handleAddContact}
+          disabled={!senderEmail || isAddingContact}
+          className="h-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-border)] transition-colors disabled:opacity-50"
+          aria-label={t("webmail_next.add_contact")}
+          title={t("webmail_next.add_contact")}
+        >
+          <UserPlus className="w-3 h-3" />
+          <span>{t("webmail_next.add_contact")}</span>
+        </Button>
+      )}
+      {contactError && (
+        <span
+          role="alert"
+          data-testid="contact-save-error"
+          className="text-xs text-[var(--um-danger-text)]"
+        >
+          {contactError}
+        </span>
+      )}
+    </>
+  );
+
+  const labelChipsNode =
+    activeLabels.length > 0 ? (
+      <>
+        {activeLabels.map((lbl) => (
+          <span
+            key={lbl.id}
+            className={`px-2 py-0.5 rounded-full text-[11px] font-medium um-label-chip-${lbl.color_idx % 8}`}
+          >
+            {lbl.name}
+          </span>
+        ))}
+      </>
+    ) : null;
+
+  const overflowMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          data-testid="reading-more-actions-button"
+          className="ws-mail-toolbar-btn"
+          aria-label={t("page.webmail.message_actions")}
+          title={t("page.webmail.message_actions")}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-52 ws-mail-glass rounded-xl"
+      >
+        <DropdownMenuItem
+          data-testid="reading-view-headers-button"
+          disabled={rawToolBusy || !message.uid_validity}
+          onSelect={() => void handleRawMessageTool("headers")}
+        >
+          <FileCode2 className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+          <span>{t("page.webmail.view_headers")}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          data-testid="reading-download-eml-button"
+          disabled={rawToolBusy || !message.uid_validity}
+          onSelect={() => void handleRawMessageTool("download")}
+        >
+          <Download className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+          <span>{t("page.webmail.download_eml")}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {onCreateRuleFromMessage && (
+          <DropdownMenuItem
+            data-testid="reading-create-rule-button"
+            onSelect={() => onCreateRuleFromMessage(message)}
+          >
+            <Filter className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+            <span>{t("webmail_next.create_rule", "Create rule")}</span>
+          </DropdownMenuItem>
+        )}
+        {builtinAccess.tasks && (
+          <DropdownMenuItem
+            data-testid="reading-create-task-button"
+            onSelect={() => {
+              const params = new URLSearchParams();
+              params.set(
+                "from_subject",
+                message.subject || t("page.webmail.no_subject", "(No Subject)"),
+              );
+              params.set("from_folder", folderEnc);
+              params.set("from_uid", String(message.uid));
+              const url = `/workspace/tasks?${params.toString()}`;
+              if (navContext?.navigator) {
+                navContext.navigator.push(url);
+              } else {
+                window.location.assign(url);
+              }
+            }}
+          >
+            <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+            <span>{t("workspace.tasks.action.create_from_mail")}</span>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          data-testid="reading-create-event-button"
+          onSelect={() => {
+            const params = new URLSearchParams({ new: "1" });
+            if (message.subject) {
+              params.set("title", message.subject);
+            }
+            const url = `/workspace/calendar?${params.toString()}`;
+            if (navContext?.navigator) {
+              navContext.navigator.push(url);
+            } else {
+              window.location.assign(url);
+            }
+          }}
+        >
+          <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+          <span>{t("webmail_next.create_event_from_mail")}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {message.html && onToggleMailPaperLight && (
+          <DropdownMenuItem
+            data-testid="toggle-mail-paper-light"
+            onSelect={onToggleMailPaperLight}
+          >
+            {mailPaperLight ? (
+              <Sun className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+            )}
+            <span>
+              {mailPaperLight
+                ? t(
+                    "webmail_next.mail_paper_follow_dark",
+                    "Follow theme surface",
+                  )
+                : t(
+                    "webmail_next.mail_paper_light_guard",
+                    "Original light paper",
+                  )}
+            </span>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          data-testid="reading-print-button"
+          onSelect={() => window.print()}
+        >
+          <Printer className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+          <span>{t("webmail_next.print", "Print")}</span>
+        </DropdownMenuItem>
+        {onReportSpam && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              data-testid="reading-spam-button"
+              onSelect={() => onReportSpam(message.uid, folderEnc)}
+              className="text-[var(--um-danger-strong)] focus:text-[var(--um-danger-strong)]"
+            >
+              <OctagonAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("webmail_next.report_spam", "Report spam")}</span>
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const aiToggleButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      data-testid="reading-ai-toggle"
+      aria-pressed={aiPanelOpen}
+      aria-label={t("webmail_next.ai_toggle")}
+      title={t("webmail_next.ai_toggle")}
+      onClick={() => setAiPanelOpen((open) => !open)}
+      className={`ws-mail-toolbar-btn ${
+        aiPanelOpen ? "text-[var(--um-ai-accent-strong)]" : ""
+      }`}
+    >
+      <Sparkles className="w-4 h-4" />
+    </Button>
+  );
+
   const hasCalendarAttachment = Boolean(
     message.attachments?.some(
       (a) =>
@@ -1077,58 +1530,10 @@ export function WebmailReadingPane({
       </div>
     ) : null;
 
-  const readingPluginSidebar = pluginSidebarOpen ? (
-    <WorkspaceUIActions
-      point="mail.reading.sidebar"
-      context={{
-        folder: folderEnc,
-        uid: message.uid,
-        uid_validity: message.uid_validity,
-      }}
-      viewContext={slotViewContext}
-    />
-  ) : null;
-
-  const bodySlot = (
-    <>
-      {invitationSlot}
-      {message.uid_validity && (
-        <MailboxAIPanel
-          key={folderEnc + ":" + message.uid_validity + ":" + message.uid}
-          message={{
-            folder: decodeFolderName(folderEnc),
-            uid: message.uid,
-            uid_validity: message.uid_validity,
-          }}
-        />
-      )}
-      <div className="mb-2">
-        <button
-          type="button"
-          data-testid="reading-message-tools-toggle"
-          aria-expanded={messageToolsOpen}
-          onClick={() => setMessageToolsOpen((open) => !open)}
-          className={`${wsBtnQuiet} h-7 px-2 text-xs font-normal text-[var(--um-ink-secondary)]`}
-        >
-          <ChevronRight
-            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-              messageToolsOpen ? "rotate-90" : ""
-            }`}
-            aria-hidden="true"
-          />
-          <span>{t("page.webmail.message_actions")}</span>
-        </button>
-        {messageToolsOpen && (
-          <div className="ws-popover-in mt-1.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-2.5">
-            <MailboxMessageTools folder={folderEnc} message={message} />
-          </div>
-        )}
-      </div>
-
-      {messageBannerSlot}
+  const readingPluginSidebar =
+    hasReadingSidebar && pluginSidebarOpen ? (
       <WorkspaceUIActions
-        point="mail.message.banner"
-        display="panel"
+        point="mail.reading.sidebar"
         context={{
           folder: folderEnc,
           uid: message.uid,
@@ -1136,10 +1541,101 @@ export function WebmailReadingPane({
         }}
         viewContext={slotViewContext}
       />
+    ) : null;
+
+  const bodySlot = (
+    <>
+      {invitationSlot}
+
+      {/* Slim auto-rendered AI summary strip only when a saved summary already exists */}
+      {!aiPanelOpen && savedSummaryBullets.length > 0 && (
+        <div
+          data-testid="reading-ai-saved-summary"
+          className="mb-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-ai-accent-soft)] px-3.5 py-2.5 text-xs text-[var(--um-ink)]"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--um-ai-accent-strong)]">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t("workspace.ai.title")}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAiPanelOpen(true)}
+              className="text-[11px] font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-colors"
+            >
+              {t("webmail_next.ai_toggle")}
+            </button>
+          </div>
+          <ul className="list-disc pl-4 space-y-0.5 leading-relaxed text-[var(--um-ink-secondary)]">
+            {savedSummaryBullets.map((bullet, idx) => (
+              <li key={idx}>{bullet}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Collapsible full AI panel toggled via toolbar AI sparkle button */}
+      {message.uid_validity != null && (
+        <div
+          ref={aiPanelHostRef}
+          data-testid="reading-ai-panel-disclosure"
+          className="ws-disclosure"
+          data-open={aiPanelOpen ? "true" : "false"}
+        >
+          <div className="ws-disclosure-inner">
+            {aiPanelOpen && (
+              <div className="mb-3">
+                <MailboxAIPanel
+                  key={
+                    folderEnc + ":" + message.uid_validity + ":" + message.uid
+                  }
+                  message={{
+                    folder: decodeFolderName(folderEnc),
+                    uid: message.uid,
+                    uid_validity: message.uid_validity,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {rawToolError && (
+        <div
+          role="alert"
+          className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
+        >
+          <span>{t("page.webmail.message_tool_failed")}</span>
+          <button
+            type="button"
+            onClick={() => setRawToolError(false)}
+            aria-label={t("action.close")}
+            className="text-[var(--um-danger-text)] hover:opacity-75"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {messageBannerSlot}
+      {hasBannerPluginActions && (
+        <WorkspaceUIActions
+          point="mail.message.banner"
+          display="panel"
+          context={{
+            folder: folderEnc,
+            uid: message.uid,
+            uid_validity: message.uid_validity,
+          }}
+          viewContext={slotViewContext}
+        />
+      )}
+
       {hasBlockedImages && (
         <div
           data-testid="remote-images-banner"
-          className="mb-3 p-3 bg-[var(--um-warning-fill)] border border-[var(--um-warning-border)] rounded-[var(--um-radius-md)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--um-warning-text)]"
+          className="mb-3 p-3 bg-[var(--um-warning-fill)] border border-[var(--um-warning-border)] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--um-warning-text)]"
         >
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert className="w-4 h-4 text-[var(--um-warning-strong)] shrink-0" />
@@ -1154,7 +1650,7 @@ export function WebmailReadingPane({
               variant="outline"
               size="sm"
               onClick={handleShowImages}
-              className="h-7 px-2.5 bg-[var(--um-surface)] border-[var(--um-warning-strong)]/30 text-xs text-[var(--um-warning-text)] font-medium rounded-[var(--um-radius-sm)] hover:bg-[var(--um-warning-fill)] hover:text-[var(--um-warning-text)] ws-press transition-colors"
+              className="h-7 px-2.5 bg-[var(--um-surface)] border-[var(--um-warning-strong)]/30 text-xs text-[var(--um-warning-text)] font-medium rounded-full hover:bg-[var(--um-warning-fill)] hover:text-[var(--um-warning-text)] ws-press transition-colors"
             >
               {t("webmail_next.show_images")}
             </Button>
@@ -1171,6 +1667,7 @@ export function WebmailReadingPane({
           </div>
         </div>
       )}
+
       <div
         data-testid="mail-body-container"
         className="select-text text-[15px] text-[var(--um-ink)] leading-[1.78] min-h-[220px]"
@@ -1191,8 +1688,12 @@ export function WebmailReadingPane({
           </pre>
         )}
       </div>
+
       {message.attachments && message.attachments.length > 0 && (
-        <div data-testid="attachments-container" className="pt-2">
+        <div
+          data-testid="attachments-container"
+          className="pt-4 mt-4 border-t border-[var(--um-border-subtle)]"
+        >
           <div className="text-xs font-medium text-[var(--um-ink-muted)] mb-2 select-none">
             {t("webmail_next.attachments_count", {
               count: message.attachments.length,
@@ -1214,12 +1715,33 @@ export function WebmailReadingPane({
     </>
   );
 
-  // Thread stack (VISUAL §3): when the loaded set has 2+ members of the
-  // same thread, render the stacked cards instead of the single-message pane.
+  const rawHeadersDialog = (
+    <Dialog
+      open={rawHeaders !== null}
+      onOpenChange={(open) => {
+        if (!open) setRawHeaders(null);
+      }}
+    >
+      <DialogContent
+        data-testid="reading-raw-headers-dialog"
+        className={`ws-modal-in max-w-3xl max-h-[85dvh] overflow-auto ${wsDialogContent}`}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("page.webmail.view_headers")}</DialogTitle>
+        </DialogHeader>
+        <pre className="whitespace-pre-wrap break-all rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-ground)] p-3 font-mono text-xs text-[var(--um-ink-secondary)]">
+          {rawHeaders}
+        </pre>
+      </DialogContent>
+    </Dialog>
+  );
+
+  // Thread stack: when the loaded set has 2+ members of the same thread,
+  // render the elevated card stack on the unified Vellum Editorial canvas.
   const partialThreadNotice = threadBounded && (
     <p
       role="status"
-      className="px-3 py-2 text-xs text-[var(--um-ink-secondary)]"
+      className="px-1 py-1 text-xs text-[var(--um-ink-secondary)]"
     >
       {t("webmail_next.thread_partial")}
     </p>
@@ -1233,71 +1755,9 @@ export function WebmailReadingPane({
     return (
       <div
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex bg-[var(--um-surface)] overflow-hidden"
+        className="flex-1 h-full flex ws-mail-canvas overflow-hidden"
       >
         <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-          {(onBack || hasReadingSidebar) && (
-            <div className="h-10 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0">
-              {onBack && (
-                <Button
-                  data-testid="reading-back-button"
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={onBack}
-                  className="h-7 w-7 md:hidden p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded"
-                  aria-label={t("webmail_next.back_to_list")}
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </Button>
-              )}
-              <div className="ml-auto flex items-center gap-1">
-                {hasReadingSidebar && (
-                  <Button
-                    data-testid="reading-plugin-sidebar-toggle"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setPluginSidebarOpen((prev) => !prev)}
-                    aria-expanded={pluginSidebarOpen}
-                    aria-label={t("webmail_next.plugin_sidebar_toggle")}
-                    title={t("webmail_next.plugin_sidebar_toggle")}
-                    className="hidden lg:inline-flex h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)]"
-                  >
-                    <PanelRight className="w-4 h-4" />
-                  </Button>
-                )}
-                {onBack && (
-                  <Button
-                    data-testid="reading-close-button"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={onBack}
-                    className="hidden md:inline-flex h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)]"
-                    aria-label={t("webmail_next.close_reading_pane")}
-                    title={t("webmail_next.close_reading_pane")}
-                  >
-                    <X className="w-4 h-4" />
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-          {partialThreadNotice}
-          {threadSummaryState != null &&
-            ((threadEarlierCount ?? 0) > 0 ||
-              threadSummaryState === "error") && (
-              <div className="px-3 sm:px-6 pt-3 shrink-0">
-                <WebmailThreadSummaryBar
-                  earlierCount={threadEarlierCount ?? 0}
-                  state={threadSummaryState}
-                  step={THREAD_LOAD_STEP}
-                  onLoadEarlier={() => onLoadThreadEarlier?.()}
-                  onRetry={() => onRetryThreadSummary?.()}
-                />
-              </div>
-            )}
           <WebmailThreadStack
             members={threadMembers}
             totalOverride={threadTotal}
@@ -1311,36 +1771,116 @@ export function WebmailReadingPane({
             expandedUid={message.uid}
             expandedDetail={message}
             isDetailLoading={isLoading}
-            bodySlot={
+            folderName={folderDisplayName}
+            labelChips={labelChipsNode}
+            securitySlot={securityDetails}
+            autoExpandSecurity={autoExpandSecurity}
+            contactActionSlot={contactActionSlot}
+            topLeadingSlot={
+              onBack ? (
+                <Button
+                  data-testid="reading-back-button"
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onBack}
+                  className="ws-mail-toolbar-btn md:hidden"
+                  aria-label={t("webmail_next.back_to_list")}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </Button>
+              ) : null
+            }
+            topTrailingSlot={
               <>
-                {messageDates}
-                {securityDetails}
-                {bodySlot}
+                {(hasToolbarPluginActions || messageToolbarSlot) && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <WorkspaceUIActions
+                      point="mail.message.toolbar"
+                      context={{
+                        folder: folderEnc,
+                        uid: message.uid,
+                        uid_validity: message.uid_validity,
+                      }}
+                      viewContext={slotViewContext}
+                    />
+                    {messageToolbarSlot}
+                  </div>
+                )}
+                {aiToggleButton}
+                {overflowMenu}
+                {hasReadingSidebar && (
+                  <Button
+                    data-testid="reading-plugin-sidebar-toggle"
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setPluginSidebarOpen((prev) => !prev)}
+                    aria-expanded={pluginSidebarOpen}
+                    aria-label={t("webmail_next.plugin_sidebar_toggle")}
+                    title={t("webmail_next.plugin_sidebar_toggle")}
+                    className="ws-mail-toolbar-btn hidden lg:inline-flex"
+                  >
+                    <PanelRight className="w-4 h-4" />
+                  </Button>
+                )}
+                {onBack && (
+                  <Button
+                    data-testid="reading-close-button"
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={onBack}
+                    className="ws-mail-toolbar-btn hidden md:inline-flex"
+                    aria-label={t("webmail_next.close_reading_pane")}
+                    title={t("webmail_next.close_reading_pane")}
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
               </>
             }
-            onExpand={(uid, folderEnc) => onExpandThreadUid?.(uid, folderEnc)}
+            beforeStackSlot={
+              <>
+                {partialThreadNotice}
+                {threadSummaryState != null &&
+                  ((threadEarlierCount ?? 0) > 0 ||
+                    threadSummaryState === "error") && (
+                    <WebmailThreadSummaryBar
+                      earlierCount={threadEarlierCount ?? 0}
+                      state={threadSummaryState}
+                      step={THREAD_LOAD_STEP}
+                      onLoadEarlier={() => onLoadThreadEarlier?.()}
+                      onRetry={() => onRetryThreadSummary?.()}
+                    />
+                  )}
+              </>
+            }
+            afterStackSlot={
+              <>
+                {(threadNewerCount ?? 0) > 0 && (
+                  <WebmailThreadNewerBar
+                    newerCount={threadNewerCount ?? 0}
+                    onLoadNewer={() => onLoadThreadNewer?.()}
+                  />
+                )}
+                {inlineReplySlot}
+              </>
+            }
+            bodySlot={bodySlot}
+            onExpand={(uid, fEnc) => onExpandThreadUid?.(uid, fEnc)}
             onReply={(msg) => onReply?.(msg)}
             onReplyAll={(msg) => onReplyAll?.(msg)}
             onForward={(msg) => onForward?.(msg)}
-            onToggleStar={(uid, folderEnc) => onToggleStar?.(uid, folderEnc)}
-            onDelete={(uid, folderEnc) => onDelete?.(uid, folderEnc)}
+            onToggleStar={(uid, fEnc) => onToggleStar?.(uid, fEnc)}
+            onDelete={(uid, fEnc) => onDelete?.(uid, fEnc)}
             onMarkThreadRead={() => onMarkThreadRead?.()}
             onArchiveThread={() => onArchiveThread?.()}
             onDeleteThread={() => onDeleteThread?.()}
           />
-          {(threadNewerCount ?? 0) > 0 && (
-            <div className="px-3 sm:px-6 pb-3 shrink-0">
-              <WebmailThreadNewerBar
-                newerCount={threadNewerCount ?? 0}
-                onLoadNewer={() => onLoadThreadNewer?.()}
-              />
-            </div>
-          )}
-          {inlineReplySlot && (
-            <div className="px-3 sm:px-6 pb-4 shrink-0">{inlineReplySlot}</div>
-          )}
         </div>
         {readingPluginSidebar}
+        {rawHeadersDialog}
       </div>
     );
   }
@@ -1348,15 +1888,15 @@ export function WebmailReadingPane({
   return (
     <div
       data-testid="webmail-reading-pane"
-      className="flex-1 h-full flex bg-[var(--um-surface)] overflow-hidden"
+      className="flex-1 h-full flex ws-mail-canvas overflow-hidden"
     >
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-y-auto">
-        {/* 1. Header Toolbar — single non-wrapping row */}
+        {/* 1. Minimalist Floating Top Icon Toolbar */}
         <div
           data-testid="reading-toolbar"
-          className="@container sticky top-0 z-10 h-[var(--ws-header-height)] px-2.5 sm:px-5 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-1.5 sm:gap-2 min-w-0 flex-nowrap shrink-0"
+          className="sticky top-0 z-10 h-12 px-3 sm:px-5 ws-mail-canvas flex items-center justify-between gap-1.5 min-w-0 flex-nowrap shrink-0"
         >
-          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
+          <div className="flex items-center gap-1 min-w-0 shrink-0">
             {onBack && (
               <Button
                 data-testid="reading-back-button"
@@ -1364,7 +1904,7 @@ export function WebmailReadingPane({
                 variant="ghost"
                 size="icon"
                 onClick={onBack}
-                className={`${wsIconBtn} md:hidden h-10 w-10`}
+                className="ws-mail-toolbar-btn md:hidden"
                 aria-label={t("webmail_next.back_to_list")}
                 title={t("webmail_next.back_to_list")}
               >
@@ -1372,176 +1912,41 @@ export function WebmailReadingPane({
               </Button>
             )}
             <Button
-              data-testid="reading-reply-button"
               type="button"
               variant="ghost"
-              size="sm"
-              onClick={() => onReply?.(message)}
-              aria-label={t("webmail_next.reply")}
-              title={t("webmail_next.reply")}
-              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
+              size="icon"
+              data-testid="reading-pin-button"
+              aria-pressed={isStarred}
+              onClick={() => onToggleStar?.(message.uid, folderEnc)}
+              className={`ws-mail-toolbar-btn ${
+                isStarred ? "ws-mail-pin-active" : ""
+              }`}
+              aria-label={
+                isStarred
+                  ? t("webmail_next.remove_star")
+                  : t("webmail_next.star")
+              }
+              title={
+                isStarred
+                  ? t("webmail_next.remove_star")
+                  : t("webmail_next.star")
+              }
             >
-              <Reply className="w-4 h-4 shrink-0" />
-              <span className="hidden @[760px]:inline whitespace-nowrap">
-                {t("webmail_next.reply")}
-              </span>
+              <Pin className={`w-4 h-4 ${isStarred ? "fill-current" : ""}`} />
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onReplyAll?.(message)}
-              aria-label={t("webmail_next.reply_all")}
-              title={t("webmail_next.reply_all")}
-              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
-            >
-              <ReplyAll className="w-4 h-4 shrink-0" />
-              <span className="hidden @[760px]:inline whitespace-nowrap">
-                {t("webmail_next.reply_all")}
-              </span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onForward?.(message)}
-              aria-label={t("webmail_next.forward")}
-              title={t("webmail_next.forward")}
-              className="h-8 flex items-center gap-1.5 px-2 @[760px]:px-2.5 rounded-[var(--um-radius-md)] text-[12.5px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors ws-press shrink-0"
-            >
-              <Forward className="w-4 h-4 shrink-0" />
-              <span className="hidden @[760px]:inline whitespace-nowrap">
-                {t("webmail_next.forward")}
-              </span>
-            </Button>
-            {(hasToolbarPluginActions || messageToolbarSlot) && (
-              <div className="flex items-center gap-1 shrink-0">
-                <WorkspaceUIActions
-                  point="mail.message.toolbar"
-                  context={{
-                    folder: folderEnc,
-                    uid: message.uid,
-                    uid_validity: message.uid_validity,
-                  }}
-                  viewContext={slotViewContext}
-                />
-                {messageToolbarSlot}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-0.5 sm:gap-1 ml-auto shrink-0 relative">
-            {onArchive && (
+            {onMarkUnread && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                data-testid="reading-archive-button"
-                onClick={() => onArchive(message.uid, folderEnc)}
-                className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
-                aria-label={t("webmail_next.archive", "Archive")}
-                title={t("webmail_next.archive", "Archive")}
+                data-testid="reading-mark-unread-button"
+                onClick={() => onMarkUnread(message.uid, folderEnc)}
+                className="ws-mail-toolbar-btn"
+                aria-label={t("webmail_next.mark_unread", "Mark as unread")}
+                title={t("webmail_next.mark_unread", "Mark as unread")}
               >
-                <Archive className="w-4 h-4" />
+                <Mail className="w-4 h-4" />
               </Button>
-            )}
-            {onMoveToFolder && folders.length > 0 && (
-              <div className="relative" ref={moveMenuRef}>
-                <button
-                  ref={moveButtonRef}
-                  type="button"
-                  data-testid="reading-move-button"
-                  onClick={() => {
-                    setMoveMenuOpen((o) => !o);
-                    setLabelMenuOpen(false);
-                    setSnoozeMenuOpen(false);
-                  }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
-                  aria-label={t("webmail_next.move_to", "Move to")}
-                  title={t("webmail_next.move_to", "Move to")}
-                >
-                  <FolderInput className="w-4 h-4" />
-                </button>
-                {moveMenuOpen && (
-                  <div
-                    data-testid="reading-move-menu"
-                    className={`absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ${wsPopoverContent}`}
-                  >
-                    {folders
-                      .filter((f) => f.name_enc !== folderEnc)
-                      .map((f) => (
-                        <Button
-                          key={f.name_enc}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => {
-                            setMoveMenuOpen(false);
-                            onMoveToFolder(message.uid, f.name_enc, folderEnc);
-                          }}
-                          className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] truncate"
-                        >
-                          {f.name}
-                        </Button>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {labels.length > 0 && onToggleLabel && (
-              <div className="relative" ref={labelMenuRef}>
-                <button
-                  ref={labelButtonRef}
-                  type="button"
-                  data-testid="reading-labels-button"
-                  onClick={() => {
-                    setLabelMenuOpen((o) => !o);
-                    setSnoozeMenuOpen(false);
-                    setMoveMenuOpen(false);
-                  }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
-                  aria-label={t("webmail_next.labels_title", "Labels")}
-                  title={t("webmail_next.labels_title", "Labels")}
-                >
-                  <Tag className="w-4 h-4" />
-                </button>
-                {labelMenuOpen && (
-                  <div
-                    data-testid="reading-labels-menu"
-                    className={`absolute right-0 top-9 z-30 w-44 py-1 ws-popover-in ${wsPopoverContent}`}
-                  >
-                    {labels.map((lbl) => {
-                      const active = (message.flags || []).includes(
-                        lbl.keyword,
-                      );
-                      return (
-                        <Button
-                          key={lbl.id}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => {
-                            onToggleLabel(
-                              message.uid,
-                              lbl.keyword,
-                              active,
-                              folderEnc,
-                            );
-                            setLabelMenuOpen(false);
-                          }}
-                          className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${lbl.color_idx % 8}`}
-                            />
-                            <span className="truncate">{lbl.name}</span>
-                          </span>
-                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
             )}
             {onSnooze && (
               <div className="relative" ref={snoozeMenuRef}>
@@ -1554,7 +1959,7 @@ export function WebmailReadingPane({
                     setLabelMenuOpen(false);
                     setMoveMenuOpen(false);
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="ws-mail-toolbar-btn"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                 >
@@ -1563,7 +1968,7 @@ export function WebmailReadingPane({
                 {snoozeMenuOpen && (
                   <div
                     data-testid="reading-snooze-menu"
-                    className={`absolute right-0 top-9 z-30 w-56 py-1 text-xs ws-popover-in ${wsPopoverContent}`}
+                    className="absolute left-0 top-10 z-30 w-56 py-1 text-xs ws-popover-in ws-mail-glass rounded-xl"
                   >
                     {[
                       {
@@ -1611,7 +2016,7 @@ export function WebmailReadingPane({
                             folderEnc,
                           );
                         }}
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                       >
                         {opt.label}
                       </Button>
@@ -1631,7 +2036,7 @@ export function WebmailReadingPane({
                         )}
                         value={customSnoozeAt}
                         onChange={(e) => setCustomSnoozeAt(e.target.value)}
-                        className="w-full h-auto px-2 py-1 text-xs rounded border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none"
+                        className="w-full h-auto px-2 py-1 text-xs rounded-lg border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none"
                       />
                       <Button
                         type="button"
@@ -1650,7 +2055,7 @@ export function WebmailReadingPane({
                             folderEnc,
                           );
                         }}
-                        className="w-full h-auto px-2 py-1 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                        className="w-full h-auto px-2 py-1 rounded-lg bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
                       >
                         {t("webmail_next.snooze_confirm", "Snooze")}
                       </Button>
@@ -1659,166 +2064,149 @@ export function WebmailReadingPane({
                 )}
               </div>
             )}
-            {onMarkUnread && (
+            {onArchive && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                data-testid="reading-mark-unread-button"
-                onClick={() => onMarkUnread(message.uid, folderEnc)}
-                className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
-                aria-label={t("webmail_next.mark_unread", "Mark as unread")}
-                title={t("webmail_next.mark_unread", "Mark as unread")}
+                data-testid="reading-archive-button"
+                onClick={() => onArchive(message.uid, folderEnc)}
+                className="ws-mail-toolbar-btn"
+                aria-label={t("webmail_next.archive", "Archive")}
+                title={t("webmail_next.archive", "Archive")}
               >
-                <Mail className="w-4 h-4" />
+                <Archive className="w-4 h-4" />
               </Button>
             )}
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              onClick={() => onToggleStar?.(message.uid)}
-              className={`h-7 w-7 p-1.5 rounded-[7px] hover:bg-[var(--um-row-hover)] transition-colors ${
-                isStarred
-                  ? "text-[var(--um-star)]"
-                  : "text-[var(--um-ink-secondary)]"
-              }`}
-              aria-label={t("webmail_next.star")}
-              title={t("webmail_next.star")}
-            >
-              <Star
-                className={`w-4 h-4 ${isStarred ? "fill-[var(--um-star)]" : ""}`}
-              />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => onDelete?.(message.uid)}
-              className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)] transition-colors"
+              data-testid="reading-delete-button"
+              onClick={() => onDelete?.(message.uid, folderEnc)}
+              className="ws-mail-toolbar-btn hover:text-[var(--um-danger-strong)]"
               aria-label={t("webmail_next.delete")}
               title={t("webmail_next.delete")}
             >
               <Trash2 className="w-4 h-4" />
             </Button>
-            <span
-              aria-hidden="true"
-              className="mx-1 h-4 w-px bg-[var(--um-border-strong)] shrink-0"
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
+            {onMoveToFolder && folders.length > 0 && (
+              <div className="relative" ref={moveMenuRef}>
+                <button
+                  ref={moveButtonRef}
                   type="button"
-                  variant="ghost"
-                  size="icon"
-                  data-testid="reading-more-actions-button"
-                  className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
-                  aria-label={t("webmail_next.more_actions")}
-                  title={t("webmail_next.more_actions")}
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                {onCreateRuleFromMessage && (
-                  <DropdownMenuItem
-                    data-testid="reading-create-rule-button"
-                    onSelect={() => onCreateRuleFromMessage(message)}
-                  >
-                    <Filter className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                    <span>{t("webmail_next.create_rule", "Create rule")}</span>
-                  </DropdownMenuItem>
-                )}
-                {builtinAccess.tasks && (
-                  <DropdownMenuItem
-                    data-testid="reading-create-task-button"
-                    onSelect={() => {
-                      const params = new URLSearchParams();
-                      params.set(
-                        "from_subject",
-                        message.subject ||
-                          t("page.webmail.no_subject", "(No Subject)"),
-                      );
-                      params.set("from_folder", folderEnc);
-                      params.set("from_uid", String(message.uid));
-                      const url = `/workspace/tasks?${params.toString()}`;
-                      if (navContext?.navigator) {
-                        navContext.navigator.push(url);
-                      } else {
-                        window.location.assign(url);
-                      }
-                    }}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                    <span>{t("workspace.tasks.action.create_from_mail")}</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  data-testid="reading-create-event-button"
-                  onSelect={() => {
-                    const params = new URLSearchParams({ new: "1" });
-                    if (message.subject) {
-                      params.set("title", message.subject);
-                    }
-                    const url = `/workspace/calendar?${params.toString()}`;
-                    if (navContext?.navigator) {
-                      navContext.navigator.push(url);
-                    } else {
-                      window.location.assign(url);
-                    }
+                  data-testid="reading-move-button"
+                  onClick={() => {
+                    setMoveMenuOpen((o) => !o);
+                    setLabelMenuOpen(false);
+                    setSnoozeMenuOpen(false);
                   }}
+                  className="ws-mail-toolbar-btn"
+                  aria-label={t("webmail_next.move_to", "Move to")}
+                  title={t("webmail_next.move_to", "Move to")}
                 >
-                  <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                  <span>{t("webmail_next.create_event_from_mail")}</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {message.html && onToggleMailPaperLight && (
-                  <DropdownMenuItem
-                    data-testid="toggle-mail-paper-light"
-                    onSelect={onToggleMailPaperLight}
+                  <FolderInput className="w-4 h-4" />
+                </button>
+                {moveMenuOpen && (
+                  <div
+                    data-testid="reading-move-menu"
+                    className="absolute left-0 top-10 z-30 w-48 max-h-60 overflow-y-auto py-1 ws-popover-in ws-mail-glass rounded-xl"
                   >
-                    {mailPaperLight ? (
-                      <Sun className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                    ) : (
-                      <Moon className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                    )}
-                    <span>
-                      {mailPaperLight
-                        ? t(
-                            "webmail_next.mail_paper_follow_dark",
-                            "Follow theme surface",
-                          )
-                        : t(
-                            "webmail_next.mail_paper_light_guard",
-                            "Original light paper",
-                          )}
-                    </span>
-                  </DropdownMenuItem>
+                    {folders
+                      .filter((f) => f.name_enc !== folderEnc)
+                      .map((f) => (
+                        <Button
+                          key={f.name_enc}
+                          type="button"
+                          variant="ghost"
+                          onClick={() => {
+                            setMoveMenuOpen(false);
+                            onMoveToFolder(message.uid, f.name_enc, folderEnc);
+                          }}
+                          className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] truncate"
+                        >
+                          {f.name}
+                        </Button>
+                      ))}
+                  </div>
                 )}
-                <DropdownMenuItem
-                  data-testid="reading-print-button"
-                  onSelect={() => window.print()}
+              </div>
+            )}
+            {labels.length > 0 && onToggleLabel && (
+              <div className="relative" ref={labelMenuRef}>
+                <button
+                  ref={labelButtonRef}
+                  type="button"
+                  data-testid="reading-labels-button"
+                  onClick={() => {
+                    setLabelMenuOpen((o) => !o);
+                    setSnoozeMenuOpen(false);
+                    setMoveMenuOpen(false);
+                  }}
+                  className="ws-mail-toolbar-btn"
+                  aria-label={t("webmail_next.labels_title", "Labels")}
+                  title={t("webmail_next.labels_title", "Labels")}
                 >
-                  <Printer className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
-                  <span>{t("webmail_next.print", "Print")}</span>
-                </DropdownMenuItem>
-                {onReportSpam && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      data-testid="reading-spam-button"
-                      onSelect={() => onReportSpam(message.uid, folderEnc)}
-                      className="text-[var(--um-danger-strong)] focus:text-[var(--um-danger-strong)]"
-                    >
-                      <OctagonAlert className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {t("webmail_next.report_spam", "Report spam")}
-                      </span>
-                    </DropdownMenuItem>
-                  </>
+                  <Tag className="w-4 h-4" />
+                </button>
+                {labelMenuOpen && (
+                  <div
+                    data-testid="reading-labels-menu"
+                    className="absolute left-0 top-10 z-30 w-44 py-1 ws-popover-in ws-mail-glass rounded-xl"
+                  >
+                    {labels.map((lbl) => {
+                      const active = (message.flags || []).includes(
+                        lbl.keyword,
+                      );
+                      return (
+                        <Button
+                          key={lbl.id}
+                          type="button"
+                          variant="ghost"
+                          onClick={() => {
+                            onToggleLabel(
+                              message.uid,
+                              lbl.keyword,
+                              active,
+                              folderEnc,
+                            );
+                            setLabelMenuOpen(false);
+                          }}
+                          className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${lbl.color_idx % 8}`}
+                            />
+                            <span className="truncate">{lbl.name}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </Button>
+                      );
+                    })}
+                  </div>
                 )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </div>
+            )}
+            {(hasToolbarPluginActions || messageToolbarSlot) && (
+              <div className="flex items-center gap-1 shrink-0">
+                <WorkspaceUIActions
+                  point="mail.message.toolbar"
+                  context={{
+                    folder: folderEnc,
+                    uid: message.uid,
+                    uid_validity: message.uid_validity,
+                  }}
+                  viewContext={slotViewContext}
+                />
+                {messageToolbarSlot}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 ml-auto shrink-0">
+            {aiToggleButton}
+            {overflowMenu}
             {hasReadingSidebar && (
               <Button
                 data-testid="reading-plugin-sidebar-toggle"
@@ -1829,7 +2217,7 @@ export function WebmailReadingPane({
                 aria-expanded={pluginSidebarOpen}
                 aria-label={t("webmail_next.plugin_sidebar_toggle")}
                 title={t("webmail_next.plugin_sidebar_toggle")}
-                className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="ws-mail-toolbar-btn hidden lg:inline-flex"
               >
                 <PanelRight className="w-4 h-4" />
               </Button>
@@ -1841,7 +2229,7 @@ export function WebmailReadingPane({
                 variant="ghost"
                 size="icon"
                 onClick={onBack}
-                className="hidden md:inline-flex h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="ws-mail-toolbar-btn hidden md:inline-flex"
                 aria-label={t("webmail_next.close_reading_pane")}
                 title={t("webmail_next.close_reading_pane")}
               >
@@ -1851,182 +2239,84 @@ export function WebmailReadingPane({
           </div>
         </div>
 
-        {/* 2. Message Detail Content — full width like Gmail/Outlook; the
-          readable-measure cap applies to plain-text paragraphs only, never
-          to the body container itself. */}
-        <div
-          className={`px-4 sm:px-9 pt-6 sm:pt-8 pb-8 w-full mx-auto space-y-4 ${
-            message.html ? "max-w-[860px]" : "max-w-[68ch]"
-          }`}
-        >
-          {/* Subject & Security */}
+        {/* 2. Elevated Vellum Editorial Reading Surface */}
+        <div className="px-3 sm:px-7 pt-1 pb-8 w-full max-w-[820px] mx-auto space-y-3">
+          {/* Unified Subject Header Bar */}
           <div
             key={`${folderEnc}:${message.uid_validity ?? ""}:${message.uid}`}
-            className="ws-view-enter"
+            className="ws-view-enter flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1"
           >
-            <h1 className="text-[20px] font-semibold leading-[1.35] tracking-[-0.02em] text-[var(--um-ink-emphasis)] break-words">
+            <h1 className="text-[19px] font-semibold leading-[1.32] tracking-[-0.02em] text-[var(--um-ink-emphasis)] break-words min-w-0 flex-1">
               {message.subject || t("webmail_next.no_subject", "(No subject)")}
             </h1>
-            {labels.some((lbl) =>
-              (message.flags || []).includes(lbl.keyword),
-            ) && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {labels
-                  .filter((lbl) => (message.flags || []).includes(lbl.keyword))
-                  .map((lbl) => (
-                    <span
-                      key={lbl.id}
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium um-label-chip-${lbl.color_idx % 8}`}
-                    >
-                      {lbl.name}
-                    </span>
-                  ))}
-              </div>
-            )}
-            {message.list_unsubscribe &&
-              (message.list_unsubscribe.url ||
-                message.list_unsubscribe.mailto) && (
-                <div
-                  data-testid="list-unsubscribe-banner"
-                  className="mt-2.5 px-3 py-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] flex items-center justify-between gap-2 text-xs"
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {folderDisplayName && (
+                <span
+                  data-testid="reading-folder-pill"
+                  className="ws-mail-folder-pill"
                 >
-                  <span className="flex items-center gap-2 text-[var(--um-ink-secondary)]">
-                    <BellOff className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {unsubscribedDone
-                        ? t(
-                            "webmail_next.unsubscribed_done",
-                            "Unsubscribe request sent.",
-                          )
-                        : t(
-                            "webmail_next.unsubscribe_hint",
-                            "This message is from a mailing list.",
-                          )}
-                    </span>
-                  </span>
-                  {!unsubscribedDone &&
-                    (message.list_unsubscribe.url ||
-                      message.list_unsubscribe.mailto) && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={unsubscribing}
-                        onClick={() => {
-                          const targetUrl = message.list_unsubscribe?.url;
-                          const targetMailto = message.list_unsubscribe?.mailto;
-                          if (targetUrl) {
-                            setUnsubscribing(true);
-                            void unsubscribeMessage(targetUrl)
-                              .then(() => setUnsubscribedDone(true))
-                              .catch(() => {
-                                window.open(targetUrl, "_blank", "noopener");
-                              })
-                              .finally(() => setUnsubscribing(false));
-                          } else if (targetMailto) {
-                            const href = targetMailto.startsWith("mailto:")
-                              ? targetMailto
-                              : `mailto:${targetMailto}`;
-                            window.open(href, "_blank", "noopener");
-                            setUnsubscribedDone(true);
-                          }
-                        }}
-                        className={`${wsBtnSecondarySm} h-7 text-xs`}
-                      >
-                        {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
-                      </Button>
-                    )}
-                </div>
+                  {folderDisplayName}
+                </span>
               )}
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-[18px] py-3.5 border-t border-b border-[var(--um-border)]">
-              <div className="flex min-w-0 flex-1 basis-[15rem] items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-sm flex items-center justify-center shrink-0">
-                  {avatarInitial(senderName, senderEmail)}
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                    <span className="text-[13.5px] font-semibold text-[var(--um-ink)]">
-                      {senderName}
-                    </span>
-                    <span
-                      title={senderEmail}
-                      className="min-w-0 max-w-full truncate whitespace-nowrap text-xs text-[var(--um-ink-muted)]"
-                    >
-                      &lt;{senderEmail}&gt;
-                    </span>
-                  </div>
-                  <div className="text-xs text-[var(--um-ink-secondary)]">
-                    {message.to && message.to.length > 0
-                      ? t("webmail_next.to_recipients", {
-                          recipients: message.to
-                            .map(
-                              (recipient) => recipient.name || recipient.email,
-                            )
-                            .join(", "),
-                        })
-                      : t("webmail_next.to_me")}
-                  </div>
-                  {message.cc && message.cc.length > 0 && (
-                    <div
-                      data-testid="reading-cc-recipients"
-                      className="text-xs text-[var(--um-ink-secondary)]"
-                    >
-                      {t("webmail_next.cc_recipients", {
-                        defaultValue: "Cc: {{recipients}}",
-                        recipients: message.cc
-                          .map((recipient) => recipient.name || recipient.email)
-                          .join(", "),
-                      })}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    {securityDetails}
-                    {contactAdded ? (
-                      <Button
-                        data-testid="btn-contact-saved-pill"
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => navigateToContacts(senderEmail)}
-                        className="h-auto flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-normal border-[var(--um-success-border)] text-[var(--um-success-text)] bg-[var(--um-success-fill)] hover:bg-[var(--um-success-fill)] hover:text-[var(--um-success-text)] hover:brightness-95 transition-colors"
-                        aria-label={t("webmail_next.contacts_already_saved")}
-                        title={t("webmail_next.contacts_already_saved")}
-                      >
-                        <Check className="w-3 h-3" />
-                        <span>{t("webmail_next.contacts_already_saved")}</span>
-                      </Button>
-                    ) : (
-                      <Button
-                        data-testid="btn-add-contact"
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleAddContact}
-                        disabled={!senderEmail || isAddingContact}
-                        className="h-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-border)] transition-colors disabled:opacity-50"
-                        aria-label={t("webmail_next.add_contact")}
-                        title={t("webmail_next.add_contact")}
-                      >
-                        <UserPlus className="w-3 h-3" />
-                        <span>{t("webmail_next.add_contact")}</span>
-                      </Button>
-                    )}
-                    {contactError && (
-                      <span
-                        role="alert"
-                        data-testid="contact-save-error"
-                        className="text-xs text-[var(--um-danger-text)]"
-                      >
-                        {contactError}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {messageDates}
+              {labelChipsNode}
             </div>
           </div>
+
+          {message.list_unsubscribe &&
+            (message.list_unsubscribe.url ||
+              message.list_unsubscribe.mailto) && (
+              <div
+                data-testid="list-unsubscribe-banner"
+                className="px-3.5 py-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="flex items-center gap-2 text-[var(--um-ink-secondary)]">
+                  <BellOff className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {unsubscribedDone
+                      ? t(
+                          "webmail_next.unsubscribed_done",
+                          "Unsubscribe request sent.",
+                        )
+                      : t(
+                          "webmail_next.unsubscribe_hint",
+                          "This message is from a mailing list.",
+                        )}
+                  </span>
+                </span>
+                {!unsubscribedDone &&
+                  (message.list_unsubscribe.url ||
+                    message.list_unsubscribe.mailto) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={unsubscribing}
+                      onClick={() => {
+                        const targetUrl = message.list_unsubscribe?.url;
+                        const targetMailto = message.list_unsubscribe?.mailto;
+                        if (targetUrl) {
+                          setUnsubscribing(true);
+                          void unsubscribeMessage(targetUrl)
+                            .then(() => setUnsubscribedDone(true))
+                            .catch(() => {
+                              window.open(targetUrl, "_blank", "noopener");
+                            })
+                            .finally(() => setUnsubscribing(false));
+                        } else if (targetMailto) {
+                          const href = targetMailto.startsWith("mailto:")
+                            ? targetMailto
+                            : `mailto:${targetMailto}`;
+                          window.open(href, "_blank", "noopener");
+                          setUnsubscribedDone(true);
+                        }
+                      }}
+                      className={`${wsBtnSecondarySm} h-7 text-xs`}
+                    >
+                      {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
+                    </Button>
+                  )}
+              </div>
+            )}
 
           {partialThreadNotice}
           {threadSummaryState === "error" && (
@@ -2039,17 +2329,234 @@ export function WebmailReadingPane({
             />
           )}
 
-          {bodySlot}
+          {/* Elevated White Message Card */}
+          <article
+            data-testid="reading-message-card"
+            className="ws-mail-card rounded-xl overflow-hidden"
+          >
+            {/* Minimalist Collapsible Sender/Recipient Header */}
+            <div className="px-4 sm:px-6 pt-4 pb-3.5 flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div
+                  aria-hidden="true"
+                  className={`w-9 h-9 rounded-full font-semibold text-sm flex items-center justify-center shrink-0 ${senderAvatarTone}`}
+                >
+                  {avatarInitial(senderName, senderEmail)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate text-[14px] font-semibold leading-5 text-[var(--um-ink-emphasis)]">
+                      {senderName}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reading-header-details-toggle"
+                    aria-expanded={headerDetailsOpen}
+                    aria-label={
+                      headerDetailsOpen
+                        ? t("webmail_next.header_hide_details")
+                        : t("webmail_next.header_show_details")
+                    }
+                    onClick={() => setHeaderDetailsOpen((prev) => !prev)}
+                    className="mt-0.5 inline-flex items-center gap-1 max-w-full text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded px-1 -ml-1 py-0.5 transition-colors"
+                  >
+                    <ChevronRight
+                      className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                        headerDetailsOpen ? "rotate-90" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {t("webmail_next.header_to_prefix")}{" "}
+                      {primaryRecipientLabel}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="shrink-0 flex items-center gap-1">
+                <div className="mr-1">{messageDates}</div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  data-testid="reading-header-reply-button"
+                  onClick={() => onReply?.(message)}
+                  aria-label={t("page.webmail.compose_reply")}
+                  title={t("page.webmail.compose_reply")}
+                  className="ws-mail-toolbar-btn"
+                >
+                  <Reply className="w-4 h-4" />
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      data-testid="reading-card-menu-button"
+                      aria-label={t("webmail_next.more_actions")}
+                      title={t("webmail_next.more_actions")}
+                      className="ws-mail-toolbar-btn"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-48 ws-mail-glass rounded-xl"
+                  >
+                    <DropdownMenuItem onSelect={() => onReply?.(message)}>
+                      <Reply className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+                      <span>{t("webmail_next.reply")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onReplyAll?.(message)}>
+                      <ReplyAll className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+                      <span>{t("webmail_next.reply_all")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onForward?.(message)}>
+                      <Forward className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+                      <span>{t("webmail_next.forward")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={rawToolBusy || !message.uid_validity}
+                      onSelect={() => void handleRawMessageTool("headers")}
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+                      <span>{t("page.webmail.view_headers")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={rawToolBusy || !message.uid_validity}
+                      onSelect={() => void handleRawMessageTool("download")}
+                    >
+                      <Download className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+                      <span>{t("page.webmail.download_eml")}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+
+            {/* Smooth CSS Grid Disclosure: Sender, Recipients, Security & Contact */}
+            <div
+              data-testid="reading-header-details-panel"
+              data-open={headerDetailsOpen ? "true" : "false"}
+              className="ws-disclosure"
+            >
+              <div className="ws-disclosure-inner">
+                <div className="px-4 sm:px-6 py-3 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 text-xs space-y-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[var(--um-ink-muted)] shrink-0">
+                      {t("webmail_next.from_label", "From")}:
+                    </span>
+                    <span className="text-[var(--um-ink)] break-all">
+                      {senderName}
+                      {senderEmail && senderName !== senderEmail
+                        ? ` <${senderEmail}>`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[var(--um-ink-muted)] shrink-0">
+                      {t("webmail_next.header_to_prefix")}
+                    </span>
+                    <span className="text-[var(--um-ink-secondary)] break-all">
+                      {message.to && message.to.length > 0
+                        ? formatAddressList(message.to)
+                        : t("webmail_next.to_me")}
+                    </span>
+                  </div>
+                  {message.cc && message.cc.length > 0 && (
+                    <div
+                      data-testid="reading-cc-recipients"
+                      className="flex items-baseline gap-2"
+                    >
+                      <span className="text-[var(--um-ink-muted)] shrink-0">
+                        {t("page.webmail.compose_cc")}:
+                      </span>
+                      <span className="text-[var(--um-ink-secondary)] break-all">
+                        {formatAddressList(message.cc)}
+                      </span>
+                    </div>
+                  )}
+                  {message.reply_to && message.reply_to.length > 0 && (
+                    <div
+                      data-testid="reading-reply-to-recipients"
+                      className="flex items-baseline gap-2"
+                    >
+                      <span className="text-[var(--um-ink-muted)] shrink-0">
+                        {t("webmail_next.header_reply_to")}
+                      </span>
+                      <span className="text-[var(--um-ink-secondary)] break-all">
+                        {formatAddressList(message.reply_to)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {securityDetails}
+                    {contactActionSlot}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Message Body + Attachments */}
+            <div className="px-4 sm:px-6 py-4 border-t border-[var(--um-border-subtle)]">
+              {bodySlot}
+
+              {/* Docked Bottom Reply / Reply All / Forward Pill Bar */}
+              {!inlineReplySlot && (
+                <div
+                  data-testid="reading-reply-bar"
+                  className="mt-6 pt-4 border-t border-[var(--um-border-subtle)] flex flex-wrap items-center justify-center gap-2.5"
+                >
+                  <button
+                    data-testid="reading-reply-button"
+                    type="button"
+                    onClick={() => onReply?.(message)}
+                    className="ws-mail-reply-pill ws-press"
+                  >
+                    <Reply className="w-3.5 h-3.5" />
+                    <span>{t("webmail_next.reply")}</span>
+                  </button>
+                  {hasMultipleRecipients && (
+                    <button
+                      data-testid="reading-reply-all-button"
+                      type="button"
+                      onClick={() => onReplyAll?.(message)}
+                      className="ws-mail-reply-pill ws-press"
+                    >
+                      <ReplyAll className="w-3.5 h-3.5" />
+                      <span>{t("webmail_next.reply_all")}</span>
+                    </button>
+                  )}
+                  <button
+                    data-testid="reading-forward-button"
+                    type="button"
+                    onClick={() => onForward?.(message)}
+                    className="ws-mail-reply-pill ws-press"
+                  >
+                    <Forward className="w-3.5 h-3.5" />
+                    <span>{t("webmail_next.forward")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </article>
+
           {inlineReplySlot}
         </div>
       </div>
       {readingPluginSidebar}
+      {rawHeadersDialog}
 
       {contactToastVisible && (
         <div
           data-testid="contact-saved-toast"
           role="status"
-          className={`fixed bottom-4 right-4 z-50 px-3.5 py-2.5 flex items-center gap-3 text-xs text-[var(--um-ink)] ws-popover-in ${wsPopoverContent}`}
+          className="fixed bottom-4 right-4 z-50 px-3.5 py-2.5 flex items-center gap-3 text-xs text-[var(--um-ink)] ws-popover-in ws-mail-glass rounded-xl"
         >
           <Check className="w-4 h-4 text-[var(--um-success-text)] shrink-0" />
           <span>{t("webmail_next.contacts_saved_edit")}</span>

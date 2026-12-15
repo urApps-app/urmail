@@ -193,13 +193,25 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     expect(screen.getByTestId("nav-folder-Notes")).toBeTruthy();
   });
 
-  it("renders collapsed rail with compose title and folder tooltips", () => {
-    render(<WebmailNavigationRail {...baseProps} isCollapsed />);
-    expect(
-      screen.getByTestId("webmail-compose-button").getAttribute("title"),
-    ).toBe("webmail_next.compose");
+  it("renders collapsed rail with collapse toggle, pinned view, and folder tooltips", () => {
+    const onToggleRail = vi.fn();
+    const onSelectPinned = vi.fn();
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        isCollapsed
+        onToggleRail={onToggleRail}
+        onSelectPinned={onSelectPinned}
+      />,
+    );
+    expect(screen.getByTestId("rail-toggle-button").getAttribute("title")).toBe(
+      "webmail_next.toggle_navigation",
+    );
     expect(screen.getByTestId("nav-folder-inbox")).toBeTruthy();
+    expect(screen.getByTestId("nav-folder-pinned")).toBeTruthy();
     expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("nav-folder-pinned"));
+    expect(onSelectPinned).toHaveBeenCalledTimes(1);
   });
 
   it("hides account switcher completely when no external accounts are bound", () => {

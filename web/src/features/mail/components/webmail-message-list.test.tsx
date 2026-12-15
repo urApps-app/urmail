@@ -199,6 +199,7 @@ describe("WebmailMessageList", () => {
       />,
     );
 
+    fireEvent.click(screen.getByTestId("webmail-view-menu-btn"));
     const sortSelect = screen.getByTestId(
       "sort-toggle-button",
     ) as HTMLSelectElement;
@@ -383,9 +384,41 @@ describe("list header hotzones and no-wrap (B3-2/B3-3)", () => {
     expect(range.className).not.toContain("truncate");
     expect(screen.getByTestId("folder-name-header").textContent).toBe("Inbox");
     expect(range.textContent).toContain("webmail_next.loaded_range_short");
+    fireEvent.click(screen.getByTestId("webmail-view-menu-btn"));
     expect(screen.getByTestId("sort-toggle-button").className).toContain(
       "whitespace-nowrap",
     );
+  });
+
+  it("partitions Inbox rows into collapsible Pinned / Unread / Read sections and filters via quick tabs", () => {
+    render(
+      <WebmailMessageList
+        folderName="Inbox"
+        activeFolderEnc="INBOX"
+        isInbox
+        groupingMode="grouped"
+        messages={mockMessages}
+        activeUid={null}
+        onSelectMessage={vi.fn()}
+        density="comfortable"
+        sort="date"
+        order="desc"
+        onSortChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("triage-section-pinned")).toBeTruthy();
+    expect(screen.getByTestId("triage-section-unread")).toBeTruthy();
+    // Collapse Pinned section hides uid 103
+    fireEvent.click(screen.getByTestId("triage-section-pinned"));
+    expect(screen.queryByTestId("mail-row-103")).toBeNull();
+    // Re-expand Pinned section
+    fireEvent.click(screen.getByTestId("triage-section-pinned"));
+    expect(screen.getByTestId("mail-row-103")).toBeTruthy();
+
+    // Quick filter: Pinned shows only uid 103
+    fireEvent.click(screen.getByTestId("quick-filter-pinned"));
+    expect(screen.getByTestId("mail-row-103")).toBeTruthy();
+    expect(screen.queryByTestId("mail-row-102")).toBeNull();
   });
 });
 describe("thread pill routing (C1 D-D)", () => {

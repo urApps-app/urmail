@@ -6,6 +6,7 @@ import {
   wsDialogContent,
 } from "@/features/workspace/components/vellum";
 import {
+  getAccountColorClass,
   loadSourceAccounts,
   parseSourceFolder,
   sourceAccountKey,
@@ -372,9 +373,32 @@ function WebmailNextWorkbenchDefault({
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
   const [searchParams, setSearchParams] = useState<AdvancedSearchParams>({});
 
-  // Sorting state
+  // Sorting & Inbox grouping state
   const [sortKey, setSortKey] = useState<MailboxSortKey>("date");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
+  const [inboxGroupingMode, setInboxGroupingModeState] = useState<
+    "grouped" | "chronological"
+  >(() => {
+    try {
+      return window.localStorage.getItem("urmail.webmail.inbox_grouping") ===
+        "chronological"
+        ? "chronological"
+        : "grouped";
+    } catch {
+      return "grouped";
+    }
+  });
+  const setInboxGroupingMode = useCallback(
+    (mode: "grouped" | "chronological") => {
+      setInboxGroupingModeState(mode);
+      try {
+        window.localStorage.setItem("urmail.webmail.inbox_grouping", mode);
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [],
+  );
 
   // Compose dock state
   const [isComposeOpen, setIsComposeOpen] = useState(false);
@@ -2368,6 +2392,10 @@ function WebmailNextWorkbenchDefault({
       if (!contextWritesAllowed([uid], folderEnc)) return;
       void handleToggleRead(uid);
     },
+    onTogglePin: (uid, folderEnc) => {
+      if (!contextWritesAllowed([uid], folderEnc)) return;
+      void handleToggleStar(uid);
+    },
     onMoveTo: (uids, folder, folderEnc) => {
       if (!contextWritesAllowed(uids, folderEnc)) return;
       void handleMoveToFolder(folder, uids);
@@ -3331,6 +3359,86 @@ function WebmailNextWorkbenchDefault({
   const topbarLayoutOption = themeOptions?.layout?.topbar ?? "standalone";
   const composeLayoutOption = themeOptions?.layout?.compose ?? "dock";
 
+  const handleRefreshMail = () => {
+    if (sourceView) {
+      void queryClient.invalidateQueries({
+        queryKey: [
+          ...workspaceKeys.appContributions(mailboxScope),
+          "source-folders",
+        ],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [
+          ...workspaceKeys.appContributions(mailboxScope),
+          "mail-source-list",
+        ],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [
+          ...workspaceKeys.appContributions(mailboxScope),
+          "mail-source-accounts",
+        ],
+      });
+      return;
+    }
+    refetchFolders();
+    refetchMessages();
+    refetchRules();
+  };
+
+  const isPinnedViewActive =
+    !sourceView &&
+    !isScheduledView &&
+    !isSnoozedView &&
+    searchText.trim().toLowerCase() === "is:flagged";
+
+  const isInboxView =
+    !sourceView &&
+    !isScheduledView &&
+    !isSnoozedView &&
+    sameMailbox(activeFolder, inboxEnc);
+
+  const listTopBar = (
+    <WebmailHeader
+      onOpenCommands={() => setIsCommandPaletteOpen(true)}
+      onToggleRail={toggleRail}
+      showRailToggle={isCompactRailViewport}
+      onCompose={openDefaultCompose}
+      onRefresh={handleRefreshMail}
+      searchQuery={searchDraft}
+      onSearchChange={setSearchDraft}
+      onSubmitSearch={submitSearch}
+      density={effectiveDensity}
+      onSetDensity={setDensity}
+      isRefreshing={sourceView ? isSourceRefreshing : isRefetching}
+      onOpenCalendar={() => setActiveModule("calendar")}
+      isAdvancedSearchOpen={isAdvancedSearchOpen}
+      onOpenAdvancedSearch={() => setIsAdvancedSearchOpen((prev) => !prev)}
+      onCloseAdvancedSearch={() => {
+        setIsAdvancedSearchOpen(false);
+        // REVIEW-UIUX-004: closing the panel over a failed search must not
+        // leave the error state hosing the list; a healthy search keeps
+        // its results.
+        if (listError && searchPhase !== "idle") exitSearch();
+      }}
+      folders={folders}
+      labels={labels}
+      searchParams={searchParams}
+      defaultFilterFolder={
+        isScheduledView || isSnoozedView || sourceView
+          ? undefined
+          : (folders.find((folder) =>
+              sameMailbox(folder.name_enc, activeFolder),
+            )?.name_enc ?? activeFolder)
+      }
+      onApplyAdvancedSearch={handleApplyAdvancedSearch}
+      desktopLayout={desktopLayout}
+      onToggleDesktopLayout={() =>
+        setDesktopLayout(desktopLayout === "split" ? "list" : "split")
+      }
+    />
+  );
+
   return (
     <MailAppDataProvider
       mailboxes={{
@@ -3429,73 +3537,6 @@ function WebmailNextWorkbenchDefault({
         {/* select-none stays on navigation, list rows and controls (they opt in
           individually); the reading-pane body must stay text-selectable for
           copy, so the workbench root must not disable selection globally. */}
-        {/* 1. Global Header */}
-        {activeModule === "mail" && (
-          <WebmailHeader
-            onOpenCommands={() => setIsCommandPaletteOpen(true)}
-            onToggleRail={toggleRail}
-            onRefresh={() => {
-              if (sourceView) {
-                void queryClient.invalidateQueries({
-                  queryKey: [
-                    ...workspaceKeys.appContributions(mailboxScope),
-                    "source-folders",
-                  ],
-                });
-                void queryClient.invalidateQueries({
-                  queryKey: [
-                    ...workspaceKeys.appContributions(mailboxScope),
-                    "mail-source-list",
-                  ],
-                });
-                void queryClient.invalidateQueries({
-                  queryKey: [
-                    ...workspaceKeys.appContributions(mailboxScope),
-                    "mail-source-accounts",
-                  ],
-                });
-                return;
-              }
-              refetchFolders();
-              refetchMessages();
-              refetchRules();
-            }}
-            searchQuery={searchDraft}
-            onSearchChange={setSearchDraft}
-            onSubmitSearch={submitSearch}
-            density={effectiveDensity}
-            onSetDensity={setDensity}
-            isRefreshing={sourceView ? isSourceRefreshing : isRefetching}
-            onOpenCalendar={() => setActiveModule("calendar")}
-            isAdvancedSearchOpen={isAdvancedSearchOpen}
-            onOpenAdvancedSearch={() =>
-              setIsAdvancedSearchOpen((prev) => !prev)
-            }
-            onCloseAdvancedSearch={() => {
-              setIsAdvancedSearchOpen(false);
-              // REVIEW-UIUX-004: closing the panel over a failed search must not
-              // leave the error state hosing the list; a healthy search keeps
-              // its results.
-              if (listError && searchPhase !== "idle") exitSearch();
-            }}
-            folders={folders}
-            labels={labels}
-            searchParams={searchParams}
-            defaultFilterFolder={
-              isScheduledView || isSnoozedView || sourceView
-                ? undefined
-                : (folders.find((folder) =>
-                    sameMailbox(folder.name_enc, activeFolder),
-                  )?.name_enc ?? activeFolder)
-            }
-            onApplyAdvancedSearch={handleApplyAdvancedSearch}
-            desktopLayout={desktopLayout}
-            onToggleDesktopLayout={() =>
-              setDesktopLayout(desktopLayout === "split" ? "list" : "split")
-            }
-          />
-        )}
-
         {bulk.feedback}
         {/* Vacation Active Top Banner */}
         {isVacationActive && (
@@ -3609,6 +3650,7 @@ function WebmailNextWorkbenchDefault({
               >
                 <WebmailNavigationRail
                   isCollapsed={!isCompactRailViewport && isRailCollapsed}
+                  onToggleRail={isCompactRailViewport ? undefined : toggleRail}
                   activeFolder={activeFolder}
                   onSelectFolder={(f) => {
                     setMobileFoldersOpen(false);
@@ -3619,6 +3661,21 @@ function WebmailNextWorkbenchDefault({
                     clearReading();
                     setCursorUid(null);
                   }}
+                  isPinnedViewActive={isPinnedViewActive}
+                  onSelectPinned={() => {
+                    setMobileFoldersOpen(false);
+                    if (sourceView || isScheduledView || isSnoozedView) {
+                      setActiveFolder(inboxEnc);
+                    }
+                    clearReading();
+                    setSearchParams({});
+                    setDebouncedParams({});
+                    setSearchDraft("is:flagged");
+                    setSearchText("is:flagged");
+                    setDebouncedText("is:flagged");
+                    setSearchPhase("pending");
+                  }}
+                  onOpenCalendar={() => setActiveModule("calendar")}
                   folders={folders}
                   inboxUnread={inboxUnseen}
                   quota={quota}
@@ -3678,6 +3735,7 @@ function WebmailNextWorkbenchDefault({
                     density={effectiveDensity}
                     layout={desktopLayout}
                     listWidth={listWidth}
+                    topBarSlot={listTopBar}
                     onOpenFolders={() => setMobileFoldersOpen(true)}
                     onRefreshingChange={setIsSourceRefreshing}
                     onComposeExternal={(req) =>
@@ -3706,7 +3764,7 @@ function WebmailNextWorkbenchDefault({
                         ? { width: `${listWidth}px` }
                         : undefined
                     }
-                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] flex flex-col md:shrink-0 ${
+                    className={`h-full min-h-0 min-w-0 overflow-hidden border-r border-[var(--um-border)] bg-[var(--ws-mail-list-bg)] flex flex-col md:shrink-0 ${
                       selectedUid
                         ? desktopLayout === "list"
                           ? "hidden"
@@ -3716,6 +3774,7 @@ function WebmailNextWorkbenchDefault({
                           : "flex-1 md:flex-none"
                     }`}
                   >
+                    {listTopBar}
                     {/* Active Filter Chips Bar */}
                     <WebmailSearchFilterChips
                       folders={folders}
@@ -3763,7 +3822,7 @@ function WebmailNextWorkbenchDefault({
                       {isSnoozedView ? (
                         <div
                           data-testid="webmail-snoozed-list"
-                          className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
+                          className="flex-1 min-h-0 p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
                         >
                           {snoozesQuery.isPending && (
                             <span role="status">{t("state.loading")}</span>
@@ -3863,7 +3922,7 @@ function WebmailNextWorkbenchDefault({
                       ) : isScheduledView ? (
                         <div
                           data-testid="webmail-scheduled-list"
-                          className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
+                          className="flex-1 min-h-0 p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
                         >
                           {scheduledQuery.isError && (
                             <div
@@ -4123,8 +4182,22 @@ function WebmailNextWorkbenchDefault({
                             setSortKey(key);
                             setSortOrder(ord);
                           }}
-                          onRefresh={() => refetchMessages()}
-                          hideHeaderRefresh
+                          isInbox={isInboxView}
+                          groupingMode={inboxGroupingMode}
+                          onGroupingModeChange={setInboxGroupingMode}
+                          onSetDensity={setDensity}
+                          desktopLayout={desktopLayout}
+                          onToggleDesktopLayout={() =>
+                            setDesktopLayout(
+                              desktopLayout === "split" ? "list" : "split",
+                            )
+                          }
+                          accountColorClass={
+                            sourceAccounts.length > 0
+                              ? getAccountColorClass(null, sourceAccounts)
+                              : undefined
+                          }
+                          onRefresh={handleRefreshMail}
                           isRefreshing={
                             (isRefetching && !isFetchingNextPage) ||
                             isListLoading

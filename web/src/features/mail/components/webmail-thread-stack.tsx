@@ -4,20 +4,23 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Forward,
   MailOpen,
+  Pin,
   Reply,
   ReplyAll,
-  Star,
   Trash2,
 } from "lucide-react";
 import type {
+  MailboxAddress,
   MessageDetail,
   MessageSummary,
 } from "@/features/mailbox/mailbox-api";
@@ -61,6 +64,16 @@ export interface ThreadStackProps {
   onMarkThreadRead: () => void;
   onArchiveThread: () => void;
   onDeleteThread: () => void;
+  /** Optional Vellum Editorial reading slots supplied by WebmailReadingPane. */
+  folderName?: string;
+  labelChips?: React.ReactNode;
+  topLeadingSlot?: React.ReactNode;
+  topTrailingSlot?: React.ReactNode;
+  securitySlot?: React.ReactNode;
+  autoExpandSecurity?: boolean;
+  contactActionSlot?: React.ReactNode;
+  beforeStackSlot?: React.ReactNode;
+  afterStackSlot?: React.ReactNode;
 }
 
 function senderName(m: MessageSummary): string {
@@ -74,8 +87,31 @@ function senderInitial(m: MessageSummary): string {
   return avatarInitial(senderName(m), from?.email?.split("@")[0]);
 }
 
+function avatarToneClass(seed: string): string {
+  const normalized = (seed || "?").trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `ws-mail-avatar-${(hash >>> 0) % 8}`;
+}
+
+function formatAddressList(list?: MailboxAddress[]): string {
+  if (!list || list.length === 0) return "";
+  return list
+    .map((addr) => {
+      const name = (addr.name || "").trim();
+      const email = (addr.email || "").trim();
+      if (name && email && name !== email) return `${name} <${email}>`;
+      return email || name;
+    })
+    .filter(Boolean)
+    .join(", ");
+}
+
 /**
- * Thread reading stack (WEBMAIL-V0610-VISUAL §3).
+ * Thread reading stack (Vellum Editorial Mail).
  * Oldest cards on top, newest at the bottom. Exactly one card expanded.
  */
 export function WebmailThreadStack({
@@ -101,11 +137,26 @@ export function WebmailThreadStack({
   onMarkThreadRead,
   onArchiveThread,
   onDeleteThread,
+  folderName,
+  labelChips,
+  topLeadingSlot,
+  topTrailingSlot,
+  securitySlot,
+  autoExpandSecurity = false,
+  contactActionSlot,
+  beforeStackSlot,
+  afterStackSlot,
 }: ThreadStackProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n?.language;
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const headerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [headerDetailsOpen, setHeaderDetailsOpen] =
+    useState(autoExpandSecurity);
+
+  useEffect(() => {
+    setHeaderDetailsOpen(autoExpandSecurity);
+  }, [expandedUid, expandedKey, autoExpandSecurity]);
 
   // Spec: oldest → newest in the stack.
   const ordered = useMemo(
@@ -228,85 +279,69 @@ export function WebmailThreadStack({
     t("page.webmail.no_subject");
   const unreadBadgeCount = unreadCount ?? 0;
 
+  const hasMultipleRecipients = Boolean(
+    expandedDetail &&
+    (expandedDetail.to?.length ?? 0) + (expandedDetail.cc?.length ?? 0) > 1,
+  );
+  const primaryRecipientLabel = useMemo(() => {
+    const toList = expandedDetail?.to ?? [];
+    if (toList.length === 0) return t("webmail_next.to_me");
+    const first = toList[0]?.name || toList[0]?.email || "";
+    const extraCount = toList.length - 1 + (expandedDetail?.cc?.length ?? 0);
+    return extraCount > 0 ? `${first} +${extraCount}` : first;
+  }, [expandedDetail?.to, expandedDetail?.cc, t]);
+
   return (
     <div
       data-testid="thread-stack"
-      className="flex-1 flex flex-col min-h-0"
+      className="flex-1 flex flex-col min-h-0 ws-mail-canvas"
       aria-label={t("webmail_next.thread_stack_label", {
         count: totalThreadCount,
       })}
     >
-      {/* §11-1 subject bar — sits above the action bar (header = 96px). */}
-      <div
-        data-testid="thread-subject-bar"
-        className="h-[var(--ws-header-height)] px-5 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-2 shrink-0"
-      >
-        <h2
-          className="text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--um-ink-emphasis)] truncate min-w-0 flex-1"
-          title={subject}
-        >
-          {subject}
-        </h2>
-        <span
-          data-testid="thread-total-badge"
-          title={countLabel}
-          className="shrink-0 h-5 px-2 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] text-[11px] font-semibold leading-5 text-center tabular-nums"
-        >
-          {totalBadgeLabel}
-        </span>
-        {unreadBadgeCount > 0 && (
-          <span
-            data-testid="thread-unread-badge"
-            aria-label={t("webmail_next.thread_unread_badge", {
-              count: unreadBadgeCount,
-            })}
-            title={t("webmail_next.thread_unread_badge", {
-              count: unreadBadgeCount,
-            })}
-            className="shrink-0 h-5 px-2 rounded-full bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-[11px] font-semibold leading-5 text-center tabular-nums"
-          >
-            {unreadBadgeCount}
-          </span>
-        )}
-      </div>
-      {/* Thread action bar — sticky top */}
+      {/* Single minimalist floating top icon toolbar */}
       <div
         data-testid="thread-action-bar"
-        className="h-11 px-5 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0"
+        className="h-12 px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0 flex-nowrap"
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0 shrink-0">
+          {topLeadingSlot}
           <button
             type="button"
             data-testid="thread-mark-read"
             onClick={onMarkThreadRead}
-            className="h-8 px-2.5 rounded-[var(--um-radius-md)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1.5 ws-press"
+            aria-label={t("webmail_next.mark_read")}
+            title={t("webmail_next.mark_read")}
+            className="ws-mail-toolbar-btn ws-press"
           >
             <MailOpen className="w-4 h-4" />
-            <span>{t("webmail_next.mark_read")}</span>
           </button>
           <button
             type="button"
             data-testid="thread-archive"
             onClick={onArchiveThread}
-            className="h-8 px-2.5 rounded-[var(--um-radius-md)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1.5 ws-press"
+            aria-label={t("webmail_next.archive")}
+            title={t("webmail_next.archive")}
+            className="ws-mail-toolbar-btn ws-press"
           >
             <Archive className="w-4 h-4" />
-            <span>{t("webmail_next.archive")}</span>
           </button>
           <button
             type="button"
             data-testid="thread-delete"
             onClick={onDeleteThread}
-            className="h-8 px-2.5 rounded-[var(--um-radius-md)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-strong)] flex items-center gap-1.5 ws-press"
+            aria-label={t("webmail_next.delete")}
+            title={t("webmail_next.delete")}
+            className="ws-mail-toolbar-btn hover:text-[var(--um-danger-strong)] ws-press"
           >
             <Trash2 className="w-4 h-4" />
-            <span>{t("webmail_next.delete")}</span>
           </button>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span
             data-testid="thread-count-label"
-            className="text-xs text-[var(--um-ink-muted)] tabular-nums"
+            className="hidden sm:inline text-xs text-[var(--um-ink-muted)] tabular-nums mr-1"
           >
             {countLabel}
           </span>
@@ -316,10 +351,11 @@ export function WebmailThreadStack({
             onClick={goPrev}
             disabled={expandedIndex <= 0}
             aria-disabled={expandedIndex <= 0}
-            className="h-8 px-2.5 rounded-[var(--um-radius-md)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1 disabled:opacity-40 ws-press"
+            aria-label={t("webmail_next.thread_prev")}
+            title={t("webmail_next.thread_prev")}
+            className="ws-mail-toolbar-btn disabled:opacity-35 ws-press"
           >
             <ChevronUp className="w-4 h-4" />
-            <span>{t("webmail_next.thread_prev")}</span>
           </button>
           <button
             type="button"
@@ -329,26 +365,69 @@ export function WebmailThreadStack({
             aria-disabled={
               expandedIndex < 0 || expandedIndex >= ordered.length - 1
             }
-            className="h-8 px-2.5 rounded-[var(--um-radius-md)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1 disabled:opacity-40 ws-press"
+            aria-label={t("webmail_next.thread_next")}
+            title={t("webmail_next.thread_next")}
+            className="ws-mail-toolbar-btn disabled:opacity-35 ws-press"
           >
-            <span>{t("webmail_next.thread_next")}</span>
             <ChevronDown className="w-4 h-4" />
           </button>
+          {topTrailingSlot}
         </div>
       </div>
 
-      {/* Card stack */}
+      {/* Scrollable Vellum Editorial canvas */}
       <div
         ref={scrollRef}
         data-testid="thread-stack-scroll"
-        className="flex-1 overflow-y-auto bg-[var(--um-surface)] px-3 sm:px-9 py-3 sm:py-5"
+        className="flex-1 overflow-y-auto px-3 sm:px-7 pb-8 pt-1"
       >
-        <div className="relative max-w-[720px] mx-auto space-y-2">
-          {/* Timeline (decorative) */}
+        <div className="max-w-[820px] mx-auto space-y-3">
+          {/* Unified editorial Subject Header Bar */}
           <div
-            aria-hidden
-            className="pointer-events-none absolute left-[26px] top-4 bottom-4 w-px bg-[var(--um-border)]"
-          />
+            data-testid="thread-subject-bar"
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1 pb-1"
+          >
+            <h2
+              className="text-[19px] font-semibold leading-[1.32] tracking-[-0.02em] text-[var(--um-ink-emphasis)] break-words min-w-0 flex-1"
+              title={subject}
+            >
+              {subject}
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {folderName && (
+                <span
+                  data-testid="reading-folder-pill"
+                  className="ws-mail-folder-pill"
+                >
+                  {folderName}
+                </span>
+              )}
+              <span
+                data-testid="thread-total-badge"
+                title={countLabel}
+                className="ws-mail-folder-pill tabular-nums"
+              >
+                {totalBadgeLabel}
+              </span>
+              {unreadBadgeCount > 0 && (
+                <span
+                  data-testid="thread-unread-badge"
+                  aria-label={t("webmail_next.thread_unread_badge", {
+                    count: unreadBadgeCount,
+                  })}
+                  title={t("webmail_next.thread_unread_badge", {
+                    count: unreadBadgeCount,
+                  })}
+                  className="shrink-0 h-5 px-2 rounded-full bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-[11px] font-semibold leading-5 text-center tabular-nums"
+                >
+                  {unreadBadgeCount}
+                </span>
+              )}
+              {labelChips}
+            </div>
+          </div>
+
+          {beforeStackSlot}
 
           {ordered.map((member) => {
             const memberCardKey = threadMemberKey(member);
@@ -362,6 +441,8 @@ export function WebmailThreadStack({
             const name = isSentMember
               ? t("webmail_next.sent_self")
               : senderName(member);
+            const senderEmail = member.from?.[0]?.email || "";
+            const avatarTone = avatarToneClass(senderEmail || name);
             const shortDate = formatListDate(member.date, locale, {
               yesterday: t("webmail_next.date_yesterday"),
             });
@@ -380,27 +461,10 @@ export function WebmailThreadStack({
                 }}
                 data-testid={`thread-card-${member.uid}`}
                 data-expanded={isExpanded ? "true" : "false"}
-                className={`relative bg-[var(--um-surface)] border rounded-[var(--um-radius-lg)] transition-shadow ${
-                  isExpanded
-                    ? "border-[var(--um-border-strong)] shadow-[var(--um-shadow-card)]"
-                    : "border-[var(--um-border)]"
+                className={`ws-mail-card rounded-xl overflow-hidden transition-shadow ${
+                  isExpanded ? "" : "opacity-95 hover:opacity-100"
                 }`}
               >
-                {/* Avatar over the timeline (§11-4: Sent members get an ink
-                    ring marking "me"; brand blue reserved to budget) */}
-                <div
-                  aria-hidden
-                  data-testid={`thread-card-avatar-${memberCardKey}`}
-                  data-sent={isSentMember ? "true" : undefined}
-                  className={`absolute left-[12px] top-[10px] w-7 h-7 rounded-full bg-[var(--um-border)] text-[var(--um-ink)] text-xs font-[650] flex items-center justify-center z-10 ${
-                    isSentMember
-                      ? "ring-2 ring-[var(--um-ink)]"
-                      : "ring-2 ring-[var(--um-surface)]"
-                  }`}
-                >
-                  {senderInitial(member)}
-                </div>
-
                 <div
                   role="button"
                   tabIndex={0}
@@ -417,158 +481,290 @@ export function WebmailThreadStack({
                       onExpand(member.uid, member.folder_enc);
                     }
                   }}
-                  className="w-full h-12 pl-4 sm:pl-12 pr-3 flex items-center gap-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-[-2px] rounded-lg cursor-pointer select-none"
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-[-2px] cursor-pointer select-none"
                 >
-                  <span
-                    className={`truncate max-w-[40%] text-[13px] leading-4 ${
-                      unread
-                        ? "font-[650] text-[var(--um-ink)]"
-                        : "font-medium text-[var(--um-ink-read)]"
-                    }`}
-                  >
-                    {name}
-                  </span>
-                  {(isSentMember || (folderLabel && member.folder_enc)) && (
-                    <span
-                      data-testid={`thread-card-sent-${memberCardKey}`}
-                      className="h-4 px-1 rounded text-[11px] font-medium text-[var(--um-ink-secondary)] bg-[var(--um-surface-muted)] shrink-0"
-                    >
-                      {folderLabel && member.folder_enc
-                        ? folderLabel(member.folder_enc)
-                        : t("webmail_next.sent_badge")}
-                    </span>
-                  )}
-                  {!isExpanded && (
-                    <span className="truncate flex-1 text-xs text-[var(--um-ink-secondary)]">
-                      {snippet}
-                    </span>
-                  )}
-                  {isExpanded && <span className="flex-1" />}
-
-                  {isExpanded && expandedDetail && (
-                    <span
-                      className="shrink-0 flex items-center gap-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        data-testid="thread-card-reply"
-                        onClick={() => onReply(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
-                      >
-                        <Reply className="w-4 h-4" />
-                        <span className="hidden sm:inline">
-                          {t("webmail_next.reply")}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="thread-card-reply-all"
-                        onClick={() => onReplyAll(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
-                      >
-                        <ReplyAll className="w-4 h-4" />
-                        <span className="hidden sm:inline">
-                          {t("webmail_next.reply_all")}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="thread-card-forward"
-                        onClick={() => onForward(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
-                      >
-                        <Forward className="w-4 h-4" />
-                        <span className="hidden sm:inline">
-                          {t("webmail_next.forward")}
-                        </span>
-                      </button>
-                      {/* §11-5 single-message actions: Star (dual-state)
-                          and Delete, icon-only below sm (≥24px hit area). */}
-                      {onToggleStar && (
-                        <button
-                          type="button"
-                          data-testid={`thread-card-star-${member.uid}`}
-                          aria-pressed={isStarred}
-                          aria-label={
-                            isStarred
-                              ? t("webmail_next.starred")
-                              : t("webmail_next.not_starred")
-                          }
-                          title={
-                            isStarred
-                              ? t("webmail_next.starred")
-                              : t("webmail_next.not_starred")
-                          }
-                          onClick={() =>
-                            onToggleStar(member.uid, member.folder_enc)
-                          }
-                          className={`h-8 w-8 rounded-md flex items-center justify-center transition-colors ${
-                            isStarred
-                              ? "text-[var(--um-star)] hover:bg-[var(--um-row-hover)]"
-                              : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-star)]"
-                          }`}
-                        >
-                          <Star
-                            className={`w-4 h-4 ${
-                              isStarred ? "fill-[var(--um-star)]" : ""
-                            }`}
-                          />
-                        </button>
-                      )}
-                      {onDelete && (
-                        <button
-                          type="button"
-                          data-testid={`thread-card-delete-${member.uid}`}
-                          aria-label={t("webmail_next.delete")}
-                          title={t("webmail_next.delete")}
-                          onClick={() =>
-                            onDelete(member.uid, member.folder_enc)
-                          }
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </span>
-                  )}
-
-                  <span
-                    className="shrink-0 text-xs text-[var(--um-ink-secondary)]"
-                    title={fullDate}
-                  >
-                    {shortDate === "—"
-                      ? t("webmail_next.date_missing")
-                      : shortDate}
-                  </span>
-                  <ChevronDown
-                    className={`w-4 h-4 shrink-0 text-[var(--um-ink-secondary)] transition-transform duration-[120ms] ease-out ${
-                      isExpanded ? "" : "-rotate-90"
-                    }`}
-                  />
-                </div>
-
-                {isExpanded && (
                   <div
-                    role="region"
-                    aria-label={name}
-                    data-testid={`thread-card-body-${member.uid}`}
-                    className="ws-view-enter border-t border-[var(--um-border-subtle)] pl-4 sm:pl-12 pr-3 sm:pr-4 py-3 sm:py-4"
+                    aria-hidden
+                    data-testid={`thread-card-avatar-${memberCardKey}`}
+                    data-sent={isSentMember ? "true" : undefined}
+                    className={`w-9 h-9 rounded-full text-[13px] font-semibold flex items-center justify-center shrink-0 ${avatarTone} ${
+                      isSentMember ? "ring-2 ring-[var(--um-ink)]/30" : ""
+                    }`}
                   >
-                    {isDetailLoading && !expandedDetail ? (
-                      <div className="um-skeleton-fade space-y-2">
-                        <div className="h-3 w-2/3 rounded bg-[var(--um-border)]" />
-                        <div className="h-3 w-1/2 rounded bg-[var(--um-border)]" />
-                        <div className="h-24 w-full rounded bg-[var(--um-border)]" />
+                    {senderInitial(member)}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`truncate text-[14px] leading-5 ${
+                          unread || isExpanded
+                            ? "font-semibold text-[var(--um-ink-emphasis)]"
+                            : "font-medium text-[var(--um-ink-read)]"
+                        }`}
+                      >
+                        {name}
+                      </span>
+                      {(isSentMember || (folderLabel && member.folder_enc)) && (
+                        <span
+                          data-testid={`thread-card-sent-${memberCardKey}`}
+                          className="ws-mail-folder-pill shrink-0 !h-4 !px-1.5 !text-[10.5px]"
+                        >
+                          {folderLabel && member.folder_enc
+                            ? folderLabel(member.folder_enc)
+                            : t("webmail_next.sent_badge")}
+                        </span>
+                      )}
+                    </div>
+
+                    {!isExpanded ? (
+                      <div className="truncate text-xs leading-4 text-[var(--um-ink-muted)] mt-0.5">
+                        {snippet}
                       </div>
                     ) : (
-                      bodySlot
+                      <div
+                        className="mt-0.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          data-testid="thread-header-details-toggle"
+                          aria-expanded={headerDetailsOpen}
+                          aria-label={
+                            headerDetailsOpen
+                              ? t("webmail_next.header_hide_details")
+                              : t("webmail_next.header_show_details")
+                          }
+                          onClick={() => setHeaderDetailsOpen((prev) => !prev)}
+                          className="inline-flex items-center gap-1 max-w-full text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded px-1 -ml-1 py-0.5 transition-colors"
+                        >
+                          <ChevronRight
+                            className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                              headerDetailsOpen ? "rotate-90" : ""
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {t("webmail_next.header_to_prefix")}{" "}
+                            {primaryRecipientLabel}
+                          </span>
+                        </button>
+                      </div>
                     )}
                   </div>
+
+                  <div
+                    className="shrink-0 flex items-center gap-1"
+                    onClick={(e) => {
+                      if (isExpanded) e.stopPropagation();
+                    }}
+                  >
+                    <span
+                      className="text-xs text-[var(--um-ink-muted)] tabular-nums mr-1"
+                      title={fullDate}
+                    >
+                      {shortDate === "—"
+                        ? t("webmail_next.date_missing")
+                        : shortDate}
+                    </span>
+
+                    {isExpanded && expandedDetail && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onReply(expandedDetail)}
+                          aria-label={t("page.webmail.compose_reply")}
+                          title={t("page.webmail.compose_reply")}
+                          className="ws-mail-toolbar-btn"
+                        >
+                          <Reply className="w-4 h-4" />
+                        </button>
+                        {onToggleStar && (
+                          <button
+                            type="button"
+                            data-testid={`thread-card-star-${member.uid}`}
+                            aria-pressed={isStarred}
+                            aria-label={
+                              isStarred
+                                ? t("webmail_next.remove_star")
+                                : t("webmail_next.star")
+                            }
+                            title={
+                              isStarred
+                                ? t("webmail_next.remove_star")
+                                : t("webmail_next.star")
+                            }
+                            onClick={() =>
+                              onToggleStar(member.uid, member.folder_enc)
+                            }
+                            className={`ws-mail-toolbar-btn ${
+                              isStarred ? "ws-mail-pin-active" : ""
+                            }`}
+                          >
+                            <Pin
+                              className={`w-4 h-4 ${
+                                isStarred ? "fill-current" : ""
+                              }`}
+                            />
+                          </button>
+                        )}
+                        {onDelete && (
+                          <button
+                            type="button"
+                            data-testid={`thread-card-delete-${member.uid}`}
+                            aria-label={t("webmail_next.delete")}
+                            title={t("webmail_next.delete")}
+                            onClick={() =>
+                              onDelete(member.uid, member.folder_enc)
+                            }
+                            className="ws-mail-toolbar-btn hover:text-[var(--um-danger-strong)]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-[var(--um-ink-muted)] transition-transform duration-150 ${
+                        isExpanded ? "" : "-rotate-90"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* Collapsible header metadata + security details on expanded card */}
+                {isExpanded && expandedDetail && (
+                  <div
+                    className="ws-disclosure"
+                    data-open={headerDetailsOpen ? "true" : "false"}
+                    data-testid="thread-header-details-panel"
+                  >
+                    <div className="ws-disclosure-inner">
+                      <div className="px-4 sm:px-5 pb-3.5 pt-1 border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 text-xs space-y-1.5">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-[var(--um-ink-muted)] shrink-0">
+                            {t("webmail_next.from_label", "From")}:
+                          </span>
+                          <span className="text-[var(--um-ink)] break-all">
+                            {formatAddressList(expandedDetail.from) ||
+                              senderEmail ||
+                              name}
+                          </span>
+                        </div>
+                        {expandedDetail.to && expandedDetail.to.length > 0 && (
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-[var(--um-ink-muted)] shrink-0">
+                              {t("webmail_next.header_to_prefix")}
+                            </span>
+                            <span className="text-[var(--um-ink-secondary)] break-all">
+                              {formatAddressList(expandedDetail.to)}
+                            </span>
+                          </div>
+                        )}
+                        {expandedDetail.cc && expandedDetail.cc.length > 0 && (
+                          <div
+                            data-testid="reading-cc-recipients"
+                            className="flex items-baseline gap-2"
+                          >
+                            <span className="text-[var(--um-ink-muted)] shrink-0">
+                              {t("page.webmail.compose_cc")}:
+                            </span>
+                            <span className="text-[var(--um-ink-secondary)] break-all">
+                              {formatAddressList(expandedDetail.cc)}
+                            </span>
+                          </div>
+                        )}
+                        {expandedDetail.reply_to &&
+                          expandedDetail.reply_to.length > 0 && (
+                            <div
+                              data-testid="reading-reply-to-recipients"
+                              className="flex items-baseline gap-2"
+                            >
+                              <span className="text-[var(--um-ink-muted)] shrink-0">
+                                {t("webmail_next.header_reply_to")}
+                              </span>
+                              <span className="text-[var(--um-ink-secondary)] break-all">
+                                {formatAddressList(expandedDetail.reply_to)}
+                              </span>
+                            </div>
+                          )}
+                        {(securitySlot || contactActionSlot) && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {securitySlot}
+                            {contactActionSlot}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 )}
+
+                {/* Smooth disclosure expand/collapse for message body */}
+                <div
+                  className="ws-disclosure"
+                  data-open={isExpanded ? "true" : "false"}
+                >
+                  <div className="ws-disclosure-inner">
+                    {isExpanded && (
+                      <div
+                        role="region"
+                        aria-label={name}
+                        data-testid={`thread-card-body-${member.uid}`}
+                        className="border-t border-[var(--um-border-subtle)] px-4 sm:px-5 py-4"
+                      >
+                        {isDetailLoading && !expandedDetail ? (
+                          <div className="um-skeleton-fade space-y-2">
+                            <div className="h-3 w-2/3 rounded bg-[var(--um-border)]" />
+                            <div className="h-3 w-1/2 rounded bg-[var(--um-border)]" />
+                            <div className="h-24 w-full rounded bg-[var(--um-border)]" />
+                          </div>
+                        ) : (
+                          bodySlot
+                        )}
+
+                        {expandedDetail && (
+                          <div className="mt-5 pt-4 border-t border-[var(--um-border-subtle)] flex flex-wrap items-center justify-center gap-2.5">
+                            <button
+                              type="button"
+                              data-testid="thread-card-reply"
+                              onClick={() => onReply(expandedDetail)}
+                              className="ws-mail-reply-pill ws-press"
+                            >
+                              <Reply className="w-3.5 h-3.5" />
+                              <span>{t("webmail_next.reply")}</span>
+                            </button>
+                            {hasMultipleRecipients && (
+                              <button
+                                type="button"
+                                data-testid="thread-card-reply-all"
+                                onClick={() => onReplyAll(expandedDetail)}
+                                className="ws-mail-reply-pill ws-press"
+                              >
+                                <ReplyAll className="w-3.5 h-3.5" />
+                                <span>{t("webmail_next.reply_all")}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="thread-card-forward"
+                              onClick={() => onForward(expandedDetail)}
+                              className="ws-mail-reply-pill ws-press"
+                            >
+                              <Forward className="w-3.5 h-3.5" />
+                              <span>{t("webmail_next.forward")}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             );
           })}
+
+          {afterStackSlot}
         </div>
       </div>
     </div>
