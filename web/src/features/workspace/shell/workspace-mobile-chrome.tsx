@@ -77,7 +77,6 @@ export function WorkspaceMobileChrome({
     pathname.startsWith("/workspace/contacts") ||
     pathname.startsWith("/workspace/directory") ||
     pathname.startsWith("/workspace/apps") ||
-    pathname.startsWith("/workspace/mcp-confirmations") ||
     pathname.startsWith("/workspace/trash") ||
     pathname.startsWith("/workspace/notifications") ||
     pathname.startsWith("/workspace/settings");

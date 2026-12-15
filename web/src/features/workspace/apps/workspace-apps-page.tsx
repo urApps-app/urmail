@@ -45,7 +45,6 @@ import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import {
   vellumCard,
   vellumTag,
-  vellumTagAmber,
   wsBadgeNeutral,
   wsBadgeSuccess,
   wsBadgeWarning,
@@ -74,8 +73,6 @@ import {
 } from "./workspace-app-frame";
 import { DeclarativeAppContent } from "@/features/declarative-apps/declarative-app-content";
 import { useWorkspaceTheme } from "../workspace-shell";
-import { countDecidable } from "./mcp-confirmations-model";
-import { useMcpConfirmationsQuery } from "./use-mcp-confirmations";
 
 import {
   getLocalizedAppDescription,
@@ -326,14 +323,6 @@ export function WorkspaceAppsPage() {
     },
     enabled: !workspaceTheme?.safeMode?.active,
   });
-
-  // Destructive MCP calls waiting for this member: shown as a badge on the
-  // "Pending confirmations" link (best-effort; errors just hide the badge).
-  const mcpPending = useMcpConfirmationsQuery({
-    enabled: !activePluginId,
-    refetchInterval: 30_000,
-  });
-  const mcpPendingCount = countDecidable(mcpPending.data, Date.now());
 
   const apps = useMemo(
     () => (workspaceTheme?.safeMode?.active ? [] : (appsQuery.data ?? [])),
@@ -637,54 +626,20 @@ export function WorkspaceAppsPage() {
           subtitle={t("workspace.apps.desc")}
           className="px-0 pb-5 pt-0 md:px-0"
           actions={
-            <>
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className={wsBtnSecondarySm}
-                data-testid="workspace-apps-mcp-confirmations-link"
-              >
-                <Link
-                  to="/workspace/mcp-confirmations"
-                  title={
-                    mcpPendingCount > 0
-                      ? t("workspace.mcp_confirmations.link_count", {
-                          count: mcpPendingCount,
-                          defaultValue: "{{count}} pending MCP calls",
-                        })
-                      : undefined
-                  }
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  {t("workspace.mcp_confirmations.link", {
-                    defaultValue: "Pending confirmations",
-                  })}
-                  {mcpPendingCount > 0 && (
-                    <span
-                      data-testid="workspace-apps-mcp-pending-count"
-                      className={cn(vellumTagAmber, "ml-1 tabular-nums")}
-                    >
-                      {mcpPendingCount}
-                    </span>
-                  )}
-                </Link>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className={wsBtnSecondarySm}
-                disabled={appsQuery.isFetching}
-                onClick={() => appsQuery.refetch()}
-                data-testid="workspace-apps-refresh-btn"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${appsQuery.isFetching ? "animate-spin" : ""}`}
-                />
-                {t("workspace.apps.refresh")}
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={wsBtnSecondarySm}
+              disabled={appsQuery.isFetching}
+              onClick={() => appsQuery.refetch()}
+              data-testid="workspace-apps-refresh-btn"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${appsQuery.isFetching ? "animate-spin" : ""}`}
+              />
+              {t("workspace.apps.refresh")}
+            </Button>
           }
         />
 

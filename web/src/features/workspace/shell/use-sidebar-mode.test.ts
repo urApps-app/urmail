@@ -25,7 +25,6 @@ describe("routeWantsRail (F16)", () => {
       "/workspace/settings",
       "/workspace/trash",
       "/workspace/notifications",
-      "/workspace/mcp-confirmations",
       "/workspace/popout/read",
     ]) {
       expect(routeWantsRail(path), path).toBe(true);

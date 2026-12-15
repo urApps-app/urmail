@@ -62,7 +62,6 @@ export const WORKSPACE_NAV_ITEMS: NavItem[] = [
     to: "/workspace/apps",
     labelKey: "workspace.nav.apps",
     icon: Blocks,
-    matchPrefixes: ["/workspace/apps", "/workspace/mcp-confirmations"],
   },
 ];
 

@@ -40,7 +40,6 @@ import {
   Plus,
   Search,
   Settings,
-  ShieldAlert,
 } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
@@ -272,17 +271,6 @@ export function WorkspaceCommandPalette({
         groupLabel: modulesGroupLabel,
         icon: Blocks,
         keywords: "apps plugins integrations",
-      },
-      {
-        id: "mod-mcp-confirmations",
-        label: t("workspace.mcp_confirmations.title", {
-          defaultValue: "Pending MCP tool calls",
-        }),
-        to: "/workspace/mcp-confirmations",
-        group: "modules",
-        groupLabel: modulesGroupLabel,
-        icon: ShieldAlert,
-        keywords: "mcp confirmations approve destructive ai tool",
       },
       {
         id: "mod-notifications",

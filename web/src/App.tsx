@@ -237,11 +237,6 @@ const WorkspaceAppsPage = lazyWithRetry(() =>
     default: m.WorkspaceAppsPage,
   })),
 );
-const McpConfirmationsPage = lazyWithRetry(() =>
-  import("@/features/workspace/apps/mcp-confirmations-page").then((m) => ({
-    default: m.McpConfirmationsPage,
-  })),
-);
 const WorkspaceTrashPage = lazyWithRetry(() =>
   import("@/features/workspace/trash/trash-page").then((m) => ({
     default: m.TrashPage,
@@ -734,14 +729,6 @@ export function App() {
                     element={
                       <LazyPage>
                         <WorkspaceAppsPage />
-                      </LazyPage>
-                    }
-                  />
-                  <Route
-                    path="mcp-confirmations"
-                    element={
-                      <LazyPage>
-                        <McpConfirmationsPage />
                       </LazyPage>
                     }
                   />
