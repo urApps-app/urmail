@@ -51,11 +51,13 @@ func (h *MailboxNativeHandler) ImageProxy(c *gin.Context) {
 		// Degrade to a transparent placeholder: the message keeps its
 		// layout and the reader sees no broken-image box.
 		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Cross-Origin-Resource-Policy", "cross-origin")
 		c.Header("Cache-Control", "private, no-store")
 		c.Data(http.StatusOK, "image/png", imageproxy.PlaceholderPNG)
 		return
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cross-Origin-Resource-Policy", "cross-origin")
 	c.Header("Cache-Control", "private, max-age=600")
 	c.Data(http.StatusOK, contentType, data)
 }

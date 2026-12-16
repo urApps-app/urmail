@@ -108,7 +108,7 @@ func (s *Server) serveSandbox(w http.ResponseWriter, r *http.Request, match Rout
 		}
 	}
 	headers.Set("Content-Security-Policy", "default-src 'none'; sandbox allow-scripts allow-modals allow-downloads; script-src "+scripts+
-		"; style-src "+resourcePath+" 'unsafe-inline'; img-src "+resourcePath+" data: blob:; font-src "+resourcePath+
+		"; style-src "+resourcePath+" 'unsafe-inline'; img-src "+resourcePath+" "+origin+"/api/v1/mailbox/images/proxy data: blob:; font-src "+resourcePath+
 		"; connect-src 'none'; base-uri 'none'; form-action 'none'")
 	if !strings.HasPrefix(strings.ToLower(file.ContentType), "text/html") {
 		// Opaque-origin module requests omit credentials and need readable static
