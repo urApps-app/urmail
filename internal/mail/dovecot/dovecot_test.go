@@ -76,6 +76,15 @@ func TestGoldenCases(t *testing.T) {
 				return n
 			}(),
 		},
+		{
+			name: "push_notification",
+			node: func() dovecot.NodeConfig {
+				n := defaultNodeConfig()
+				n.PushNotificationURL = "http://127.0.0.1:8080/api/v1/internal/dovecot/push"
+				n.PushNotificationSecret = "dovecot-push-test-secret"
+				return n
+			}(),
+		},
 	}
 
 	expectedFiles := []struct {
@@ -222,6 +231,47 @@ func TestAuthPolicyServerConfig(t *testing.T) {
 		}
 		if !strings.Contains(conf, "auth_policy_server_url = http://127.0.0.1:8080/_internal/dovecot/auth-policy\n") {
 			t.Errorf("missing auth_policy_server_url:\n%s", conf)
+		}
+	})
+}
+
+func TestPushNotificationConfig(t *testing.T) {
+	t.Run("omitted_by_default", func(t *testing.T) {
+		out, err := dovecot.Generate(defaultNodeConfig())
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		conf := out[dovecot.FileDovecotConf]
+		if strings.Contains(conf, "push_notification") {
+			t.Fatalf("push_notification must not be rendered when unset:\n%s", conf)
+		}
+	})
+
+	t.Run("rendered_with_ox_driver", func(t *testing.T) {
+		node := defaultNodeConfig()
+		node.PushNotificationURL = "http://127.0.0.1:8080/api/v1/internal/dovecot/push"
+		node.PushNotificationSecret = "pushsecret123"
+		out, err := dovecot.Generate(node)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		conf := out[dovecot.FileDovecotConf]
+		for _, want := range []string{
+			"mail_plugins = quota acl notify push_notification\n",
+			"push_notification_driver = ox:url=http://urmail-push:pushsecret123@127.0.0.1:8080/api/v1/internal/dovecot/push user_from_metadata\n",
+		} {
+			if !strings.Contains(conf, want) {
+				t.Errorf("dovecot.conf missing %q:\n%s", want, conf)
+			}
+		}
+	})
+
+	t.Run("rejects_newline_or_at_in_secret", func(t *testing.T) {
+		node := defaultNodeConfig()
+		node.PushNotificationURL = "http://127.0.0.1:8080/api/v1/internal/dovecot/push"
+		node.PushNotificationSecret = "bad@secret"
+		if _, err := dovecot.Generate(node); err == nil {
+			t.Fatalf("expected error for invalid push notification secret")
 		}
 	})
 }

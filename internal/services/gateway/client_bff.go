@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
@@ -314,6 +315,8 @@ type ClientBFFDeps struct {
 	EventBroker      ClientEventBroker
 	IdempotencyStore IdempotencyBackend
 	MinClientVersion string
+	SSEPingInterval  time.Duration
+	MaxStreamIdle    time.Duration
 	Now              func() time.Time
 }
 
@@ -326,6 +329,8 @@ type ClientBFFHandler struct {
 	eventBroker      ClientEventBroker
 	idempotency      IdempotencyBackend
 	minClientVersion string
+	ssePingInterval  time.Duration
+	maxStreamIdle    time.Duration
 	now              func() time.Time
 }
 
@@ -360,6 +365,14 @@ func NewClientBFFHandler(deps ClientBFFDeps) (*ClientBFFHandler, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	pingInterval := deps.SSEPingInterval
+	if pingInterval <= 0 {
+		pingInterval = DefaultSSEPingInterval
+	}
+	maxIdle := deps.MaxStreamIdle
+	if maxIdle <= 0 {
+		maxIdle = DefaultMaxStreamIdle
+	}
 
 	return &ClientBFFHandler{
 		cursorCodec:      deps.CursorCodec,
@@ -369,6 +382,8 @@ func NewClientBFFHandler(deps ClientBFFDeps) (*ClientBFFHandler, error) {
 		eventBroker:      deps.EventBroker,
 		idempotency:      idem,
 		minClientVersion: minVer,
+		ssePingInterval:  pingInterval,
+		maxStreamIdle:    maxIdle,
 		now:              nowFn,
 	}, nil
 }
@@ -380,6 +395,7 @@ func (h *ClientBFFHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/sync/batch", h.handleSyncBatch)
 	rg.POST("/events/ticket", h.handleEventsTicket)
 	rg.GET("/events", h.handleEventsStream)
+	rg.GET("/events/ws", h.handleEventsWebSocket)
 	rg.GET("/devices", h.handleListDevices)
 	rg.POST("/devices", h.handleRegisterDevice)
 	rg.PATCH("/devices/:device_id", h.handlePatchDevice)
@@ -754,6 +770,8 @@ func (h *ClientBFFHandler) handleEventsTicket(c *gin.Context) {
 		UserID:           p.UserID,
 		MailboxID:        p.MailboxID,
 		AccountProfileID: p.AccountProfileID,
+		ClientID:         p.ClientID,
+		DeviceID:         p.DeviceID,
 		Origin:           origin,
 		IssuedAt:         now.Unix(),
 		ExpiresAt:        exp.Unix(),
@@ -772,61 +790,244 @@ func (h *ClientBFFHandler) handleEventsTicket(c *gin.Context) {
 	})
 }
 
-func (h *ClientBFFHandler) handleEventsStream(c *gin.Context) {
+type streamAuthIdentity struct {
+	accountProfileID int64
+	subType          string
+	deviceID         string
+	origin           string
+	usedTicket       bool
+}
+
+// resolveEventStreamIdentity authenticates GET /events and GET /events/ws via either:
+//   - Browser ticket (?ticket=...): REQUIRES Origin header and consumes one-time ticket.
+//   - Native OAuth Bearer (Authorization: Bearer -> principal in context): NO Origin or ticket required.
+func (h *ClientBFFHandler) resolveEventStreamIdentity(c *gin.Context) (streamAuthIdentity, bool) {
 	rawTicket := strings.TrimSpace(c.Query("ticket"))
-	if rawTicket == "" {
-		problem.Write(c, problem.Unauthorized("MISSING_TICKET", "Unauthorized", "ticket query parameter is required"))
-		return
+	if rawTicket != "" {
+		origin := strings.TrimSpace(c.GetHeader("Origin"))
+		if origin == "" {
+			problem.Write(c, problem.Forbidden("MISSING_ORIGIN", "Forbidden", "Origin header is required when using a stream ticket"))
+			return streamAuthIdentity{}, false
+		}
+		ticket, err := h.ticketSigner.ConsumeStreamTicket(rawTicket, origin, h.now().UTC())
+		if err != nil {
+			switch {
+			case errors.Is(err, resourcetoken.ErrOriginMismatch):
+				problem.Write(c, problem.Forbidden("ORIGIN_MISMATCH", "Forbidden", "Origin does not match stream ticket"))
+			case errors.Is(err, resourcetoken.ErrTicketReplayed):
+				problem.Write(c, problem.Unauthorized("TICKET_REPLAYED", "Unauthorized", "stream ticket has already been consumed"))
+			case errors.Is(err, resourcetoken.ErrExpiredToken):
+				problem.Write(c, problem.Unauthorized("TICKET_EXPIRED", "Unauthorized", "stream ticket expired"))
+			default:
+				problem.Write(c, problem.Unauthorized("INVALID_TICKET", "Unauthorized", "invalid stream ticket"))
+			}
+			return streamAuthIdentity{}, false
+		}
+		return streamAuthIdentity{
+			accountProfileID: ticket.AccountProfileID,
+			subType:          ticket.SubType,
+			deviceID:         ticket.DeviceID,
+			origin:           ticket.Origin,
+			usedTicket:       true,
+		}, true
 	}
-	origin := strings.TrimSpace(c.GetHeader("Origin"))
-	if origin == "" {
-		problem.Write(c, problem.Forbidden("MISSING_ORIGIN", "Forbidden", "Origin header is required"))
+
+	// Native client direct OAuth Bearer connection: no Origin or ticket required.
+	if p, ok := principal.FromContext(c.Request.Context()); ok && p.AccountProfileID > 0 {
+		subType := p.SubType
+		if subType == "" {
+			subType = principal.SubTypeMailbox
+		}
+		return streamAuthIdentity{
+			accountProfileID: p.AccountProfileID,
+			subType:          subType,
+			deviceID:         p.DeviceID,
+			usedTicket:       false,
+		}, true
+	}
+
+	problem.Write(c, problem.Unauthorized("MISSING_TICKET", "Unauthorized", "OAuth Bearer token or stream ticket is required"))
+	return streamAuthIdentity{}, false
+}
+
+func (h *ClientBFFHandler) subscribeEvents(ctx context.Context, ident streamAuthIdentity) (<-chan ClientEvent, func(), error) {
+	if h.eventBroker == nil {
+		return nil, func() {}, nil
+	}
+	if devBroker, ok := h.eventBroker.(DeviceScopedEventBroker); ok {
+		return devBroker.SubscribeDevice(ctx, ident.accountProfileID, ident.deviceID)
+	}
+	ch, unsub := h.eventBroker.Subscribe(ctx, ident.accountProfileID)
+	return ch, unsub, nil
+}
+
+func (h *ClientBFFHandler) handleEventsStream(c *gin.Context) {
+	ident, ok := h.resolveEventStreamIdentity(c)
+	if !ok {
 		return
 	}
 
-	ticket, err := h.ticketSigner.ConsumeStreamTicket(rawTicket, origin, h.now().UTC())
-	if err != nil {
-		switch {
-		case errors.Is(err, resourcetoken.ErrOriginMismatch):
-			problem.Write(c, problem.Forbidden("ORIGIN_MISMATCH", "Forbidden", "Origin does not match stream ticket"))
-		case errors.Is(err, resourcetoken.ErrTicketReplayed):
-			problem.Write(c, problem.Unauthorized("TICKET_REPLAYED", "Unauthorized", "stream ticket has already been consumed"))
-		case errors.Is(err, resourcetoken.ErrExpiredToken):
-			problem.Write(c, problem.Unauthorized("TICKET_EXPIRED", "Unauthorized", "stream ticket expired"))
-		default:
-			problem.Write(c, problem.Unauthorized("INVALID_TICKET", "Unauthorized", "invalid stream ticket"))
+	ch, unsubscribe, subErr := h.subscribeEvents(c.Request.Context(), ident)
+	if subErr != nil {
+		if errors.Is(subErr, ErrTooManyConnections) {
+			problem.Write(c, problem.New(http.StatusTooManyRequests, "TOO_MANY_CONNECTIONS", "Too Many Requests", "concurrent event stream limit reached"))
+			return
 		}
+		problem.Write(c, problem.InternalError("EVENT_SUBSCRIBE_FAILED", "Internal Server Error", subErr.Error()))
 		return
 	}
+	defer unsubscribe()
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Status(http.StatusOK)
 
+	_, _ = fmt.Fprint(c.Writer, "retry: 5000\n\n")
 	writeSSEEvent(c.Writer, "connected", map[string]any{
-		"account_profile_id": ticket.AccountProfileID,
-		"sub_type":           ticket.SubType,
+		"account_profile_id": ident.accountProfileID,
+		"sub_type":           ident.subType,
 	})
 	c.Writer.Flush()
 
-	if h.eventBroker == nil {
+	if ch == nil {
 		return
 	}
 
-	ch, unsubscribe := h.eventBroker.Subscribe(c.Request.Context(), ticket.AccountProfileID)
-	defer unsubscribe()
+	pingTicker := time.NewTicker(h.ssePingInterval)
+	defer pingTicker.Stop()
+	idleTimer := time.NewTimer(h.maxStreamIdle)
+	defer idleTimer.Stop()
 
 	for {
 		select {
 		case <-c.Request.Context().Done():
 			return
-		case ev, ok := <-ch:
-			if !ok {
+		case <-idleTimer.C:
+			return
+		case <-pingTicker.C:
+			_, _ = fmt.Fprint(c.Writer, ": ping\n\n")
+			c.Writer.Flush()
+		case ev, open := <-ch:
+			if !open {
 				return
 			}
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(h.maxStreamIdle)
 			writeSSEEvent(c.Writer, ev.Event, ev.Data)
 			c.Writer.Flush()
+		}
+	}
+}
+
+func (h *ClientBFFHandler) handleEventsWebSocket(c *gin.Context) {
+	ident, ok := h.resolveEventStreamIdentity(c)
+	if !ok {
+		return
+	}
+
+	ch, unsubscribe, subErr := h.subscribeEvents(c.Request.Context(), ident)
+	if subErr != nil {
+		if errors.Is(subErr, ErrTooManyConnections) {
+			problem.Write(c, problem.New(http.StatusTooManyRequests, "TOO_MANY_CONNECTIONS", "Too Many Requests", "concurrent event stream limit reached"))
+			return
+		}
+		problem.Write(c, problem.InternalError("EVENT_SUBSCRIBE_FAILED", "Internal Server Error", subErr.Error()))
+		return
+	}
+	defer unsubscribe()
+
+	acceptOpts := &websocket.AcceptOptions{
+		Subprotocols:       []string{EventWSSubprotocol},
+		InsecureSkipVerify: !ident.usedTicket,
+	}
+	if ident.usedTicket && ident.origin != "" {
+		// Origin already cryptographically verified against the one-time ticket above.
+		acceptOpts.InsecureSkipVerify = true
+	}
+
+	conn, err := websocket.Accept(c.Writer, c.Request, acceptOpts)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+
+	// Drain client frames so close frames & pongs are processed by coder/websocket.
+	go func() {
+		defer cancel()
+		for {
+			if _, _, rErr := conn.Read(ctx); rErr != nil {
+				return
+			}
+		}
+	}()
+
+	writeFrame := func(event string, data any) error {
+		payload, mErr := json.Marshal(map[string]any{
+			"event": event,
+			"data":  data,
+		})
+		if mErr != nil {
+			return mErr
+		}
+		wCtx, wCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer wCancel()
+		return conn.Write(wCtx, websocket.MessageText, payload)
+	}
+
+	if err := writeFrame("connected", map[string]any{
+		"account_profile_id": ident.accountProfileID,
+		"sub_type":           ident.subType,
+		"subprotocol":        conn.Subprotocol(),
+	}); err != nil {
+		return
+	}
+
+	if ch == nil {
+		return
+	}
+
+	pingTicker := time.NewTicker(h.ssePingInterval)
+	defer pingTicker.Stop()
+	idleTimer := time.NewTimer(h.maxStreamIdle)
+	defer idleTimer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-idleTimer.C:
+			_ = conn.Close(websocket.StatusNormalClosure, "idle timeout")
+			return
+		case <-pingTicker.C:
+			pCtx, pCancel := context.WithTimeout(ctx, 5*time.Second)
+			pErr := conn.Ping(pCtx)
+			pCancel()
+			if pErr != nil {
+				return
+			}
+		case ev, open := <-ch:
+			if !open {
+				return
+			}
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(h.maxStreamIdle)
+			if err := writeFrame(ev.Event, ev.Data); err != nil {
+				return
+			}
 		}
 	}
 }

@@ -22,6 +22,8 @@ type NodeConfig struct {
 	MasterUserPasswordHash    string       // optional pre-hashed password for master-users passwd-file
 	AuthPolicyServerURL       string       // opt-in Dovecot auth_policy_server_url for auth.before_login@1
 	AuthPolicyServerAPIHeader string       // optional Dovecot auth_policy_server_api_header
+	PushNotificationURL       string       // opt-in Dovecot OX push_notification webhook URL (e.g. http://127.0.0.1:8080/api/v1/internal/dovecot/push)
+	PushNotificationSecret    string       // optional shared secret for URMAIL_DOVECOT_PUSH_SECRET basic auth on PushNotificationURL
 }
 
 // Snapshot represents the database snapshot needed for Dovecot configuration.

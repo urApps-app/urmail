@@ -28,7 +28,11 @@ func renderDovecotConf(node NodeConfig) string {
 		b.WriteString("info_log_path = /var/log/urmail/mail.log\n")
 		b.WriteString("debug_log_path = /var/log/urmail/mail.log\n")
 	}
-	b.WriteString("mail_plugins = quota acl\n")
+	if node.PushNotificationURL != "" {
+		b.WriteString("mail_plugins = quota acl notify push_notification\n")
+	} else {
+		b.WriteString("mail_plugins = quota acl\n")
+	}
 	b.WriteString("listen = *\n")
 	b.WriteString("default_process_limit = 250\n")
 	b.WriteString("default_client_limit = 1000\n\n")
@@ -112,6 +116,10 @@ func renderDovecotConf(node NodeConfig) string {
 	fmt.Fprintf(&b, "  sieve_before = %s/urmail-spam/spam-before.sieve\n", includeRoot)
 	fmt.Fprintf(&b, "  sieve_after = %s/urmail-spam/spam-after.sieve\n", includeRoot)
 	fmt.Fprintf(&b, "  sieve_plugins = sieve_extprograms\n  sieve_extensions = -vnd.dovecot.execute\n  sieve_global_extensions = +vnd.dovecot.execute\n  sieve_execute_bin_dir = %s/urmail-spam/execute\n  sieve_execute_exec_timeout = 2s\n", includeRoot)
+	if node.PushNotificationURL != "" {
+		oxURL := formatDovecotPushURL(node.PushNotificationURL, node.PushNotificationSecret)
+		fmt.Fprintf(&b, "  push_notification_driver = ox:url=%s user_from_metadata\n", oxURL)
+	}
 	b.WriteString("}\n\n")
 	fmt.Fprintf(&b, "!include %s/conf.d/urmail/dovecot-mailboxes.conf.ext\n", includeRoot)
 	fmt.Fprintf(&b, "!include %s/conf.d/urmail/dovecot-quota.conf.ext\n", includeRoot)
@@ -252,4 +260,17 @@ func renderDovecotQuota(node NodeConfig) string {
 // These fixed templates are never derived from mailbox-controlled script text.
 func legacySieveUserFields(storageRoot string) string {
 	return fmt.Sprintf("CASE WHEN m.sieve_mode='legacy_v80' THEN 'file:%s/mail/sieve/%%d/%%n;active=%s/mail/sieve/%%d/%%n.sieve' ELSE 'file:%s/sieve/%%u.sieve' END AS sieve, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/%%d/%%n' ELSE NULL END AS sieve_dir, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_before' ELSE NULL END AS sieve_before2, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_after' ELSE NULL END AS sieve_after, CASE WHEN m.sieve_mode='legacy_v80' THEN 'recipient' ELSE NULL END AS sieve_redirect_envelope_from", storageRoot, storageRoot, storageRoot, storageRoot, storageRoot, storageRoot)
+}
+
+func formatDovecotPushURL(rawURL, secret string) string {
+	if secret == "" {
+		return rawURL
+	}
+	if rest, ok := strings.CutPrefix(rawURL, "http://"); ok {
+		return "http://urmail-push:" + secret + "@" + rest
+	}
+	if rest, ok := strings.CutPrefix(rawURL, "https://"); ok {
+		return "https://urmail-push:" + secret + "@" + rest
+	}
+	return rawURL
 }

@@ -66,6 +66,8 @@ type StreamTicket struct {
 	UserID           int64  `json:"user_id,omitempty"`
 	MailboxID        int64  `json:"mailbox_id,omitempty"`
 	AccountProfileID int64  `json:"account_profile_id,omitempty"`
+	ClientID         string `json:"client_id,omitempty"`
+	DeviceID         string `json:"device_id,omitempty"`
 	Origin           string `json:"origin"`
 	IssuedAt         int64  `json:"iat"`
 	ExpiresAt        int64  `json:"exp"`

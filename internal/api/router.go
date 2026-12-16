@@ -139,6 +139,10 @@ type Options struct {
 	// tokens, theme previews and the plugin config pepper fallback. It is NOT
 	// presented to the plugin host (see PluginHookSecret).
 	PluginInternalSecret string
+	// DovecotPushSecret is URMAIL_DOVECOT_PUSH_SECRET for POST /api/v1/internal/dovecot/push.
+	DovecotPushSecret string
+	// OnDovecotMailChanged optionally notifies an in-process ClientEventBroker when Dovecot pushes.
+	OnDovecotMailChanged func(target handlers.DovecotPushTarget, folder, event string)
 	// PluginHookSecret authenticates core -> plugin-host /_internal/* requests
 	// (hooks, filters, calls). Empty falls back to the environment
 	// (URMAIL_PLUGIN_HOOK_SECRET, then URMAIL_PLUGIN_INTERNAL_SECRET).
@@ -1046,6 +1050,17 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.POST("/mailboxes/:id/app-password", pluginMailInternal.CreateAppPassword)
 		}
 		v1.POST("/internal/auth-policy", authPolicyHook.Handle)
+		dovecotPushSecret := strings.TrimSpace(opts.DovecotPushSecret)
+		if dovecotPushSecret == "" {
+			dovecotPushSecret = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_PUSH_SECRET"))
+		}
+		dovecotPushHandler := &handlers.DovecotPushHandler{
+			Secret:        dovecotPushSecret,
+			Store:         &handlers.PGDovecotPushStore{Platform: opts.PlatformPool},
+			OnMailChanged: opts.OnDovecotMailChanged,
+			Logger:        opts.Logger,
+		}
+		v1.POST("/internal/dovecot/push", dovecotPushHandler.Handle)
 
 		// System-managed network/agent operations (no long-held DB transaction during external I/O)
 		systemProbes := v1.Group("")

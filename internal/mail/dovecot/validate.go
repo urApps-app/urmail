@@ -38,6 +38,12 @@ func Validate(node NodeConfig) error {
 	if strings.ContainsAny(node.AuthPolicyServerAPIHeader, "\r\n") {
 		return fmt.Errorf("%w: auth policy server API header contains newline", ErrInvalidConfig)
 	}
+	if strings.ContainsAny(node.PushNotificationURL, "\r\n\t ") {
+		return fmt.Errorf("%w: push notification URL contains invalid whitespace", ErrInvalidConfig)
+	}
+	if strings.ContainsAny(node.PushNotificationSecret, "\r\n\t @/:") {
+		return fmt.Errorf("%w: push notification secret contains invalid characters", ErrInvalidConfig)
+	}
 	return validateSpamPolicies(node.SpamPolicies)
 }
 

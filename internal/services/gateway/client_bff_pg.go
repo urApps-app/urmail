@@ -83,12 +83,17 @@ func NewPGClientBFFHandler(cfg PGClientBFFConfig) (*ClientBFFHandler, error) {
 		}
 	}
 
+	eventBroker := cfg.EventBroker
+	if eventBroker == nil {
+		eventBroker = NewCoalescingClientEventBroker(WithBrokerLogger(cfg.Logger))
+	}
+
 	return NewClientBFFHandler(ClientBFFDeps{
 		CursorCodec:      codec,
 		TicketSigner:     ticketSigner,
 		SyncBackend:      syncBackend,
 		DeviceStore:      deviceStore,
-		EventBroker:      cfg.EventBroker,
+		EventBroker:      eventBroker,
 		IdempotencyStore: idemStore,
 		MinClientVersion: cfg.MinClientVersion,
 	})
