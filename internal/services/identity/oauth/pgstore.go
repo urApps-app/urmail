@@ -437,7 +437,6 @@ func (s *PGStore) MarkTokenRotated(ctx context.Context, id int64, rotatedAt time
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	s.notifyRevoked(ctx, `{"reason":"client"}`)
 	return nil
 }
 
@@ -672,7 +671,11 @@ func (s *PGStore) RevokeUserAuthorization(ctx context.Context, tenantID, userID 
 			 WHERE tenant_id = $1 AND user_id = $2 AND client_id = $3 AND revoked_at IS NULL`,
 			tenantID, userID, clientID, revokedAt,
 		)
-		return err
+		if err != nil {
+			return err
+		}
+		_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_oauth_revoked', $1)`, `{"reason":"user"}`)
+		return nil
 	})
 }
 
@@ -974,7 +977,6 @@ func (s *PGStore) UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	s.notifyRevoked(ctx, `{"reason":"client"}`)
 	return nil
 }
 
@@ -1071,6 +1073,7 @@ func (s *PGStore) RevokeTokensByDevice(ctx context.Context, tenantID int64, devi
 			return err
 		}
 		revoked = tag.RowsAffected()
+		_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_oauth_revoked', $1)`, `{"reason":"device"}`)
 		return nil
 	})
 	return revoked, err

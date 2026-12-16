@@ -956,6 +956,31 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /oauth/device/lookup:
+    get:
+      operationId: lookupOAuthDeviceCode
+      summary: Look up non-sensitive metadata for a pending OAuth 2.0 Device Authorization user code
+      tags: [OAuth]
+      parameters:
+        - name: user_code
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Pending device authorization metadata (never returns device_code)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthDeviceLookupResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /oauth/device/approve:
     post:
       operationId: approveOAuthDeviceCode
@@ -2939,6 +2964,30 @@ components:
           type: integer
         interval:
           type: integer
+
+    OAuthDeviceLookupResponse:
+      type: object
+      required: [user_code, client_id, client_name, sub_type, scopes, status, expires_at]
+      properties:
+        user_code:
+          type: string
+        client_id:
+          type: string
+        client_name:
+          type: string
+        sub_type:
+          type: string
+          enum: [mailbox, admin]
+        scopes:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [pending, authorized, denied, expired, consumed]
+        expires_at:
+          type: string
+          format: date-time
 
     OAuthDeviceApproveRequest:
       type: object
