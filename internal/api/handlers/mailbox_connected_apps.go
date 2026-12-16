@@ -437,11 +437,11 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 			"mailbox_address":    session.Address,
 		})
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.plugin_kv (plugin_id, key, value, expires_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5)
+			`INSERT INTO integration.plugin_kv (plugin_id, tenant_id, key, value, expires_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)
 			 ON CONFLICT (plugin_id, key) DO UPDATE
-			 SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at`,
-			pluginID, "_bind_secret:"+tokenHash, secretPayload, exp, now,
+			 SET tenant_id = EXCLUDED.tenant_id, value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at`,
+			pluginID, session.TenantID, "_bind_secret:"+tokenHash, secretPayload, exp, now,
 		); err != nil {
 			authError(c, http.StatusInternalServerError, "DB_ERROR")
 			return

@@ -181,7 +181,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return nil, nil, nil, nil, err
 	}
 
-	pluginStore := plugin.NewPGStore(pool)
+	pluginStore := plugin.NewPGStore(platformPool)
 	pluginStore.SetLogger(logger)
 	pluginSvc, err := plugin.NewService(pluginStore, &pgPluginClientBinder{oauth: oauthSvc})
 	if err != nil {
