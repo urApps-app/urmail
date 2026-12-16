@@ -8,9 +8,18 @@ SELECT app_id FROM workspace.ai_task_defaults WHERE task_type=$1;
 INSERT INTO workspace.ai_task_defaults (task_type,app_id) VALUES ($1,$2)
 ON CONFLICT (task_type) DO UPDATE SET app_id=EXCLUDED.app_id;
 
+-- name: AISetDefaultIfMissing :exec
+-- sqllint:ignore-tenant
+INSERT INTO workspace.ai_task_defaults (task_type,app_id) VALUES ($1,$2)
+ON CONFLICT (task_type) DO NOTHING;
+
 -- name: AIClearDefault :exec
 -- sqllint:ignore-tenant
 DELETE FROM workspace.ai_task_defaults WHERE task_type=$1;
+
+-- name: AIClearDefaultsForApp :exec
+-- sqllint:ignore-tenant
+DELETE FROM workspace.ai_task_defaults WHERE app_id=$1;
 
 -- name: AISetBudget :exec
 INSERT INTO workspace.ai_budget_policies (tenant_id,mailbox_id,calls,tokens,cost_micros,initialized)

@@ -315,7 +315,14 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	pluginInternalSecretStr := pluginsecret.Internal(os.Getenv)
 	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
-	aiService := aitask.NewMailboxService(&db.Pool{Pool: platformPool}, aitask.HostProvider{Client: plugin.ProviderClient{BaseURL: pluginHostBaseURL, ControlSecret: pluginsecret.HostControl(os.Getenv, nil)}}, plugin.NewPGWorkspaceAccessStore(platformPool))
+	accessStore := plugin.NewPGWorkspaceAccessStore(platformPool)
+	aiService := aitask.NewMailboxService(&db.Pool{Pool: platformPool}, aitask.HostProvider{Client: plugin.ProviderClient{BaseURL: pluginHostBaseURL, ControlSecret: pluginsecret.HostControl(os.Getenv, nil)}}, accessStore)
+	pluginSvc.SetAITaskDefaultsSync(func(syncCtx context.Context, pluginID string, tasks []string, enabled bool) error {
+		if enabled {
+			return aiService.BindMissingDefaults(syncCtx, pluginID, tasks)
+		}
+		return aiService.ClearDefaultsForApp(syncCtx, pluginID)
+	})
 	hostStore := &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy}
 	if err := importAIBudgets(ctx, store.New(platformPool), hostStore); err != nil {
 		logger.Warn("previous AI budget remains locked until imported or explicitly configured", zap.Error(err))
@@ -340,7 +347,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Store:                   hostStore,
 		Governance:              newPGPluginGovernance(pluginSvc, platformPool),
 		Mail:                    pluginMailProxy,
-		AI:                      &mailSummaryService{mail: pluginMailProxy, tasks: aiService},
+		AI:                      &mailSummaryService{mail: pluginMailProxy, tasks: aiService, access: accessStore, pool: platformPool},
 		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:            pluginSvc,

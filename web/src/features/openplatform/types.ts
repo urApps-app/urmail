@@ -120,6 +120,11 @@ export interface PluginManifest {
   actions?: PluginActionManifest[];
   homepage_url?: string;
   config_schema?: Record<string, unknown>;
+  providers?: {
+    ai_tasks?: Array<{ task_type: string }>;
+    event_subscriptions?: Array<{ event: string }>;
+    [key: string]: unknown;
+  };
 }
 
 export type PluginRuntimeStatus = "running" | "degraded" | "stopped";

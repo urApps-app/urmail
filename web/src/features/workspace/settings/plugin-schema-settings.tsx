@@ -44,6 +44,10 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/mailbox/mailbox-api";
 import {
+  WORKSPACE_AI_ROOT,
+  workspaceAITasksQueryKey,
+} from "@/features/mailbox/use-mailbox-ai";
+import {
   extractPluginConsentRequired,
   PluginConsentDialog,
   type PluginConsentRequest,
@@ -461,6 +465,26 @@ export function PluginSchemaSettings({
     }
   }, [settingsQuery.data, defaults]);
 
+  const aiCloudConsentField = useMemo(() => {
+    const declared = schema["x-ai-cloud-consent-field"];
+    if (typeof declared === "string" && declared.trim()) {
+      return declared.trim();
+    }
+    if (
+      props &&
+      "use_custom" in props &&
+      "endpoint" in props &&
+      "api_key" in props
+    ) {
+      return "use_custom";
+    }
+    return null;
+  }, [schema, props]);
+
+  const showBYOKCloudNotice = Boolean(
+    aiCloudConsentField && formValues[aiCloudConsentField] === true,
+  );
+
   const saveMutation = useMutation({
     mutationFn: async (values: Record<string, unknown>) => {
       const rpcUrl = `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc${endpointConfig.savePath}`;
@@ -469,7 +493,7 @@ export function PluginSchemaSettings({
         body: values,
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (res, submittedValues) => {
       const unwrapped = unwrapSettingsPayload(res, props);
       if (Object.keys(unwrapped).length > 0) {
         setFormValues({
@@ -480,6 +504,26 @@ export function PluginSchemaSettings({
       setDirty(false);
       invalidateSettingsAndStatus();
       dispatchPluginStateChanged(pluginId);
+      if (
+        aiCloudConsentField &&
+        submittedValues[aiCloudConsentField] === true
+      ) {
+        void mailboxRequest(
+          `${WORKSPACE_AI_ROOT}/consents/${encodeURIComponent(pluginId)}`,
+          {
+            method: "PUT",
+            body: { granted: true },
+          },
+        )
+          .then(() =>
+            queryClient.invalidateQueries({
+              queryKey: workspaceAITasksQueryKey(),
+            }),
+          )
+          .catch(() => {
+            // Non-fatal: the user can still grant consent explicitly in the AI panel.
+          });
+      }
       toast.success(
         t("workspace.settings.plugin_saved", {
           defaultValue: "Settings saved",
@@ -1274,6 +1318,16 @@ export function PluginSchemaSettings({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {showBYOKCloudNotice && (
+        <p
+          role="note"
+          data-testid={`plugin-schema-byok-cloud-notice-${pluginId}`}
+          className="rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--um-ink-secondary)]"
+        >
+          {t("workspace.ai.byok_cloud_notice")}
+        </p>
       )}
 
       {allEntries.length > 0 && (

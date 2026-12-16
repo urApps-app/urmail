@@ -41,6 +41,13 @@ func NewMailboxService(pool *db.Pool, p Provider, access MailboxAccess) *Service
 		if !ok || e != nil {
 			return ok, e
 		}
-		return access.HasDelegatedScopes(ctx, who.TenantID, who.MailboxID, app, []string{"mail:read"})
+		ok, e = access.HasDelegatedScopes(ctx, who.TenantID, who.MailboxID, app, []string{"mail:read"})
+		if e != nil {
+			return false, e
+		}
+		if !ok {
+			return false, ErrDelegation
+		}
+		return true, nil
 	})
 }

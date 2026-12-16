@@ -105,6 +105,16 @@ func (q *Queries) AIClearDefault(ctx context.Context, taskType string) error {
 	return err
 }
 
+const aIClearDefaultsForApp = `-- name: AIClearDefaultsForApp :exec
+DELETE FROM workspace.ai_task_defaults WHERE app_id=$1
+`
+
+// sqllint:ignore-tenant
+func (q *Queries) AIClearDefaultsForApp(ctx context.Context, appID string) error {
+	_, err := q.db.Exec(ctx, aIClearDefaultsForApp, appID)
+	return err
+}
+
 const aIDailyUsage = `-- name: AIDailyUsage :many
 SELECT tenant_id, mailbox_id, usage_day, payer, calls, tokens, cost_micros, held_calls, held_tokens, held_cost_micros FROM workspace.ai_daily_usage WHERE tenant_id=$1 AND mailbox_id=$2 AND usage_day=(now() AT TIME ZONE 'UTC')::date ORDER BY payer
 `
@@ -878,6 +888,22 @@ type AISetDefaultParams struct {
 // sqllint:ignore-tenant
 func (q *Queries) AISetDefault(ctx context.Context, arg AISetDefaultParams) error {
 	_, err := q.db.Exec(ctx, aISetDefault, arg.TaskType, arg.AppID)
+	return err
+}
+
+const aISetDefaultIfMissing = `-- name: AISetDefaultIfMissing :exec
+INSERT INTO workspace.ai_task_defaults (task_type,app_id) VALUES ($1,$2)
+ON CONFLICT (task_type) DO NOTHING
+`
+
+type AISetDefaultIfMissingParams struct {
+	TaskType string `json:"task_type"`
+	AppID    string `json:"app_id"`
+}
+
+// sqllint:ignore-tenant
+func (q *Queries) AISetDefaultIfMissing(ctx context.Context, arg AISetDefaultIfMissingParams) error {
+	_, err := q.db.Exec(ctx, aISetDefaultIfMissing, arg.TaskType, arg.AppID)
 	return err
 }
 

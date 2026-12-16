@@ -445,6 +445,7 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.POST("/mailboxes/:id/messages/:uid/actions", h.messageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/move", h.moveMessage)
 	rg.POST("/mailboxes/:id/messages/:uid/summarize", h.summarizeMessage)
+	rg.POST("/mailboxes/:id/ai/consent", h.grantSummaryAIConsent)
 	rg.GET("/mailboxes/:id/messages/:uid/attachments/:part_id", h.getAttachment)
 	rg.POST("/mailboxes/:id/attachments/links", h.attachmentLinks)
 	rg.GET("/mailboxes/:id/preferences", h.getMailboxPreferences)

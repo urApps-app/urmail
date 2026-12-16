@@ -479,6 +479,8 @@ type Service struct {
 	collectionReconciler CollectionReconciler
 	// appIDConflictChecker 报告声明式应用 ID 是否被 Catalog 占用（EX-30）；nil 表示不检查。
 	appIDConflictChecker AppIDConflictChecker
+	// aiDefaultsSync keeps workspace.ai_task_defaults aligned when AI provider plugins are enabled/disabled/uninstalled.
+	aiDefaultsSync AITaskDefaultsSyncFunc
 
 	pluginMu    sync.Mutex
 	pluginLocks map[string]*sync.Mutex
@@ -533,12 +535,25 @@ func (s *Service) SetConfigPepper(pepper string) {
 	s.configPepper = strings.TrimSpace(pepper)
 }
 
+// AITaskDefaultsSyncFunc syncs default AI task bindings when a plugin is enabled (binds missing defaults)
+// or disabled/uninstalled (clears bindings pointing to that plugin).
+type AITaskDefaultsSyncFunc func(ctx context.Context, pluginID string, tasks []string, enabled bool) error
+
 // SetLifecycleHook registers an optional best-effort host lifecycle hook (e.g. to invoke on_uninstall).
 func (s *Service) SetLifecycleHook(hook LifecycleHook) {
 	if s == nil {
 		return
 	}
 	s.lifecycleHook = hook
+}
+
+// SetAITaskDefaultsSync registers an optional callback to auto-bind unassigned AI task defaults on enable
+// and clear bindings pointing to the plugin on disable/uninstall.
+func (s *Service) SetAITaskDefaultsSync(fn AITaskDefaultsSyncFunc) {
+	if s == nil {
+		return
+	}
+	s.aiDefaultsSync = fn
 }
 
 // CoreContracts returns the built-in core contract registry for the configured core
@@ -644,6 +659,9 @@ func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID strin
 	}
 	if delErr != nil {
 		return delErr
+	}
+	if s.aiDefaultsSync != nil {
+		_ = s.aiDefaultsSync(ctx, pluginID, nil, false)
 	}
 	return s.revokePluginOAuth(ctx, pluginID, clientID, false)
 }
@@ -1349,6 +1367,15 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 			return enabledRec, err
 		}
 	}
+	if s.aiDefaultsSync != nil && enabledRec.Manifest.Providers != nil && len(enabledRec.Manifest.Providers.AITasks) > 0 {
+		tasks := make([]string, 0, len(enabledRec.Manifest.Providers.AITasks))
+		for _, decl := range enabledRec.Manifest.Providers.AITasks {
+			tasks = append(tasks, decl.TaskType)
+		}
+		if err := s.aiDefaultsSync(ctx, enabledRec.ID, tasks, true); err != nil {
+			return enabledRec, fmt.Errorf("plugin %q enabled, but default AI task bindings could not be updated: %w", enabledRec.ID, err)
+		}
+	}
 	return enabledRec, nil
 }
 
@@ -1426,6 +1453,9 @@ func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRec
 		}
 		rec.OAuthClientID = ""
 		rec.OAuthClientSecretEncrypted = ""
+	}
+	if s.aiDefaultsSync != nil {
+		_ = s.aiDefaultsSync(ctx, pluginID, nil, false)
 	}
 	return rec, nil
 }

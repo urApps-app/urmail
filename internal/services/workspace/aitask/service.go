@@ -88,6 +88,32 @@ func (s *Service) SetDefaultProvider(ctx context.Context, task, app string) erro
 	return q.AISetDefault(ctx, store.AISetDefaultParams{TaskType: task, AppID: app})
 }
 
+// BindMissingDefaults sets app as the default provider for each valid task
+// that does not currently have a default provider. Existing defaults are preserved.
+func (s *Service) BindMissingDefaults(ctx context.Context, app string, tasks []string) error {
+	if s == nil || s.pool == nil || !validText(app, 64) {
+		return ErrInvalid
+	}
+	q := store.New(s.pool)
+	for _, task := range tasks {
+		if !IsTask(task) {
+			continue
+		}
+		if err := q.AISetDefaultIfMissing(ctx, store.AISetDefaultIfMissingParams{TaskType: task, AppID: app}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClearDefaultsForApp removes any default task bindings pointing to app.
+func (s *Service) ClearDefaultsForApp(ctx context.Context, app string) error {
+	if s == nil || s.pool == nil || !validText(app, 64) {
+		return ErrInvalid
+	}
+	return store.New(s.pool).AIClearDefaultsForApp(ctx, app)
+}
+
 // SetBudget updates site or mailbox spending ceilings.
 func (s *Service) SetBudget(ctx context.Context, who Owner, b Budget) error {
 	if s == nil || s.pool == nil || who.TenantID <= 0 || who.MailboxID < 0 || b.Calls < 0 || b.Calls > maxAmount || b.Tokens < 0 || b.Tokens > maxAmount || b.CostMicros < 0 || b.CostMicros > maxAmount {

@@ -1,4 +1,7 @@
-import { WorkspaceAIAdminPanel } from "./workspace-ai-admin-panel";
+import {
+  WorkspaceAIAdminPanel,
+  type WorkspaceAIPolicy,
+} from "./workspace-ai-admin-panel";
 import {
   FormEvent,
   useCallback,
@@ -421,6 +424,7 @@ export function PluginsSection() {
         setPlugins(res.plugins ?? []);
         setDevMode(res.dev_mode === true);
       }
+      setAiPolicyRefreshKey((k) => k + 1);
     } catch (err: unknown) {
       setPluginsError(errorMessageRef.current(err));
     } finally {
@@ -1183,6 +1187,9 @@ export function PluginsSection() {
     [safeModeStages],
   );
 
+  const [aiPolicies, setAiPolicies] = useState<WorkspaceAIPolicy[]>([]);
+  const [aiPolicyRefreshKey, setAiPolicyRefreshKey] = useState(0);
+
   const catalogUpdateMap = useMemo(() => {
     const map = new Map<string, CatalogUpdateRecord>();
     for (const item of catalogUpdates) {
@@ -1195,7 +1202,11 @@ export function PluginsSection() {
 
   return (
     <div className="space-y-6">
-      <WorkspaceAIAdminPanel canWrite={canWritePlugins} />
+      <WorkspaceAIAdminPanel
+        canWrite={canWritePlugins}
+        refreshKey={aiPolicyRefreshKey}
+        onPoliciesChange={setAiPolicies}
+      />
       {devMode && (
         <div
           role="alert"
@@ -1719,6 +1730,12 @@ export function PluginsSection() {
                     plugin.status ?? (isActive ? "running" : "stopped");
                   const actions = plugin.manifest?.actions ?? [];
                   const catalogUpdate = catalogUpdateMap.get(pid);
+                  const declaredAITasks =
+                    plugin.manifest?.providers?.ai_tasks ?? [];
+                  const boundAITaskCount =
+                    declaredAITasks.length > 0
+                      ? aiPolicies.filter((item) => item.app === pid).length
+                      : 0;
 
                   return (
                     <TableRow key={pid}>
@@ -1796,6 +1813,31 @@ export function PluginsSection() {
                                   "page.open_platform.plugins.pending_approval",
                                 )}
                               </Badge>
+                            )}
+                            {declaredAITasks.length > 0 && (
+                              <button
+                                type="button"
+                                className="inline-flex cursor-pointer"
+                                onClick={() => {
+                                  document
+                                    .getElementById("workspace-ai-policy-panel")
+                                    ?.scrollIntoView({ behavior: "smooth" });
+                                }}
+                              >
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    isActive && boundAITaskCount === 0
+                                      ? "border-[var(--console-status-warn-border)] bg-[var(--console-status-warn-fill)] text-[var(--console-status-warn-text)]"
+                                      : "border-[var(--console-status-info-border)] bg-[var(--console-status-info-fill)] text-[var(--console-status-info-text)]"
+                                  }
+                                >
+                                  {t("workspace.ai.admin_plugin_bound", {
+                                    bound: boundAITaskCount,
+                                    total: declaredAITasks.length,
+                                  })}
+                                </Badge>
+                              </button>
                             )}
                             {catalogUpdate && (
                               <Badge

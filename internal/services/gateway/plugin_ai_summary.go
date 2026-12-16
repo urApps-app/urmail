@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/platform/problem"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 )
 
@@ -50,20 +53,8 @@ func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
 	}
 	result, err := h.deps.AI.SummarizeMessage(c.Request.Context(), mailbox, uid, req)
 	if err != nil {
-		status, code := 503, "AI_UNAVAILABLE"
-		switch {
-		case errors.Is(err, aitask.ErrConsent):
-			status, code = 403, "AI_CLOUD_CONSENT_REQUIRED"
-		case errors.Is(err, aitask.ErrDenied):
-			status, code = 403, "FORBIDDEN"
-		case errors.Is(err, aitask.ErrInvalid):
-			status, code = 400, "INVALID_REQUEST"
-		case errors.Is(err, aitask.ErrDeleted), errors.Is(err, aitask.ErrReadOnly):
-			status, code = 404, "NOT_FOUND"
-		case errors.Is(err, aitask.ErrBudget):
-			status, code = 429, "AI_QUOTA_EXCEEDED"
-		}
-		problem.Write(c, problem.New(status, code, http.StatusText(status), "summary unavailable"))
+		status, code, detail := mapSummaryAIError(err)
+		problem.Write(c, problem.New(status, code, http.StatusText(status), detail))
 		return
 	}
 	status := http.StatusOK
@@ -74,9 +65,125 @@ func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
 	c.JSON(status, result)
 }
 
+func mapSummaryAIError(err error) (int, string, string) {
+	switch {
+	case errors.Is(err, aitask.ErrConsent):
+		return http.StatusForbidden, "AI_CLOUD_CONSENT_REQUIRED", "cloud AI consent required"
+	case errors.Is(err, aitask.ErrDelegation):
+		return http.StatusForbidden, "AI_MAIL_DELEGATION_REQUIRED", "AI mail read authorization required"
+	case errors.Is(err, aitask.ErrDenied):
+		return http.StatusForbidden, "FORBIDDEN", "AI summary access denied"
+	case errors.Is(err, aitask.ErrDisabled):
+		return http.StatusServiceUnavailable, "AI_NOT_CONFIGURED", "no AI summary provider is configured"
+	case errors.Is(err, aitask.ErrBudgetImport):
+		return http.StatusServiceUnavailable, "AI_BUDGET_IMPORT_REQUIRED", "AI budget configuration pending"
+	case errors.Is(err, aitask.ErrInvalid):
+		return http.StatusBadRequest, "INVALID_REQUEST", "invalid summary request"
+	case errors.Is(err, aitask.ErrDeleted), errors.Is(err, aitask.ErrReadOnly):
+		return http.StatusNotFound, "NOT_FOUND", "summary unavailable"
+	case errors.Is(err, aitask.ErrBudget):
+		return http.StatusTooManyRequests, "AI_QUOTA_EXCEEDED", "AI daily quota exceeded"
+	default:
+		return http.StatusServiceUnavailable, "AI_UNAVAILABLE", "summary unavailable"
+	}
+}
+
+// PluginAIConsentResult reports the granted AI summary permissions for a mailbox.
+type PluginAIConsentResult struct {
+	AppID        string `json:"app_id"`
+	Delegated    bool   `json:"delegated"`
+	CloudConsent bool   `json:"cloud_consent"`
+}
+
+// PluginAIConsentGranter is optionally implemented by PluginHostDeps.AI to let
+// an authorized channel plugin record explicit member confirmation for summary@1.
+type PluginAIConsentGranter interface {
+	GrantSummaryConsent(ctx context.Context, mailboxID int64) (PluginAIConsentResult, error)
+}
+
+func (h *pluginHostHandler) grantSummaryAIConsent(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailbox, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	if !h.authorizeMailboxOperation(c, ident, mailbox, "mail:read", ContentPolicySummary) {
+		return
+	}
+	granter, ok := h.deps.AI.(PluginAIConsentGranter)
+	if !ok || granter == nil {
+		problem.Write(c, problem.New(http.StatusServiceUnavailable, "AI_UNAVAILABLE", "Service Unavailable", "summary provider unavailable"))
+		return
+	}
+	res, err := granter.GrantSummaryConsent(c.Request.Context(), mailbox)
+	if err != nil {
+		status, code, detail := mapSummaryAIError(err)
+		problem.Write(c, problem.New(status, code, http.StatusText(status), detail))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, res)
+}
+
 type mailSummaryService struct {
-	mail  PluginMailProxy
-	tasks *aitask.Service
+	mail   PluginMailProxy
+	tasks  *aitask.Service
+	access *plugin.PGWorkspaceAccessStore
+	pool   *pgxpool.Pool
+}
+
+func (s *mailSummaryService) GrantSummaryConsent(ctx context.Context, mailboxID int64) (PluginAIConsentResult, error) {
+	var out PluginAIConsentResult
+	if s == nil || s.tasks == nil || s.access == nil || s.pool == nil || mailboxID <= 0 {
+		return out, aitask.ErrDisabled
+	}
+	var tenantID int64
+	if err := s.pool.QueryRow(ctx, `SELECT tenant_id FROM public.mailboxes WHERE id = $1`, mailboxID).Scan(&tenantID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, aitask.ErrDenied
+		}
+		return out, err
+	}
+	app, err := s.tasks.DefaultProvider(ctx, aitask.Summary)
+	if err != nil {
+		return out, err
+	}
+	enabled, err := s.access.IsEnabled(ctx, plugin.AppAITask, aitask.Summary, tenantID, mailboxID)
+	if err != nil {
+		return out, err
+	}
+	if !enabled {
+		return out, aitask.ErrDenied
+	}
+	enabled, err = s.access.IsEnabled(ctx, plugin.AppPlugin, app, tenantID, mailboxID)
+	if err != nil {
+		return out, err
+	}
+	if !enabled {
+		return out, aitask.ErrDenied
+	}
+	scopes := []string{"mail:read"}
+	if grants, grantErr := s.access.ListMailboxGrants(ctx, tenantID, mailboxID); grantErr == nil {
+		for _, g := range grants {
+			if g.PluginID == app && g.RevokedAt == nil {
+				scopes = append(scopes, g.GrantedScopes...)
+				break
+			}
+		}
+	}
+	if _, err := s.access.GrantScopes(ctx, tenantID, mailboxID, app, scopes); err != nil {
+		return out, err
+	}
+	if err := s.tasks.SetCloudConsent(ctx, aitask.Owner{TenantID: tenantID, MailboxID: mailboxID}, app, true); err != nil {
+		return out, err
+	}
+	out = PluginAIConsentResult{
+		AppID:        app,
+		Delegated:    true,
+		CloudConsent: true,
+	}
+	return out, nil
 }
 
 func (s *mailSummaryService) SummarizeMessage(ctx context.Context, mailboxID, uid int64, req PluginSummarizeRequest) (PluginSummarizeResult, error) {

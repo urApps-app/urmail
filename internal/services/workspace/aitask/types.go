@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 )
@@ -30,6 +31,7 @@ const (
 var (
 	ErrInvalid      = errors.New("ai: invalid request")
 	ErrDenied       = errors.New("ai: access denied")
+	ErrDelegation   = fmt.Errorf("%w: mail delegation required", ErrDenied)
 	ErrDisabled     = errors.New("ai: no enabled provider")
 	ErrConsent      = errors.New("ai: cloud consent required")
 	ErrBudget       = errors.New("ai: company budget exhausted")

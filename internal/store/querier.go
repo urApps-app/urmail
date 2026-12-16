@@ -15,6 +15,8 @@ type Querier interface {
 	AIClaimNativeChecks(ctx context.Context, arg AIClaimNativeChecksParams) ([]AIClaimNativeChecksRow, error)
 	// sqllint:ignore-tenant
 	AIClearDefault(ctx context.Context, taskType string) error
+	// sqllint:ignore-tenant
+	AIClearDefaultsForApp(ctx context.Context, appID string) error
 	AIDailyUsage(ctx context.Context, arg AIDailyUsageParams) ([]WorkspaceAiDailyUsage, error)
 	AIDeleteImportedRisk(ctx context.Context, arg AIDeleteImportedRiskParams) error
 	AIDeleteMessageResults(ctx context.Context, arg AIDeleteMessageResultsParams) error
@@ -48,6 +50,8 @@ type Querier interface {
 	AISetConsent(ctx context.Context, arg AISetConsentParams) error
 	// sqllint:ignore-tenant
 	AISetDefault(ctx context.Context, arg AISetDefaultParams) error
+	// sqllint:ignore-tenant
+	AISetDefaultIfMissing(ctx context.Context, arg AISetDefaultIfMissingParams) error
 	AISettleUsage(ctx context.Context, arg AISettleUsageParams) (int64, error)
 	AIStoreResult(ctx context.Context, arg AIStoreResultParams) error
 	AbandonDNSPlan(ctx context.Context, arg AbandonDNSPlanParams) error

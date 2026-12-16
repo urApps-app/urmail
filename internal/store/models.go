@@ -1069,6 +1069,14 @@ type IntegrationCollectionUsage struct {
 	UpdatedAt          int64  `json:"updated_at"`
 }
 
+type IntegrationDeclarativePolicy struct {
+	ID                 int16    `json:"id"`
+	PersonalEnabled    bool     `json:"personal_enabled"`
+	PersonalHttpPolicy string   `json:"personal_http_policy"`
+	HttpHostAllowlist  []string `json:"http_host_allowlist"`
+	UpdatedAt          int64    `json:"updated_at"`
+}
+
 type IntegrationHookStageSafeMode struct {
 	Stage     string      `json:"stage"`
 	Reason    []byte      `json:"reason"`
@@ -1100,25 +1108,6 @@ type IntegrationMarketplaceIndexes struct {
 	CachedEntries []byte `json:"cached_entries"`
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
-}
-
-type IntegrationMcpToolConfirmations struct {
-	ID         int64  `json:"id"`
-	TenantID   int64  `json:"tenant_id"`
-	ConfirmID  string `json:"confirm_id"`
-	MailboxID  int64  `json:"mailbox_id"`
-	PluginID   string `json:"plugin_id"`
-	ToolID     string `json:"tool_id"`
-	Risk       string `json:"risk"`
-	ArgsSha256 string `json:"args_sha256"`
-	Args       []byte `json:"args"`
-	Summary    string `json:"summary"`
-	Status     string `json:"status"`
-	ExpiresAt  int64  `json:"expires_at"`
-	CreatedAt  int64  `json:"created_at"`
-	DecidedAt  int64  `json:"decided_at"`
-	ExecutedAt int64  `json:"executed_at"`
-	AuthType   string `json:"auth_type"`
 }
 
 type IntegrationOutboxEvents struct {
@@ -1332,11 +1321,22 @@ type IntegrationPluginJobs struct {
 }
 
 type IntegrationPluginKv struct {
-	PluginID  string `json:"plugin_id"`
-	Key       string `json:"key"`
-	Value     []byte `json:"value"`
-	ExpiresAt int64  `json:"expires_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	PluginID  string      `json:"plugin_id"`
+	Key       string      `json:"key"`
+	Value     []byte      `json:"value"`
+	ExpiresAt int64       `json:"expires_at"`
+	UpdatedAt int64       `json:"updated_at"`
+	TenantID  pgtype.Int8 `json:"tenant_id"`
+}
+
+type IntegrationPluginKvSecurityQuarantine struct {
+	PluginID      string `json:"plugin_id"`
+	Key           string `json:"key"`
+	Value         []byte `json:"value"`
+	ExpiresAt     int64  `json:"expires_at"`
+	UpdatedAt     int64  `json:"updated_at"`
+	QuarantinedAt int64  `json:"quarantined_at"`
+	Reason        string `json:"reason"`
 }
 
 type IntegrationPluginPackages struct {
@@ -1382,35 +1382,36 @@ type IntegrationPluginTrustedPublishers struct {
 }
 
 type IntegrationPlugins struct {
-	ID                         string   `json:"id"`
-	Version                    string   `json:"version"`
-	ImageDigest                string   `json:"image_digest"`
-	Manifest                   []byte   `json:"manifest"`
-	ApprovedByOperator         bool     `json:"approved_by_operator"`
-	Enabled                    bool     `json:"enabled"`
-	InstalledAt                int64    `json:"installed_at"`
-	ActiveVersion              string   `json:"active_version"`
-	Publisher                  string   `json:"publisher"`
-	ApprovedScopes             []string `json:"approved_scopes"`
-	ApprovedHosts              []string `json:"approved_hosts"`
-	OauthClientID              string   `json:"oauth_client_id"`
-	ConfigEncrypted            string   `json:"config_encrypted"`
-	Status                     string   `json:"status"`
-	LastError                  string   `json:"last_error"`
-	UpdatedAt                  int64    `json:"updated_at"`
-	IncompatibleReason         []byte   `json:"incompatible_reason"`
-	CheckedCoreVersion         string   `json:"checked_core_version"`
-	WasEnabledBeforeIncompat   bool     `json:"was_enabled_before_incompat"`
-	ApprovedHostCapabilities   []string `json:"approved_host_capabilities"`
-	ApprovedHooks              []byte   `json:"approved_hooks"`
-	DomainScope                string   `json:"domain_scope"`
-	AutoUpdate                 bool     `json:"auto_update"`
-	SafeModeAckAt              int64    `json:"safe_mode_ack_at"`
-	OauthClientSecretEncrypted string   `json:"oauth_client_secret_encrypted"`
-	InstallSource              string   `json:"install_source"`
-	ApprovedBackendHooks       []byte   `json:"approved_backend_hooks"`
-	HookApprovalRecorded       bool     `json:"hook_approval_recorded"`
-	LegacyEsmSnapshot          []byte   `json:"legacy_esm_snapshot"`
+	ID                         string      `json:"id"`
+	Version                    string      `json:"version"`
+	ImageDigest                string      `json:"image_digest"`
+	Manifest                   []byte      `json:"manifest"`
+	ApprovedByOperator         bool        `json:"approved_by_operator"`
+	Enabled                    bool        `json:"enabled"`
+	InstalledAt                int64       `json:"installed_at"`
+	ActiveVersion              string      `json:"active_version"`
+	Publisher                  string      `json:"publisher"`
+	ApprovedScopes             []string    `json:"approved_scopes"`
+	ApprovedHosts              []string    `json:"approved_hosts"`
+	OauthClientID              string      `json:"oauth_client_id"`
+	ConfigEncrypted            string      `json:"config_encrypted"`
+	Status                     string      `json:"status"`
+	LastError                  string      `json:"last_error"`
+	UpdatedAt                  int64       `json:"updated_at"`
+	IncompatibleReason         []byte      `json:"incompatible_reason"`
+	CheckedCoreVersion         string      `json:"checked_core_version"`
+	WasEnabledBeforeIncompat   bool        `json:"was_enabled_before_incompat"`
+	ApprovedHostCapabilities   []string    `json:"approved_host_capabilities"`
+	ApprovedHooks              []byte      `json:"approved_hooks"`
+	DomainScope                string      `json:"domain_scope"`
+	AutoUpdate                 bool        `json:"auto_update"`
+	SafeModeAckAt              int64       `json:"safe_mode_ack_at"`
+	OauthClientSecretEncrypted string      `json:"oauth_client_secret_encrypted"`
+	InstallSource              string      `json:"install_source"`
+	ApprovedBackendHooks       []byte      `json:"approved_backend_hooks"`
+	HookApprovalRecorded       bool        `json:"hook_approval_recorded"`
+	LegacyEsmSnapshot          []byte      `json:"legacy_esm_snapshot"`
+	OwnerMailboxID             pgtype.Int8 `json:"owner_mailbox_id"`
 }
 
 type IntegrationThemeOptions struct {
