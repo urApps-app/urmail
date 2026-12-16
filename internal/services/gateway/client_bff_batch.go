@@ -806,17 +806,17 @@ func (s *pgBatchWorkspaceStore) ApplyTaskOp(ctx context.Context, tenantID, mailb
 	return SyncBatchOperationResult{OpID: op.OpID, Collection: "tasks", Status: "rejected", Code: "UNSUPPORTED_ACTION", ErrorCode: "UNSUPPORTED_ACTION"}, nil
 }
 
-func (s *pgBatchWorkspaceStore) lookupDAVSourceDirection(ctx context.Context, tx pgx.Tx, kind string, collectionID int64) (string, bool, error) {
-	if collectionID <= 0 {
+func (s *pgBatchWorkspaceStore) lookupDAVSourceDirection(ctx context.Context, tx pgx.Tx, tenantID, mailboxID int64, kind string, collectionID int64) (string, bool, error) {
+	if tenantID <= 0 || mailboxID <= 0 || collectionID <= 0 {
 		return "", false, nil
 	}
 	var dir string
 	err := tx.QueryRow(ctx, `
 		SELECT direction
 		FROM workspace.dav_sources
-		WHERE kind = $1 AND collection_id = $2 AND revoked_at IS NULL
+		WHERE tenant_id = $1 AND mailbox_id = $2 AND kind = $3 AND collection_id = $4 AND revoked_at IS NULL
 		LIMIT 1
-	`, kind, collectionID).Scan(&dir)
+	`, tenantID, mailboxID, kind, collectionID).Scan(&dir)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -852,7 +852,7 @@ func (s *pgBatchWorkspaceStore) ApplyContactOp(ctx context.Context, tenantID, ma
 				return SyncBatchOperationResult{}, err
 			}
 		}
-		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, "contacts", abID); dErr == nil && linked && dir == "pull" {
+		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, tenantID, mailboxID, "contacts", abID); dErr == nil && linked && dir == "pull" {
 			return SyncBatchOperationResult{OpID: op.OpID, Collection: "contacts", Status: "forbidden", Code: "DAV_SOURCE_READONLY", ErrorCode: "DAV_SOURCE_READONLY"}, nil
 		}
 		displayName, _ := payloadString(op.Payload, "display_name")
@@ -922,7 +922,7 @@ func (s *pgBatchWorkspaceStore) ApplyContactOp(ctx context.Context, tenantID, ma
 		if err != nil {
 			return SyncBatchOperationResult{}, err
 		}
-		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, "contacts", abID); dErr == nil && linked && dir == "pull" {
+		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, tenantID, mailboxID, "contacts", abID); dErr == nil && linked && dir == "pull" {
 			return SyncBatchOperationResult{OpID: op.OpID, Collection: "contacts", Status: "forbidden", Code: "DAV_SOURCE_READONLY", ErrorCode: "DAV_SOURCE_READONLY"}, nil
 		}
 		if op.ExpectedVersion > 0 && curVersion != op.ExpectedVersion {
@@ -994,7 +994,7 @@ func (s *pgBatchWorkspaceStore) ApplyContactOp(ctx context.Context, tenantID, ma
 		if err != nil {
 			return SyncBatchOperationResult{}, err
 		}
-		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, "contacts", abID); dErr == nil && linked && dir == "pull" {
+		if dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, tenantID, mailboxID, "contacts", abID); dErr == nil && linked && dir == "pull" {
 			return SyncBatchOperationResult{OpID: op.OpID, Collection: "contacts", Status: "forbidden", Code: "DAV_SOURCE_READONLY", ErrorCode: "DAV_SOURCE_READONLY"}, nil
 		}
 		if op.ExpectedVersion > 0 && curVersion != op.ExpectedVersion {
@@ -1069,7 +1069,7 @@ func (s *pgBatchWorkspaceStore) ApplyCalendarOp(ctx context.Context, tenantID, m
 				return SyncBatchOperationResult{}, err
 			}
 		}
-		dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, "calendar", calID)
+		dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, tenantID, mailboxID, "calendar", calID)
 		if dErr != nil {
 			return SyncBatchOperationResult{}, dErr
 		}
@@ -1157,7 +1157,7 @@ func (s *pgBatchWorkspaceStore) ApplyCalendarOp(ctx context.Context, tenantID, m
 		return SyncBatchOperationResult{}, err
 	}
 
-	dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, "calendar", calID)
+	dir, linked, dErr := s.lookupDAVSourceDirection(ctx, tx, tenantID, mailboxID, "calendar", calID)
 	if dErr != nil {
 		return SyncBatchOperationResult{}, dErr
 	}
@@ -1283,7 +1283,7 @@ func (s *pgBatchWorkspaceStore) ApplyNotificationOp(ctx context.Context, tenantI
 	err = tx.QueryRow(ctx, `
 		UPDATE workspace.notifications
 		SET read_at = COALESCE(read_at, now())
-		WHERE tenant_id = $1 AND recipient_mailbox_id = $2 AND id = $3
+		WHERE tenant_id = $1 AND mailbox_id = $2 AND id = $3
 		RETURNING read_at
 	`, tenantID, mailboxID, notifID).Scan(&readAt)
 	if errors.Is(err, pgx.ErrNoRows) {

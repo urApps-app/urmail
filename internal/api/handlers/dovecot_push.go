@@ -74,8 +74,8 @@ func (s *PGDovecotPushStore) ResolveAndNotifyMailChanged(ctx context.Context, us
 		FROM public.mailboxes m
 		LEFT JOIN mailbox.account_profiles ap
 		       ON ap.tenant_id = m.tenant_id AND ap.primary_mailbox_id = m.id
-		WHERE lower(m.email) = $1
-		  AND m.active = true
+		WHERE lower(m.address) = $1
+		  AND m.status = 'active'
 		LIMIT 1
 	`, email).Scan(&target.TenantID, &target.MailboxID, &profID)
 	if errors.Is(err, pgx.ErrNoRows) {

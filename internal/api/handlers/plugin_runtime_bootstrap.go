@@ -307,14 +307,7 @@ func matchNativePluginOrigin(c *gin.Context, reqHost string) (string, bool) {
 		return "", false
 	}
 	targetHost := normalizePluginOriginHost(reqHost)
-	if fwdHost := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")); fwdHost != "" {
-		if first, _, _ := strings.Cut(fwdHost, ","); strings.TrimSpace(first) != "" {
-			if normFwd := normalizePluginOriginHost(first); normFwd != "" && normFwd == hdrHost {
-				targetHost = normFwd
-			}
-		}
-	}
-	if hdrHost != targetHost {
+	if targetHost == "" || hdrHost != targetHost {
 		return "", false
 	}
 	return nativePluginOriginScheme + "://" + hdrHost, true

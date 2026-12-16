@@ -298,6 +298,19 @@ func TestProxyPluginUINativePluginOriginCSP(t *testing.T) {
 		}
 	})
 
+	t.Run("ignores spoofed X-Forwarded-Host paired with matching X-Urmail-Plugin-Origin", func(t *testing.T) {
+		r := makeRouter(middleware.AuthSourceOAuth)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/index.html", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", "evil.example.test")
+		req.Header.Set(HeaderUrmailPluginOrigin, "urmail-plugin://evil.example.test")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if got := w.Header().Get("Content-Security-Policy"); got != wantHTTPSCSP {
+			t.Fatalf("spoofed X-Forwarded-Host must not bypass host match: got %q want %q", got, wantHTTPSCSP)
+		}
+	})
+
 	t.Run("disabled plugin returns JSON 403 without 301 redirect", func(t *testing.T) {
 		r := makeRouter(middleware.AuthSourceOAuth)
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/disabled/index.html", nil)
