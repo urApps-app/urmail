@@ -27,6 +27,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/integration/apptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
@@ -238,6 +239,15 @@ func New(opts Options) (*Service, error) {
 // Name returns the service identifier.
 func (s *Service) Name() string {
 	return "gateway"
+}
+
+// OAuthService returns the gateway's OAuth 2.1 service (if initialized) so
+// all-in-one urmaild routes can verify OAuth Bearer tokens locally.
+func (s *Service) OAuthService() *oauth.Service {
+	if s == nil || s.openAPI == nil {
+		return nil
+	}
+	return s.openAPI.OAuth
 }
 
 // Health checks whether the gateway service is ready to serve traffic.

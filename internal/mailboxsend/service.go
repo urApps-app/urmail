@@ -41,10 +41,12 @@ type DraftRef struct {
 // Service persists send intentions and performs IMAP-only copy recovery.
 type Service struct {
 	ValidateDraft func(context.Context, DraftRef) error
-	Pool          *db.Pool
-	Secrets       SecretBox
-	Dialer        mailbox.Dialer
-	Submitter     mailbox.Submitter
+	// MasterSubmit submits mail via Dovecot master-user SASL when no vaulted session password exists (e.g. OAuth).
+	MasterSubmit func(ctx context.Context, fromAddress string, out mailbox.Outgoing) (mailbox.Submission, error)
+	Pool         *db.Pool
+	Secrets      SecretBox
+	Dialer       mailbox.Dialer
+	Submitter    mailbox.Submitter
 }
 
 // Seal refuses nil or plaintext-fallback boxes. Recovery material must be encrypted.
@@ -152,12 +154,17 @@ func (s Service) Submit(ctx context.Context, row store.MailboxSendReceipts, addr
 	// An HTTP disconnect cannot interrupt the accepted-state write or create an automatic retry.
 	attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	_, sendErr := s.Submitter.Send(attempt, address, password, out)
+	var sendErr error
+	if password == "" && s.MasterSubmit != nil {
+		_, sendErr = s.MasterSubmit(attempt, address, out)
+	} else {
+		_, sendErr = s.Submitter.Send(attempt, address, password, out)
+	}
 	status, code := "accepted", ""
 	if sendErr != nil {
 		status = "uncertain"
 		code = "MAILBOX_SEND_UNCERTAIN"
-		if errors.Is(sendErr, mailbox.ErrSubmitFailed) {
+		if errors.Is(sendErr, mailbox.ErrSubmitFailed) || errors.Is(sendErr, mailbox.ErrMasterSubmitDenied) {
 			status = "rejected"
 			code = "SMTP_UNAVAILABLE"
 		}

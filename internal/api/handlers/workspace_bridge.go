@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	dc "github.com/bushixiucai/urmail/internal/domain/collections"
@@ -257,6 +258,12 @@ func (h *WorkspaceBridgeHandler) serve(c *gin.Context, write bool) {
 	}
 
 	if write {
+		if op.HighRisk || strings.Contains(strings.ToLower(req.Op), "delete") || strings.Contains(strings.ToLower(req.Op), "bulk") {
+			if info, isOAuth := middleware.GetOAuthInfo(c); isOAuth && !slices.Contains(info.Scopes, "apps:destructive") {
+				authError(c, http.StatusForbidden, "OAUTH_SCOPE_DENIED")
+				return
+			}
+		}
 		if !req.UserActivation {
 			authError(c, http.StatusForbidden, "USER_ACTIVATION_REQUIRED")
 			return

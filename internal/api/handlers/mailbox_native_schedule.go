@@ -120,9 +120,11 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
+	isOAuth := middleware.IsOAuthAuth(c)
 	var password string
+	var useMaster bool
 	if h.WebScheduleGrants {
-		if h.resolveMasterDialer(session.Address) == nil {
+		if h.resolveMasterDialer(c, session.Address) == nil {
 			authError(c, 503, "WEBMAIL_DISABLED")
 			return
 		}
@@ -138,9 +140,17 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 			}
 		}
 	} else {
-		password, ok = h.vaultPassword(c)
-		if !ok {
-			return
+		if !isOAuth {
+			password, ok = recoverSessionPassword(c, h.Vault, h.Secrets)
+		}
+		if isOAuth || !ok {
+			if _, masterSecret := h.resolveMasterCredentials(); masterSecret != "" {
+				useMaster = true
+				password = ""
+			} else {
+				authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
+				return
+			}
 		}
 	}
 	client, _, ok := h.dialIMAP(c)
@@ -181,6 +191,8 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 	var sealed string
 	if h.WebScheduleGrants {
 		sealed, err = mailboxschedule.SealWebGrant(h.Secrets, session, folder, req.DraftUID, req.DraftUIDValidity, key, identity)
+	} else if useMaster {
+		sealed, err = mailboxschedule.SealMasterCredential(h.Secrets, identity)
 	} else {
 		sealed, err = mailboxschedule.SealCredential(h.Secrets, password, identity)
 	}

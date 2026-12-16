@@ -37,6 +37,8 @@ func TestSupportedMemberScopesCanonicalAndConsistent(t *testing.T) {
 		"tasks:read", "tasks:write", "tasks:delete",
 		"notes:read", "notes:write", "notes:delete",
 		"apps:read", "apps:write", "apps:destructive",
+		"ai:run",
+		"workspace:read", "workspace:write",
 		"offline_access",
 	}
 

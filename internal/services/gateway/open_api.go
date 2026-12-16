@@ -1456,8 +1456,21 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					writeForbidden(c)
 					return
 				}
+				if req.DeviceID != "" && !isValidOAuthDeviceID(req.DeviceID) {
+					problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Invalid Device ID", "device_id must be 1..128 characters from [A-Za-z0-9._-]"))
+					return
+				}
 				req.MailboxID = p.MailboxID
 				req.AccountProfileID = p.AccountProfileID
+				if req.AccountProfileID <= 0 && req.MailboxID > 0 && s.platformPool != nil {
+					var profID int64
+					if err := s.platformPool.QueryRow(c.Request.Context(),
+						`SELECT id FROM mailbox.account_profiles WHERE tenant_id = $1 AND primary_mailbox_id = $2`,
+						req.TenantID, req.MailboxID,
+					).Scan(&profID); err == nil && profID > 0 {
+						req.AccountProfileID = profID
+					}
+				}
 				req.UserID = 0
 			}
 			res, err := deps.OAuth.Authorize(c.Request.Context(), req)
@@ -3599,6 +3612,23 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 
 func isMailboxSafePATScope(scope string) bool {
 	return oauth.IsMailboxSafePATScope(scope)
+}
+
+func isValidOAuthDeviceID(id string) bool {
+	if len(id) < 1 || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'A' && c <= 'Z') ||
+			(c >= 'a' && c <= 'z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func parseBoolQuery(v string) bool {

@@ -24,6 +24,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/handlers"
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/certs"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/config"
@@ -563,6 +564,34 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			zap.String("setup_token", setupTok),
 		)
 	}
+	gw, gwErr := gateway.New(gateway.Options{
+		DatabaseURL:         cfg.DatabaseURL,
+		PlatformDatabaseURL: cfg.DatabaseURLPlatform,
+		PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
+		APIKeyPepper:        os.Getenv("URMAIL_API_KEY_PEPPER"),
+		AgentSocket:         cfg.AgentSocket,
+		CosignPublicKey:     os.Getenv("URMAIL_COSIGN_PUBLIC_KEY"),
+		CosignStrict:        strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_COSIGN_STRICT")), "true"),
+		Logger:              logger.Named("gateway"),
+		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
+		MCPResourceBaseURL:  baseURL,
+		CoreVersion:         contracts.CoreVersion(),
+		PipelineMail:        pipelineMail,
+		Remote:              pluginRT.Remote,
+		MailOps:             pluginRT.MailOps,
+		AppTools:            pluginRT.AppTools,
+		SafeMode:            pluginRT.SafeMode,
+	})
+	if gwErr != nil {
+		return fail(fmt.Errorf("initialize gateway: %w", gwErr))
+	}
+	oauthTokenCache := middleware.NewOAuthTokenCache(30*time.Second, 4096)
+	revocationDSN := cfg.DatabaseURLPlatform
+	if revocationDSN == "" {
+		revocationDSN = cfg.DatabaseURL
+	}
+	middleware.StartOAuthRevocationListener(ctx, revocationDSN, oauthTokenCache)
+
 	engine := api.New(api.Options{
 		RoundcubeEnabled:     cfg.RoundcubeEnabled,
 		WebmailNative:        cfg.WebmailNative,
@@ -609,29 +638,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		PluginInternalSecret: pluginsecret.Internal(os.Getenv),
 		PluginHookSecret:     pluginsecret.Hook(os.Getenv, nil),
 		PluginRemote:         pluginRT.Remote,
+		OAuthVerifier:        gw.OAuthService(),
+		OAuthRevoker:         gw.OAuthService(),
+		OAuthTokenCache:      oauthTokenCache,
 	})
-
-	gw, gwErr := gateway.New(gateway.Options{
-		DatabaseURL:         cfg.DatabaseURL,
-		PlatformDatabaseURL: cfg.DatabaseURLPlatform,
-		PrincipalSecret:     os.Getenv("URMAIL_PRINCIPAL_SECRET"),
-		APIKeyPepper:        os.Getenv("URMAIL_API_KEY_PEPPER"),
-		AgentSocket:         cfg.AgentSocket,
-		CosignPublicKey:     os.Getenv("URMAIL_COSIGN_PUBLIC_KEY"),
-		CosignStrict:        strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_COSIGN_STRICT")), "true"),
-		Logger:              logger.Named("gateway"),
-		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
-		MCPResourceBaseURL:  baseURL,
-		CoreVersion:         contracts.CoreVersion(),
-		PipelineMail:        pipelineMail,
-		Remote:              pluginRT.Remote,
-		MailOps:             pluginRT.MailOps,
-		AppTools:            pluginRT.AppTools,
-		SafeMode:            pluginRT.SafeMode,
-	})
-	if gwErr != nil {
-		return fail(fmt.Errorf("initialize gateway: %w", gwErr))
-	}
 	if err := gw.RunBootCompatibilityCheck(ctx, func(_ context.Context) {
 		if reconcilePipeline != nil {
 			reconcilePipeline.Trigger()

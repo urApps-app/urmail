@@ -129,17 +129,40 @@ func (h MailboxCalendarHandler) schedAck(c *gin.Context, body *syncAckBody) (sch
 	ack.Flags = flags
 	ack.TypedCount = body.TypedCount
 	if body.ReauthPassword != "" {
+		if middleware.IsOAuthAuth(c) {
+			authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
+			return ack, false
+		}
 		sess, _ := middleware.GetMailboxSession(c)
 		if !h.schedReauth(c, sess, body.ReauthPassword) {
 			return ack, false
 		}
 		ack.ReauthOK = true
 	}
+	if !ack.ReauthOK && middleware.IsOAuthAuth(c) {
+		if stepUpTok := strings.TrimSpace(c.GetHeader("X-Urmail-Step-Up")); stepUpTok != "" {
+			if h.VerifyStepUp == nil {
+				authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
+				return ack, false
+			}
+			sess, _ := middleware.GetMailboxSession(c)
+			info, _ := middleware.GetOAuthInfo(c)
+			if !h.VerifyStepUp(c.Request.Context(), sess, info, stepUpTok) {
+				authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
+				return ack, false
+			}
+			ack.ReauthOK = true
+		}
+	}
 	return ack, true
 }
 
 // schedExtra 为 client 模式准备后台发信所需的加密凭据（只存密文；只有 client 模式的计划才会保存）。
+// OAuth 路径不封存会话密码，交由服务端 master 通道投递。
 func (h MailboxCalendarHandler) schedExtra(c *gin.Context) sched.RecordExtra {
+	if middleware.IsOAuthAuth(c) {
+		return sched.RecordExtra{}
+	}
 	secrets := h.calendarSecrets()
 	if h.Vault == nil || secrets == nil {
 		return sched.RecordExtra{}

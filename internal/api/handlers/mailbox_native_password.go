@@ -130,6 +130,11 @@ func (h *MailboxNativeHandler) ChangePassword(c *gin.Context) {
 	if bounded, ok := h.Vault.(mailbox.SessionVault); ok {
 		bounded.DeleteMailbox(changed.TenantID, changed.MailboxID)
 	}
+	if h.OAuthRevoker != nil {
+		if _, revErr := h.OAuthRevoker.RevokeMailboxTokens(c.Request.Context(), changed.TenantID, changed.MailboxID); revErr != nil {
+			zap.L().Warn("revoke mailbox oauth tokens after password change failed", zap.Int64("mailbox_id", changed.MailboxID), zap.Error(revErr))
+		}
+	}
 	tokenHash, _ := c.Get(middleware.ContextMailboxTokenHash)
 	if hash, _ := tokenHash.(string); hash != "" && h.Vault != nil {
 		h.Vault.Delete(hash)

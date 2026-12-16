@@ -9,12 +9,46 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
 	"github.com/bushixiucai/urmail/internal/certs"
 	"github.com/bushixiucai/urmail/internal/mailauth"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 )
 
 const defaultMasterUser = "urmail-master"
+
+var masterDialTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "urmail_master_dial_total",
+	Help: "Dovecot master-user proxy IMAP dials and SMTP submissions by fixed source and result; no address labels.",
+}, []string{"source", "result"})
+
+// RecordMasterDialMetric increments urmail_master_dial_total using bounded labels only.
+func RecordMasterDialMetric(source, result string) {
+	switch source {
+	case "oauth", "session", "plugin":
+	default:
+		source = "session"
+	}
+	switch result {
+	case "ok", "denied", "error":
+	default:
+		result = "error"
+	}
+	masterDialTotal.WithLabelValues(source, result).Inc()
+}
+
+func masterDialSourceFromPrincipal(p principal.Principal) string {
+	switch p.AuthType {
+	case principal.AuthTypeOAuth:
+		return "oauth"
+	case "plugin":
+		return "plugin"
+	default:
+		return "session"
+	}
+}
 
 // ErrMasterDialDenied is returned when a master-user proxy dial is rejected by
 // principal, address, or network policy before any IMAP connection is attempted.
@@ -41,20 +75,25 @@ type MasterUserDialer struct {
 // event (when AuditFunc is configured), and logs into Dovecot using
 // "<targetAddress>*<MasterUser>" with MasterSecret.
 func (d MasterUserDialer) DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (Client, error) {
+	src := masterDialSourceFromPrincipal(p)
 	if !isMailboxPrincipal(p) {
+		RecordMasterDialMetric(src, "denied")
 		return nil, fmt.Errorf("%w: mailbox principal required", ErrMasterDialDenied)
 	}
 
 	targetAddress = strings.TrimSpace(targetAddress)
 	if targetAddress == "" || strings.ContainsAny(targetAddress, "*\r\n\t ") {
+		RecordMasterDialMetric(src, "denied")
 		return nil, fmt.Errorf("%w: invalid target address", ErrMasterDialDenied)
 	}
 
 	if d.AllowedAddressCheck == nil || !d.AllowedAddressCheck(ctx, p, targetAddress) {
+		RecordMasterDialMetric(src, "denied")
 		return nil, fmt.Errorf("%w: target address not permitted for principal", ErrMasterDialDenied)
 	}
 
 	if !isAllowedMasterDialAddr(d.Addr) {
+		RecordMasterDialMetric(src, "denied")
 		return nil, fmt.Errorf("%w: non-loopback dial address rejected", ErrMasterDialDenied)
 	}
 
@@ -63,6 +102,7 @@ func (d MasterUserDialer) DialForPrincipal(ctx context.Context, p principal.Prin
 		masterUser = defaultMasterUser
 	}
 	if strings.ContainsAny(masterUser, "*:\r\n\t ") || d.MasterSecret == "" {
+		RecordMasterDialMetric(src, "denied")
 		return nil, fmt.Errorf("%w: invalid master credentials configuration", ErrMasterDialDenied)
 	}
 
@@ -80,7 +120,13 @@ func (d MasterUserDialer) DialForPrincipal(ctx context.Context, p principal.Prin
 		LoopbackPolicy:        d.LoopbackPolicy,
 	}
 	masterLogin := fmt.Sprintf("%s*%s", targetAddress, masterUser)
-	return nd.Dial(ctx, masterLogin, d.MasterSecret)
+	client, err := nd.Dial(ctx, masterLogin, d.MasterSecret)
+	if err != nil {
+		RecordMasterDialMetric(src, "error")
+		return nil, err
+	}
+	RecordMasterDialMetric(src, "ok")
+	return client, nil
 }
 
 func isMailboxPrincipal(p principal.Principal) bool {

@@ -24,6 +24,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	"github.com/bushixiucai/urmail/internal/mailbox"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -63,6 +64,8 @@ type MailboxCalendarHandler struct {
 	EventPublisher WorkspaceEventPublisher
 	// Sched（M5 T2b）非空时，被可写链路覆盖的日历上的写入改走「调度确认 + 单一发送方」；nil 保持既有行为。
 	Sched *sched.Service
+	// VerifyStepUp verifies X-Urmail-Step-Up tokens for OAuth high-risk confirmations.
+	VerifyStepUp func(ctx context.Context, sess mailbox.Session, info *oauth.AccessTokenInfo, token string) bool
 }
 
 // invitationSender resolves the confirmed-send InviteSender for this request:

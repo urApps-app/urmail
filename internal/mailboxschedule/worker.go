@@ -3,9 +3,11 @@ package mailboxschedule
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"math"
 	"net/mail"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -235,12 +238,12 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	}
 	credential, err := openCredential(w.opts.Secrets, row.SmtpSecret)
 	web := credential.Grant != nil
-	if err != nil || (!web && strings.TrimSpace(credential.Password) == "") {
+	if err != nil || (!web && !credential.UseMaster && strings.TrimSpace(credential.Password) == "") {
 		return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
 	}
 	// An older worker may requeue a rejected SMTP transaction after the
 	// migration ran. Never dial with a legacy web password on a grant worker.
-	if !web && !delegated && w.opts.Web != nil {
+	if !web && !delegated && !credential.UseMaster && w.opts.Web != nil {
 		if w.opts.Pool == nil {
 			return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
 		}
@@ -253,7 +256,40 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	if web && (w.opts.Pool == nil || w.opts.Web == nil || !credential.Grant.matches(row, address)) {
 		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
 	}
-	client, err := w.dial(ctx, row, address, credential)
+	var client mailbox.Client
+	var masterUser, masterSecret string
+	if credential.UseMaster {
+		masterUser, masterSecret = w.resolveMasterCredentials()
+		if masterSecret == "" {
+			return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
+		}
+		nd, ok := w.opts.Dialer.(mailbox.NetDialer)
+		if !ok || strings.TrimSpace(nd.Addr) == "" {
+			return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
+		}
+		md := mailbox.MasterUserDialer{
+			Addr:                  nd.Addr,
+			MasterUser:            masterUser,
+			MasterSecret:          masterSecret,
+			Timeout:               nd.Timeout,
+			TLS:                   nd.TLS,
+			DialContext:           nd.DialContext,
+			LoopbackPolicy:        nd.LoopbackPolicy,
+			DateIndex:             nd.DateIndex,
+			AuthenticationSecrets: nd.AuthenticationSecrets,
+			AllowedAddressCheck: func(_ context.Context, p principal.Principal, target string) bool {
+				return p.TenantID == row.TenantID && p.MailboxID == row.MailboxID && strings.EqualFold(target, address)
+			},
+		}
+		client, err = md.DialForPrincipal(ctx, principal.Principal{
+			TenantID:  row.TenantID,
+			MailboxID: row.MailboxID,
+			SubType:   principal.SubTypeMailbox,
+			AuthType:  principal.AuthTypeOAuth,
+		}, address)
+	} else {
+		client, err = w.dial(ctx, row, address, credential)
+	}
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_IMAP_UNAVAILABLE")
 	}
@@ -375,9 +411,17 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		}
 		return err
 	}
-	err = w.submit(ctx, row, address, credential, outgoing)
+	if credential.UseMaster {
+		ms, ok := w.opts.Submitter.(mailbox.MasterSubmitter)
+		if !ok || masterSecret == "" {
+			return w.finish(ctx, row, "submitting", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
+		}
+		_, err = ms.SendAsMaster(ctx, address, masterUser, masterSecret, outgoing)
+	} else {
+		err = w.submit(ctx, row, address, credential, outgoing)
+	}
 	if err != nil {
-		if errors.Is(err, mailbox.ErrSubmitUncertain) || !errors.Is(err, mailbox.ErrSubmitFailed) {
+		if errors.Is(err, mailbox.ErrSubmitUncertain) || (!errors.Is(err, mailbox.ErrSubmitFailed) && !errors.Is(err, mailbox.ErrMasterSubmitDenied)) {
 			return w.finish(ctx, row, "submitting", "uncertain", "SCHEDULE_DELIVERY_UNCERTAIN")
 		}
 		return w.retry(ctx, row, "submitting", "SCHEDULE_SMTP_REJECTED")
@@ -436,4 +480,23 @@ func (w *Worker) copyAuthority(row store.MailboxScheduledSends) func(context.Con
 		}
 		return err
 	}
+}
+
+func (w *Worker) resolveMasterCredentials() (masterUser, masterSecret string) {
+	masterSecret = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET"))
+	if masterSecret == "" && w.opts.Secrets != nil {
+		if deriver, ok := w.opts.Secrets.(interface{ DeriveKey(string) []byte }); ok {
+			if derived := deriver.DeriveKey("urmail-dovecot-master-user-v1"); len(derived) > 0 {
+				masterSecret = hex.EncodeToString(derived)
+			}
+		}
+	}
+	if masterSecret == "" {
+		return "", ""
+	}
+	masterUser = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
+	if masterUser == "" {
+		masterUser = "urmail-master"
+	}
+	return masterUser, masterSecret
 }

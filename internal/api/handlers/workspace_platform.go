@@ -517,7 +517,7 @@ func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess mailbox.
 	var err error
 	if password != "" && h.Native.Dialer != nil {
 		client, err = h.Native.Dialer.Dial(ctx, sess.Address, password)
-	} else if d := h.Native.resolveMasterDialer(sess.Address); d != nil {
+	} else if d := h.Native.resolveMasterDialer(nil, sess.Address); d != nil {
 		client, err = d.DialForPrincipal(ctx, principal.Principal{TenantID: sess.TenantID, MailboxID: sess.MailboxID, SubType: principal.SubTypeMailbox, AuthType: principal.AuthTypeSession}, sess.Address)
 	} else {
 		return nil, errors.New("mail unavailable")

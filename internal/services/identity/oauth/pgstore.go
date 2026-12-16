@@ -18,6 +18,7 @@ var (
 	_ Store                     = (*PGStore)(nil)
 	_ deviceFlowStore           = (*PGStore)(nil)
 	_ deviceTokenStore          = (*PGStore)(nil)
+	_ mailboxTokenStore         = (*PGStore)(nil)
 	_ AdminProfileResolver      = (*PGStore)(nil)
 	_ SubjectStatusResolver     = (*PGStore)(nil)
 	_ subjectAuthorizationStore = (*PGStore)(nil)
@@ -436,6 +437,7 @@ func (s *PGStore) MarkTokenRotated(ctx context.Context, id int64, rotatedAt time
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.notifyRevoked(ctx, `{"reason":"client"}`)
 	return nil
 }
 
@@ -450,6 +452,9 @@ func (s *PGStore) RevokeTokenByHash(ctx context.Context, tokenHash string, revok
 		 WHERE access_token_hash = $1 OR refresh_token_hash = $1`,
 		tokenHash, revokedAt,
 	)
+	if err == nil {
+		s.notifyRevoked(ctx, `{"reason":"token"}`)
+	}
 	return err
 }
 
@@ -464,6 +469,9 @@ func (s *PGStore) RevokeTokenFamily(ctx context.Context, familyID string, revoke
 		 WHERE family_id = $1`,
 		familyID, revokedAt,
 	)
+	if err == nil {
+		s.notifyRevoked(ctx, `{"reason":"family"}`)
+	}
 	return err
 }
 
@@ -602,6 +610,7 @@ func (s *PGStore) RevokeClient(ctx context.Context, clientID string, revokedAt t
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.notifyRevoked(ctx, `{"reason":"client"}`)
 	return nil
 }
 
@@ -965,6 +974,7 @@ func (s *PGStore) UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.notifyRevoked(ctx, `{"reason":"client"}`)
 	return nil
 }
 
@@ -1064,4 +1074,41 @@ func (s *PGStore) RevokeTokensByDevice(ctx context.Context, tenantID int64, devi
 		return nil
 	})
 	return revoked, err
+}
+
+// RevokeTokensByMailbox revokes all active OAuth tokens and refresh families for mailboxID.
+func (s *PGStore) RevokeTokensByMailbox(ctx context.Context, tenantID, mailboxID int64, revokedAt time.Time) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, errors.New("oauth: nil pgx pool")
+	}
+	var revoked int64
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`WITH target_families AS (
+				SELECT DISTINCT family_id
+				FROM identity.oauth_tokens
+				WHERE tenant_id = $1 AND mailbox_id = $2 AND family_id IS NOT NULL AND family_id <> ''
+			)
+			UPDATE identity.oauth_tokens
+			SET revoked_at = COALESCE(revoked_at, $3)
+			WHERE tenant_id = $1
+			  AND revoked_at IS NULL
+			  AND (mailbox_id = $2 OR family_id IN (SELECT family_id FROM target_families))`,
+			tenantID, mailboxID, revokedAt,
+		)
+		if err != nil {
+			return err
+		}
+		revoked = tag.RowsAffected()
+		_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_oauth_revoked', $1)`, `{"reason":"mailbox","mailbox_id":`+strconv.FormatInt(mailboxID, 10)+`}`)
+		return nil
+	})
+	return revoked, err
+}
+
+func (s *PGStore) notifyRevoked(ctx context.Context, payload string) {
+	if s == nil || s.pool == nil {
+		return
+	}
+	_, _ = s.pool.Exec(ctx, `SELECT pg_notify('urmail_oauth_revoked', $1)`, payload)
 }

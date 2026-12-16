@@ -34,6 +34,10 @@ func RequireCSRF() gin.HandlerFunc {
 
 		val, hasPanelSession := c.Get(ContextSession)
 		authSrc, _ := c.Get(ContextAuthSource)
+		if authSrc == AuthSourceOAuth {
+			c.Next()
+			return
+		}
 		isCookieAuth := authSrc == "cookie"
 		csrfCookie, cookieErr := c.Cookie(CSRFCookieName)
 		hasCSRFCookie := cookieErr == nil && csrfCookie != ""

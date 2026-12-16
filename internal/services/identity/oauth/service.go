@@ -1907,6 +1907,9 @@ var defaultSupportedScopes = []string{
 	"apps:read",
 	"apps:write",
 	"apps:destructive",
+	"ai:run",
+	"workspace:read",
+	"workspace:write",
 	"offline_access",
 }
 
@@ -2348,4 +2351,21 @@ func (s *Service) RevokeDeviceTokens(ctx context.Context, tenantID int64, device
 		return 0, ErrInvalidInput
 	}
 	return ds.RevokeTokensByDevice(ctx, tenantID, deviceID, s.now())
+}
+
+type mailboxTokenStore interface {
+	RevokeTokensByMailbox(ctx context.Context, tenantID, mailboxID int64, revokedAt time.Time) (int64, error)
+}
+
+// RevokeMailboxTokens revokes all active OAuth tokens and refresh token families
+// belonging to mailboxID within tenantID (e.g. on password change, disable, or session revoke).
+func (s *Service) RevokeMailboxTokens(ctx context.Context, tenantID, mailboxID int64) (int64, error) {
+	if tenantID <= 0 || mailboxID <= 0 {
+		return 0, ErrInvalidInput
+	}
+	ms, ok := s.store.(mailboxTokenStore)
+	if !ok {
+		return 0, errors.New("oauth: mailbox token revocation unsupported by store")
+	}
+	return ms.RevokeTokensByMailbox(ctx, tenantID, mailboxID, s.now())
 }

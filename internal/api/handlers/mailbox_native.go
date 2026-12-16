@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // Matches PostgreSQL md5(password_hash) password_version binding.
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -107,6 +105,13 @@ type MailboxNativeHandler struct {
 	RenderCache *rendercache.Cache
 	// HookInvoker evaluates mail.compose.before_send@1 before SMTP submission.
 	HookInvoker PluginHookInvoker
+	// MasterAuditFunc receives master-user IMAP dial and SMTP submit audit events (tests/custom sink).
+	// When nil, events are written asynchronously to public.audit_logs via Pool.
+	MasterAuditFunc func(MasterDialAuditEvent)
+	// OAuthRevoker revokes mailbox OAuth tokens upon password change.
+	OAuthRevoker MailboxOAuthRevoker
+
+	masterAddrCache activeMailboxAddressCache
 }
 
 // MasterIMAPDialer opens an IMAP session on behalf of an authenticated mailbox
@@ -552,12 +557,13 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return nil, mailbox.Session{}, false
 	}
-	masterDialer := h.resolveMasterDialer(session.Address)
-	if h.Vault == nil && masterDialer == nil {
+	isOAuth := middleware.IsOAuthAuth(c)
+	masterDialer := h.resolveMasterDialer(c, session.Address)
+	if !isOAuth && h.Vault == nil && masterDialer == nil {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return nil, mailbox.Session{}, false
 	}
-	if h.Dialer != nil {
+	if !isOAuth && h.Dialer != nil {
 		if password, ok := recoverSessionPassword(c, h.Vault, h.Secrets); ok {
 			client, err := h.Dialer.Dial(c.Request.Context(), session.Address, password)
 			if err == nil {
@@ -573,11 +579,11 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox
 		}
 	}
 	if masterDialer != nil {
-		p := principal.Principal{
-			TenantID:  session.TenantID,
-			MailboxID: session.MailboxID,
-			SubType:   principal.SubTypeMailbox,
-			AuthType:  principal.AuthTypeSession,
+		p := h.principalForMaster(c, session)
+		if h.MasterDialer != nil {
+			// Injected MasterDialer (e.g. unit test double) does not go through
+			// mailbox.MasterUserDialer.AuditFunc, so record audit here.
+			h.emitMasterAudit(c, p, "mail.master_dial")
 		}
 		client, err := masterDialer.DialForPrincipal(c.Request.Context(), p, session.Address)
 		if err != nil {
@@ -599,7 +605,7 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox
 // password first and falls back to Dovecot master-user authentication when the
 // password is missing or rejected (e.g. MFA-enabled mailbox after migration 0274).
 func (h *MailboxNativeHandler) dialIMAPSession(ctx context.Context, session mailbox.Session, password string) (mailbox.Client, error) {
-	masterDialer := h.resolveMasterDialer(session.Address)
+	masterDialer := h.resolveMasterDialer(nil, session.Address)
 	var dialErr error
 	if h.Dialer != nil && password != "" {
 		client, err := h.Dialer.Dial(ctx, session.Address, password)
@@ -623,26 +629,22 @@ func (h *MailboxNativeHandler) dialIMAPSession(ctx context.Context, session mail
 	return nil, errors.New("imap dialer unavailable")
 }
 
-func (h *MailboxNativeHandler) resolveMasterCredentials() (masterUser, masterSecret string, ok bool) {
-	masterSecret = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET"))
-	if masterSecret == "" && h.Secrets != nil {
-		if deriver, ok := h.Secrets.(interface{ DeriveKey(string) []byte }); ok {
-			if derived := deriver.DeriveKey("urmail-dovecot-master-user-v1"); len(derived) > 0 {
-				masterSecret = hex.EncodeToString(derived)
-			}
-		}
+func (h *MailboxNativeHandler) principalForMaster(c *gin.Context, session mailbox.Session) principal.Principal {
+	p := principal.Principal{
+		TenantID:  session.TenantID,
+		MailboxID: session.MailboxID,
+		SubType:   principal.SubTypeMailbox,
+		AuthType:  principal.AuthTypeSession,
 	}
-	if masterSecret == "" {
-		return "", "", false
+	if info, ok := middleware.GetOAuthInfo(c); ok {
+		p.AuthType = principal.AuthTypeOAuth
+		p.AccountProfileID = info.AccountProfileID
+		p.Scopes = append([]string(nil), info.Scopes...)
 	}
-	masterUser = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
-	if masterUser == "" {
-		masterUser = "urmail-master"
-	}
-	return masterUser, masterSecret, true
+	return p
 }
 
-func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterIMAPDialer {
+func (h *MailboxNativeHandler) resolveMasterDialer(c *gin.Context, targetAddress string) MasterIMAPDialer {
 	if h.MasterDialer != nil {
 		return h.MasterDialer
 	}
@@ -650,8 +652,8 @@ func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterI
 	if !ok || strings.TrimSpace(nd.Addr) == "" {
 		return nil
 	}
-	masterUser, masterSecret, ok := h.resolveMasterCredentials()
-	if !ok {
+	masterUser, masterSecret := h.resolveMasterCredentials()
+	if masterSecret == "" {
 		return nil
 	}
 	return mailbox.MasterUserDialer{
@@ -664,7 +666,13 @@ func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterI
 		LoopbackPolicy:        nd.LoopbackPolicy,
 		DateIndex:             nd.DateIndex,
 		AuthenticationSecrets: nd.AuthenticationSecrets,
-		AllowedAddressCheck: func(_ context.Context, p principal.Principal, addr string) bool {
+		AuditFunc: func(_ context.Context, p principal.Principal, _ string) {
+			h.emitMasterAudit(c, p, "mail.master_dial")
+		},
+		AllowedAddressCheck: func(ctx context.Context, p principal.Principal, addr string) bool {
+			if h.Pool != nil && h.Pool.Pool != nil {
+				return h.checkActiveMailboxAddress(ctx, p, addr)
+			}
 			return p.MailboxID > 0 && p.TenantID > 0 && strings.EqualFold(addr, targetAddress)
 		},
 	}

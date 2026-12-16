@@ -11,8 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
+	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 )
 
 type fakeMasterDialer struct {
@@ -299,4 +303,104 @@ func TestMasterFallbackSubmitter(t *testing.T) {
 			t.Fatalf("unexpected result=%q sendCalls=%d masterCalls=%d", res.Raw, stub.sendCalls, stub.masterCalls)
 		}
 	})
+}
+
+type panicOnGetVault struct{}
+
+func (panicOnGetVault) Put(string, string) {}
+func (panicOnGetVault) Get(string) (string, bool) {
+	panic("vault must never be accessed on OAuth requests")
+}
+func (panicOnGetVault) Delete(string) {}
+
+type stubOAuthTestVerifier struct {
+	info *oauth.AccessTokenInfo
+}
+
+func (s stubOAuthTestVerifier) VerifyAccessToken(_ context.Context, raw string) (*oauth.AccessTokenInfo, error) {
+	if raw == "uro_at_test_token" && s.info != nil {
+		return s.info, nil
+	}
+	return nil, oauth.ErrInvalidToken
+}
+
+type stubActiveMailboxLookup struct {
+	ident middleware.MailboxIdentity
+}
+
+func (s stubActiveMailboxLookup) GetActiveMailboxIdentity(_ context.Context, _, _ int64) (middleware.MailboxIdentity, error) {
+	return s.ident, nil
+}
+
+func TestMailboxNativeOAuthReadSkipsVaultAndEmitsMasterAudit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var audits []MasterDialAuditEvent
+	masterDialer := &fakeMasterDialer{
+		client: &fakeIMAPClient{folders: []mailbox.Folder{{Name: "INBOX"}}},
+	}
+	h := &MailboxNativeHandler{
+		Enabled:      true,
+		Auth:         &fakeMailboxAuth{},
+		Sessions:     &fakeMailboxSessions{byHash: make(map[string]mailbox.Session)},
+		Vault:        panicOnGetVault{},
+		MasterDialer: masterDialer,
+		MasterAuditFunc: func(ev MasterDialAuditEvent) {
+			audits = append(audits, ev)
+		},
+	}
+
+	r := gin.New()
+	r.Use(middleware.RequireMemberAuth(middleware.MemberAuthDeps{
+		OAuth: stubOAuthTestVerifier{
+			info: &oauth.AccessTokenInfo{
+				ClientID:         oauth.OfficialPublicClientID,
+				TenantID:         7,
+				SubType:          oauth.SubTypeMailbox,
+				MailboxID:        9,
+				AccountProfileID: 3,
+				DeviceID:         "raw-device-secret-id",
+				Scopes:           []string{"mail:read"},
+				ExpiresAt:        time.Now().Add(time.Hour),
+			},
+		},
+		Mailboxes: stubActiveMailboxLookup{
+			ident: middleware.MailboxIdentity{
+				TenantID:  7,
+				MailboxID: 9,
+				Address:   "alice@example.test",
+				Status:    "active",
+				MailReady: true,
+			},
+		},
+	}))
+	r.GET("/api/v1/mailbox/folders", h.ListFolders)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/folders", nil)
+	req.Header.Set("Authorization", "Bearer uro_at_test_token")
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("OAuth GET /folders = %d (%s), want 200", w.Code, w.Body.String())
+	}
+	if !masterDialer.called {
+		t.Fatal("expected MasterDialer to be invoked for OAuth read")
+	}
+	if masterDialer.gotPrincipal.AuthType != principal.AuthTypeOAuth {
+		t.Fatalf("expected principal AuthType=oauth, got %q", masterDialer.gotPrincipal.AuthType)
+	}
+	if len(audits) != 1 {
+		t.Fatalf("expected 1 master audit event, got %d", len(audits))
+	}
+	ev := audits[0]
+	if ev.Event != "mail.master_dial" || ev.Source != "oauth" || ev.ClientID != oauth.OfficialPublicClientID || ev.MailboxID != 9 || ev.TenantID != 7 {
+		t.Fatalf("unexpected audit event: %+v", ev)
+	}
+	if ev.DeviceIDHash == "" || ev.DeviceIDHash == "raw-device-secret-id" {
+		t.Fatalf("device_id must be hashed in audit event, got %q", ev.DeviceIDHash)
+	}
+	if len(ev.JTIPrefix) != 8 {
+		t.Fatalf("expected 8-char jti_prefix, got %q", ev.JTIPrefix)
+	}
 }

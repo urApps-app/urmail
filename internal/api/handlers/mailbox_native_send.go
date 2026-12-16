@@ -88,8 +88,8 @@ func (h *MailboxNativeHandler) submitterWithMasterFallback() (mailbox.Submitter,
 	if !ok {
 		return h.Submitter, false
 	}
-	masterUser, masterSecret, ok := h.resolveMasterCredentials()
-	if !ok {
+	masterUser, masterSecret := h.resolveMasterCredentials()
+	if masterSecret == "" {
 		return h.Submitter, false
 	}
 	return masterFallbackSubmitter{
@@ -112,7 +112,8 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		return
 	}
 	submitter, hasMasterSub := h.submitterWithMasterFallback()
-	if h.Submitter == nil || h.Secrets == nil || (h.Vault == nil && !hasMasterSub) {
+	isOAuth := middleware.IsOAuthAuth(c)
+	if h.Submitter == nil || h.Secrets == nil || (!isOAuth && h.Vault == nil && !hasMasterSub) {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
 	}
@@ -180,10 +181,27 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return
 		}
 	}
-	password, hasPassword := recoverSessionPassword(c, h.Vault, h.Secrets)
-	if !hasPassword && !hasMasterSub {
-		authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
-		return
+	var password string
+	var hasPassword bool
+	var useMasterSubmit bool
+	var masterSub mailbox.MasterSubmitter
+	var masterUser, masterSecret string
+	if !isOAuth {
+		password, hasPassword = recoverSessionPassword(c, h.Vault, h.Secrets)
+	}
+	if isOAuth || !hasPassword {
+		ms, msOK := h.Submitter.(mailbox.MasterSubmitter)
+		mu, msec := h.resolveMasterCredentials()
+		if msOK && msec != "" {
+			useMasterSubmit = true
+			masterSub = ms
+			masterUser = mu
+			masterSecret = msec
+			password = ""
+		} else if !hasMasterSub {
+			authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
+			return
+		}
 	}
 	ref := mailboxsend.DraftRef{}
 	if req.DraftSource != nil {
@@ -226,10 +244,45 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	}
 	out = mailbox.FreezeOutgoing(out)
 	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
+	dialSendIMAP := func(ctx context.Context) (mailbox.Client, error) {
+		if !useMasterSubmit && h.Dialer != nil && password != "" {
+			return h.Dialer.Dial(ctx, session.Address, password)
+		}
+		md := h.resolveMasterDialer(c, session.Address)
+		if md == nil {
+			return nil, mailbox.ErrMasterDialDenied
+		}
+		p := h.principalForMaster(c, session)
+		if h.MasterDialer != nil {
+			h.emitMasterAudit(c, p, "mail.master_dial")
+		}
+		return md.DialForPrincipal(ctx, p, session.Address)
+	}
 	service := h.sendReceiptService()
 	service.Submitter = submitter
+	if useMasterSubmit {
+		p := h.principalForMaster(c, session)
+		src := "session"
+		if isOAuth {
+			src = "oauth"
+		}
+		service.MasterSubmit = func(ctx context.Context, fromAddress string, msg mailbox.Outgoing) (mailbox.Submission, error) {
+			h.emitMasterAudit(c, p, "mail.master_submit")
+			sub, err := masterSub.SendAsMaster(ctx, fromAddress, masterUser, masterSecret, msg)
+			if err != nil {
+				if errors.Is(err, mailbox.ErrMasterSubmitDenied) {
+					mailbox.RecordMasterDialMetric(src, "denied")
+				} else {
+					mailbox.RecordMasterDialMetric(src, "error")
+				}
+				return sub, err
+			}
+			mailbox.RecordMasterDialMetric(src, "ok")
+			return sub, nil
+		}
+	}
 	service.ValidateDraft = func(ctx context.Context, ref mailboxsend.DraftRef) error {
-		client, e := h.dialIMAPSession(ctx, session, password)
+		client, e := dialSendIMAP(ctx)
 		if e != nil {
 			return e
 		}
@@ -285,10 +338,10 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		return
 	}
 	// Side effects after SMTP never use helpers which write an HTTP error.
-	if row.Status == "accepted" && (h.Dialer != nil || h.resolveMasterDialer(session.Address) != nil) {
+	if row.Status == "accepted" && (h.Dialer != nil || h.resolveMasterDialer(c, session.Address) != nil) {
 		copyCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 90*time.Second)
 		if claim, e := service.ClaimOwner(copyCtx, row.TenantID, row.MailboxID, row.ID); e == nil {
-			if client, e := h.dialIMAPSession(copyCtx, session, password); e == nil {
+			if client, e := dialSendIMAP(copyCtx); e == nil {
 				_ = service.Repair(copyCtx, claim, client, h.copySessionAuthority(session))
 				_ = client.Close()
 			} else {

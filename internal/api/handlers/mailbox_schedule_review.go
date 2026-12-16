@@ -47,7 +47,7 @@ func (h *MailboxNativeHandler) ReviewScheduledSend(c *gin.Context) {
 		authError(c, 401, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
-	if !h.WebScheduleGrants || h.Pool == nil || h.Secrets == nil || h.resolveMasterDialer(owner.Address) == nil {
+	if !h.WebScheduleGrants || h.Pool == nil || h.Secrets == nil || h.resolveMasterDialer(c, owner.Address) == nil {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
 	}

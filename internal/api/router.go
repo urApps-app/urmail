@@ -150,6 +150,13 @@ type Options struct {
 	// Empty falls back to the environment (URMAIL_PLUGIN_HOST_CONTROL_SECRET,
 	// then URMAIL_PLUGIN_INTERNAL_SECRET). The milters never receive it.
 	PluginHostControlSecret string
+	// OAuthVerifier validates OAuth 2.1 Bearer access tokens locally on member routes
+	// in all-in-one deployments (M0-A3). Nil keeps OAuth disabled on member routes.
+	OAuthVerifier middleware.OAuthAccessVerifier
+	// OAuthRevoker revokes active mailbox OAuth tokens upon credential changes.
+	OAuthRevoker handlers.MailboxOAuthRevoker
+	// OAuthTokenCache caches verified OAuth access tokens (default 30s TTL when OAuthVerifier != nil).
+	OAuthTokenCache *middleware.OAuthTokenCache
 }
 
 // pluginHostSecret returns the secret core callers present to the plugin host.
@@ -411,7 +418,15 @@ func New(opts Options) *gin.Engine {
 	// sqliteMode/sqliteStore values are established at the top of New for
 	// the brand boundary and reused here.
 	mailboxSessionLookup := middleware.MailboxSessionLookup(nativeStore)
-	pluginUI := engine.Group("/_plugin-ui", middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault))
+	memberAuth := middleware.RequireMemberAuth(middleware.MemberAuthDeps{
+		Sessions:   mailboxSessionLookup,
+		Vaults:     []mailbox.CredentialVault{webmailVault},
+		OAuth:      opts.OAuthVerifier,
+		Mailboxes:  handlers.PGMailboxIdentityLookup{Pool: opts.PlatformPool},
+		ScopeRules: middleware.DefaultMemberScopeTable(),
+		TokenCache: opts.OAuthTokenCache,
+	})
+	pluginUI := engine.Group("/_plugin-ui", memberAuth)
 	pluginUI.GET("/:plugin_id", pluginRuntimeBootstrapHandler.ProxyPluginUI)
 	pluginUI.GET("/:plugin_id/*path", pluginRuntimeBootstrapHandler.ProxyPluginUI)
 	mailboxAuthStore := handlers.MailboxNativeAuth(nativeStore)
@@ -454,6 +469,7 @@ func New(opts Options) *gin.Engine {
 		Secrets:             opts.Secrets,
 		Pool:                opts.PlatformPool,
 		ConversationPool:    opts.AppPool,
+		OAuthRevoker:        opts.OAuthRevoker,
 		ConversationFilters: &handlers.ConversationFilters{},
 		MaySend:             handlers.MailAllowed(platformQueries),
 		RenderKey:           opts.WebmailRenderKey,
@@ -576,7 +592,7 @@ func New(opts Options) *gin.Engine {
 			return c.ClientIP(), true
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
-		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
+		mailboxAuthed.Use(memberAuth, middleware.RequireCSRF(), reconcileDAV)
 		syncHandler := &handlers.WorkspaceSyncHandler{Engine: opts.SyncEngine, Pool: opts.PlatformPool, Auth: mailboxNative.Auth}
 		workspacePlatformHandler := &handlers.WorkspacePlatformHandler{
 			PlatformPool: opts.PlatformPool,
@@ -586,7 +602,7 @@ func New(opts Options) *gin.Engine {
 			Sync:         syncHandler,
 		}
 		workspaceMember := v1.Group("")
-		workspaceMember.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
+		workspaceMember.Use(memberAuth, middleware.RequireCSRF(), reconcileDAV)
 		workspacePlatformHandler.RegisterMemberRoutes(workspaceMember)
 		workspacePlatformHandler.RegisterMailSourceRoutes(mailboxAuthed)
 		workspacePlatformHandler.RegisterDAVSourceRoutes(workspaceMember, davSources)

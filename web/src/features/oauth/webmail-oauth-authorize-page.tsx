@@ -127,6 +127,18 @@ const SCOPE_DESCRIPTIONS: Record<
     key: "oauth.scope_apps_destructive",
     defaultValue: "可请求应用执行破坏性工具调用（删除或不可逆修改数据）",
   },
+  "ai:run": {
+    key: "oauth.scope_ai_run",
+    defaultValue: "对你的工作台内容调用已启用的 AI 助手任务",
+  },
+  "workspace:read": {
+    key: "oauth.scope_workspace_read",
+    defaultValue: "读取工作台通知、统一搜索、回收站、小组件与偏好设置",
+  },
+  "workspace:write": {
+    key: "oauth.scope_workspace_write",
+    defaultValue: "管理工作台通知、回收站与偏好设置",
+  },
   offline_access: {
     key: "oauth.scope_offline_access",
     defaultValue: "离线保持访问权限（签发刷新令牌）",
@@ -184,6 +196,7 @@ export function WebmailOAuthAuthorizePage() {
   const codeChallenge = searchParams.get("code_challenge")?.trim() ?? "";
   const codeChallengeMethod =
     searchParams.get("code_challenge_method")?.trim() || "S256";
+  const deviceId = searchParams.get("device_id")?.trim() ?? "";
   const isVerified = false;
 
   const requestedScopes = useMemo(() => {
@@ -250,6 +263,7 @@ export function WebmailOAuthAuthorizePage() {
             scopes: activeScopes,
             code_challenge: codeChallenge,
             code_challenge_method: codeChallengeMethod,
+            ...(deviceId ? { device_id: deviceId } : {}),
           },
         },
       );
