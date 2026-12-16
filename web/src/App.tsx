@@ -563,8 +563,15 @@ export function App() {
                     </LazyPage>
                   }
                 />
-                {/* Member OAuth stays on this path. It is the current authorization
-                    page; callers that still use the webmail name keep working. */}
+                {/* Canonical member OAuth consent route + legacy /webmail alias. */}
+                <Route
+                  path="/oauth/consent"
+                  element={
+                    <LazyPage>
+                      <WebmailOAuthAuthorizePage />
+                    </LazyPage>
+                  }
+                />
                 <Route
                   path="/webmail/oauth/authorize"
                   element={

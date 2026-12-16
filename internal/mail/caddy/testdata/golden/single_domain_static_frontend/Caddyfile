@@ -152,6 +152,7 @@ box.example.test {
 	redir /webmail/inbox /workspace/mail 301
 	redir /webmail/calendar /workspace/calendar 301
 	redir /webmail/contacts /workspace/contacts 301
+	redir /webmail/oauth/authorize /oauth/consent?{query} 301
 	handle_path /webmail/* {
 		redir * /workspace/mail{uri} 301
 	}

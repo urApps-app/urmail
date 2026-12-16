@@ -147,6 +147,9 @@ function isSafeNext(next: string | null): next is string {
     next.startsWith("/console/") ||
     next === "/workspace" ||
     next.startsWith("/workspace/") ||
+    next === "/oauth/consent" ||
+    next.startsWith("/oauth/consent?") ||
+    next.startsWith("/oauth/consent/") ||
     next === "/webmail/oauth/authorize" ||
     next.startsWith("/webmail/oauth/authorize?") ||
     next.startsWith("/webmail/oauth/authorize/")

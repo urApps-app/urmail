@@ -77,7 +77,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 // Mirrors MailAliasRoute in App.tsx. Page routes under /webmail/* are gone;
-// /webmail/oauth/authorize is the only remaining webmail path.
+// canonical member OAuth consent lives at /oauth/consent (with /webmail/oauth/authorize alias).
 function MailAliasRoute() {
   const search = window.location.search || "";
   if (hasMailboxSession()) {

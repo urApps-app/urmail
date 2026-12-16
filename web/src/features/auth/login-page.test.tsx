@@ -750,6 +750,55 @@ describe("LoginPage Telegram Push MFA", () => {
     });
   });
 
+  it("supports canonical ?next=/oauth/consent* after login", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "member-jwt",
+            csrf_token: "member-csrf",
+            user: {
+              id: 2,
+              email: "member@example.com",
+              display_name: "Member",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter
+        initialEntries={["/login?next=/oauth/consent?client_id=urmail-official-app"]}
+      >
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "member@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "MemberPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(
+        "/oauth/consent?client_id=urmail-official-app",
+      );
+    });
+  });
+
   it("rejects protocol-relative //evil.com in ?next=", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {

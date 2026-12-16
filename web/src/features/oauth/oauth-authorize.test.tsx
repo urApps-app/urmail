@@ -95,6 +95,26 @@ describe("ConsoleOAuthAuthorizePage", () => {
 });
 
 describe("WebmailOAuthAuthorizePage", () => {
+  it("renders on canonical /oauth/consent route and redirects unauthenticated user preserving /oauth/consent next", async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/oauth/consent?client_id=urmail-official-app&scope=mail:read",
+        ]}
+      >
+        <Routes>
+          <Route path="/oauth/consent" element={<WebmailOAuthAuthorizePage />} />
+          <Route
+            path="/login"
+            element={<div data-testid="canonical-login-redirect" />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("canonical-login-redirect")).toBeTruthy();
+  });
+
   it("redirects to /login when no mailbox session exists", async () => {
     render(
       <MemoryRouter

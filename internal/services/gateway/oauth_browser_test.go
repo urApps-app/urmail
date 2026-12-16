@@ -44,16 +44,27 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 		t.Fatalf("Location = %q, want prefix /console/oauth/authorize?", loc)
 	}
 
-	// Mailbox cookie -> /webmail/oauth/authorize
-	reqMail := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.com/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb", nil)
+	// Mailbox cookie -> /oauth/consent
+	reqMail := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.com/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb&state=st1", nil)
 	reqMail.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: "mail-sid"})
 	recMail := httptest.NewRecorder()
 	r.ServeHTTP(recMail, reqMail)
 	if recMail.Code != http.StatusFound {
 		t.Fatalf("mailbox status = %d, want 302", recMail.Code)
 	}
-	if loc := recMail.Header().Get("Location"); !strings.HasPrefix(loc, "/webmail/oauth/authorize?") {
-		t.Fatalf("mailbox Location = %q, want prefix /webmail/oauth/authorize?", loc)
+	if loc := recMail.Header().Get("Location"); !strings.HasPrefix(loc, "/oauth/consent?") || !strings.Contains(loc, "state=st1") {
+		t.Fatalf("mailbox Location = %q, want prefix /oauth/consent? preserving query", loc)
+	}
+
+	// Explicit subject_type=mailbox -> /oauth/consent even without cookie
+	reqSub := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.com/oauth/authorize?response_type=code&client_id=urmail-official-app&subject_type=mailbox&redirect_uri=http://127.0.0.1:53121/callback", nil)
+	recSub := httptest.NewRecorder()
+	r.ServeHTTP(recSub, reqSub)
+	if recSub.Code != http.StatusFound {
+		t.Fatalf("subject_type=mailbox status = %d, want 302", recSub.Code)
+	}
+	if loc := recSub.Header().Get("Location"); !strings.HasPrefix(loc, "/oauth/consent?") {
+		t.Fatalf("subject_type=mailbox Location = %q, want prefix /oauth/consent?", loc)
 	}
 
 	// Missing client_id -> 400

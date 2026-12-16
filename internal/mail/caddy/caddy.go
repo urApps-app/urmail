@@ -338,6 +338,7 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 	b.WriteString("\tredir /webmail/inbox /workspace/mail 301\n")
 	b.WriteString("\tredir /webmail/calendar /workspace/calendar 301\n")
 	b.WriteString("\tredir /webmail/contacts /workspace/contacts 301\n")
+	b.WriteString("\tredir /webmail/oauth/authorize /oauth/consent?{query} 301\n")
 	b.WriteString("\thandle_path /webmail/* {\n")
 	b.WriteString("\t\tredir * /workspace/mail{uri} 301\n")
 	b.WriteString("\t}\n")

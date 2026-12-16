@@ -157,7 +157,7 @@ func (h *OAuthBrowserHandler) SetMCPServerSource(src plugin.MCPServerSource) {
 
 // HandleAuthorize handles GET /oauth/authorize by validating standard OAuth 2.1
 // authorization parameters and redirecting to either /console/oauth/authorize
-// or /webmail/oauth/authorize consent UI.
+// or /oauth/consent consent UI.
 func (h *OAuthBrowserHandler) HandleAuthorize(c *gin.Context) {
 	q := c.Request.URL.Query()
 	respType := strings.TrimSpace(q.Get("response_type"))
@@ -202,7 +202,7 @@ func (h *OAuthBrowserHandler) HandleAuthorize(c *gin.Context) {
 
 	targetPath := "/console/oauth/authorize"
 	if h.isMailboxConsentTarget(c, q) {
-		targetPath = "/webmail/oauth/authorize"
+		targetPath = "/oauth/consent"
 	}
 	// 只转发 OAuth 协议参数：调用方可控的 client_name / logo / verified 等
 	// 元数据参数会在同意页上伪装成服务端出示的客户端信息（UI 欺骗），

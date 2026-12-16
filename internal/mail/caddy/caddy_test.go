@@ -539,6 +539,7 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"\tredir /webmail/inbox /workspace/mail 301\n",
 		"\tredir /webmail/calendar /workspace/calendar 301\n",
 		"\tredir /webmail/contacts /workspace/contacts 301\n",
+		"\tredir /webmail/oauth/authorize /oauth/consent?{query} 301\n",
 		"\thandle_path /webmail/* {\n\t\tredir * /workspace/mail{uri} 301\n\t}\n",
 		// Legacy console 301 redirects
 		"\tredir /admins /console{uri} 301\n",

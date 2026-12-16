@@ -33,6 +33,8 @@ func TestWorkspaceAndWebmailRedirects(t *testing.T) {
 		{"/webmail/calendar", "/workspace/calendar"},
 		{"/webmail/calendar?view=week", "/workspace/calendar?view=week"},
 		{"/webmail/contacts", "/workspace/contacts"},
+		{"/webmail/oauth/authorize", "/oauth/consent"},
+		{"/webmail/oauth/authorize?client_id=urmail-official-app&state=s1", "/oauth/consent?client_id=urmail-official-app&state=s1"},
 		{"/webmail/folder/INBOX?page=2", "/workspace/mail/folder/INBOX?page=2"},
 	}
 

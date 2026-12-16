@@ -1273,6 +1273,8 @@ func webmailRedirectTarget(filepathParam, rawQuery string) string {
 		target = "/workspace/calendar"
 	case "/contacts":
 		target = "/workspace/contacts"
+	case "/oauth/authorize":
+		target = "/oauth/consent"
 	default:
 		if !strings.HasPrefix(filepathParam, "/") {
 			filepathParam = "/" + filepathParam
