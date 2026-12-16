@@ -649,6 +649,12 @@ type IdentityDirectorySettings struct {
 	UpdatedAt        int64  `json:"updated_at"`
 }
 
+type IdentityDirectoryState struct {
+	TenantID  int64 `json:"tenant_id"`
+	Version   int64 `json:"version"`
+	UpdatedAt int64 `json:"updated_at"`
+}
+
 type IdentityGroupMembers struct {
 	GroupID   int64  `json:"group_id"`
 	MailboxID int64  `json:"mailbox_id"`
@@ -1567,6 +1573,7 @@ type MailboxChanges struct {
 	Version      int64  `json:"version"`
 	Deleted      bool   `json:"deleted"`
 	CreatedAt    int64  `json:"created_at"`
+	Trashed      bool   `json:"trashed"`
 }
 
 type MailboxClientBatchIdempotency struct {
@@ -2927,6 +2934,19 @@ type WorkspaceAiTaskResults struct {
 	Result      []byte `json:"result"`
 }
 
+type WorkspaceChangeLog struct {
+	ID             int64       `json:"id"`
+	TenantID       int64       `json:"tenant_id"`
+	ResourceType   string      `json:"resource_type"`
+	ResourceID     int64       `json:"resource_id"`
+	OwnerMailboxID pgtype.Int8 `json:"owner_mailbox_id"`
+	ScopeType      string      `json:"scope_type"`
+	ScopeID        pgtype.Int8 `json:"scope_id"`
+	Version        int32       `json:"version"`
+	Op             string      `json:"op"`
+	CreatedAt      int64       `json:"created_at"`
+}
+
 type WorkspaceDavSourceItems struct {
 	TenantID      int64  `json:"tenant_id"`
 	MailboxID     int64  `json:"mailbox_id"`
@@ -3281,4 +3301,5 @@ type WorkspaceTasks struct {
 	UpdatedAt         int64       `json:"updated_at"`
 	DueDate           pgtype.Date `json:"due_date"`
 	DueTimezone       pgtype.Text `json:"due_timezone"`
+	Version           int32       `json:"version"`
 }

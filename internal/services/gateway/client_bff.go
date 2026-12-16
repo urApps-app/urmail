@@ -48,11 +48,21 @@ var (
 
 // DeltaQuery describes a parsed GET /sync/delta request.
 type DeltaQuery struct {
-	ProfileID int64
-	Cursor    *mailsync.CompositeCursor
-	Limit     int
-	AccountID int64
-	Folder    string
+	ProfileID       int64
+	ProtocolVersion string
+	Collections     []string
+	Cursor          *mailsync.CompositeCursor
+	Limit           int
+	AccountID       int64
+	Folder          string
+}
+
+// SyncResetItem describes a per-collection or per-folder sync reset directive in v1.1.
+type SyncResetItem struct {
+	Collection      string `json:"collection"`
+	LinkedAccountID int64  `json:"linked_account_id,omitempty"`
+	Folder          string `json:"folder,omitempty"`
+	Reason          string `json:"reason"`
 }
 
 // AccountSyncState describes per-account sync status in SyncDeltaResponse.
@@ -64,25 +74,34 @@ type AccountSyncState struct {
 	ResetReason     string `json:"reset_reason,omitempty"`
 }
 
-// SyncChangeItem represents a single message metadata delta entry.
+// SyncChangeItem represents a single delta entry (v1.0 mail metadata or v1.1 multi-collection entry).
 type SyncChangeItem struct {
-	LinkedAccountID int64     `json:"linked_account_id"`
-	Provider        string    `json:"provider"`
-	MessageID       string    `json:"message_id"`
-	Folder          string    `json:"folder"`
+	// v1.1 multi-collection additive fields (omitted on v1.0 mail-only items).
+	Collection string `json:"collection,omitempty"`
+	Op         string `json:"op,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Version    int64  `json:"version,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Data       any    `json:"data,omitempty"`
+
+	LinkedAccountID int64     `json:"linked_account_id,omitempty"`
+	Provider        string    `json:"provider,omitempty"`
+	MessageID       string    `json:"message_id,omitempty"`
+	Folder          string    `json:"folder,omitempty"`
 	UID             int64     `json:"uid,omitempty"`
-	ModSeq          int64     `json:"modseq"`
+	ModSeq          int64     `json:"modseq,omitempty"`
 	Subject         string    `json:"subject,omitempty"`
 	From            string    `json:"from,omitempty"`
 	Snippet         string    `json:"snippet,omitempty"`
 	Flags           []string  `json:"flags,omitempty"`
-	Deleted         bool      `json:"deleted"`
-	ReceivedAt      time.Time `json:"received_at"`
+	Deleted         bool      `json:"deleted,omitempty"`
+	ReceivedAt      time.Time `json:"received_at,omitempty"`
 }
 
 // DeltaResult is returned by ClientSyncBackend.Delta.
 type DeltaResult struct {
 	ResetRequired bool
+	Resets        []SyncResetItem
 	Accounts      []AccountSyncState
 	Changes       []SyncChangeItem
 	HasMore       bool
@@ -97,6 +116,7 @@ type SyncDeltaResponse struct {
 	NextCursor       string             `json:"next_cursor"`
 	HasMore          bool               `json:"has_more"`
 	ResetRequired    bool               `json:"reset_required"`
+	Resets           []SyncResetItem    `json:"resets,omitempty"`
 	Accounts         []AccountSyncState `json:"accounts"`
 	Changes          []SyncChangeItem   `json:"changes"`
 	ServerTime       time.Time          `json:"server_time"`
@@ -407,12 +427,21 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 		accountID = parsed
 	}
 
+	protocolVer := normalizeClientProtocol(c.GetHeader(HeaderClientProtocol))
+	collections, err := parseSyncCollections(c.Query("collections"), protocolVer)
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_COLLECTIONS", "Bad Request", err.Error()))
+		return
+	}
+
 	res, err := h.syncBackend.Delta(c.Request.Context(), DeltaQuery{
-		ProfileID: p.AccountProfileID,
-		Cursor:    decodedCursor,
-		Limit:     limit,
-		AccountID: accountID,
-		Folder:    strings.TrimSpace(c.Query("folder")),
+		ProfileID:       p.AccountProfileID,
+		ProtocolVersion: protocolVer,
+		Collections:     collections,
+		Cursor:          decodedCursor,
+		Limit:           limit,
+		AccountID:       accountID,
+		Folder:          strings.TrimSpace(c.Query("folder")),
 	})
 	if err != nil {
 		problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", err.Error()))
@@ -424,7 +453,11 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 		nextCur.AccountProfileID = p.AccountProfileID
 	}
 	if nextCur.Version == 0 {
-		nextCur.Version = mailsync.CursorVersionV1
+		if protocolVer == ClientProtocolVersion {
+			nextCur.Version = mailsync.CursorVersionV2
+		} else {
+			nextCur.Version = mailsync.CursorVersionV1
+		}
 	}
 	encodedNext, err := h.cursorCodec.Encode(nextCur)
 	if err != nil {
@@ -440,6 +473,17 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 	if changes == nil {
 		changes = []SyncChangeItem{}
 	}
+	hasMore := res.HasMore
+	// Enforce 2 MiB max single delta payload (M0-B2 §2.4).
+	const maxDeltaResponseBytes = 2 << 20
+	for len(changes) > 1 {
+		encoded, mErr := json.Marshal(changes)
+		if mErr != nil || len(encoded) <= maxDeltaResponseBytes {
+			break
+		}
+		changes = changes[:len(changes)/2]
+		hasMore = true
+	}
 	serverTime := res.ServerTime
 	if serverTime.IsZero() {
 		serverTime = h.now().UTC()
@@ -449,8 +493,9 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 		AccountProfileID: p.AccountProfileID,
 		Cursor:           rawCursor,
 		NextCursor:       encodedNext,
-		HasMore:          res.HasMore,
+		HasMore:          hasMore,
 		ResetRequired:    res.ResetRequired,
+		Resets:           res.Resets,
 		Accounts:         accounts,
 		Changes:          changes,
 		ServerTime:       serverTime,

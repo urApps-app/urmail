@@ -17,8 +17,12 @@ import (
 )
 
 const (
-	// CursorVersionV1 is the current CompositeCursor wire schema version.
+	// CursorVersionV1 is the legacy /api/client/v1 mail-only CompositeCursor wire version.
 	CursorVersionV1 = 1
+	// CursorVersionV2 is the /api/client/v1 v1.1 multi-collection CompositeCursor wire version.
+	CursorVersionV2 = 2
+	// MaxCursorPayloadBytes caps encoded JSON cursor size at 8 KiB (M0-B2 §2.2).
+	MaxCursorPayloadBytes = 8192
 )
 
 // Provider identifiers stored per linked_account_id inside CompositeCursor.
@@ -27,7 +31,28 @@ const (
 	ProviderGmail           = "gmail"
 	ProviderMSGraph         = "msgraph"
 	ProviderGenericIMAPSMTP = "generic_imap_smtp"
+	ProviderExternalMail    = "plugin:external-mail"
 )
+
+// FolderCheckpoint stores per-folder IMAP UIDVALIDITY and HIGHESTMODSEQ in v2 cursors.
+type FolderCheckpoint struct {
+	UV uint32 `json:"uv"`
+	MS uint64 `json:"ms"`
+}
+
+// MailAccountCursor holds per-account mail delta checkpoints in CompositeCursor v2.
+type MailAccountCursor struct {
+	Provider  string                      `json:"provider"`
+	Folders   map[string]FolderCheckpoint `json:"folders,omitempty"`
+	FolderSet string                      `json:"folder_set,omitempty"`
+	ListToken string                      `json:"list_token,omitempty"`
+}
+
+// EncodeMailItemID produces the stable opaque v1.1 mail item ID:
+// m:<linked_account_id>:<folder_b64url>:<uidvalidity>:<uid>.
+func EncodeMailItemID(linkedAccountID int64, folder string, uidValidity, uid uint32) string {
+	return fmt.Sprintf("m:%d:%s:%d:%d", linkedAccountID, base64.RawURLEncoding.EncodeToString([]byte(folder)), uidValidity, uid)
+}
 
 // Sentinel errors returned by CursorCodec.
 var (
@@ -60,12 +85,34 @@ type LinkedAccountSpec struct {
 }
 
 // CompositeCursor aggregates native sync states for all linked accounts in a
-// single AccountProfileID.
+// single AccountProfileID (supports both v1 mail-only and v2 full-workspace cursors).
 type CompositeCursor struct {
 	Version          int                          `json:"v"`
 	AccountProfileID int64                        `json:"profile_id"`
-	Accounts         map[int64]AccountCursorState `json:"accounts"`
-	IssuedAt         int64                        `json:"iat"`
+	Accounts         map[int64]AccountCursorState `json:"accounts,omitempty"`
+	IssuedAt         int64                        `json:"iat,omitempty"`
+
+	// v2 multi-collection fields (omitted on v1 cursors for byte-level compatibility).
+	Epoch  int64                       `json:"epoch,omitempty"`
+	Mail   map[int64]MailAccountCursor `json:"mail,omitempty"`
+	Collab int64                       `json:"collab,omitempty"`
+	WS     int64                       `json:"ws,omitempty"`
+	Dir    int64                       `json:"dir,omitempty"`
+	TS     int64                       `json:"ts,omitempty"`
+}
+
+// NewCompositeCursorV2 constructs an empty v2 multi-collection CompositeCursor for profileID.
+func NewCompositeCursorV2(profileID int64, epoch int64, now time.Time) CompositeCursor {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return CompositeCursor{
+		Version:          CursorVersionV2,
+		AccountProfileID: profileID,
+		Epoch:            epoch,
+		Mail:             make(map[int64]MailAccountCursor),
+		TS:               now.UTC().Unix(),
+	}
 }
 
 // NewCompositeCursor constructs an empty v1 CompositeCursor for profileID.
@@ -88,8 +135,28 @@ func (c CompositeCursor) Clone() CompositeCursor {
 		AccountProfileID: c.AccountProfileID,
 		Accounts:         make(map[int64]AccountCursorState, len(c.Accounts)),
 		IssuedAt:         c.IssuedAt,
+		Epoch:            c.Epoch,
+		Collab:           c.Collab,
+		WS:               c.WS,
+		Dir:              c.Dir,
+		TS:               c.TS,
 	}
 	maps.Copy(out.Accounts, c.Accounts)
+	if len(c.Mail) > 0 {
+		out.Mail = make(map[int64]MailAccountCursor, len(c.Mail))
+		for k, v := range c.Mail {
+			mc := MailAccountCursor{
+				Provider:  v.Provider,
+				FolderSet: v.FolderSet,
+				ListToken: v.ListToken,
+			}
+			if len(v.Folders) > 0 {
+				mc.Folders = make(map[string]FolderCheckpoint, len(v.Folders))
+				maps.Copy(mc.Folders, v.Folders)
+			}
+			out.Mail[k] = mc
+		}
+	}
 	return out
 }
 
@@ -245,11 +312,17 @@ func (c *Codec) Encode(cur CompositeCursor) (string, error) {
 	if cur.Version == 0 {
 		cur.Version = CursorVersionV1
 	}
-	if cur.Version != CursorVersionV1 {
+	if cur.Version != CursorVersionV1 && cur.Version != CursorVersionV2 {
 		return "", fmt.Errorf("%w: version %d", ErrUnsupportedVersion, cur.Version)
 	}
-	if cur.IssuedAt == 0 {
-		cur.IssuedAt = c.now().UTC().Unix()
+	if cur.Version == CursorVersionV1 {
+		if cur.IssuedAt == 0 {
+			cur.IssuedAt = c.now().UTC().Unix()
+		}
+	} else {
+		if cur.TS == 0 {
+			cur.TS = c.now().UTC().Unix()
+		}
 	}
 
 	normalized := cur.Clone()
@@ -269,6 +342,9 @@ func (c *Codec) Encode(cur CompositeCursor) (string, error) {
 	payloadBytes, err := json.Marshal(normalized)
 	if err != nil {
 		return "", fmt.Errorf("sync: marshal cursor: %w", err)
+	}
+	if len(payloadBytes) > MaxCursorPayloadBytes {
+		return "", fmt.Errorf("%w: cursor payload exceeds %d bytes", ErrInvalidCursor, MaxCursorPayloadBytes)
 	}
 	encodedPayload := base64.RawURLEncoding.EncodeToString(payloadBytes)
 	sig := computeHMAC(c.secret, encodedPayload)
@@ -298,11 +374,14 @@ func (c *Codec) Decode(token string) (CompositeCursor, error) {
 	if err != nil {
 		return CompositeCursor{}, ErrInvalidCursor
 	}
+	if len(payloadBytes) > MaxCursorPayloadBytes {
+		return CompositeCursor{}, fmt.Errorf("%w: cursor payload exceeds %d bytes", ErrInvalidCursor, MaxCursorPayloadBytes)
+	}
 	var cur CompositeCursor
 	if err := json.Unmarshal(payloadBytes, &cur); err != nil {
 		return CompositeCursor{}, ErrInvalidCursor
 	}
-	if cur.Version != CursorVersionV1 {
+	if cur.Version != CursorVersionV1 && cur.Version != CursorVersionV2 {
 		return CompositeCursor{}, fmt.Errorf("%w: version %d", ErrUnsupportedVersion, cur.Version)
 	}
 	if cur.AccountProfileID <= 0 {

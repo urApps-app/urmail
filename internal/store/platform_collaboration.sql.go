@@ -921,7 +921,7 @@ func (q *Queries) PlatformListCalendarSyncEvents(ctx context.Context, arg Platfo
 }
 
 const platformListChanges = `-- name: PlatformListChanges :many
-SELECT id, tenant_id, mailbox_id, resource_type, resource_id, version, deleted, created_at FROM mailbox_changes
+SELECT id, tenant_id, mailbox_id, resource_type, resource_id, version, deleted, created_at, trashed FROM mailbox_changes
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id > $3
 ORDER BY id
 LIMIT $4
@@ -957,6 +957,7 @@ func (q *Queries) PlatformListChanges(ctx context.Context, arg PlatformListChang
 			&i.Version,
 			&i.Deleted,
 			&i.CreatedAt,
+			&i.Trashed,
 		); err != nil {
 			return nil, err
 		}

@@ -188,6 +188,7 @@ type Querier interface {
 	// happened to insert last. The preference order keeps queue-acceptance rows
 	// (which carry the sender) ahead of later recipient status rows.
 	GetDeliveryEventTenantByQueueID(ctx context.Context, arg GetDeliveryEventTenantByQueueIDParams) (GetDeliveryEventTenantByQueueIDRow, error)
+	GetDirectoryStateVersion(ctx context.Context, tenantID int64) (int64, error)
 	GetDomainByFQDN(ctx context.Context, arg GetDomainByFQDNParams) (GetDomainByFQDNRow, error)
 	GetDomainByID(ctx context.Context, arg GetDomainByIDParams) (GetDomainByIDRow, error)
 	GetDomainOnboardingSnapshot(ctx context.Context, arg GetDomainOnboardingSnapshotParams) (GetDomainOnboardingSnapshotRow, error)
@@ -209,6 +210,7 @@ type Querier interface {
 	GetMailboxEASPingConfig(ctx context.Context, arg GetMailboxEASPingConfigParams) (GetMailboxEASPingConfigRow, error)
 	GetMailboxImportByKey(ctx context.Context, arg GetMailboxImportByKeyParams) (MailboxImportJobs, error)
 	GetMailboxImportJob(ctx context.Context, arg GetMailboxImportJobParams) (MailboxImportJobs, error)
+	GetMinMailboxChangeID(ctx context.Context, arg GetMinMailboxChangeIDParams) (int64, error)
 	GetOnboardingTaskByDomain(ctx context.Context, arg GetOnboardingTaskByDomainParams) (OnboardingTasks, error)
 	GetRecallByEntry(ctx context.Context, arg GetRecallByEntryParams) (RecallRequests, error)
 	GetRecallByID(ctx context.Context, arg GetRecallByIDParams) (RecallRequests, error)
@@ -265,6 +267,7 @@ type Querier interface {
 	ListDomainTLSReports(ctx context.Context, arg ListDomainTLSReportsParams) ([]ListDomainTLSReportsRow, error)
 	ListDomainsByTenant(ctx context.Context, tenantID int64) ([]ListDomainsByTenantRow, error)
 	ListDomainsWorkflowFields(ctx context.Context, tenantID int64) ([]ListDomainsWorkflowFieldsRow, error)
+	ListMailboxChangesAfter(ctx context.Context, arg ListMailboxChangesAfterParams) ([]ListMailboxChangesAfterRow, error)
 	ListMailboxImportItems(ctx context.Context, arg ListMailboxImportItemsParams) ([]MailboxImportItems, error)
 	ListMailboxImportJobs(ctx context.Context, arg ListMailboxImportJobsParams) ([]MailboxImportJobs, error)
 	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error)
@@ -286,6 +289,7 @@ type Querier interface {
 	// other kinds, including live archive grant checks, on the ordinary page path.
 	ListTenantNotifications(ctx context.Context, arg ListTenantNotificationsParams) ([]ListTenantNotificationsRow, error)
 	ListVisibleAnnouncements(ctx context.Context, tenantID int64) ([]Announcements, error)
+	ListWorkspaceChangeLogAfter(ctx context.Context, arg ListWorkspaceChangeLogAfterParams) ([]WorkspaceChangeLog, error)
 	LockEASSendCopy(ctx context.Context, arg LockEASSendCopyParams) (LockEASSendCopyRow, error)
 	LockMailboxBatch(ctx context.Context, arg LockMailboxBatchParams) ([]int64, error)
 	LockMailboxEASSync(ctx context.Context, arg LockMailboxEASSyncParams) error

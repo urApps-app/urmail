@@ -584,28 +584,14 @@ func parseBatchScopedKey(scopedKey string) (int64, string) {
 
 // PGClientSyncBackend is the production PostgreSQL-backed ClientSyncBackend.
 type PGClientSyncBackend struct {
-	pool   *pgxpool.Pool
-	logger *zap.Logger
+	pool      *pgxpool.Pool
+	mailDelta MailDeltaSource
+	logger    *zap.Logger
 }
 
-// Delta lists active linked accounts for query.ProfileID under tenant+profile RLS.
+// Delta serves /api/client/v1/sync/delta for both v1.0 (mail-only) and v1.1 (full workspace).
 func (b *PGClientSyncBackend) Delta(ctx context.Context, query DeltaQuery) (DeltaResult, error) {
-	now := time.Now().UTC()
-	nextCur := mailsync.NewCompositeCursor(query.ProfileID, now)
-	if query.Cursor != nil {
-		nextCur = query.Cursor.Clone()
-		nextCur.IssuedAt = now.Unix()
-	}
-	accounts, err := b.listLinkedAccounts(ctx, query.ProfileID)
-	if err != nil {
-		return DeltaResult{}, err
-	}
-	return DeltaResult{
-		Accounts:   accounts,
-		Changes:    []SyncChangeItem{},
-		NextCursor: nextCur,
-		ServerTime: now,
-	}, nil
+	return b.deltaMultiCollection(ctx, query)
 }
 
 // ApplyBatch executes offline mutations for profileID (expanded in M0-B3).

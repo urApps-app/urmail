@@ -141,6 +141,54 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 				"DROP TABLE IF EXISTS mailbox.client_batch_idempotency",
 			},
 		},
+		{
+			name:     "0282_workspace_change_log",
+			upFile:   "0282_workspace_change_log.up.sql",
+			downFile: "0282_workspace_change_log.down.sql",
+			upContains: []string{
+				"workspace.tasks",
+				"ADD COLUMN IF NOT EXISTS version",
+				"workspace.change_log",
+				"FORCE ROW LEVEL SECURITY",
+				"pg_notify('urmail_client_events'",
+				"trg_workspace_tasks_change_log",
+				"trg_workspace_notes_change_log",
+				"trg_workspace_notifications_change_log",
+			},
+			downContains: []string{
+				"DROP TABLE IF EXISTS workspace.change_log",
+				"DROP COLUMN IF EXISTS version",
+			},
+		},
+		{
+			name:     "0283_directory_state",
+			upFile:   "0283_directory_state.up.sql",
+			downFile: "0283_directory_state.down.sql",
+			upContains: []string{
+				"identity.directory_state",
+				"FORCE ROW LEVEL SECURITY",
+				"identity.bump_directory_state",
+				"pg_notify('urmail_client_events'",
+			},
+			downContains: []string{
+				"DROP TABLE IF EXISTS identity.directory_state",
+				"DROP FUNCTION IF EXISTS identity.bump_directory_state",
+			},
+		},
+		{
+			name:     "0284_mailbox_changes_notify",
+			upFile:   "0284_mailbox_changes_notify.up.sql",
+			downFile: "0284_mailbox_changes_notify.down.sql",
+			upContains: []string{
+				"public.mailbox_changes",
+				"ADD COLUMN IF NOT EXISTS trashed",
+				"pg_notify('urmail_client_events'",
+			},
+			downContains: []string{
+				"DROP TRIGGER IF EXISTS trg_public_mailbox_changes_notify",
+				"DROP COLUMN IF EXISTS trashed",
+			},
+		},
 	}
 
 	for _, tc := range cases {
