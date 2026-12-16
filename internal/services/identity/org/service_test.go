@@ -37,8 +37,13 @@ func newMemoryStore() *memoryStore {
 }
 
 func (m *memoryStore) addMailbox(id, domainID int64, address, displayName string) {
+	m.addMailboxInTenant(DefaultTenantID, id, domainID, address, displayName)
+}
+
+func (m *memoryStore) addMailboxInTenant(tenantID, id, domainID int64, address, displayName string) {
 	m.mailboxes[id] = DirectoryMember{
 		MailboxID:   id,
+		TenantID:    tenantID,
 		DomainID:    domainID,
 		Address:     address,
 		DisplayName: displayName,
@@ -55,9 +60,9 @@ func (m *memoryStore) ListDepartments(_ context.Context, tenantID int64) ([]Depa
 	return out, nil
 }
 
-func (m *memoryStore) GetDepartment(_ context.Context, id int64) (*Department, error) {
+func (m *memoryStore) GetDepartment(_ context.Context, tenantID, id int64) (*Department, error) {
 	d, ok := m.depts[id]
-	if !ok {
+	if !ok || d.TenantID != tenantID {
 		return nil, ErrNotFound
 	}
 	cp := d
@@ -77,8 +82,8 @@ func (m *memoryStore) CreateDepartment(_ context.Context, dept *Department) (*De
 	return &cp, nil
 }
 
-func (m *memoryStore) UpdateDepartment(_ context.Context, dept *Department) (*Department, error) {
-	if _, ok := m.depts[dept.ID]; !ok {
+func (m *memoryStore) UpdateDepartment(_ context.Context, tenantID int64, dept *Department) (*Department, error) {
+	if existing, ok := m.depts[dept.ID]; !ok || existing.TenantID != tenantID {
 		return nil, ErrNotFound
 	}
 	for _, existing := range m.depts {
@@ -91,8 +96,8 @@ func (m *memoryStore) UpdateDepartment(_ context.Context, dept *Department) (*De
 	return &cp, nil
 }
 
-func (m *memoryStore) DeleteDepartment(_ context.Context, id int64) error {
-	if _, ok := m.depts[id]; !ok {
+func (m *memoryStore) DeleteDepartment(_ context.Context, tenantID, id int64) error {
+	if existing, ok := m.depts[id]; !ok || existing.TenantID != tenantID {
 		return ErrNotFound
 	}
 	delete(m.depts, id)
@@ -100,10 +105,13 @@ func (m *memoryStore) DeleteDepartment(_ context.Context, id int64) error {
 	return nil
 }
 
-func (m *memoryStore) ListDepartmentMembers(_ context.Context, departmentID int64) ([]DepartmentMember, error) {
+func (m *memoryStore) ListDepartmentMembers(_ context.Context, tenantID, departmentID int64) ([]DepartmentMember, error) {
+	if d, ok := m.depts[departmentID]; !ok || d.TenantID != tenantID {
+		return nil, ErrNotFound
+	}
 	out := make([]DepartmentMember, 0, len(m.deptMembers[departmentID]))
 	for _, mem := range m.deptMembers[departmentID] {
-		if mb, ok := m.mailboxes[mem.MailboxID]; ok {
+		if mb, ok := m.mailboxes[mem.MailboxID]; ok && mb.TenantID == tenantID {
 			mem.Address = mb.Address
 			mem.DisplayName = mb.DisplayName
 		}
@@ -113,8 +121,11 @@ func (m *memoryStore) ListDepartmentMembers(_ context.Context, departmentID int6
 	return out, nil
 }
 
-func (m *memoryStore) UpsertDepartmentMember(_ context.Context, member *DepartmentMember) (*DepartmentMember, error) {
-	if _, ok := m.mailboxes[member.MailboxID]; !ok {
+func (m *memoryStore) UpsertDepartmentMember(_ context.Context, tenantID int64, member *DepartmentMember) (*DepartmentMember, error) {
+	if d, ok := m.depts[member.DepartmentID]; !ok || d.TenantID != tenantID {
+		return nil, ErrNotFound
+	}
+	if mb, ok := m.mailboxes[member.MailboxID]; !ok || mb.TenantID != tenantID {
 		return nil, ErrInvalidInput
 	}
 	if m.deptMembers[member.DepartmentID] == nil {
@@ -125,7 +136,10 @@ func (m *memoryStore) UpsertDepartmentMember(_ context.Context, member *Departme
 	return &cp, nil
 }
 
-func (m *memoryStore) DeleteDepartmentMember(_ context.Context, departmentID, mailboxID int64) error {
+func (m *memoryStore) DeleteDepartmentMember(_ context.Context, tenantID, departmentID, mailboxID int64) error {
+	if d, ok := m.depts[departmentID]; !ok || d.TenantID != tenantID {
+		return ErrNotFound
+	}
 	members := m.deptMembers[departmentID]
 	if members == nil {
 		return ErrNotFound
@@ -158,9 +172,9 @@ func (m *memoryStore) ListGroups(_ context.Context, tenantID int64) ([]Group, er
 	return out, nil
 }
 
-func (m *memoryStore) GetGroup(_ context.Context, id int64) (*Group, error) {
+func (m *memoryStore) GetGroup(_ context.Context, tenantID, id int64) (*Group, error) {
 	g, ok := m.groups[id]
-	if !ok {
+	if !ok || g.TenantID != tenantID {
 		return nil, ErrNotFound
 	}
 	cp := g
@@ -183,8 +197,8 @@ func (m *memoryStore) CreateGroup(_ context.Context, grp *Group) (*Group, error)
 	return &cp, nil
 }
 
-func (m *memoryStore) UpdateGroup(_ context.Context, grp *Group) (*Group, error) {
-	if _, ok := m.groups[grp.ID]; !ok {
+func (m *memoryStore) UpdateGroup(_ context.Context, tenantID int64, grp *Group) (*Group, error) {
+	if existing, ok := m.groups[grp.ID]; !ok || existing.TenantID != tenantID {
 		return nil, ErrNotFound
 	}
 	for _, existing := range m.groups {
@@ -203,8 +217,8 @@ func (m *memoryStore) UpdateGroup(_ context.Context, grp *Group) (*Group, error)
 	return &cp, nil
 }
 
-func (m *memoryStore) DeleteGroup(_ context.Context, id int64) error {
-	if _, ok := m.groups[id]; !ok {
+func (m *memoryStore) DeleteGroup(_ context.Context, tenantID, id int64) error {
+	if existing, ok := m.groups[id]; !ok || existing.TenantID != tenantID {
 		return ErrNotFound
 	}
 	delete(m.groups, id)
@@ -212,10 +226,13 @@ func (m *memoryStore) DeleteGroup(_ context.Context, id int64) error {
 	return nil
 }
 
-func (m *memoryStore) ListGroupMembers(_ context.Context, groupID int64) ([]GroupMember, error) {
+func (m *memoryStore) ListGroupMembers(_ context.Context, tenantID, groupID int64) ([]GroupMember, error) {
+	if g, ok := m.groups[groupID]; !ok || g.TenantID != tenantID {
+		return nil, ErrNotFound
+	}
 	out := make([]GroupMember, 0, len(m.groupMembers[groupID]))
 	for _, mem := range m.groupMembers[groupID] {
-		if mb, ok := m.mailboxes[mem.MailboxID]; ok {
+		if mb, ok := m.mailboxes[mem.MailboxID]; ok && mb.TenantID == tenantID {
 			mem.Address = mb.Address
 			mem.DisplayName = mb.DisplayName
 		}
@@ -225,8 +242,11 @@ func (m *memoryStore) ListGroupMembers(_ context.Context, groupID int64) ([]Grou
 	return out, nil
 }
 
-func (m *memoryStore) UpsertGroupMember(_ context.Context, member *GroupMember) (*GroupMember, error) {
-	if _, ok := m.mailboxes[member.MailboxID]; !ok {
+func (m *memoryStore) UpsertGroupMember(_ context.Context, tenantID int64, member *GroupMember) (*GroupMember, error) {
+	if g, ok := m.groups[member.GroupID]; !ok || g.TenantID != tenantID {
+		return nil, ErrNotFound
+	}
+	if mb, ok := m.mailboxes[member.MailboxID]; !ok || mb.TenantID != tenantID {
 		return nil, ErrInvalidInput
 	}
 	if m.groupMembers[member.GroupID] == nil {
@@ -237,7 +257,10 @@ func (m *memoryStore) UpsertGroupMember(_ context.Context, member *GroupMember) 
 	return &cp, nil
 }
 
-func (m *memoryStore) DeleteGroupMember(_ context.Context, groupID, mailboxID int64) error {
+func (m *memoryStore) DeleteGroupMember(_ context.Context, tenantID, groupID, mailboxID int64) error {
+	if g, ok := m.groups[groupID]; !ok || g.TenantID != tenantID {
+		return ErrNotFound
+	}
 	members := m.groupMembers[groupID]
 	if members == nil {
 		return ErrNotFound
@@ -289,10 +312,21 @@ func (m *memoryStore) GetMailboxSummary(_ context.Context, mailboxID int64) (*Di
 	return &mb, nil
 }
 
-func (m *memoryStore) ListActiveDirectoryMembers(_ context.Context, _ int64, departmentID, groupID *int64, query string) ([]DirectoryMember, error) {
+func (m *memoryStore) GetMailboxTenant(_ context.Context, mailboxID int64) (int64, error) {
+	mb, ok := m.mailboxes[mailboxID]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	return mb.TenantID, nil
+}
+
+func (m *memoryStore) ListActiveDirectoryMembers(_ context.Context, tenantID int64, departmentID, groupID *int64, query string) ([]DirectoryMember, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var out []DirectoryMember
 	for _, mb := range m.mailboxes {
+		if mb.TenantID != tenantID {
+			continue
+		}
 		if departmentID != nil {
 			if _, ok := m.deptMembers[*departmentID][mb.MailboxID]; !ok {
 				continue
@@ -324,14 +358,14 @@ func TestDepartmentCyclePreventionAndTree(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	eng, err := svc.CreateDepartment(ctx, CreateDepartmentInput{
+	eng, err := svc.CreateDepartment(ctx, DefaultTenantID, CreateDepartmentInput{
 		Name:      "Engineering",
 		SortOrder: 1,
 	})
 	if err != nil {
 		t.Fatalf("create eng: %v", err)
 	}
-	platform, err := svc.CreateDepartment(ctx, CreateDepartmentInput{
+	platform, err := svc.CreateDepartment(ctx, DefaultTenantID, CreateDepartmentInput{
 		Name:      "Platform",
 		ParentID:  &eng.ID,
 		SortOrder: 2,
@@ -339,7 +373,7 @@ func TestDepartmentCyclePreventionAndTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create platform: %v", err)
 	}
-	infra, err := svc.CreateDepartment(ctx, CreateDepartmentInput{
+	infra, err := svc.CreateDepartment(ctx, DefaultTenantID, CreateDepartmentInput{
 		Name:      "Infra",
 		ParentID:  &platform.ID,
 		SortOrder: 3,
@@ -349,17 +383,17 @@ func TestDepartmentCyclePreventionAndTree(t *testing.T) {
 	}
 
 	// Self-parent loop
-	if _, err := svc.UpdateDepartment(ctx, eng.ID, UpdateDepartmentInput{ParentID: &eng.ID}); !errors.Is(err, ErrCycleDetected) {
+	if _, err := svc.UpdateDepartment(ctx, DefaultTenantID, eng.ID, UpdateDepartmentInput{ParentID: &eng.ID}); !errors.Is(err, ErrCycleDetected) {
 		t.Fatalf("expected ErrCycleDetected on self-parent, got %v", err)
 	}
 
 	// 3-node ancestor loop: eng.parent = infra
-	if _, err := svc.UpdateDepartment(ctx, eng.ID, UpdateDepartmentInput{ParentID: &infra.ID}); !errors.Is(err, ErrCycleDetected) {
+	if _, err := svc.UpdateDepartment(ctx, DefaultTenantID, eng.ID, UpdateDepartmentInput{ParentID: &infra.ID}); !errors.Is(err, ErrCycleDetected) {
 		t.Fatalf("expected ErrCycleDetected on ancestor loop, got %v", err)
 	}
 
 	// Assign member & verify tree
-	if _, err := svc.AssignDepartmentMember(ctx, AssignDepartmentMemberInput{
+	if _, err := svc.AssignDepartmentMember(ctx, DefaultTenantID, AssignDepartmentMemberInput{
 		DepartmentID: infra.ID,
 		MailboxID:    10,
 		Title:        "Staff SRE",
@@ -378,10 +412,10 @@ func TestDepartmentCyclePreventionAndTree(t *testing.T) {
 	}
 
 	// Remove member
-	if err := svc.RemoveDepartmentMember(ctx, infra.ID, 10); err != nil {
+	if err := svc.RemoveDepartmentMember(ctx, DefaultTenantID, infra.ID, 10); err != nil {
 		t.Fatalf("remove member: %v", err)
 	}
-	members, err := svc.ListDepartmentMembers(ctx, infra.ID)
+	members, err := svc.ListDepartmentMembers(ctx, DefaultTenantID, infra.ID)
 	if err != nil || len(members) != 0 {
 		t.Fatalf("expected 0 members, got %d (err=%v)", len(members), err)
 	}
@@ -398,7 +432,7 @@ func TestGroupAliasValidationAndMembership(t *testing.T) {
 
 	// Invalid alias email
 	badAlias := "not-an-email"
-	if _, err := svc.CreateGroup(ctx, CreateGroupInput{
+	if _, err := svc.CreateGroup(ctx, DefaultTenantID, CreateGroupInput{
 		Name:       "Bad",
 		AliasEmail: &badAlias,
 	}); !errors.Is(err, ErrInvalidAlias) {
@@ -406,7 +440,7 @@ func TestGroupAliasValidationAndMembership(t *testing.T) {
 	}
 
 	// sync_alias=true without alias_email
-	if _, err := svc.CreateGroup(ctx, CreateGroupInput{
+	if _, err := svc.CreateGroup(ctx, DefaultTenantID, CreateGroupInput{
 		Name:      "NoAliasSync",
 		SyncAlias: true,
 	}); !errors.Is(err, ErrInvalidAlias) {
@@ -416,7 +450,7 @@ func TestGroupAliasValidationAndMembership(t *testing.T) {
 	// Valid group
 	alias := "Eng@Example.com"
 	domID := int64(1)
-	grp, err := svc.CreateGroup(ctx, CreateGroupInput{
+	grp, err := svc.CreateGroup(ctx, DefaultTenantID, CreateGroupInput{
 		Name:       "Engineering All",
 		AliasEmail: &alias,
 		DomainID:   &domID,
@@ -430,7 +464,7 @@ func TestGroupAliasValidationAndMembership(t *testing.T) {
 	}
 
 	// Invalid role rejected
-	if _, err := svc.AddGroupMember(ctx, AddGroupMemberInput{
+	if _, err := svc.AddGroupMember(ctx, DefaultTenantID, AddGroupMemberInput{
 		GroupID:   grp.ID,
 		MailboxID: 1,
 		Role:      "superboss",
@@ -438,14 +472,14 @@ func TestGroupAliasValidationAndMembership(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput for invalid role, got %v", err)
 	}
 
-	if _, err := svc.AddGroupMember(ctx, AddGroupMemberInput{
+	if _, err := svc.AddGroupMember(ctx, DefaultTenantID, AddGroupMemberInput{
 		GroupID:   grp.ID,
 		MailboxID: 1,
 		Role:      GroupRoleOwner,
 	}); err != nil {
 		t.Fatalf("AddGroupMember: %v", err)
 	}
-	members, err := svc.ListGroupMembers(ctx, grp.ID)
+	members, err := svc.ListGroupMembers(ctx, DefaultTenantID, grp.ID)
 	if err != nil || len(members) != 1 || members[0].Role != GroupRoleOwner {
 		t.Fatalf("unexpected group members: %+v (err=%v)", members, err)
 	}
@@ -468,12 +502,12 @@ func TestDirectoryVisibilityPolicies(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	eng, _ := svc.CreateDepartment(ctx, CreateDepartmentInput{Name: "Eng"})
-	sales, _ := svc.CreateDepartment(ctx, CreateDepartmentInput{Name: "Sales"})
-	_, _ = svc.AssignDepartmentMember(ctx, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 1})
-	_, _ = svc.AssignDepartmentMember(ctx, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 2})
-	_, _ = svc.AssignDepartmentMember(ctx, AssignDepartmentMemberInput{DepartmentID: sales.ID, MailboxID: 3})
-	_, _ = svc.AssignDepartmentMember(ctx, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 4})
+	eng, _ := svc.CreateDepartment(ctx, DefaultTenantID, CreateDepartmentInput{Name: "Eng"})
+	sales, _ := svc.CreateDepartment(ctx, DefaultTenantID, CreateDepartmentInput{Name: "Sales"})
+	_, _ = svc.AssignDepartmentMember(ctx, DefaultTenantID, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 1})
+	_, _ = svc.AssignDepartmentMember(ctx, DefaultTenantID, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 2})
+	_, _ = svc.AssignDepartmentMember(ctx, DefaultTenantID, AssignDepartmentMemberInput{DepartmentID: sales.ID, MailboxID: 3})
+	_, _ = svc.AssignDepartmentMember(ctx, DefaultTenantID, AssignDepartmentMemberInput{DepartmentID: eng.ID, MailboxID: 4})
 
 	// 1. Policy: all
 	allMembers, err := svc.ListVisibleDirectoryMembers(ctx, 1, nil, nil, "")
@@ -512,5 +546,160 @@ func TestDirectoryVisibilityPolicies(t *testing.T) {
 	// 4. Invalid policy rejected
 	if _, err := svc.UpdateDirectorySettings(ctx, "invalid"); !errors.Is(err, ErrInvalidPolicy) {
 		t.Fatalf("expected ErrInvalidPolicy, got %v", err)
+	}
+}
+
+func TestTenantScopedOrgMutationsAndMembership(t *testing.T) {
+	ctx := context.Background()
+	st := newMemoryStore()
+	st.addMailboxInTenant(1, 10, 1, "a@one.test", "A")
+	st.addMailboxInTenant(2, 20, 2, "b@two.test", "B")
+	svc, err := NewService(st)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	deptA, err := svc.CreateDepartment(ctx, 1, CreateDepartmentInput{Name: "Eng"})
+	if err != nil {
+		t.Fatalf("create dept A: %v", err)
+	}
+	deptB, err := svc.CreateDepartment(ctx, 2, CreateDepartmentInput{Name: "Ops", TenantID: 1})
+	if err != nil {
+		t.Fatalf("create dept B: %v", err)
+	}
+	if deptB.TenantID != 2 {
+		t.Fatalf("body tenant_id was trusted: deptB tenant=%d", deptB.TenantID)
+	}
+	grpA, err := svc.CreateGroup(ctx, 1, CreateGroupInput{Name: "Eng All"})
+	if err != nil {
+		t.Fatalf("create group A: %v", err)
+	}
+	grpB, err := svc.CreateGroup(ctx, 2, CreateGroupInput{Name: "Ops All", TenantID: 1})
+	if err != nil {
+		t.Fatalf("create group B: %v", err)
+	}
+	if grpB.TenantID != 2 {
+		t.Fatalf("body tenant_id was trusted: grpB tenant=%d", grpB.TenantID)
+	}
+
+	renamed := "Hacked"
+	if _, err := svc.GetDepartment(ctx, 2, deptA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant GetDepartment = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.UpdateDepartment(ctx, 2, deptA.ID, UpdateDepartmentInput{Name: &renamed}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant UpdateDepartment = %v, want ErrNotFound", err)
+	}
+	if err := svc.DeleteDepartment(ctx, 2, deptA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant DeleteDepartment = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.ListDepartmentMembers(ctx, 2, deptA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant ListDepartmentMembers = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.AssignDepartmentMember(ctx, 2, AssignDepartmentMemberInput{DepartmentID: deptA.ID, MailboxID: 20}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant department assignment = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.AssignDepartmentMember(ctx, 2, AssignDepartmentMemberInput{DepartmentID: deptB.ID, MailboxID: 10}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant mailbox assignment = %v, want ErrNotFound", err)
+	}
+	if err := svc.RemoveDepartmentMember(ctx, 2, deptA.ID, 10); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant RemoveDepartmentMember = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.GetGroup(ctx, 2, grpA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant GetGroup = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.UpdateGroup(ctx, 2, grpA.ID, UpdateGroupInput{Name: &renamed}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant UpdateGroup = %v, want ErrNotFound", err)
+	}
+	if err := svc.DeleteGroup(ctx, 2, grpA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant DeleteGroup = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.ListGroupMembers(ctx, 2, grpA.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant ListGroupMembers = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.AddGroupMember(ctx, 2, AddGroupMemberInput{GroupID: grpA.ID, MailboxID: 20}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant group assignment = %v, want ErrNotFound", err)
+	}
+	if _, err := svc.AddGroupMember(ctx, 2, AddGroupMemberInput{GroupID: grpB.ID, MailboxID: 10}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant mailbox group assignment = %v, want ErrNotFound", err)
+	}
+	if err := svc.RemoveGroupMember(ctx, 2, grpA.ID, 10); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant RemoveGroupMember = %v, want ErrNotFound", err)
+	}
+
+	// Tenant 1 objects survive the cross-tenant attempts unchanged.
+	got, err := svc.GetDepartment(ctx, 1, deptA.ID)
+	if err != nil || got.Name != "Eng" {
+		t.Fatalf("tenant 1 department mutated: %+v err=%v", got, err)
+	}
+	if _, err := svc.GetGroup(ctx, 1, grpA.ID); err != nil {
+		t.Fatalf("tenant 1 group missing after cross-tenant attempts: %v", err)
+	}
+	deptsB, err := svc.ListDepartments(ctx, 2)
+	if err != nil || len(deptsB) != 1 || deptsB[0].ID != deptB.ID {
+		t.Fatalf("tenant 2 departments leaked: %+v err=%v", deptsB, err)
+	}
+	groupsB, err := svc.ListGroups(ctx, 2)
+	if err != nil || len(groupsB) != 1 || groupsB[0].ID != grpB.ID {
+		t.Fatalf("tenant 2 groups leaked: %+v err=%v", groupsB, err)
+	}
+
+	// Same-tenant assignment continues to work.
+	if _, err := svc.AssignDepartmentMember(ctx, 2, AssignDepartmentMemberInput{DepartmentID: deptB.ID, MailboxID: 20}); err != nil {
+		t.Fatalf("own-tenant department assignment: %v", err)
+	}
+	if _, err := svc.AddGroupMember(ctx, 2, AddGroupMemberInput{GroupID: grpB.ID, MailboxID: 20}); err != nil {
+		t.Fatalf("own-tenant group assignment: %v", err)
+	}
+	if err := svc.RemoveDepartmentMember(ctx, 2, deptB.ID, 20); err != nil {
+		t.Fatalf("own-tenant RemoveDepartmentMember: %v", err)
+	}
+	if err := svc.RemoveGroupMember(ctx, 2, grpB.ID, 20); err != nil {
+		t.Fatalf("own-tenant RemoveGroupMember: %v", err)
+	}
+
+	if _, err := svc.ListDepartments(ctx, 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("missing tenant ListDepartments = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestDirectoryVisibilityScopesToViewerTenant(t *testing.T) {
+	ctx := context.Background()
+	st := newMemoryStore()
+	st.addMailboxInTenant(1, 1, 1, "alice@one.test", "Alice")
+	st.addMailboxInTenant(1, 2, 1, "bob@one.test", "Bob")
+	st.addMailboxInTenant(2, 3, 2, "carol@two.test", "Carol")
+	svc, err := NewService(st)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	eng1, _ := svc.CreateDepartment(ctx, 1, CreateDepartmentInput{Name: "Eng One"})
+	eng2, _ := svc.CreateDepartment(ctx, 2, CreateDepartmentInput{Name: "Eng Two"})
+	_, _ = svc.AssignDepartmentMember(ctx, 1, AssignDepartmentMemberInput{DepartmentID: eng1.ID, MailboxID: 1})
+	_, _ = svc.AssignDepartmentMember(ctx, 2, AssignDepartmentMemberInput{DepartmentID: eng2.ID, MailboxID: 3})
+
+	// Visibility policy "all" must still only list the viewer's tenant.
+	members2, err := svc.ListVisibleDirectoryMembers(ctx, 3, nil, nil, "")
+	if err != nil {
+		t.Fatalf("tenant 2 directory: %v", err)
+	}
+	if len(members2) != 1 || members2[0].MailboxID != 3 || members2[0].TenantID != 2 {
+		t.Fatalf("tenant 2 viewer saw foreign directory members: %+v", members2)
+	}
+	if members2[0].Address == "alice@one.test" || members2[0].Address == "bob@one.test" {
+		t.Fatalf("default-tenant address leaked: %+v", members2)
+	}
+	// A foreign department filter must not leak members of the other tenant.
+	if foreign, err := svc.ListVisibleDirectoryMembers(ctx, 3, &eng1.ID, nil, ""); err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign department filter returned %d members (err=%v)", len(foreign), err)
+	}
+
+	members1, err := svc.ListVisibleDirectoryMembers(ctx, 1, nil, nil, "")
+	if err != nil || len(members1) != 2 {
+		t.Fatalf("tenant 1 directory: %d (err=%v)", len(members1), err)
+	}
+	for _, m := range members1 {
+		if m.TenantID != 1 {
+			t.Fatalf("tenant 1 viewer saw tenant %d member: %+v", m.TenantID, m)
+		}
 	}
 }

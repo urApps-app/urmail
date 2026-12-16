@@ -30,6 +30,7 @@ var (
 	errMailboxNotFound         = errors.New("mailbox not found")
 	errAdminMailboxRequired    = errors.New("administrator requires a hosted mailbox")
 	errLastSuperAdminProtected = errors.New("last active super admin cannot be removed or demoted")
+	errAdminDomainForbidden    = errors.New("administrator mailbox domain is outside caller scope")
 )
 
 // AdminRecord is the JSON representation of a platform administrator.
@@ -85,6 +86,11 @@ type AdminCreateInput struct {
 	DomainScope         string
 	AllowedDomainIDs    []int64
 	CreatedBy           int64
+	// Caller scope is carried into the store transaction so the mailbox domain
+	// predicate is enforced atomically, not only at the HTTP boundary.
+	CallerIsSuperAdmin     bool
+	CallerDomainScope      string
+	CallerAllowedDomainIDs []int64
 }
 
 type mailboxPasswordResetter interface {
@@ -104,7 +110,11 @@ type AdminUpdateInput struct {
 
 // AdminsHandler serves /api/v1/admins endpoints.
 type AdminsHandler struct {
-	Store AdminStore
+	Store        AdminStore
+	PlatformPool *db.Pool
+	// StepUpVerifier validates the X-UrMail-Step-Up token; nil uses the local
+	// verifier bound to the authenticated caller.
+	StepUpVerifier func(ctx context.Context, r *http.Request, stepUpToken string) (string, error)
 }
 
 // NewAdminsHandler constructs an AdminsHandler backed by Pool.
@@ -112,7 +122,79 @@ func NewAdminsHandler(pool *db.Pool) *AdminsHandler {
 	if pool == nil {
 		return &AdminsHandler{}
 	}
-	return &AdminsHandler{Store: &pgAdminStore{pool: pool}}
+	return &AdminsHandler{Store: &pgAdminStore{pool: pool}, PlatformPool: pool}
+}
+
+// requireStepUp enforces fresh re-authentication for every administrator
+// lifecycle mutation. The token must have been issued to the authenticated
+// caller; missing or invalid tokens fail closed before any store access.
+func (h *AdminsHandler) requireStepUp(c *gin.Context) bool {
+	access := middleware.GetAdminAccess(c)
+	userID, ok := middleware.GetUserID(c)
+	if !ok || userID <= 0 || access == nil {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return false
+	}
+	tok := strings.TrimSpace(c.GetHeader("X-UrMail-Step-Up"))
+	if tok == "" {
+		tok = strings.TrimSpace(c.GetHeader("X-Step-Up-Token"))
+	}
+	if tok == "" {
+		authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
+		return false
+	}
+	verifier := h.StepUpVerifier
+	if verifier == nil {
+		verifier = NewLocalStepUpVerifier()
+	}
+	if _, err := verifier(WithStepUpUserID(c.Request.Context(), userID), c.Request, tok); err != nil {
+		authError(c, http.StatusForbidden, "STEP_UP_INVALID")
+		return false
+	}
+	return true
+}
+
+// enforceCreateAdminDomainScope rejects administrator creation that would bind
+// or provision a mailbox outside the caller's allowed domain scope before the
+// store is reached. The store transaction repeats the check defensively.
+func (h *AdminsHandler) enforceCreateAdminDomainScope(c *gin.Context, mailboxID int64, email string) bool {
+	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil {
+		return true
+	}
+	ctx := platformScoped(c.Request.Context())
+	var domainID int64
+	if mailboxID > 0 {
+		err := h.PlatformPool.QueryRow(ctx,
+			`SELECT domain_id FROM public.mailboxes WHERE id = $1 AND status = 'active'`, mailboxID,
+		).Scan(&domainID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true // the store reports errMailboxNotFound
+		}
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return false
+		}
+	} else {
+		_, domainFQDN, hasAt := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
+		if !hasAt || domainFQDN == "" {
+			return true
+		}
+		err := h.PlatformPool.QueryRow(ctx,
+			`SELECT id FROM public.domains WHERE lower(fqdn) = lower($1) AND status = 'active'`, domainFQDN,
+		).Scan(&domainID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true // the store resolves the missing mailbox/domain
+		}
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return false
+		}
+	}
+	if domainID <= 0 || domainAllowed(c, domainID) {
+		return true
+	}
+	authError(c, http.StatusForbidden, "DOMAIN_OUT_OF_SCOPE")
+	return false
 }
 
 func presetOptions() []AdminPresetOption {
@@ -198,6 +280,9 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	if !h.requireStepUp(c) {
+		return
+	}
 	var req createAdminRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
@@ -225,6 +310,9 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 	}
 	if !callerMayGrant(c, isSuper, perms, domainScope, domainIDs) {
 		authError(c, http.StatusForbidden, "PRIVILEGE_ESCALATION_DENIED")
+		return
+	}
+	if !h.enforceCreateAdminDomainScope(c, req.MailboxID, email) {
 		return
 	}
 
@@ -256,7 +344,7 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		}
 	}
 	actorID, _ := middleware.GetUserID(c)
-	created, err := h.Store.CreateAdmin(c.Request.Context(), AdminCreateInput{
+	createInput := AdminCreateInput{
 		MailboxID:           req.MailboxID,
 		Email:               email,
 		DisplayName:         strings.TrimSpace(req.DisplayName),
@@ -268,7 +356,13 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		DomainScope:         domainScope,
 		AllowedDomainIDs:    domainIDs,
 		CreatedBy:           actorID,
-	})
+	}
+	if access := middleware.GetAdminAccess(c); access != nil {
+		createInput.CallerIsSuperAdmin = access.IsSuperAdmin
+		createInput.CallerDomainScope = access.DomainScope
+		createInput.CallerAllowedDomainIDs = append([]int64(nil), access.AllowedDomainIDs...)
+	}
+	created, err := h.Store.CreateAdmin(c.Request.Context(), createInput)
 	if errors.Is(err, errMailboxNotFound) {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
 		return
@@ -279,6 +373,10 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 	}
 	if errors.Is(err, errAdminExists) {
 		authError(c, http.StatusConflict, "ADMIN_ALREADY_EXISTS")
+		return
+	}
+	if errors.Is(err, errAdminDomainForbidden) {
+		authError(c, http.StatusForbidden, "DOMAIN_OUT_OF_SCOPE")
 		return
 	}
 	if err != nil {
@@ -302,6 +400,9 @@ type updateAdminRequest struct {
 func (h *AdminsHandler) Update(c *gin.Context) {
 	if h.Store == nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if !h.requireStepUp(c) {
 		return
 	}
 	targetID, ok := parseAdminIDParam(c)
@@ -399,6 +500,9 @@ func (h *AdminsHandler) ResetPassword(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	if !h.requireStepUp(c) {
+		return
+	}
 	targetID, ok := parseAdminIDParam(c)
 	if !ok {
 		return
@@ -445,6 +549,9 @@ func (h *AdminsHandler) ResetMFA(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	if !h.requireStepUp(c) {
+		return
+	}
 	targetID, ok := parseAdminIDParam(c)
 	if !ok {
 		return
@@ -470,6 +577,9 @@ func (h *AdminsHandler) RevokeSessions(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
+	if !h.requireStepUp(c) {
+		return
+	}
 	targetID, ok := parseAdminIDParam(c)
 	if !ok {
 		return
@@ -493,6 +603,9 @@ func (h *AdminsHandler) RevokeSessions(c *gin.Context) {
 func (h *AdminsHandler) Delete(c *gin.Context) {
 	if h.Store == nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if !h.requireStepUp(c) {
 		return
 	}
 	targetID, ok := parseAdminIDParam(c)
@@ -623,6 +736,32 @@ func domainScopeSubset(access *middleware.AdminAccess, targetScope string, targe
 	}
 	for _, id := range targetDomainIDs {
 		if !slices.Contains(access.AllowedDomainIDs, id) {
+			return false
+		}
+	}
+	return true
+}
+
+func callerMayGrantDomain(in AdminCreateInput, domainID int64) bool {
+	if in.CallerIsSuperAdmin || in.CallerDomainScope == "" || in.CallerDomainScope == rbac.DomainScopeAll {
+		return true
+	}
+	if in.CallerDomainScope != rbac.DomainScopeSelected {
+		return false
+	}
+	return slices.Contains(in.CallerAllowedDomainIDs, domainID)
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, v := range a {
+		set[v] = struct{}{}
+	}
+	for _, v := range b {
+		if _, ok := set[v]; !ok {
 			return false
 		}
 	}
@@ -762,18 +901,27 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 			mboxMFAEnabled    bool
 			mboxMFASecret     pgtype.Text
 			mboxRecoveryCodes []byte
+			mboxDomainID      int64
+			mboxTenantID      int64
+			domainTenantID    int64
 		)
 		mbErr := tx.QueryRow(ctx,
-			`SELECT address, COALESCE(display_name, ''), mfa_enabled, mfa_secret, COALESCE(mfa_recovery_codes, '[]'::jsonb)
-			 FROM public.mailboxes
-			 WHERE id = $1 AND status = 'active'`,
+			`SELECT m.address, COALESCE(m.display_name, ''), m.mfa_enabled, m.mfa_secret, COALESCE(m.mfa_recovery_codes, '[]'::jsonb),
+			        m.domain_id, m.tenant_id, COALESCE(d.tenant_id, 0)
+			 FROM public.mailboxes m
+			 LEFT JOIN public.domains d ON d.id = m.domain_id
+			 WHERE m.id = $1 AND m.status = 'active'`,
 			in.MailboxID,
-		).Scan(&mboxAddr, &mboxDisplayName, &mboxMFAEnabled, &mboxMFASecret, &mboxRecoveryCodes)
+		).Scan(&mboxAddr, &mboxDisplayName, &mboxMFAEnabled, &mboxMFASecret, &mboxRecoveryCodes,
+			&mboxDomainID, &mboxTenantID, &domainTenantID)
 		if errors.Is(mbErr, pgx.ErrNoRows) {
 			return AdminRecord{}, errMailboxNotFound
 		}
 		if mbErr != nil {
 			return AdminRecord{}, mbErr
+		}
+		if mboxDomainID <= 0 || domainTenantID <= 0 || domainTenantID != mboxTenantID || !callerMayGrantDomain(in, mboxDomainID) {
+			return AdminRecord{}, errAdminDomainForbidden
 		}
 		var existingProfileUID int64
 		if profErr := tx.QueryRow(ctx,
@@ -878,11 +1026,14 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 				if tenantID <= 0 {
 					tenantID = 1
 				}
-				var existingMailboxID int64
+				if !callerMayGrantDomain(in, domainID) {
+					return AdminRecord{}, errAdminDomainForbidden
+				}
+				var existingMailboxID, existingMailboxTenant, existingMailboxDomain int64
 				mbErr := tx.QueryRow(ctx,
-					`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) AND status <> 'deleted' LIMIT 1`,
+					`SELECT id, tenant_id, domain_id FROM public.mailboxes WHERE lower(address) = lower($1) AND status <> 'deleted' LIMIT 1`,
 					in.Email,
-				).Scan(&existingMailboxID)
+				).Scan(&existingMailboxID, &existingMailboxTenant, &existingMailboxDomain)
 				switch {
 				case errors.Is(mbErr, pgx.ErrNoRows):
 					mboxHash := in.MailboxPasswordHash
@@ -900,6 +1051,9 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 				case mbErr != nil:
 					return AdminRecord{}, mbErr
 				default:
+					if existingMailboxTenant != tenantID || existingMailboxDomain != domainID {
+						return AdminRecord{}, errAdminDomainForbidden
+					}
 					// The mailbox already exists: it is the account. Bind it, and let the
 					// supplied password become the mailbox password (single credential).
 					if _, linkErr := tx.Exec(ctx,
@@ -1052,6 +1206,12 @@ func (s *pgAdminStore) UpdateAdmin(ctx context.Context, targetID int64, in Admin
 	if wasActiveSuper && !willBeActiveSuper && len(activeSuperIDs) <= 1 {
 		return AdminRecord{}, errLastSuperAdminProtected
 	}
+	securityChanged := nextSuper != rec.IsSuperAdmin ||
+		nextStatus != rec.Status ||
+		nextPreset != rec.RolePreset ||
+		nextScope != rec.DomainScope ||
+		!sameStringSet(currentPerms, nextPerms) ||
+		in.AllowedDomainIDs != nil
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE public.users SET display_name = NULLIF($2, ''), status = $3 WHERE id = $1`,
@@ -1107,7 +1267,24 @@ func (s *pgAdminStore) UpdateAdmin(ctx context.Context, targetID int64, in Admin
 	}
 
 	if nextStatus != "active" {
-		_, _ = tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID)
+		if _, err := tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID); err != nil {
+			return AdminRecord{}, err
+		}
+		// The bound mailbox is part of the same account: disabling the
+		// administrator must revoke mailbox sessions and block fresh mailbox
+		// logins/IMAP/SMTP in the same transaction.
+		if err := disableBoundMailboxesForAdminTx(ctx, tx, targetID); err != nil {
+			return AdminRecord{}, err
+		}
+	} else if rec.Status != "active" {
+		if err := restoreBoundMailboxesForAdminTx(ctx, tx, targetID); err != nil {
+			return AdminRecord{}, err
+		}
+	}
+	if securityChanged || nextStatus != "active" {
+		if err := revokeAdminAPIKeysTx(ctx, tx, targetID); err != nil {
+			return AdminRecord{}, err
+		}
 	}
 	if err := syncLegacyAdminTablesTx(ctx, tx, targetID, nextSuper); err != nil {
 		return AdminRecord{}, err
@@ -1230,6 +1407,9 @@ func (s *pgAdminStore) RevokeAdminSessions(ctx context.Context, targetID int64) 
 	if _, err := tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID); err != nil {
 		return err
 	}
+	if err := revokeBoundMailboxSessionsForAdminTx(ctx, tx, targetID); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -1279,7 +1459,18 @@ func (s *pgAdminStore) DeleteAdmin(ctx context.Context, targetID int64) error {
 		return errLastSuperAdminProtected
 	}
 
-	_, _ = tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID)
+	if _, err := tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, targetID); err != nil {
+		return err
+	}
+	// Removing the administrator must also remove the bound mailbox account's
+	// access: disable the mailbox (which blocks fresh logins/IMAP/SMTP), revoke
+	// its mailbox sessions, and revoke derived keys/tokens in the same transaction.
+	if err := disableBoundMailboxesForAdminTx(ctx, tx, targetID); err != nil {
+		return err
+	}
+	if err := revokeAdminAPIKeysTx(ctx, tx, targetID); err != nil {
+		return err
+	}
 	_, _ = tx.Exec(ctx, `DELETE FROM identity.admin_domain_scopes WHERE user_id = $1`, targetID)
 	_, _ = tx.Exec(ctx, `DELETE FROM identity.admin_profiles WHERE user_id = $1`, targetID)
 	_, _ = tx.Exec(ctx, `DELETE FROM public.platform_admins WHERE user_id = $1`, targetID)

@@ -27,10 +27,31 @@ func NewService(store Store) (*Service, error) {
 	}, nil
 }
 
+// requireTenantID rejects missing tenant context instead of falling back to the
+// default tenant; every org read and write must be bound to a caller tenant.
+func requireTenantID(tenantID int64) error {
+	if tenantID <= 0 {
+		return fmt.Errorf("%w: tenant_id is required", ErrInvalidInput)
+	}
+	return nil
+}
+
+// validateMailboxInTenant verifies that mailboxID belongs to tenantID.
+func (s *Service) validateMailboxInTenant(ctx context.Context, tenantID, mailboxID int64) error {
+	tenant, err := s.store.GetMailboxTenant(ctx, mailboxID)
+	if err != nil {
+		return err
+	}
+	if tenant != tenantID {
+		return fmt.Errorf("%w: mailbox %d", ErrNotFound, mailboxID)
+	}
+	return nil
+}
+
 // ListDepartments returns all departments for the tenant ordered by sort_order and id.
 func (s *Service) ListDepartments(ctx context.Context, tenantID int64) ([]Department, error) {
-	if tenantID <= 0 {
-		tenantID = DefaultTenantID
+	if err := requireTenantID(tenantID); err != nil {
+		return nil, err
 	}
 	depts, err := s.store.ListDepartments(ctx, tenantID)
 	if err != nil {
@@ -47,8 +68,8 @@ func (s *Service) ListDepartments(ctx context.Context, tenantID int64) ([]Depart
 
 // GetDepartmentTree returns the hierarchical department tree with member counts.
 func (s *Service) GetDepartmentTree(ctx context.Context, tenantID int64) ([]*DepartmentNode, error) {
-	if tenantID <= 0 {
-		tenantID = DefaultTenantID
+	if err := requireTenantID(tenantID); err != nil {
+		return nil, err
 	}
 	depts, err := s.ListDepartments(ctx, tenantID)
 	if err != nil {
@@ -81,19 +102,18 @@ func (s *Service) GetDepartmentTree(ctx context.Context, tenantID int64) ([]*Dep
 	return roots, nil
 }
 
-// GetDepartment fetches a single department by ID.
-func (s *Service) GetDepartment(ctx context.Context, id int64) (*Department, error) {
-	if id <= 0 {
+// GetDepartment fetches a single department by ID within the caller's tenant.
+func (s *Service) GetDepartment(ctx context.Context, tenantID, id int64) (*Department, error) {
+	if id <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	return s.store.GetDepartment(ctx, id)
+	return s.store.GetDepartment(ctx, tenantID, id)
 }
 
 // CreateDepartment validates and creates a new department.
-func (s *Service) CreateDepartment(ctx context.Context, input CreateDepartmentInput) (*Department, error) {
-	tenantID := input.TenantID
-	if tenantID <= 0 {
-		tenantID = DefaultTenantID
+func (s *Service) CreateDepartment(ctx context.Context, tenantID int64, input CreateDepartmentInput) (*Department, error) {
+	if err := requireTenantID(tenantID); err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
@@ -110,12 +130,17 @@ func (s *Service) CreateDepartment(ctx context.Context, input CreateDepartmentIn
 		if *input.ParentID <= 0 {
 			return nil, fmt.Errorf("%w: invalid parent_id", ErrInvalidInput)
 		}
-		if _, err := s.store.GetDepartment(ctx, *input.ParentID); err != nil {
+		if _, err := s.store.GetDepartment(ctx, tenantID, *input.ParentID); err != nil {
 			return nil, err
 		}
 	}
 	if input.ManagerMailboxID != nil && *input.ManagerMailboxID <= 0 {
 		return nil, fmt.Errorf("%w: invalid manager_mailbox_id", ErrInvalidInput)
+	}
+	if input.ManagerMailboxID != nil {
+		if err := s.validateMailboxInTenant(ctx, tenantID, *input.ManagerMailboxID); err != nil {
+			return nil, err
+		}
 	}
 
 	now := s.now()
@@ -133,11 +158,11 @@ func (s *Service) CreateDepartment(ctx context.Context, input CreateDepartmentIn
 }
 
 // UpdateDepartment updates a department, enforcing parent_id cycle prevention.
-func (s *Service) UpdateDepartment(ctx context.Context, id int64, input UpdateDepartmentInput) (*Department, error) {
-	if id <= 0 {
+func (s *Service) UpdateDepartment(ctx context.Context, tenantID, id int64, input UpdateDepartmentInput) (*Department, error) {
+	if id <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	existing, err := s.store.GetDepartment(ctx, id)
+	existing, err := s.store.GetDepartment(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +191,9 @@ func (s *Service) UpdateDepartment(ctx context.Context, id int64, input UpdateDe
 		if *input.ManagerMailboxID <= 0 {
 			return nil, fmt.Errorf("%w: invalid manager_mailbox_id", ErrInvalidInput)
 		}
+		if err := s.validateMailboxInTenant(ctx, tenantID, *input.ManagerMailboxID); err != nil {
+			return nil, err
+		}
 		val := *input.ManagerMailboxID
 		updated.ManagerMailboxID = &val
 	}
@@ -177,14 +205,14 @@ func (s *Service) UpdateDepartment(ctx context.Context, id int64, input UpdateDe
 		if targetParentID <= 0 {
 			return nil, fmt.Errorf("%w: invalid parent_id", ErrInvalidInput)
 		}
-		if err := s.detectDepartmentCycle(ctx, existing.TenantID, id, targetParentID); err != nil {
+		if err := s.detectDepartmentCycle(ctx, tenantID, id, targetParentID); err != nil {
 			return nil, err
 		}
 		updated.ParentID = &targetParentID
 	}
 
 	updated.UpdatedAt = s.now()
-	return s.store.UpdateDepartment(ctx, &updated)
+	return s.store.UpdateDepartment(ctx, tenantID, &updated)
 }
 
 func (s *Service) detectDepartmentCycle(ctx context.Context, tenantID, deptID, parentID int64) error {
@@ -220,30 +248,33 @@ func (s *Service) detectDepartmentCycle(ctx context.Context, tenantID, deptID, p
 }
 
 // DeleteDepartment removes a department by ID.
-func (s *Service) DeleteDepartment(ctx context.Context, id int64) error {
-	if id <= 0 {
+func (s *Service) DeleteDepartment(ctx context.Context, tenantID, id int64) error {
+	if id <= 0 || tenantID <= 0 {
 		return ErrInvalidInput
 	}
-	return s.store.DeleteDepartment(ctx, id)
+	return s.store.DeleteDepartment(ctx, tenantID, id)
 }
 
 // ListDepartmentMembers lists all members assigned to a department.
-func (s *Service) ListDepartmentMembers(ctx context.Context, departmentID int64) ([]DepartmentMember, error) {
-	if departmentID <= 0 {
+func (s *Service) ListDepartmentMembers(ctx context.Context, tenantID, departmentID int64) ([]DepartmentMember, error) {
+	if departmentID <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	if _, err := s.store.GetDepartment(ctx, departmentID); err != nil {
+	if _, err := s.store.GetDepartment(ctx, tenantID, departmentID); err != nil {
 		return nil, err
 	}
-	return s.store.ListDepartmentMembers(ctx, departmentID)
+	return s.store.ListDepartmentMembers(ctx, tenantID, departmentID)
 }
 
 // AssignDepartmentMember assigns or updates a mailbox's membership in a department.
-func (s *Service) AssignDepartmentMember(ctx context.Context, input AssignDepartmentMemberInput) (*DepartmentMember, error) {
-	if input.DepartmentID <= 0 || input.MailboxID <= 0 {
+func (s *Service) AssignDepartmentMember(ctx context.Context, tenantID int64, input AssignDepartmentMemberInput) (*DepartmentMember, error) {
+	if input.DepartmentID <= 0 || input.MailboxID <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	if _, err := s.store.GetDepartment(ctx, input.DepartmentID); err != nil {
+	if _, err := s.store.GetDepartment(ctx, tenantID, input.DepartmentID); err != nil {
+		return nil, err
+	}
+	if err := s.validateMailboxInTenant(ctx, tenantID, input.MailboxID); err != nil {
 		return nil, err
 	}
 	title := strings.TrimSpace(input.Title)
@@ -261,38 +292,37 @@ func (s *Service) AssignDepartmentMember(ctx context.Context, input AssignDepart
 		Title:        title,
 		CreatedAt:    s.now(),
 	}
-	return s.store.UpsertDepartmentMember(ctx, member)
+	return s.store.UpsertDepartmentMember(ctx, tenantID, member)
 }
 
 // RemoveDepartmentMember removes a mailbox from a department.
-func (s *Service) RemoveDepartmentMember(ctx context.Context, departmentID, mailboxID int64) error {
-	if departmentID <= 0 || mailboxID <= 0 {
+func (s *Service) RemoveDepartmentMember(ctx context.Context, tenantID, departmentID, mailboxID int64) error {
+	if departmentID <= 0 || mailboxID <= 0 || tenantID <= 0 {
 		return ErrInvalidInput
 	}
-	return s.store.DeleteDepartmentMember(ctx, departmentID, mailboxID)
+	return s.store.DeleteDepartmentMember(ctx, tenantID, departmentID, mailboxID)
 }
 
 // ListGroups returns all groups for the tenant.
 func (s *Service) ListGroups(ctx context.Context, tenantID int64) ([]Group, error) {
-	if tenantID <= 0 {
-		tenantID = DefaultTenantID
+	if err := requireTenantID(tenantID); err != nil {
+		return nil, err
 	}
 	return s.store.ListGroups(ctx, tenantID)
 }
 
-// GetGroup fetches a single group by ID.
-func (s *Service) GetGroup(ctx context.Context, id int64) (*Group, error) {
-	if id <= 0 {
+// GetGroup fetches a single group by ID within the caller's tenant.
+func (s *Service) GetGroup(ctx context.Context, tenantID, id int64) (*Group, error) {
+	if id <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	return s.store.GetGroup(ctx, id)
+	return s.store.GetGroup(ctx, tenantID, id)
 }
 
 // CreateGroup validates and creates a new group.
-func (s *Service) CreateGroup(ctx context.Context, input CreateGroupInput) (*Group, error) {
-	tenantID := input.TenantID
-	if tenantID <= 0 {
-		tenantID = DefaultTenantID
+func (s *Service) CreateGroup(ctx context.Context, tenantID int64, input CreateGroupInput) (*Group, error) {
+	if err := requireTenantID(tenantID); err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
@@ -332,11 +362,11 @@ func (s *Service) CreateGroup(ctx context.Context, input CreateGroupInput) (*Gro
 }
 
 // UpdateGroup validates and updates an existing group.
-func (s *Service) UpdateGroup(ctx context.Context, id int64, input UpdateGroupInput) (*Group, error) {
-	if id <= 0 {
+func (s *Service) UpdateGroup(ctx context.Context, tenantID, id int64, input UpdateGroupInput) (*Group, error) {
+	if id <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	existing, err := s.store.GetGroup(ctx, id)
+	existing, err := s.store.GetGroup(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -385,34 +415,37 @@ func (s *Service) UpdateGroup(ctx context.Context, id int64, input UpdateGroupIn
 	}
 
 	updated.UpdatedAt = s.now()
-	return s.store.UpdateGroup(ctx, &updated)
+	return s.store.UpdateGroup(ctx, tenantID, &updated)
 }
 
 // DeleteGroup removes a group by ID.
-func (s *Service) DeleteGroup(ctx context.Context, id int64) error {
-	if id <= 0 {
+func (s *Service) DeleteGroup(ctx context.Context, tenantID, id int64) error {
+	if id <= 0 || tenantID <= 0 {
 		return ErrInvalidInput
 	}
-	return s.store.DeleteGroup(ctx, id)
+	return s.store.DeleteGroup(ctx, tenantID, id)
 }
 
 // ListGroupMembers lists all members of a group.
-func (s *Service) ListGroupMembers(ctx context.Context, groupID int64) ([]GroupMember, error) {
-	if groupID <= 0 {
+func (s *Service) ListGroupMembers(ctx context.Context, tenantID, groupID int64) ([]GroupMember, error) {
+	if groupID <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	if _, err := s.store.GetGroup(ctx, groupID); err != nil {
+	if _, err := s.store.GetGroup(ctx, tenantID, groupID); err != nil {
 		return nil, err
 	}
-	return s.store.ListGroupMembers(ctx, groupID)
+	return s.store.ListGroupMembers(ctx, tenantID, groupID)
 }
 
 // AddGroupMember adds or updates a mailbox's membership in a group.
-func (s *Service) AddGroupMember(ctx context.Context, input AddGroupMemberInput) (*GroupMember, error) {
-	if input.GroupID <= 0 || input.MailboxID <= 0 {
+func (s *Service) AddGroupMember(ctx context.Context, tenantID int64, input AddGroupMemberInput) (*GroupMember, error) {
+	if input.GroupID <= 0 || input.MailboxID <= 0 || tenantID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	if _, err := s.store.GetGroup(ctx, input.GroupID); err != nil {
+	if _, err := s.store.GetGroup(ctx, tenantID, input.GroupID); err != nil {
+		return nil, err
+	}
+	if err := s.validateMailboxInTenant(ctx, tenantID, input.MailboxID); err != nil {
 		return nil, err
 	}
 	role := strings.TrimSpace(strings.ToLower(input.Role))
@@ -428,15 +461,15 @@ func (s *Service) AddGroupMember(ctx context.Context, input AddGroupMemberInput)
 		Role:      role,
 		CreatedAt: s.now(),
 	}
-	return s.store.UpsertGroupMember(ctx, member)
+	return s.store.UpsertGroupMember(ctx, tenantID, member)
 }
 
 // RemoveGroupMember removes a mailbox from a group.
-func (s *Service) RemoveGroupMember(ctx context.Context, groupID, mailboxID int64) error {
-	if groupID <= 0 || mailboxID <= 0 {
+func (s *Service) RemoveGroupMember(ctx context.Context, tenantID, groupID, mailboxID int64) error {
+	if groupID <= 0 || mailboxID <= 0 || tenantID <= 0 {
 		return ErrInvalidInput
 	}
-	return s.store.DeleteGroupMember(ctx, groupID, mailboxID)
+	return s.store.DeleteGroupMember(ctx, tenantID, groupID, mailboxID)
 }
 
 // GetDirectorySettings returns the current directory visibility policy.
@@ -474,7 +507,10 @@ func (s *Service) ListVisibleDirectoryMembers(
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.store.ListActiveDirectoryMembers(ctx, DefaultTenantID, departmentID, groupID, strings.TrimSpace(query))
+	if viewer.TenantID <= 0 {
+		return nil, fmt.Errorf("%w: viewer tenant is unavailable", ErrInvalidInput)
+	}
+	candidates, err := s.store.ListActiveDirectoryMembers(ctx, viewer.TenantID, departmentID, groupID, strings.TrimSpace(query))
 	if err != nil {
 		return nil, err
 	}

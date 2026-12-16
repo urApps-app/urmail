@@ -326,11 +326,21 @@ func rejectDeclarativeOnlyKeys(raw []byte) error {
 	if json.Unmarshal(raw, &top) != nil {
 		return nil // 由严格解码报告
 	}
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	declarativeOnly := make(map[string]struct{}, len(declarativeOnlyKeys))
 	for _, k := range declarativeOnlyKeys {
-		if k == "runtime" {
+		declarativeOnly[k] = struct{}{}
+	}
+	for _, k := range keys {
+		lk := strings.ToLower(k)
+		if lk == "runtime" {
 			continue
 		}
-		if _, ok := top[k]; ok {
+		if _, ok := declarativeOnly[lk]; ok {
 			return fmt.Errorf("%w: field %q is only valid in declarative apps (runtime \"declarative\", imported by an administrator)", ErrInvalidManifest, k)
 		}
 	}
@@ -384,14 +394,19 @@ func ValidateDeclarativeManifest(raw []byte) (Manifest, []DeclarativeIssue) {
 		v.add("", IssueInvalidJSON, "manifest is not a JSON object: %v", err)
 		return Manifest{}, v.issues
 	}
-	keys := make([]string, 0, len(declarativeForbiddenKeys))
-	for k := range declarativeForbiddenKeys {
+	keys := make([]string, 0, len(top))
+	for k := range top {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if _, ok := top[k]; ok {
-			v.add(k, IssueForbiddenField, "field %q is not allowed: %s", k, declarativeForbiddenKeys[k])
+		lk := strings.ToLower(k)
+		if reason, ok := declarativeForbiddenKeys[lk]; ok {
+			v.add(k, IssueForbiddenField, "field %q is not allowed: %s", k, reason)
+			continue
+		}
+		if lk != k {
+			v.add(k, IssueUnknownField, "field %q must use its canonical lowercase spelling %q", k, lk)
 		}
 	}
 	var whole any

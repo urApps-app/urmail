@@ -4,17 +4,23 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 )
 
 // Compile-time checks that PGStore implements Store and extension interfaces.
 var (
-	_ Store            = (*PGStore)(nil)
-	_ deviceFlowStore  = (*PGStore)(nil)
-	_ deviceTokenStore = (*PGStore)(nil)
+	_ Store                     = (*PGStore)(nil)
+	_ deviceFlowStore           = (*PGStore)(nil)
+	_ deviceTokenStore          = (*PGStore)(nil)
+	_ AdminProfileResolver      = (*PGStore)(nil)
+	_ SubjectStatusResolver     = (*PGStore)(nil)
+	_ subjectAuthorizationStore = (*PGStore)(nil)
 )
 
 // PGStore implements Store against PostgreSQL identity.oauth_clients,
@@ -657,6 +663,173 @@ func (s *PGStore) RevokeUserAuthorization(ctx context.Context, tenantID, userID 
 		)
 		return err
 	})
+}
+
+// RevokeUserAuthorizationForSubject revokes all tokens, pending authorization
+// codes, and authorized-but-unpolled device codes issued to clientID for the
+// exact subject. Mailbox-subject rows store user_id NULL, so matching must
+// use the stored subject columns (mailbox_id/account_profile_id) instead of
+// user_id; admin-subject rows are matched by user_id. Each claimed identifier
+// is only compared when non-zero, so a caller cannot widen the revocation to
+// subjects it did not prove.
+func (s *PGStore) RevokeUserAuthorizationForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, clientID string, revokedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("oauth: nil pgx pool")
+	}
+	if tenantID <= 0 || strings.TrimSpace(clientID) == "" {
+		return ErrInvalidInput
+	}
+	subType, err := normalizeSubType(subType)
+	if err != nil {
+		return err
+	}
+	if err := validateSubjectIdentity(subType, userID, mailboxID, accountProfileID); err != nil {
+		return err
+	}
+	return s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`UPDATE identity.oauth_tokens t
+			 SET revoked_at = COALESCE(t.revoked_at, $5)
+			 WHERE t.tenant_id = $1 AND t.client_id = $2 AND t.sub_type = $3
+			   AND t.revoked_at IS NULL
+			   AND (($4::bigint <> 0 AND t.user_id = $4)
+			    OR ($6::bigint <> 0 AND t.mailbox_id = $6)
+			    OR ($7::bigint <> 0 AND t.account_profile_id = $7))`,
+			tenantID, clientID, subType, userID, revokedAt, mailboxID, accountProfileID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE identity.oauth_authorization_codes t
+			 SET consumed_at = $5::timestamptz
+			 WHERE t.tenant_id = $1 AND t.client_id = $2 AND t.sub_type = $3
+			   AND t.consumed_at IS NULL
+			   AND (($4::bigint <> 0 AND t.user_id = $4)
+			    OR ($6::bigint <> 0 AND t.mailbox_id = $6)
+			    OR ($7::bigint <> 0 AND t.account_profile_id = $7))`,
+			tenantID, clientID, subType, userID, revokedAt, mailboxID, accountProfileID,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`UPDATE identity.oauth_device_codes t
+			 SET status = 'expired'
+			 WHERE t.tenant_id = $1 AND t.client_id = $2 AND t.sub_type = $3
+			   AND t.status = 'authorized'
+			   AND (($4::bigint <> 0 AND t.user_id = $4)
+			    OR ($5::bigint <> 0 AND t.mailbox_id = $5)
+			    OR ($6::bigint <> 0 AND t.account_profile_id = $6))`,
+			tenantID, clientID, subType, userID, mailboxID, accountProfileID,
+		)
+		return err
+	})
+}
+
+// ResolveAdminProfile implements AdminProfileResolver against
+// identity.admin_profiles. An admin-subject token stays active only while
+// public.users.status = 'active' and a live admin_profiles row with at least
+// one effective permission (or super-admin flag) exists; a deleted,
+// deactivated or fully demoted admin therefore loses API access on the next
+// token verification. Console fallback principals (platform_admins,
+// user_tenant_roles) are intentionally not honored here: OAuth admin tokens
+// are minted from admin_profiles-backed sessions.
+func (s *PGStore) ResolveAdminProfile(ctx context.Context, userID int64) (AdminProfileSnapshot, error) {
+	if s == nil || s.pool == nil {
+		return AdminProfileSnapshot{}, errors.New("oauth: nil pgx pool")
+	}
+	if userID <= 0 {
+		return AdminProfileSnapshot{Active: false}, nil
+	}
+	var status string
+	if err := s.pool.QueryRow(ctx, `SELECT status FROM public.users WHERE id = $1`, userID).Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AdminProfileSnapshot{Active: false}, nil
+		}
+		return AdminProfileSnapshot{}, err
+	}
+	if status != "active" {
+		return AdminProfileSnapshot{Active: false}, nil
+	}
+	var isSuper bool
+	var perms []string
+	var domainScope string
+	err := s.pool.QueryRow(ctx,
+		`SELECT is_super_admin, permissions, domain_scope
+		 FROM identity.admin_profiles
+		 WHERE user_id = $1`,
+		userID,
+	).Scan(&isSuper, &perms, &domainScope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AdminProfileSnapshot{Active: false}, nil
+	}
+	if err != nil {
+		return AdminProfileSnapshot{}, err
+	}
+	if !isSuper && len(rbac.EffectivePermissions(isSuper, perms)) == 0 {
+		return AdminProfileSnapshot{Active: false}, nil
+	}
+	snap := AdminProfileSnapshot{
+		Active:           true,
+		IsSuperAdmin:     isSuper,
+		DomainScope:      domainScope,
+		Permissions:      perms,
+		AllowedDomainIDs: []int64{},
+	}
+	if domainScope == rbac.DomainScopeSelected && !isSuper {
+		rows, err := s.pool.Query(ctx,
+			`SELECT domain_id FROM identity.admin_domain_scopes WHERE user_id = $1 ORDER BY domain_id ASC`,
+			userID,
+		)
+		if err != nil {
+			return AdminProfileSnapshot{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var did int64
+			if err := rows.Scan(&did); err != nil {
+				return AdminProfileSnapshot{}, err
+			}
+			snap.AllowedDomainIDs = append(snap.AllowedDomainIDs, did)
+		}
+		if err := rows.Err(); err != nil {
+			return AdminProfileSnapshot{}, err
+		}
+	}
+	return snap, nil
+}
+
+// ResolveMailboxSubjectStatus implements SubjectStatusResolver against
+// public.mailboxes and mailbox.account_profiles: a mailbox-subject token
+// stays active only while every referenced subject row is present and
+// status = 'active'. An account profile whose primary mailbox still exists
+// must have that mailbox active too; disabling public.mailboxes does not
+// rewrite mailbox.account_profiles.status, and tokens may carry only the
+// account_profile_id subject column.
+func (s *PGStore) ResolveMailboxSubjectStatus(ctx context.Context, tenantID, mailboxID, accountProfileID int64) (bool, error) {
+	if s == nil || s.pool == nil {
+		return false, errors.New("oauth: nil pgx pool")
+	}
+	if tenantID <= 0 || (mailboxID <= 0 && accountProfileID <= 0) {
+		return false, nil
+	}
+	var active bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT ($2::bigint = 0 OR EXISTS (
+		            SELECT 1 FROM public.mailboxes m
+		            WHERE m.id = $2 AND m.tenant_id = $1 AND m.status = 'active'))
+		   AND ($3::bigint = 0 OR EXISTS (
+		            SELECT 1 FROM mailbox.account_profiles ap
+		            LEFT JOIN public.mailboxes m
+		              ON m.id = ap.primary_mailbox_id AND m.tenant_id = ap.tenant_id
+		            WHERE ap.id = $3 AND ap.tenant_id = $1 AND ap.status = 'active'
+		              AND (ap.primary_mailbox_id IS NULL
+		                   OR (m.id IS NOT NULL AND m.status = 'active'))))`,
+		tenantID, mailboxID, accountProfileID,
+	).Scan(&active)
+	if err != nil {
+		return false, err
+	}
+	return active, nil
 }
 
 // CreateDeviceCode persists a new OAuth 2.0 device authorization code record.

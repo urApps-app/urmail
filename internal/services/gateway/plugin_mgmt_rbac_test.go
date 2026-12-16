@@ -14,8 +14,8 @@ import (
 )
 
 // M8: plugin lifecycle mutations that change what code or permissions run on the
-// platform are restricted to a super admin. Disable stays available to a normal
-// admin so an incident can still be contained without Step-Up.
+// platform are restricted to a super admin. Disable is included: it stops a
+// platform-global plugin and revokes its OAuth client/credentials for all tenants.
 func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 	store := &compatMemPluginStore{
 		memPluginStore: &memPluginStore{
@@ -100,6 +100,7 @@ func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 		{http.MethodPost, "/api/open/v1/plugins/with-ui/approve", `{"enabled":true,"approved_scopes":["ops:read"]}`},
 		{http.MethodPost, "/api/open/v1/plugins/running/rollback", `{"version":"1.0.0"}`},
 		{http.MethodDelete, "/api/open/v1/plugins/running", `{}`},
+		{http.MethodPost, "/api/open/v1/plugins/running/disable", `{}`},
 		{http.MethodPost, "/api/open/v1/plugins/catalog-sources", `{"name":"x","index_url":"https://example/index.json","publisher":"p","public_key_b64":"QQ=="}`},
 		{http.MethodDelete, "/api/open/v1/plugins/catalog-sources/1", `{}`},
 		{http.MethodPost, "/api/open/v1/plugins/running/auto-update", `{"auto_update":true}`},
@@ -116,11 +117,6 @@ func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 			t.Errorf("non-super %s %s expected 403 FORBIDDEN, got %d: %s", rt.method, rt.path, w.Code, w.Body.String())
 		}
 	}
-	// Disable stays available to a normal admin and does not require Step-Up.
-	if w := call(http.MethodPost, "/api/open/v1/plugins/running/disable", `{}`, false); w.Code != http.StatusOK {
-		t.Fatalf("disable by normal admin expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-
 	// Super admin without Step-Up is challenged on the gated mutations.
 	active = &principal.Principal{
 		UserID: 1, TenantID: 1, Role: "platform_admin", IsSuperAdmin: true,
@@ -159,6 +155,12 @@ func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 	}
 	if w := call(http.MethodPost, "/api/open/v1/plugins/with-ui/restore", `{}`, true); w.Code != http.StatusOK {
 		t.Fatalf("UI plugin restore with step-up expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// A super admin can disable a platform plugin without Step-Up, but a normal
+	// admin cannot disable it at all (checked above in superOnly).
+	if w := call(http.MethodPost, "/api/open/v1/plugins/running/disable", `{}`, false); w.Code != http.StatusOK {
+		t.Fatalf("disable by super admin expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 }
 

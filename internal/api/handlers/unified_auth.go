@@ -492,38 +492,15 @@ func (h *UnifiedAuthHandler) effectiveAdminStore() middleware.AdminAccessStore {
 	return nil
 }
 
-func (h *UnifiedAuthHandler) resolveAdminForMailbox(ctx context.Context, mailboxID int64, email string) (*middleware.AdminAccess, error) {
+func (h *UnifiedAuthHandler) resolveAdminForMailbox(ctx context.Context, mailboxID int64, _ string) (*middleware.AdminAccess, error) {
 	adminStore := h.effectiveAdminStore()
-	if adminStore == nil {
+	if adminStore == nil || mailboxID <= 0 {
 		return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
 	}
-	if mailboxID > 0 {
-		access, err := adminStore.LoadAdminAccessByMailboxID(ctx, mailboxID)
-		if err != nil {
-			return nil, err
-		}
-		if access != nil {
-			return access, nil
-		}
-	}
-	if h.Auth != nil && h.Auth.Store != nil {
-		user, err := h.Auth.Store.GetUserByEmail(ctx, email)
-		if err == nil && user.Status == "active" {
-			access, err := adminStore.LoadAdminAccess(ctx, user.ID)
-			if err != nil || access == nil {
-				return access, err
-			}
-			if access.MailboxID == 0 && mailboxID > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-				_ = linkAdminMailbox(ctx, h.PlatformPool, user.ID, mailboxID)
-				access.MailboxID = mailboxID
-			}
-			return access, nil
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-	}
-	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+	// Only an explicit identity.admin_profiles.mailbox_id binding grants console
+	// access. Falling back to an email match (and auto-linking) would let whoever
+	// created a same-address mailbox log into an unbound administrator account.
+	return adminStore.LoadAdminAccessByMailboxID(ctx, mailboxID)
 }
 
 func (h *UnifiedAuthHandler) issueWorkspaceSession(c *gin.Context, tenantID, mailboxID int64, canonical, hash, password string) (string, string, bool) {

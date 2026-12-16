@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
@@ -57,24 +58,30 @@ type PluginAuditor interface {
 
 // OpenAPIDeps holds the domain services mounted under /api/open/v1.
 type OpenAPIDeps struct {
-	APIKeys              *apikey.Service
-	PATs                 *pat.Service
-	OAuth                *oauth.Service
-	Admin                *admin.Service
-	SSO                  *sso.Service
-	Send                 *send.Service
-	OpenMail             *openmail.Service
-	Grants               *grants.Service
-	Webhooks             *webhook.Dispatcher
-	pluginEvents         *webhook.PluginDispatcher
-	Plugins              *plugin.Service
-	Catalog              *catalog.Service
-	BundledPluginsDir    string
-	Marketplace          *marketplace.Service
-	Ops                  *opsopenapi.Service
-	RateLimiter          *ratelimit.DualLimiter
-	SessionResolver      func(ctx context.Context, r *http.Request) (*principal.Principal, error)
-	AdminScopeResolver   func(ctx context.Context, userID int64) (isSuperAdmin bool, domainScope string, allowedDomainIDs []int64, err error)
+	APIKeys           *apikey.Service
+	PATs              *pat.Service
+	OAuth             *oauth.Service
+	Admin             *admin.Service
+	SSO               *sso.Service
+	Send              *send.Service
+	OpenMail          *openmail.Service
+	Grants            *grants.Service
+	Webhooks          *webhook.Dispatcher
+	pluginEvents      *webhook.PluginDispatcher
+	Plugins           *plugin.Service
+	Catalog           *catalog.Service
+	BundledPluginsDir string
+	Marketplace       *marketplace.Service
+	Ops               *opsopenapi.Service
+	RateLimiter       *ratelimit.DualLimiter
+	SessionResolver   func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	// AdminScopeResolver reloads an API-key owner's live RBAC state and current
+	// permissions so creation-time role/scopes cannot outlive a demotion.
+	AdminScopeResolver func(ctx context.Context, userID int64) (isSuperAdmin bool, domainScope string, allowedDomainIDs []int64, permissions []string, err error)
+	// PATSubjectActive reports whether the mailbox (and the recorded user) that
+	// owns a PAT is still active. It is re-evaluated on every PAT authentication
+	// so a disabled or deleted mailbox cannot keep using an unexpired token.
+	PATSubjectActive     func(ctx context.Context, tenantID, mailboxID, userID int64) (bool, error)
 	StepUpVerifier       func(ctx context.Context, r *http.Request, stepUpToken string) (authMethod string, err error)
 	PluginAuditor        PluginAuditor
 	PluginConfigCipher   sso.ConfigCipher
@@ -1221,8 +1228,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.OAuth != nil {
 		authed.GET("/oauth/settings", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("oauth:read") {
-				writeForbidden(c)
+			// Dynamic registration and operator-approval policy is platform-wide
+			// state, so only a live platform administrator (super admin) may read it.
+			if !requirePlatformAdminScope(c, p, "oauth:read") {
 				return
 			}
 			cfg, err := deps.OAuth.GetSettings(c.Request.Context())
@@ -1234,8 +1242,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/oauth/settings", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("oauth:write") {
-				writeForbidden(c)
+			// This mutates the single platform OAuthSettings row for every tenant; a
+			// tenant admin holding oauth:write must not be able to relax it.
+			if !requirePlatformAdminScope(c, p, "oauth:write") {
 				return
 			}
 			var req struct {
@@ -1280,8 +1289,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/oauth/clients/:client_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("oauth:write") {
-				writeForbidden(c)
+			// Approving a client is the platform operator gate for
+			// require_operator_approval; a tenant admin must not self-approve.
+			if !requirePlatformAdminScope(c, p, "oauth:write") {
 				return
 			}
 			clientID := strings.TrimSpace(c.Param("client_id"))
@@ -1306,6 +1316,19 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			clientID := strings.TrimSpace(c.Param("client_id"))
+			client, err := findOAuthClientForPrincipal(c.Request.Context(), deps, p, clientID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			// Tenant admins may revoke only a client owned by their own tenant;
+			// tenant-less platform clients stay operator-only.
+			if !isSuperAdmin(p) {
+				if client.TenantID == nil || *client.TenantID != effectiveTenantID(p) {
+					writeForbidden(c)
+					return
+				}
+			}
 			if err := deps.OAuth.RevokeClient(c.Request.Context(), clientID); err != nil {
 				writeDomainError(c, err)
 				return
@@ -1465,7 +1488,17 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			clientID := strings.TrimSpace(c.Param("client_id"))
-			if err := deps.OAuth.RevokeUserAuthorization(c.Request.Context(), p.TenantID, p.UserID, clientID); err != nil {
+			// Mailbox subjects store user_id NULL; revoke by the actual subject
+			// columns (admin user vs mailbox/account profile) instead of p.UserID only.
+			subType := p.SubType
+			if subType == "" {
+				if p.MailboxID > 0 || p.AccountProfileID > 0 {
+					subType = oauth.SubTypeMailbox
+				} else {
+					subType = oauth.SubTypeAdmin
+				}
+			}
+			if err := deps.OAuth.RevokeUserAuthorizationForSubject(c.Request.Context(), p.TenantID, subType, p.UserID, p.MailboxID, p.AccountProfileID, clientID); err != nil {
 				writeDomainError(c, err)
 				return
 			}
@@ -1715,15 +1748,29 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					return
 				}
 			}
+			// A staged upgrade is approved against the staged manifest: the stored one
+			// still describes the running version and would silently drop every
+			// permission the new version adds.
+			restoreManifest := pl.Manifest
+			if sm, ok := deps.Plugins.StagedManifest(c.Request.Context(), pl); ok {
+				restoreManifest = sm
+			}
 			var authMethod string
-			// Step-Up is required whenever permissions may expand (pending re-approval or
-			// a staged upgrade waiting for approval) and for any plugin that runs code in
-			// the browser or serves content under the platform origin (static routes,
-			// route script origins, frontend entry). Only a plain restore of an already
-			// approved, headless plugin skips it.
-			needsStepUp := pl.Status == plugin.StatusPendingReapproval ||
+			// Step-Up is required whenever the request asks to approve expanded
+			// permissions (approve_expanded=true, regardless of the plugin's current
+			// status), when the target manifest actually expands permissions, while a
+			// re-approval/staged upgrade is pending, and for any plugin that runs code
+			// in the browser or serves content under the platform origin. Only a plain
+			// restore of an already approved, headless plugin without expansion skips it.
+			expansion := contracts.ComputePermissionDiff(
+				plugin.ApprovedPermissionSnapshot(pl),
+				restoreManifest.PermissionSnapshot(),
+			).HasExpansion()
+			needsStepUp := req.ApproveExpanded ||
+				expansion ||
+				pl.Status == plugin.StatusPendingReapproval ||
 				strings.TrimSpace(pl.StagedVersion) != "" ||
-				pluginNeedsExtraStepUp(pl.Manifest)
+				pluginNeedsExtraStepUp(restoreManifest)
 			if needsStepUp {
 				var ok bool
 				authMethod, ok = requireStepUp(c, deps)
@@ -1734,13 +1781,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if pl.Status == plugin.StatusPendingReapproval && !req.ApproveExpanded {
 				problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
 				return
-			}
-			// A staged upgrade is approved against the staged manifest: the stored one
-			// still describes the running version and would silently drop every
-			// permission the new version adds.
-			restoreManifest := pl.Manifest
-			if sm, ok := deps.Plugins.StagedManifest(c.Request.Context(), pl); ok {
-				restoreManifest = sm
 			}
 			approvedScopes := req.ApprovedScopes
 			if len(approvedScopes) == 0 {
@@ -1821,8 +1861,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/disable", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			// Disabling a platform-global plugin also revokes its OAuth client and
+			// stored credentials for every tenant, so it is a platform lifecycle
+			// mutation like install/enable/restore/delete: super admins only.
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			pluginID := strings.TrimSpace(c.Param("id"))
@@ -2947,7 +2989,7 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 			JTI:      "urk:" + key.Prefix,
 		}
 		if deps.AdminScopeResolver != nil && key.CreatedByUserID > 0 {
-			isSuperAdmin, domainScope, allowedIDs, resErr := deps.AdminScopeResolver(c.Request.Context(), key.CreatedByUserID)
+			isSuperAdmin, domainScope, allowedIDs, permissions, resErr := deps.AdminScopeResolver(c.Request.Context(), key.CreatedByUserID)
 			if resErr != nil {
 				prob := problem.Unauthorized("INVALID_API_KEY", "Unauthorized", "api key owner inactive or unavailable")
 				return principal.Principal{}, &prob
@@ -2955,6 +2997,18 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 			p.IsSuperAdmin = isSuperAdmin
 			p.DomainScope = domainScope
 			p.AllowedDomainIDs = allowedIDs
+			// Live RBAC re-evaluation: a demoted admin's key must not keep the
+			// platform role or scopes it was issued with at creation time.
+			if key.TenantID == nil && !isSuperAdmin {
+				prob := problem.Forbidden("API_KEY_SCOPE_REVOKED", "Forbidden", "api key owner is no longer a platform administrator")
+				return principal.Principal{}, &prob
+			}
+			if key.TenantID != nil {
+				p.Role = "admin"
+			} else {
+				p.Role = "platform_admin"
+			}
+			p.Scopes = filterAPIKeyScopes(key.Scopes, liveAllowedAdminScopes(isSuperAdmin, permissions))
 		}
 		return p, nil
 
@@ -2967,6 +3021,13 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 		if err != nil {
 			prob := problem.Unauthorized("INVALID_PAT", "Unauthorized", err.Error())
 			return principal.Principal{}, &prob
+		}
+		if deps.PATSubjectActive != nil {
+			active, activeErr := deps.PATSubjectActive(c.Request.Context(), tok.TenantID, tok.MailboxID, tok.UserID)
+			if activeErr != nil || !active {
+				prob := problem.Unauthorized("INVALID_PAT", "Unauthorized", "pat subject is inactive or unavailable")
+				return principal.Principal{}, &prob
+			}
 		}
 		return principal.Principal{
 			TenantID:  tok.TenantID,
@@ -3154,6 +3215,76 @@ func isSuperAdmin(p principal.Principal) bool {
 	return p.IsSuperAdmin || p.Role == "super_admin"
 }
 
+// isPlatformAdmin reports whether p is a live platform administrator (super
+// admin) rather than a tenant-scoped admin that merely holds a scope.
+func isPlatformAdmin(p principal.Principal) bool {
+	return isAdminRole(p) && isSuperAdmin(p)
+}
+
+// requirePlatformAdminScope is the shared gate for platform-wide Open API
+// management endpoints (OAuth policy/approval, plugin lifecycle): only a
+// platform administrator holding requiredScope passes.
+func requirePlatformAdminScope(c *gin.Context, p principal.Principal, requiredScope string) bool {
+	if !isPlatformAdmin(p) || !p.HasScope(requiredScope) {
+		writeForbidden(c)
+		return false
+	}
+	return true
+}
+
+// findOAuthClientForPrincipal loads a registered OAuth client, restricting the
+// lookup to the caller's tenant unless the caller is a platform super admin.
+func findOAuthClientForPrincipal(ctx context.Context, deps *OpenAPIDeps, p principal.Principal, clientID string) (*oauth.Client, error) {
+	if deps == nil || deps.OAuth == nil {
+		return nil, oauth.ErrNotFound
+	}
+	var tenantFilter *int64
+	if !isSuperAdmin(p) {
+		tid := effectiveTenantID(p)
+		tenantFilter = &tid
+	}
+	clients, err := deps.OAuth.ListClients(ctx, tenantFilter)
+	if err != nil {
+		return nil, err
+	}
+	for _, cl := range clients {
+		if cl != nil && cl.ClientID == clientID {
+			return cl, nil
+		}
+	}
+	return nil, oauth.ErrNotFound
+}
+
+// liveAllowedAdminScopes mirrors OAuth's live admin scope filter: an admin may
+// exercise the Open API scopes and granular permissions implied by the current
+// RBAC profile, never those captured when an API key was created.
+func liveAllowedAdminScopes(isSuperAdmin bool, permissions []string) map[string]struct{} {
+	allowed := make(map[string]struct{})
+	for _, scope := range rbac.AllowedOpenAPIScopes(isSuperAdmin, permissions) {
+		allowed[scope] = struct{}{}
+	}
+	for _, perm := range rbac.EffectivePermissions(isSuperAdmin, permissions) {
+		allowed[perm] = struct{}{}
+	}
+	return allowed
+}
+
+// filterAPIKeyScopes intersects stored key scopes with the owner's live
+// effective scopes while preserving the key's order.
+func filterAPIKeyScopes(stored []string, allowed map[string]struct{}) []string {
+	out := make([]string, 0, len(stored))
+	for _, raw := range stored {
+		scope := strings.TrimSpace(raw)
+		if scope == "" {
+			continue
+		}
+		if _, ok := allowed[scope]; ok {
+			out = append(out, scope)
+		}
+	}
+	return out
+}
+
 func effectiveTenantID(p principal.Principal) int64 {
 	if p.TenantID > 0 {
 		return p.TenantID
@@ -3165,11 +3296,7 @@ func effectiveTenantID(p principal.Principal) int64 {
 // permissions run on the platform: only a super admin holding plugins:write passes.
 // It writes the 403 response and returns false otherwise.
 func requirePluginSuperAdmin(c *gin.Context, p principal.Principal) bool {
-	if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
-		writeForbidden(c)
-		return false
-	}
-	return true
+	return requirePlatformAdminScope(c, p, "plugins:write")
 }
 
 // pluginNeedsExtraStepUp reports whether a plugin exposes a surface that executes in

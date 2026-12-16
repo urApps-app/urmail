@@ -17,6 +17,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
 )
 
 const pluginChangedChannel = "urmail_plugin_changed"
@@ -257,6 +258,73 @@ func syncPluginHooksTx(ctx context.Context, tx pgx.Tx, pluginID string, hooks []
 		}
 	}
 	return nil
+}
+
+// criticalFailClosedStagesTx returns the stages of pluginID's active,
+// operator-approved security_critical fail-closed hooks. It must be called
+// before the disable path rewrites the hook rows so safe mode can be activated
+// atomically with disabling them.
+func criticalFailClosedStagesTx(ctx context.Context, tx pgx.Tx, pluginID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT DISTINCT h.stage
+		 FROM integration.plugin_hooks h
+		 JOIN integration.plugins p ON p.id = h.plugin_id
+		 WHERE h.plugin_id = $1
+		   AND h.enabled = true
+		   AND h.security_critical = true
+		   AND `+hookapproval.RowFailClosedSQL+`
+		   AND `+hookapproval.ApprovedPredicate+`
+		 ORDER BY h.stage`,
+		pluginID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var stages []string
+	for rows.Next() {
+		var stage string
+		if err := rows.Scan(&stage); err != nil {
+			return nil, err
+		}
+		if stage != "" {
+			stages = append(stages, stage)
+		}
+	}
+	return stages, rows.Err()
+}
+
+// activateHookStageSafeModeTx places stage in unacknowledged safe mode and
+// raises its critical operational alert, mirroring the control-plane helper in
+// the gateway so every disable path leaves the same fail-closed state.
+func activateHookStageSafeModeTx(ctx context.Context, tx pgx.Tx, stage string, reason json.RawMessage) error {
+	if len(reason) == 0 {
+		reason = json.RawMessage(`{}`)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.hook_stage_safe_mode (stage, reason, entered_at, acked_by, acked_at)
+		 VALUES ($1, $2, now(), NULL, NULL)
+		 ON CONFLICT (stage) DO UPDATE SET
+		   reason = EXCLUDED.reason,
+		   entered_at = now(),
+		   acked_by = NULL,
+		   acked_at = NULL`,
+		stage, []byte(reason),
+	); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`INSERT INTO public.operational_alerts (alert_key, kind, state)
+		 VALUES ($1, 'critical', 'firing')
+		 ON CONFLICT (alert_key) DO UPDATE SET
+		   kind = EXCLUDED.kind,
+		   state = 'firing',
+		   first_seen_at = CASE WHEN public.operational_alerts.state = 'resolved' THEN now() ELSE public.operational_alerts.first_seen_at END,
+		   last_seen_at = now(),
+		   resolved_at = NULL`,
+		"hook_stage_safe_mode:"+stage,
+	)
+	return err
 }
 
 func syncPluginCapabilitiesTx(ctx context.Context, tx pgx.Tx, pluginID string, provides []string, enabled bool) error {
@@ -1130,6 +1198,14 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var safeModeStages []string
+	if !enabled {
+		safeModeStages, err = criticalFailClosedStagesTx(ctx, tx, pluginID)
+		if err != nil {
+			return PluginRecord{}, err
+		}
+	}
+
 	status := "stopped"
 	if enabled {
 		status = "running"
@@ -1214,6 +1290,24 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 		))
 		if err != nil {
 			return PluginRecord{}, err
+		}
+	}
+
+	// Disabling a plugin must never silently remove its approved
+	// security_critical fail-closed hooks: put every affected stage into safe
+	// mode and raise its critical alert in the same transaction as the disable.
+	if len(safeModeStages) > 0 {
+		reason, marshalErr := json.Marshal(map[string]any{
+			"plugin_id": pluginID,
+			"cause":     "plugin_disabled",
+		})
+		if marshalErr != nil {
+			return PluginRecord{}, marshalErr
+		}
+		for _, stage := range safeModeStages {
+			if err := activateHookStageSafeModeTx(ctx, tx, stage, reason); err != nil {
+				return PluginRecord{}, err
+			}
 		}
 	}
 
@@ -2351,8 +2445,9 @@ func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 		 SET enabled = false,
 		     status = 'disabled_incompatible',
 		     last_error = 'trusted publisher revoked',
+		     was_enabled_before_incompat = false,
 		     updated_at = now()
-		 WHERE publisher = $1 AND enabled = true
+		 WHERE publisher = $1 AND (enabled = true OR was_enabled_before_incompat = true)
 		 RETURNING id`,
 		publisher,
 	)
@@ -2389,46 +2484,55 @@ func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 		}
 	}
 
-	themeRows, err := tx.Query(ctx,
-		`UPDATE integration.themes
-		 SET status = 'disabled_incompatible',
-		     updated_at = now()
-		 WHERE publisher = $1 AND is_builtin = false
-		 RETURNING id`,
-		publisher,
-	)
-	if err != nil {
+	// Theme extensions are retired: migration 0220 drops integration.themes.
+	// Keep the legacy revocation branch for older schemas but do not let a
+	// missing retired table abort plugin revocation on current databases.
+	var themesTable string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(to_regclass('integration.themes')::text, '')`).Scan(&themesTable); err != nil {
 		return nil, err
 	}
-	var revokedThemeIDs []string
-	for themeRows.Next() {
-		var tid string
-		if err := themeRows.Scan(&tid); err != nil {
+	if themesTable != "" {
+		themeRows, err := tx.Query(ctx,
+			`UPDATE integration.themes
+			 SET status = 'disabled_incompatible',
+			     updated_at = now()
+			 WHERE publisher = $1 AND is_builtin = false
+			 RETURNING id`,
+			publisher,
+		)
+		if err != nil {
+			return nil, err
+		}
+		var revokedThemeIDs []string
+		for themeRows.Next() {
+			var tid string
+			if err := themeRows.Scan(&tid); err != nil {
+				themeRows.Close()
+				return nil, err
+			}
+			revokedThemeIDs = append(revokedThemeIDs, tid)
+		}
+		if err := themeRows.Err(); err != nil {
 			themeRows.Close()
 			return nil, err
 		}
-		revokedThemeIDs = append(revokedThemeIDs, tid)
-	}
-	if err := themeRows.Err(); err != nil {
 		themeRows.Close()
-		return nil, err
-	}
-	themeRows.Close()
 
-	if len(revokedThemeIDs) > 0 {
-		if _, err := tx.Exec(ctx,
-			`UPDATE integration.appearance_settings
-			 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-default' ELSE theme_id END,
-			     draft_theme_id = CASE WHEN draft_theme_id = ANY($1) THEN NULL ELSE draft_theme_id END,
-			     user_choice_theme_ids = ARRAY(
-			         SELECT x FROM unnest(user_choice_theme_ids) AS x WHERE NOT (x = ANY($1))
-			     ),
-			     revision = revision + 1,
-			     updated_at = now()
-			 WHERE theme_id = ANY($1) OR draft_theme_id = ANY($1) OR user_choice_theme_ids && $1`,
-			revokedThemeIDs,
-		); err != nil {
-			return nil, err
+		if len(revokedThemeIDs) > 0 {
+			if _, err := tx.Exec(ctx,
+				`UPDATE integration.appearance_settings
+				 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-default' ELSE theme_id END,
+				     draft_theme_id = CASE WHEN draft_theme_id = ANY($1) THEN NULL ELSE draft_theme_id END,
+				     user_choice_theme_ids = ARRAY(
+				         SELECT x FROM unnest(user_choice_theme_ids) AS x WHERE NOT (x = ANY($1))
+				     ),
+				     revision = revision + 1,
+				     updated_at = now()
+				 WHERE theme_id = ANY($1) OR draft_theme_id = ANY($1) OR user_choice_theme_ids && $1`,
+				revokedThemeIDs,
+			); err != nil {
+				return nil, err
+			}
 		}
 	}
 

@@ -141,6 +141,19 @@ func DecodeManifest(r io.Reader) (*Manifest, error) {
 	if m.Version != ManifestVersion1 && m.Version != ManifestVersion2 && m.Version != ManifestVersion3 && m.Version != ManifestVersion4 {
 		return nil, fmt.Errorf("unsupported backup manifest version %d", m.Version)
 	}
+	seenArtifacts := make(map[string]bool, len(m.Artifacts))
+	for _, artifact := range m.Artifacts {
+		if !isCleanManifestArtifactName(artifact.Name) {
+			return nil, fmt.Errorf("backup manifest artifact name %q is not a clean base name", artifact.Name)
+		}
+		if seenArtifacts[artifact.Name] {
+			return nil, fmt.Errorf("backup manifest contains duplicate artifact %q", artifact.Name)
+		}
+		seenArtifacts[artifact.Name] = true
+		if artifact.EncryptedName != "" && !isCleanManifestArtifactName(artifact.EncryptedName) {
+			return nil, fmt.Errorf("backup manifest encrypted artifact name %q is not a clean base name", artifact.EncryptedName)
+		}
+	}
 	if m.Version == ManifestVersion3 || m.Version == ManifestVersion4 {
 		if m.LayoutVersion != LayoutVersion1 {
 			return nil, fmt.Errorf("backup manifest v%d requires layout_version %d (got %d)", m.Version, LayoutVersion1, m.LayoutVersion)
@@ -202,6 +215,20 @@ func DecodeManifest(r io.Reader) (*Manifest, error) {
 		}
 	}
 	return &m, nil
+}
+
+// isCleanManifestArtifactName requires artifact names to be one plain base
+// name. Upload, decrypt and restore readers join these values to a backup
+// directory, so separators, traversal segments and platform-specific
+// separators must fail closed before any filesystem access.
+func isCleanManifestArtifactName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\") || strings.ContainsRune(name, 0) {
+		return false
+	}
+	return path.Base(name) == name
 }
 
 // LoadManifest opens and decodes a manifest file.

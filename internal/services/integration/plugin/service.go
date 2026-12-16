@@ -1385,6 +1385,29 @@ func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRec
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	prev, getErr := vs.GetPluginV2(ctx, pluginID)
+	if getErr == nil {
+		// Disabling a plugin removes its active hooks. Before that happens, put
+		// every approved security_critical fail-closed hook stage into safe
+		// mode so a disable can never silently fail open (X-9cca68137d).
+		// PGStore performs this inside the same transaction that disables the
+		// hooks; other stores get the service-level pre-activation here.
+		if _, pgStore := vs.(*PGStore); !pgStore {
+			if cs, compatErr := s.compat(); compatErr == nil {
+				reason, marshalErr := json.Marshal(map[string]any{
+					"plugin_id": pluginID,
+					"cause":     "plugin_disabled",
+				})
+				if marshalErr != nil {
+					return PluginRecord{}, marshalErr
+				}
+				for _, stage := range effectiveCriticalFailClosedStagesForPlugin(prev) {
+					if err := cs.UpsertHookStageSafeMode(ctx, stage, reason); err != nil {
+						return PluginRecord{}, fmt.Errorf("plugin %q was not disabled because hook stage %q could not enter safe mode: %w", pluginID, stage, err)
+					}
+				}
+			}
+		}
+	}
 	rec, err := vs.SetPluginEnabledV2(ctx, pluginID, false, nil, nil, "")
 	if err != nil {
 		return PluginRecord{}, err

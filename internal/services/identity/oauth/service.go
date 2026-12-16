@@ -337,6 +337,18 @@ type AdminProfileResolver interface {
 	ResolveAdminProfile(ctx context.Context, userID int64) (AdminProfileSnapshot, error)
 }
 
+// SubjectStatusResolver resolves live mailbox/account-profile activity for
+// mailbox-subject tokens. PGStore implements it against public.mailboxes and
+// mailbox.account_profiles; test fakes may implement it to exercise the
+// live checks without PostgreSQL.
+type SubjectStatusResolver interface {
+	// ResolveMailboxSubjectStatus reports whether the mailbox subject
+	// identified by mailboxID and/or accountProfileID within tenantID is
+	// still active. It returns false when a referenced row is missing or
+	// not active, and for a subjectless lookup.
+	ResolveMailboxSubjectStatus(ctx context.Context, tenantID, mailboxID, accountProfileID int64) (bool, error)
+}
+
 // Service implements OAuth 2.1 authorization, token issuance, rotation, registration, and revocation.
 type Service struct {
 	store           Store
@@ -345,6 +357,7 @@ type Service struct {
 	now             func() time.Time
 	metadataFetcher MetadataFetcher
 	adminResolver   AdminProfileResolver
+	subjectResolver SubjectStatusResolver
 }
 
 // Option configures optional Service behavior.
@@ -385,6 +398,16 @@ func WithAdminProfileResolver(resolver AdminProfileResolver) Option {
 	}
 }
 
+// WithSubjectStatusResolver overrides live mailbox/account-profile status
+// re-resolution during VerifyAccessToken and RefreshToken.
+func WithSubjectStatusResolver(resolver SubjectStatusResolver) Option {
+	return func(s *Service) {
+		if resolver != nil {
+			s.subjectResolver = resolver
+		}
+	}
+}
+
 // NewService constructs an OAuth 2.1 Service.
 func NewService(store Store, serverPepper string, opts ...Option) (*Service, error) {
 	if store == nil {
@@ -405,6 +428,16 @@ func NewService(store Store, serverPepper string, opts ...Option) (*Service, err
 		},
 		now:             func() time.Time { return time.Now().UTC() },
 		metadataFetcher: defaultMetadataFetcher,
+	}
+	// Production stores (PGStore) implement live RBAC/status resolvers; wire
+	// them automatically so admin and mailbox subjects are re-resolved on
+	// every token verification without caller-side options. Explicit
+	// options below may still override these defaults.
+	if r, ok := store.(AdminProfileResolver); ok {
+		svc.adminResolver = r
+	}
+	if r, ok := store.(SubjectStatusResolver); ok {
+		svc.subjectResolver = r
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -918,7 +951,12 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 	isSuperAdmin := tok.IsSuperAdmin
 	domainScope := tok.DomainScope
 	allowedDomainIDs := tok.AllowedDomainIDs
-	if subType == SubTypeAdmin && tok.UserID > 0 && s.adminResolver != nil {
+	if subType == SubTypeAdmin && tok.UserID > 0 {
+		if s.adminResolver == nil {
+			// Fail closed: an admin-subject token must never bypass live
+			// RBAC/status re-resolution because no resolver was configured.
+			return nil, fmt.Errorf("%w: admin profile resolver unavailable", ErrInvalidGrant)
+		}
 		snap, err := s.adminResolver.ResolveAdminProfile(ctx, tok.UserID)
 		if err != nil {
 			return nil, err
@@ -932,6 +970,20 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 		scopes = filterScopesByAllowedSet(scopes, allowedAdminScopeSet(snap.IsSuperAdmin, snap.Permissions))
 		if len(scopes) == 0 && len(tok.Scopes) > 0 {
 			return nil, ErrInvalidScope
+		}
+	}
+	if subType == SubTypeMailbox {
+		// A disabled mailbox subject must not keep rotating tokens before
+		// the rotation is recorded (X-251382549e).
+		if s.subjectResolver == nil {
+			return nil, fmt.Errorf("%w: mailbox subject status resolver unavailable", ErrInvalidGrant)
+		}
+		active, err := s.subjectResolver.ResolveMailboxSubjectStatus(ctx, tok.TenantID, tok.MailboxID, tok.AccountProfileID)
+		if err != nil {
+			return nil, err
+		}
+		if !active {
+			return nil, fmt.Errorf("%w: mailbox subject is inactive", ErrInvalidGrant)
 		}
 	}
 	if client.DynamicRegistered {
@@ -992,7 +1044,10 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 	domainScope := rec.DomainScope
 	allowedDomainIDs := append([]int64(nil), rec.AllowedDomainIDs...)
 	scopes := append([]string(nil), rec.Scopes...)
-	if subType == SubTypeAdmin && rec.UserID > 0 && s.adminResolver != nil {
+	if subType == SubTypeAdmin && rec.UserID > 0 {
+		if s.adminResolver == nil {
+			return nil, fmt.Errorf("%w: admin profile resolver unavailable", ErrTokenRevoked)
+		}
 		snap, err := s.adminResolver.ResolveAdminProfile(ctx, rec.UserID)
 		if err != nil {
 			return nil, err
@@ -1004,6 +1059,20 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 		domainScope = normalizeAdminDomainScope(subType, snap.IsSuperAdmin, snap.DomainScope)
 		allowedDomainIDs = slices.Clone(snap.AllowedDomainIDs)
 		scopes = filterScopesByAllowedSet(scopes, allowedAdminScopeSet(snap.IsSuperAdmin, snap.Permissions))
+	}
+	if subType == SubTypeMailbox {
+		// A mailbox subject keeps API access only while its mailbox and,
+		// when linked, its account profile remain active (X-251382549e).
+		if s.subjectResolver == nil {
+			return nil, fmt.Errorf("%w: mailbox subject status resolver unavailable", ErrTokenRevoked)
+		}
+		active, err := s.subjectResolver.ResolveMailboxSubjectStatus(ctx, rec.TenantID, rec.MailboxID, rec.AccountProfileID)
+		if err != nil {
+			return nil, err
+		}
+		if !active {
+			return nil, fmt.Errorf("%w: mailbox subject is inactive", ErrTokenRevoked)
+		}
 	}
 	if activeClient.DynamicRegistered {
 		if err := validateDynamicClientScopes(scopes); err != nil {
@@ -1374,6 +1443,13 @@ type authorizationStore interface {
 	RevokeUserAuthorization(ctx context.Context, tenantID, userID int64, clientID string, revokedAt time.Time) error
 }
 
+// subjectAuthorizationStore revokes every token, authorization code, and
+// authorized device code issued for one client bound to one explicit
+// subject (mailbox- or admin-subject).
+type subjectAuthorizationStore interface {
+	RevokeUserAuthorizationForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, clientID string, revokedAt time.Time) error
+}
+
 // GetSettings returns the platform OAuth 2.1 policy settings.
 func (s *Service) GetSettings(ctx context.Context) (OAuthSettings, error) {
 	if ss, ok := s.store.(settingsStore); ok {
@@ -1455,6 +1531,35 @@ func (s *Service) RevokeUserAuthorization(ctx context.Context, tenantID, userID 
 		return errors.New("oauth: user authorization management unsupported by store")
 	}
 	return as.RevokeUserAuthorization(ctx, tenantID, userID, strings.TrimSpace(clientID), s.now().UTC())
+}
+
+// RevokeUserAuthorizationForSubject revokes every active token, pending
+// authorization code, and authorized-but-unpolled device code issued to
+// clientID for the given subject. Unlike RevokeUserAuthorization, which
+// only matches user_id and therefore silently ignores mailbox-subject rows
+// (they are stored with user_id NULL), it matches rows by the stored
+// subject columns of subType: user_id for admin subjects, and
+// mailbox_id/account_profile_id for mailbox subjects (X-251d72c52f).
+func (s *Service) RevokeUserAuthorizationForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, clientID string) error {
+	as, ok := s.store.(subjectAuthorizationStore)
+	if !ok {
+		return errors.New("oauth: user authorization management unsupported by store")
+	}
+	if tenantID <= 0 {
+		return fmt.Errorf("%w: tenant_id must be positive", ErrInvalidInput)
+	}
+	st, err := normalizeSubType(subType)
+	if err != nil {
+		return err
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return fmt.Errorf("%w: client_id is required", ErrInvalidInput)
+	}
+	if err := validateSubjectIdentity(st, userID, mailboxID, accountProfileID); err != nil {
+		return err
+	}
+	return as.RevokeUserAuthorizationForSubject(ctx, tenantID, st, userID, mailboxID, accountProfileID, clientID, s.now().UTC())
 }
 
 func cloneTimePtr(p *time.Time) *time.Time {

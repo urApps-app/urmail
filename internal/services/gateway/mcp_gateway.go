@@ -416,6 +416,14 @@ func (s *Service) authenticateMCPBearer(c *gin.Context) (principal.Principal, in
 		if err != nil {
 			return principal.Principal{}, http.StatusUnauthorized, "INVALID_TOKEN", "invalid or expired personal access token"
 		}
+		// Re-check the live subject on every request: a disabled or deleted
+		// mailbox must not keep MCP access through an unexpired PAT either.
+		if s.openAPI.PATSubjectActive != nil {
+			active, activeErr := s.openAPI.PATSubjectActive(c.Request.Context(), tok.TenantID, tok.MailboxID, tok.UserID)
+			if activeErr != nil || !active {
+				return principal.Principal{}, http.StatusUnauthorized, "INVALID_TOKEN", "personal access token subject is inactive"
+			}
+		}
 		p = principal.Principal{
 			TenantID:  tok.TenantID,
 			UserID:    tok.UserID,

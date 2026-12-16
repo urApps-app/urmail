@@ -125,11 +125,11 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 		}
 
 		key := hookKey{pluginID: cand.pluginID, stage: stage}
-		// An approved security_critical hook on an SMTP ingestion stage holds an
-		// interception right explicitly granted by an administrator (for example
-		// an anti-spam filter). A reject flood is exactly what it exists for, so
-		// the reject-rate breaker must never bypass it. auth.* / console.* /
-		// login.* stages stay protected so a hook can never lock people out.
+		// An approved security_critical hook holds an interception right
+		// explicitly granted by an administrator (for example an anti-spam
+		// filter, a login policy or an attachment scanner). A reject flood is
+		// exactly what an attacker controls, so the reject-rate breaker must
+		// never bypass such a hook on any stage (F-65474e4a55).
 		exempt := breakerExempt(stage, cand.hook)
 		if !exempt {
 			bypassed, recovered := guard.checkBypass(key)
@@ -429,11 +429,13 @@ func isFailClosed(hook ApprovedHookSpec) bool {
 }
 
 // breakerExempt reports whether hook is exempt from the reject-rate breaker:
-// approved security_critical hooks on SMTP ingestion stages (smtp.inbound@1,
-// smtp.submission@1, message.before_store@1). Hooks on any other stage,
-// including auth.*, console.* and login.*, stay subject to the breaker.
+// every enabled, approved security_critical hook (the terminal right granted
+// by an administrator), on any stage. Ordinary hooks stay subject to the
+// breaker. An attacker can trigger terminal decisions on non-SMTP stages too,
+// so restricting the exemption to SMTP stages let them bypass approved
+// security checks (for example attachment.scan@1 or auth.before_login@1).
 func breakerExempt(stage string, hook ApprovedHookSpec) bool {
-	return isSMTPStage(stage) && hook.canTerminate()
+	return hook.canTerminate()
 }
 
 func isSMTPStage(stage string) bool {

@@ -1395,11 +1395,11 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 			APIKeys: apiKeySvc,
 			PATs:    patSvc,
 			Admin:   adminSvc,
-			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, error) {
+			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, []string, error) {
 				if userID == 77 {
-					return false, "selected", []int64{d1.ID}, nil
+					return false, "selected", []int64{d1.ID}, []string{"domains:read", "domains:write", "mailboxes:read", "mailboxes:write", "open_api:read", "open_api:write"}, nil
 				}
-				return true, "all", nil, nil
+				return true, "all", nil, nil, nil
 			},
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
@@ -1660,11 +1660,11 @@ func TestOpenAPIPATSelectedDomainScope(t *testing.T) {
 			APIKeys: apiKeys,
 			PATs:    pats,
 			Admin:   adminSvc,
-			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, error) {
+			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, []string, error) {
 				if userID == 77 {
-					return false, "selected", []int64{d1.ID}, nil
+					return false, "selected", []int64{d1.ID}, []string{"domains:read", "domains:write", "mailboxes:read", "mailboxes:write", "open_api:read", "open_api:write"}, nil
 				}
-				return true, "all", nil, nil
+				return true, "all", nil, nil, nil
 			},
 		},
 	})
@@ -1762,11 +1762,11 @@ func TestTryResolvePrincipalUnified(t *testing.T) {
 		OpenAPI: &OpenAPIDeps{
 			APIKeys: apiKeys,
 			PATs:    pats,
-			AdminScopeResolver: func(_ context.Context, _ int64) (bool, string, []int64, error) {
+			AdminScopeResolver: func(_ context.Context, _ int64) (bool, string, []int64, []string, error) {
 				if !adminActive {
-					return false, "", nil, errors.New("inactive")
+					return false, "", nil, nil, errors.New("inactive")
 				}
-				return false, "selected", []int64{42}, nil
+				return false, "selected", []int64{42}, []string{"domains:read"}, nil
 			},
 		},
 	})

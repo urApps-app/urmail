@@ -152,7 +152,7 @@ type MailboxDirectory interface {
 // DirectoryStore 是组织目录存储的子集（应用服务主体读目录用）。
 type DirectoryStore interface {
 	ListActiveDirectoryMembers(ctx context.Context, tenantID int64, departmentID, groupID *int64, query string) ([]org.DirectoryMember, error)
-	ListGroupMembers(ctx context.Context, groupID int64) ([]org.GroupMember, error)
+	ListGroupMembers(ctx context.Context, tenantID, groupID int64) ([]org.GroupMember, error)
 }
 
 // MailboxScoper 开启绑定租户 + 邮箱的事务（*db.Pool 满足）。联系人 / 日程表在

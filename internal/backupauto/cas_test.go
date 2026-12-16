@@ -341,3 +341,169 @@ func uploadSyntheticV4Generation(t *testing.T, store *retentionStoreFixture, rec
 	}
 	return name, m, text
 }
+
+// Regression coverage for untrusted MailIndex path handling: restore must not
+// follow a pre-existing symlink beneath TargetRoot, must not write through a
+// path that is a symlink, and must not create symlinks that escape the root.
+func TestRestoreMailCASRejectsPreExistingSymlinkTraversal(t *testing.T) {
+	t.Parallel()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	targetRoot := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(targetRoot, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	index := &MailIndex{Version: CASIndexVersion, Entries: []MailIndexEntry{
+		{Path: "escape/created", Type: "dir", Mode: 0o755},
+		{Path: "escape/pwned", Type: "file", Mode: 0o644, Size: 0},
+	}}
+	err = RestoreMailCAS(t.Context(), CASRestoreOptions{
+		Manifest:   &Manifest{Version: ManifestVersion4},
+		Index:      index,
+		Store:      newRetentionStore(),
+		Identities: []age.Identity{identity},
+		TargetRoot: targetRoot,
+	})
+	if err == nil {
+		t.Fatal("restore through a pre-existing symlink beneath TargetRoot must fail")
+	}
+	for _, name := range []string{"created", "pwned"} {
+		if _, statErr := os.Lstat(filepath.Join(outside, name)); !os.IsNotExist(statErr) {
+			t.Fatalf("restore created %q outside TargetRoot (stat err=%v)", name, statErr)
+		}
+	}
+}
+
+func TestRestoreMailCASRejectsSymlinkAtFileDestination(t *testing.T) {
+	t.Parallel()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victim, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	targetRoot := t.TempDir()
+	if err := os.Symlink(victim, filepath.Join(targetRoot, "message.eml")); err != nil {
+		t.Fatal(err)
+	}
+	index := &MailIndex{Version: CASIndexVersion, Entries: []MailIndexEntry{
+		{Path: "message.eml", Type: "file", Mode: 0o600, Size: 0},
+	}}
+	err = RestoreMailCAS(t.Context(), CASRestoreOptions{
+		Manifest:   &Manifest{Version: ManifestVersion4},
+		Index:      index,
+		Store:      newRetentionStore(),
+		Identities: []age.Identity{identity},
+		TargetRoot: targetRoot,
+	})
+	if err == nil {
+		t.Fatal("restore must refuse to write through a pre-existing symlink at the destination")
+	}
+	got, readErr := os.ReadFile(victim)
+	if readErr != nil || string(got) != "original" {
+		t.Fatalf("victim outside TargetRoot was modified: %q (err=%v)", got, readErr)
+	}
+}
+
+func TestRestoreMailCASRejectsDirSymlinkCollision(t *testing.T) {
+	t.Parallel()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRoot := t.TempDir()
+	index := &MailIndex{Version: CASIndexVersion, Entries: []MailIndexEntry{
+		{Path: "pivot", Type: "dir", Mode: 0o777},
+		{Path: "pivot", Type: "symlink", Target: outside},
+	}}
+	err = RestoreMailCAS(t.Context(), CASRestoreOptions{
+		Manifest:   &Manifest{Version: ManifestVersion4},
+		Index:      index,
+		Store:      newRetentionStore(),
+		Identities: []age.Identity{identity},
+		TargetRoot: targetRoot,
+	})
+	if err == nil {
+		t.Fatal("restore must reject duplicate dir/symlink entries for one path")
+	}
+	after, statErr := os.Stat(outside)
+	if statErr != nil || after.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("outside directory permissions changed from %v to %v (err=%v)", before.Mode().Perm(), after.Mode().Perm(), statErr)
+	}
+}
+
+func TestRestoreMailCASRejectsEscapingSymlinkTargets(t *testing.T) {
+	t.Parallel()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	for name, entry := range map[string]MailIndexEntry{
+		"absolute": {Path: "link", Type: "symlink", Target: outside},
+		"relative": {Path: "mail/link", Type: "symlink", Target: "../../outside"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			targetRoot := t.TempDir()
+			index := &MailIndex{Version: CASIndexVersion, Entries: []MailIndexEntry{entry}}
+			err := RestoreMailCAS(t.Context(), CASRestoreOptions{
+				Manifest:   &Manifest{Version: ManifestVersion4},
+				Index:      index,
+				Store:      newRetentionStore(),
+				Identities: []age.Identity{identity},
+				TargetRoot: targetRoot,
+			})
+			if err == nil {
+				t.Fatalf("symlink target %q escaping TargetRoot must be rejected", entry.Target)
+			}
+			if _, statErr := os.Lstat(filepath.Join(targetRoot, filepath.FromSlash(entry.Path))); !os.IsNotExist(statErr) {
+				t.Fatalf("escaping symlink was created (stat err=%v)", statErr)
+			}
+		})
+	}
+}
+
+func TestRestoreMailCASPreservesContainedSymlink(t *testing.T) {
+	t.Parallel()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRoot := t.TempDir()
+	index := &MailIndex{Version: CASIndexVersion, Entries: []MailIndexEntry{
+		{Path: "mail", Type: "dir", Mode: 0o750},
+		{Path: "mail/cur", Type: "dir", Mode: 0o750},
+		{Path: "mail/cur/1.eml", Type: "file", Mode: 0o600, Size: 0},
+		{Path: "mail/current", Type: "symlink", Target: "cur"},
+	}}
+	if err := RestoreMailCAS(t.Context(), CASRestoreOptions{
+		Manifest:   &Manifest{Version: ManifestVersion4},
+		Index:      index,
+		Store:      newRetentionStore(),
+		Identities: []age.Identity{identity},
+		TargetRoot: targetRoot,
+	}); err != nil {
+		t.Fatalf("restore with a contained relative symlink failed: %v", err)
+	}
+	target, err := os.Readlink(filepath.Join(targetRoot, "mail", "current"))
+	if err != nil || target != "cur" {
+		t.Fatalf("restored symlink target = %q, err=%v", target, err)
+	}
+	if content, err := os.ReadFile(filepath.Join(targetRoot, "mail", "cur", "1.eml")); err != nil || len(content) != 0 {
+		t.Fatalf("restored file missing or wrong: %q %v", content, err)
+	}
+}

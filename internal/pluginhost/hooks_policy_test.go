@@ -187,7 +187,10 @@ func TestRejectRateBreakerBypassesAndRecovers(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "noisy",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Approved: true, Stage: "auth.before_login@1", Priority: 10, TimeoutMS: 100, FailPolicy: "fail-open", SecurityCritical: true, Enabled: true},
+			// Only hooks without the approved security_critical terminal right are
+			// subject to the reject-rate breaker. This ordinary hook returns a
+			// terminal action that is downgraded to allow but still counted.
+			{Approved: true, Stage: "auth.before_login@1", Priority: 10, TimeoutMS: 100, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	var calls int
@@ -200,14 +203,21 @@ func TestRejectRateBreakerBypassesAndRecovers(t *testing.T) {
 	}
 
 	for i := 0; i < rateMinTerminal-1; i++ {
-		if r := run(); r.Action != "deny" {
-			t.Fatalf("call %d: want deny before the breaker trips, got %+v", i, r)
+		if r := run(); r.Action != "allow" {
+			t.Fatalf("call %d: ordinary hook terminal action must be downgraded to allow, got %+v", i, r)
 		}
 		clk.Advance(100 * time.Millisecond)
 	}
-	// The 20th terminal decision trips the breaker and is itself bypassed.
+	if calls != rateMinTerminal-1 {
+		t.Fatalf("calls before trip = %d, want %d", calls, rateMinTerminal-1)
+	}
+	// The 20th terminal decision trips the breaker; the invocation still happens,
+	// then subsequent calls skip the hook while the bypass window is open.
 	if r := run(); r.Action != "allow" {
-		t.Fatalf("tripping call must be bypassed to allow, got %+v", r)
+		t.Fatalf("tripping call must allow, got %+v", r)
+	}
+	if calls != rateMinTerminal {
+		t.Fatalf("tripping call must invoke the hook once: calls=%d, want %d", calls, rateMinTerminal)
 	}
 	before := calls
 	for i := 0; i < 5; i++ {
@@ -220,11 +230,45 @@ func TestRejectRateBreakerBypassesAndRecovers(t *testing.T) {
 	}
 
 	clk.Advance(rateBypassFor + time.Second)
-	if r := run(); r.Action != "deny" {
-		t.Fatalf("breaker must close after the bypass window, got %+v", r)
+	if r := run(); r.Action != "allow" {
+		t.Fatalf("recovered ordinary hook still downgrades terminal actions to allow, got %+v", r)
 	}
 	if calls != before+1 {
 		t.Fatalf("plugin must be invoked again after recovery (calls=%d)", calls)
+	}
+}
+
+// F-65474e4a55: an attacker who can trigger terminal decisions on a non-SMTP
+// stage must never make the breaker skip an approved security_critical hook.
+func TestRejectRateBreakerNeverBypassesApprovedSecurityCriticalHooks(t *testing.T) {
+	stages := []string{"auth.before_login@1", "console.before_action@1", "login.challenge@1", "attachment.scan@1"}
+	for _, stage := range stages {
+		t.Run(stage, func(t *testing.T) {
+			clk := newHookTestClock()
+			m := NewHostManager(quietLogger(), nil)
+			m.SetHookGuardClock(clk.Now)
+			registerTestRuntime(t, m, PluginSpec{
+				PluginID: "guard",
+				ApprovedHooks: []ApprovedHookSpec{
+					{Approved: true, Stage: stage, Priority: 10, TimeoutMS: 100, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+				},
+			})
+			var calls int
+			m.SetHookInvoker(func(_ context.Context, _ *PluginRuntime, _ plugingo.HookRequest, _ time.Duration) (plugingo.HookResponse, error) {
+				calls++
+				return plugingo.HookResponse{Action: "deny", Reason: "policy"}, nil
+			})
+			for i := 0; i < rateMinTerminal*3; i++ {
+				r := m.ExecuteHookPipeline(context.Background(), stage, plugingo.HookRequest{})
+				if r.Action != "deny" {
+					t.Fatalf("call %d: approved security_critical hook was bypassed, got %+v", i, r)
+				}
+				clk.Advance(50 * time.Millisecond)
+			}
+			if calls != rateMinTerminal*3 {
+				t.Fatalf("calls = %d, want %d (hook must run every time)", calls, rateMinTerminal*3)
+			}
+		})
 	}
 }
 

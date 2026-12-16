@@ -43,9 +43,9 @@ func newStubOrgStore() *stubOrgStore {
 			UpdatedAt:        time.Now().UTC(),
 		},
 		mailboxes: map[int64]org.DirectoryMember{
-			1: {MailboxID: 1, DomainID: 1, Address: "alice@one.test", DisplayName: "Alice"},
-			2: {MailboxID: 2, DomainID: 1, Address: "bob@one.test", DisplayName: "Bob"},
-			3: {MailboxID: 3, DomainID: 2, Address: "carol@two.test", DisplayName: "Carol"},
+			1: {MailboxID: 1, TenantID: 1, DomainID: 1, Address: "alice@one.test", DisplayName: "Alice"},
+			2: {MailboxID: 2, TenantID: 1, DomainID: 1, Address: "bob@one.test", DisplayName: "Bob"},
+			3: {MailboxID: 3, TenantID: 1, DomainID: 2, Address: "carol@two.test", DisplayName: "Carol"},
 		},
 	}
 }
@@ -60,9 +60,9 @@ func (s *stubOrgStore) ListDepartments(_ context.Context, tenantID int64) ([]org
 	return out, nil
 }
 
-func (s *stubOrgStore) GetDepartment(_ context.Context, id int64) (*org.Department, error) {
+func (s *stubOrgStore) GetDepartment(_ context.Context, tenantID, id int64) (*org.Department, error) {
 	d, ok := s.depts[id]
-	if !ok {
+	if !ok || d.TenantID != tenantID {
 		return nil, org.ErrNotFound
 	}
 	cp := d
@@ -77,8 +77,8 @@ func (s *stubOrgStore) CreateDepartment(_ context.Context, dept *org.Department)
 	return &cp, nil
 }
 
-func (s *stubOrgStore) UpdateDepartment(_ context.Context, dept *org.Department) (*org.Department, error) {
-	if _, ok := s.depts[dept.ID]; !ok {
+func (s *stubOrgStore) UpdateDepartment(_ context.Context, tenantID int64, dept *org.Department) (*org.Department, error) {
+	if existing, ok := s.depts[dept.ID]; !ok || existing.TenantID != tenantID {
 		return nil, org.ErrNotFound
 	}
 	cp := *dept
@@ -86,8 +86,8 @@ func (s *stubOrgStore) UpdateDepartment(_ context.Context, dept *org.Department)
 	return &cp, nil
 }
 
-func (s *stubOrgStore) DeleteDepartment(_ context.Context, id int64) error {
-	if _, ok := s.depts[id]; !ok {
+func (s *stubOrgStore) DeleteDepartment(_ context.Context, tenantID, id int64) error {
+	if existing, ok := s.depts[id]; !ok || existing.TenantID != tenantID {
 		return org.ErrNotFound
 	}
 	delete(s.depts, id)
@@ -95,7 +95,10 @@ func (s *stubOrgStore) DeleteDepartment(_ context.Context, id int64) error {
 	return nil
 }
 
-func (s *stubOrgStore) ListDepartmentMembers(_ context.Context, departmentID int64) ([]org.DepartmentMember, error) {
+func (s *stubOrgStore) ListDepartmentMembers(_ context.Context, tenantID, departmentID int64) ([]org.DepartmentMember, error) {
+	if d, ok := s.depts[departmentID]; !ok || d.TenantID != tenantID {
+		return nil, org.ErrNotFound
+	}
 	out := make([]org.DepartmentMember, 0, len(s.deptMembers[departmentID]))
 	for _, m := range s.deptMembers[departmentID] {
 		out = append(out, m)
@@ -103,7 +106,13 @@ func (s *stubOrgStore) ListDepartmentMembers(_ context.Context, departmentID int
 	return out, nil
 }
 
-func (s *stubOrgStore) UpsertDepartmentMember(_ context.Context, member *org.DepartmentMember) (*org.DepartmentMember, error) {
+func (s *stubOrgStore) UpsertDepartmentMember(_ context.Context, tenantID int64, member *org.DepartmentMember) (*org.DepartmentMember, error) {
+	if d, ok := s.depts[member.DepartmentID]; !ok || d.TenantID != tenantID {
+		return nil, org.ErrNotFound
+	}
+	if mb, ok := s.mailboxes[member.MailboxID]; !ok || mb.TenantID != tenantID {
+		return nil, org.ErrInvalidInput
+	}
 	if s.deptMembers[member.DepartmentID] == nil {
 		s.deptMembers[member.DepartmentID] = make(map[int64]org.DepartmentMember)
 	}
@@ -112,7 +121,10 @@ func (s *stubOrgStore) UpsertDepartmentMember(_ context.Context, member *org.Dep
 	return &cp, nil
 }
 
-func (s *stubOrgStore) DeleteDepartmentMember(_ context.Context, departmentID, mailboxID int64) error {
+func (s *stubOrgStore) DeleteDepartmentMember(_ context.Context, tenantID, departmentID, mailboxID int64) error {
+	if d, ok := s.depts[departmentID]; !ok || d.TenantID != tenantID {
+		return org.ErrNotFound
+	}
 	if _, ok := s.deptMembers[departmentID][mailboxID]; !ok {
 		return org.ErrNotFound
 	}
@@ -139,9 +151,9 @@ func (s *stubOrgStore) ListGroups(_ context.Context, tenantID int64) ([]org.Grou
 	return out, nil
 }
 
-func (s *stubOrgStore) GetGroup(_ context.Context, id int64) (*org.Group, error) {
+func (s *stubOrgStore) GetGroup(_ context.Context, tenantID, id int64) (*org.Group, error) {
 	g, ok := s.groups[id]
-	if !ok {
+	if !ok || g.TenantID != tenantID {
 		return nil, org.ErrNotFound
 	}
 	cp := g
@@ -156,8 +168,8 @@ func (s *stubOrgStore) CreateGroup(_ context.Context, grp *org.Group) (*org.Grou
 	return &cp, nil
 }
 
-func (s *stubOrgStore) UpdateGroup(_ context.Context, grp *org.Group) (*org.Group, error) {
-	if _, ok := s.groups[grp.ID]; !ok {
+func (s *stubOrgStore) UpdateGroup(_ context.Context, tenantID int64, grp *org.Group) (*org.Group, error) {
+	if existing, ok := s.groups[grp.ID]; !ok || existing.TenantID != tenantID {
 		return nil, org.ErrNotFound
 	}
 	cp := *grp
@@ -165,8 +177,8 @@ func (s *stubOrgStore) UpdateGroup(_ context.Context, grp *org.Group) (*org.Grou
 	return &cp, nil
 }
 
-func (s *stubOrgStore) DeleteGroup(_ context.Context, id int64) error {
-	if _, ok := s.groups[id]; !ok {
+func (s *stubOrgStore) DeleteGroup(_ context.Context, tenantID, id int64) error {
+	if existing, ok := s.groups[id]; !ok || existing.TenantID != tenantID {
 		return org.ErrNotFound
 	}
 	delete(s.groups, id)
@@ -174,7 +186,10 @@ func (s *stubOrgStore) DeleteGroup(_ context.Context, id int64) error {
 	return nil
 }
 
-func (s *stubOrgStore) ListGroupMembers(_ context.Context, groupID int64) ([]org.GroupMember, error) {
+func (s *stubOrgStore) ListGroupMembers(_ context.Context, tenantID, groupID int64) ([]org.GroupMember, error) {
+	if g, ok := s.groups[groupID]; !ok || g.TenantID != tenantID {
+		return nil, org.ErrNotFound
+	}
 	out := make([]org.GroupMember, 0, len(s.groupMembers[groupID]))
 	for _, m := range s.groupMembers[groupID] {
 		out = append(out, m)
@@ -182,7 +197,13 @@ func (s *stubOrgStore) ListGroupMembers(_ context.Context, groupID int64) ([]org
 	return out, nil
 }
 
-func (s *stubOrgStore) UpsertGroupMember(_ context.Context, member *org.GroupMember) (*org.GroupMember, error) {
+func (s *stubOrgStore) UpsertGroupMember(_ context.Context, tenantID int64, member *org.GroupMember) (*org.GroupMember, error) {
+	if g, ok := s.groups[member.GroupID]; !ok || g.TenantID != tenantID {
+		return nil, org.ErrNotFound
+	}
+	if mb, ok := s.mailboxes[member.MailboxID]; !ok || mb.TenantID != tenantID {
+		return nil, org.ErrInvalidInput
+	}
 	if s.groupMembers[member.GroupID] == nil {
 		s.groupMembers[member.GroupID] = make(map[int64]org.GroupMember)
 	}
@@ -191,7 +212,10 @@ func (s *stubOrgStore) UpsertGroupMember(_ context.Context, member *org.GroupMem
 	return &cp, nil
 }
 
-func (s *stubOrgStore) DeleteGroupMember(_ context.Context, groupID, mailboxID int64) error {
+func (s *stubOrgStore) DeleteGroupMember(_ context.Context, tenantID, groupID, mailboxID int64) error {
+	if g, ok := s.groups[groupID]; !ok || g.TenantID != tenantID {
+		return org.ErrNotFound
+	}
 	if _, ok := s.groupMembers[groupID][mailboxID]; !ok {
 		return org.ErrNotFound
 	}
@@ -223,10 +247,21 @@ func (s *stubOrgStore) GetMailboxSummary(_ context.Context, mailboxID int64) (*o
 	return &mb, nil
 }
 
-func (s *stubOrgStore) ListActiveDirectoryMembers(_ context.Context, _ int64, departmentID, groupID *int64, query string) ([]org.DirectoryMember, error) {
+func (s *stubOrgStore) GetMailboxTenant(_ context.Context, mailboxID int64) (int64, error) {
+	mb, ok := s.mailboxes[mailboxID]
+	if !ok {
+		return 0, org.ErrNotFound
+	}
+	return mb.TenantID, nil
+}
+
+func (s *stubOrgStore) ListActiveDirectoryMembers(_ context.Context, tenantID int64, departmentID, groupID *int64, query string) ([]org.DirectoryMember, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var out []org.DirectoryMember
 	for _, mb := range s.mailboxes {
+		if mb.TenantID != tenantID {
+			continue
+		}
 		if departmentID != nil {
 			if _, ok := s.deptMembers[*departmentID][mb.MailboxID]; !ok {
 				continue
@@ -270,9 +305,11 @@ func TestOrgDirectoryConsoleAndMailboxRoutes(t *testing.T) {
 			perms = strings.Split(raw, ",")
 		}
 		c.Set(middleware.ContextUserID, int64(1))
+		c.Set(middleware.ContextTenantID, int64(1))
 		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
-			UserID:      1,
-			Permissions: perms,
+			UserID:       1,
+			IsSuperAdmin: c.GetHeader("X-Test-Super") == "1",
+			Permissions:  perms,
 		})
 		c.Next()
 	})
@@ -321,6 +358,7 @@ func TestOrgDirectoryConsoleAndMailboxRoutes(t *testing.T) {
 	// 4. Update directory settings to "domain"
 	reqSettings := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/console/org/directory-settings", bytes.NewBufferString(`{"visibility_policy":"domain"}`))
 	reqSettings.Header.Set("X-Test-Perms", rbac.PermMailboxesWrite)
+	reqSettings.Header.Set("X-Test-Super", "1")
 	wSettings := httptest.NewRecorder()
 	r.ServeHTTP(wSettings, reqSettings)
 	if wSettings.Code != http.StatusOK {
@@ -375,22 +413,23 @@ func TestOrgDirectoryDomainScopeAndVisibilityFiltering(t *testing.T) {
 	h := &OrgDirectoryHandler{Service: svc}
 
 	ctx := t.Context()
-	deptOne, _ := svc.CreateDepartment(ctx, org.CreateDepartmentInput{Name: "DomOneEng"})
-	deptTwo, _ := svc.CreateDepartment(ctx, org.CreateDepartmentInput{Name: "DomTwoSales"})
-	_, _ = svc.AssignDepartmentMember(ctx, org.AssignDepartmentMemberInput{DepartmentID: deptOne.ID, MailboxID: 1})
-	_, _ = svc.AssignDepartmentMember(ctx, org.AssignDepartmentMemberInput{DepartmentID: deptTwo.ID, MailboxID: 3})
+	deptOne, _ := svc.CreateDepartment(ctx, org.DefaultTenantID, org.CreateDepartmentInput{Name: "DomOneEng"})
+	deptTwo, _ := svc.CreateDepartment(ctx, org.DefaultTenantID, org.CreateDepartmentInput{Name: "DomTwoSales"})
+	_, _ = svc.AssignDepartmentMember(ctx, org.DefaultTenantID, org.AssignDepartmentMemberInput{DepartmentID: deptOne.ID, MailboxID: 1})
+	_, _ = svc.AssignDepartmentMember(ctx, org.DefaultTenantID, org.AssignDepartmentMemberInput{DepartmentID: deptTwo.ID, MailboxID: 3})
 
 	dom1 := int64(1)
 	dom2 := int64(2)
-	grpOne, _ := svc.CreateGroup(ctx, org.CreateGroupInput{Name: "DomOneGroup", DomainID: &dom1})
-	grpTwo, _ := svc.CreateGroup(ctx, org.CreateGroupInput{Name: "DomTwoGroup", DomainID: &dom2})
-	_, _ = svc.AddGroupMember(ctx, org.AddGroupMemberInput{GroupID: grpOne.ID, MailboxID: 1, Role: "member"})
-	_, _ = svc.AddGroupMember(ctx, org.AddGroupMemberInput{GroupID: grpTwo.ID, MailboxID: 3, Role: "member"})
+	grpOne, _ := svc.CreateGroup(ctx, org.DefaultTenantID, org.CreateGroupInput{Name: "DomOneGroup", DomainID: &dom1})
+	grpTwo, _ := svc.CreateGroup(ctx, org.DefaultTenantID, org.CreateGroupInput{Name: "DomTwoGroup", DomainID: &dom2})
+	_, _ = svc.AddGroupMember(ctx, org.DefaultTenantID, org.AddGroupMemberInput{GroupID: grpOne.ID, MailboxID: 1, Role: "member"})
+	_, _ = svc.AddGroupMember(ctx, org.DefaultTenantID, org.AddGroupMemberInput{GroupID: grpTwo.ID, MailboxID: 3, Role: "member"})
 
 	r := gin.New()
 	console := r.Group("/api/v1/console")
 	h.RegisterConsoleRoutes(console, func(c *gin.Context) {
 		c.Set(middleware.ContextUserID, int64(1))
+		c.Set(middleware.ContextTenantID, int64(1))
 		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
 			UserID:      1,
 			Permissions: []string{rbac.PermMailboxesRead, rbac.PermMailboxesWrite},

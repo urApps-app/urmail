@@ -834,7 +834,7 @@ SELECT cs.id, cs.tenant_id, cs.site_key, cs.domain, cs.aliases, cs.redirect_alia
        coalesce(tc.key_path, '') AS key_path,
        coalesce(tc.status, '') AS cert_status
 FROM caddy_sites cs
-LEFT JOIN tls_certificates tc ON tc.id = cs.certificate_id
+LEFT JOIN tls_certificates tc ON tc.id = cs.certificate_id AND tc.tenant_id = cs.tenant_id
 WHERE cs.enabled = true OR cs.disabled_behavior = 'maintenance'
 ORDER BY cs.domain ASC
 `

@@ -317,17 +317,21 @@ func (h *BackupOffsiteAdminHandler) Put(c *gin.Context) {
 			return
 		}
 		destination.Credentials = cipher
+		destination.CredentialTarget = destination.CredentialScope()
 	default:
 		// Update without inline credentials: preserve the stored blob when
-		// the destination type is unchanged; enabling without stored
-		// credentials for this type would produce a broken destination.
+		// the destination identity is unchanged. A different endpoint/type
+		// must not receive a credential blob entered for the old destination.
+		// Enabling without stored credentials would produce a broken
+		// destination.
 		saved, configured, err := h.loadDestination(c)
 		if err != nil {
 			authError(c, 500, "DB_ERROR")
 			return
 		}
-		if configured && saved.Type == destination.Type && saved.Credentials != "" {
+		if configured && saved.Type == destination.Type && saved.Credentials != "" && saved.CredentialScope() == destination.CredentialScope() {
 			destination.Credentials = saved.Credentials
+			destination.CredentialTarget = destination.CredentialScope()
 		} else if input.Enabled {
 			authError(c, 400, "INVALID_PARAMS")
 			return

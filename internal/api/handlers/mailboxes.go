@@ -51,6 +51,38 @@ func NewMailboxHandler(s MailboxStore, r ReconcileTrigger) *MailboxHandler {
 	return &MailboxHandler{Store: s, Reconcile: r}
 }
 
+// callerMayManageBoundAdmins enforces that credential or lifecycle changes to
+// a mailbox do not take over (or lock out) an administrator bound to it unless
+// the caller is a super administrator or strictly outranks that administrator.
+func (h *MailboxHandler) callerMayManageBoundAdmins(c *gin.Context, mailboxID int64) bool {
+	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil || mailboxID <= 0 {
+		return true
+	}
+	bound, err := boundAdminsForMailbox(c.Request.Context(), h.PlatformPool, mailboxID)
+	if err != nil {
+		zap.L().Error("load bound administrators for mailbox failed", zap.Int64("mailbox_id", mailboxID), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return false
+	}
+	if !callerOutranksBoundAdmins(c, bound) {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return false
+	}
+	return true
+}
+
+func (h *MailboxHandler) revokeMailboxLifecycleAccess(c *gin.Context, mailboxID int64) bool {
+	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil || mailboxID <= 0 {
+		return true
+	}
+	if err := revokeMailboxBoundAccess(c.Request.Context(), h.PlatformPool, mailboxID); err != nil {
+		zap.L().Error("revoke credentials bound to mailbox failed", zap.Int64("mailbox_id", mailboxID), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return false
+	}
+	return true
+}
+
 // MailboxResponse is the explicit public shape of a mailbox. The password
 // hash and the Sieve script stay server-side; display_name is flattened from
 // the nullable column into a plain string or null.
@@ -205,6 +237,27 @@ func (h *MailboxHandler) Create(c *gin.Context) {
 	}
 
 	address := fmt.Sprintf("%s@%s", local, domain.Fqdn)
+	// An address that already belongs to a console user (for example an
+	// unbound administrator) is reserved: creating a mailbox with that address
+	// must never let the mailbox owner claim the administrator account.
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		var reserved bool
+		if err := h.PlatformPool.QueryRow(platformScoped(c.Request.Context()),
+			`SELECT EXISTS(SELECT 1 FROM public.users WHERE lower(email) = lower($1))`, address,
+		).Scan(&reserved); err != nil {
+			if respondConstraintError(c, err) {
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+			return
+		}
+		if reserved {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": gin.H{"code": "MAILBOX_CONFLICT", "message": "mailbox.already_exists"},
+			})
+			return
+		}
+	}
 	hash, err := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
 	if err != nil {
 		if respondConstraintError(c, err) {
@@ -293,6 +346,9 @@ func (h *MailboxHandler) UpdatePassword(c *gin.Context) {
 		if !requireDomainInScope(c, existing.DomainID) {
 			return
 		}
+	}
+	if !h.callerMayManageBoundAdmins(c, id) {
+		return
 	}
 
 	hash, err := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
@@ -416,6 +472,9 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 			return
 		}
 	}
+	if !h.callerMayManageBoundAdmins(c, id) {
+		return
+	}
 
 	// Compliance: a mailbox with archive entries under legal hold must not
 	// be deleted.
@@ -442,6 +501,9 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DELETE_FAILED"}})
+		return
+	}
+	if !h.revokeMailboxLifecycleAccess(c, id) {
 		return
 	}
 
@@ -516,6 +578,9 @@ func (h *MailboxHandler) UpdateSettings(c *gin.Context) {
 	if req.SendEnabled != nil {
 		sendEnabled = *req.SendEnabled
 	}
+	if status != "active" && !h.callerMayManageBoundAdmins(c, id) {
+		return
+	}
 	updated, err := q.UpdateMailboxSettings(c.Request.Context(), store.UpdateMailboxSettingsParams{
 		TenantID: tenantID, ID: id, DisplayName: display, Status: status, SendEnabled: sendEnabled,
 	})
@@ -524,6 +589,9 @@ func (h *MailboxHandler) UpdateSettings(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	if status != "active" && !h.revokeMailboxLifecycleAccess(c, id) {
 		return
 	}
 	if h.Reconcile != nil {
@@ -600,6 +668,11 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "DOMAIN_SCOPE_FORBIDDEN", "message": "error.DOMAIN_SCOPE_FORBIDDEN"}})
 			return
 		}
+		if req.Action == "disable" || req.Action == "delete" {
+			if !h.callerMayManageBoundAdmins(c, id) {
+				return
+			}
+		}
 		switch req.Action {
 		case "enable", "disable":
 			status := "active"
@@ -615,6 +688,9 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 			}); err != nil {
 				skippedIDs = append(skippedIDs, id)
 				continue
+			}
+			if req.Action == "disable" && !h.revokeMailboxLifecycleAccess(c, id) {
+				return
 			}
 			affected++
 		case "set_quota":
@@ -641,6 +717,9 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 			}
 			if h.Vault != nil {
 				h.Vault.DeleteMailbox(tenantID, id)
+			}
+			if !h.revokeMailboxLifecycleAccess(c, id) {
+				return
 			}
 			affected++
 		}

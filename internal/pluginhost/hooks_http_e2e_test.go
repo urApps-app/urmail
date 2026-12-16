@@ -148,11 +148,11 @@ func TestHTTPSourceApprovalFlagsReachThePipeline(t *testing.T) {
 	})
 }
 
-// TestRejectBreakerScopeSMTPVersusAuth covers the decision that approved
-// security_critical hooks on SMTP ingestion stages are exempt from the
-// reject-rate breaker (a spam flood must not bypass an anti-spam filter),
-// while auth.* / console.* / login.* stages stay protected.
-func TestRejectBreakerScopeSMTPVersusAuth(t *testing.T) {
+// TestRejectBreakerScopeSecurityCriticalVersusOrdinary covers the decision that
+// every approved security_critical hook (on any stage, including auth.*,
+// console.*, login.* and attachment.scan@1) is exempt from the reject-rate
+// breaker, while ordinary hooks stay subject to it.
+func TestRejectBreakerScopeSecurityCriticalVersusOrdinary(t *testing.T) {
 	flood := func(t *testing.T, stage string, hook ApprovedHookSpec) (calls int, lastAction string) {
 		clk := newHookTestClock()
 		m := NewHostManager(quietLogger(), nil)
@@ -176,7 +176,10 @@ func TestRejectBreakerScopeSMTPVersusAuth(t *testing.T) {
 	critical := ApprovedHookSpec{Approved: true, SecurityCritical: true, FailPolicy: "fail-closed"}
 	total := rateMinTerminal * 3
 
-	for _, stage := range []string{"smtp.inbound@1", "smtp.submission@1", "message.before_store@1"} {
+	for _, stage := range []string{
+		"smtp.inbound@1", "smtp.submission@1", "message.before_store@1",
+		"auth.before_login@1", "console.before_action@1", "login.challenge@1", "attachment.scan@1",
+	} {
 		t.Run("exempt "+stage, func(t *testing.T) {
 			calls, last := flood(t, stage, critical)
 			if calls != total || last != "reject" {
@@ -199,13 +202,4 @@ func TestRejectBreakerScopeSMTPVersusAuth(t *testing.T) {
 			t.Fatalf("non-critical hook should have been bypassed by the breaker, calls=%d", calls)
 		}
 	})
-
-	for _, stage := range []string{"auth.before_login@1", "console.before_action@1", "login.challenge@1"} {
-		t.Run("protected "+stage, func(t *testing.T) {
-			calls, last := flood(t, stage, critical)
-			if calls >= total || last != "allow" {
-				t.Fatalf("auth/console/login hooks must stay under the breaker: calls=%d/%d last=%q", calls, total, last)
-			}
-		})
-	}
 }

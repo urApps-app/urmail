@@ -174,6 +174,7 @@ func runBackupAuto(ctx context.Context, args []string) error {
 		return nil
 	}
 	var creds backupauto.Credentials
+	fromSettings := false
 	if uri != "" {
 		creds = backupauto.Credentials{
 			S3:   backupauto.S3Credentials{AccessKeyID: get("URMAIL_BACKUP_S3_ACCESS_KEY_ID"), SecretKey: get("URMAIL_BACKUP_S3_SECRET_KEY"), Region: get("URMAIL_BACKUP_S3_REGION"), Endpoint: get("URMAIL_BACKUP_S3_ENDPOINT")},
@@ -200,6 +201,7 @@ func runBackupAuto(ctx context.Context, args []string) error {
 			recipient = resolvedRecipient
 		}
 		uri, creds = resolvedURI, resolvedCreds
+		fromSettings = true
 	}
 	if uri == "" && !localOnly {
 		return errors.New("automatic backup requires both age recipient and offsite destination; no writers stopped")
@@ -232,7 +234,14 @@ func runBackupAuto(ctx context.Context, args []string) error {
 	}
 	var store backupauto.OffsiteStore
 	if uri != "" {
-		store, err = backupauto.ParseDestination(uri, creds)
+		if fromSettings {
+			// Admin-configured destinations are untrusted: public-only dialing.
+			store, err = backupauto.ParseDestination(uri, creds)
+		} else {
+			// Explicit operator environment configuration may target a
+			// legitimate self-hosted LAN destination.
+			store, err = backupauto.ParseOperatorDestination(uri, creds)
+		}
 		if err != nil {
 			return errors.New("invalid automatic backup destination or credentials")
 		}

@@ -434,6 +434,7 @@ func TestDeliveryFlushQueueAndDeleteQueueEntry(t *testing.T) {
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/delivery/queue/flush", bytes.NewBufferString(`{"queue_id":" Q_ALLOW "}`))
 		c.Set(middleware.ContextTenantID, int64(1))
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{IsSuperAdmin: true})
 		h.FlushQueue(c)
 		if w.Code != http.StatusOK || !reflect.DeepEqual(ctrl.flushedIDs, []string{"Q_ALLOW"}) {
 			t.Fatalf("expected 200 and flushed Q_ALLOW, got code=%d flushed=%v", w.Code, ctrl.flushedIDs)
@@ -488,6 +489,7 @@ func TestDeliveryFlushQueueAndDeleteQueueEntry(t *testing.T) {
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/delivery/queue/flush", nil)
 		c.Set(middleware.ContextTenantID, int64(1))
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{IsSuperAdmin: true})
 		h.FlushQueue(c)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("expected 503 when agent socket empty, got %d", w.Code)
@@ -498,6 +500,7 @@ func TestDeliveryFlushQueueAndDeleteQueueEntry(t *testing.T) {
 		cErr, _ := gin.CreateTestContext(wErr)
 		cErr.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/delivery/queue/flush", nil)
 		cErr.Set(middleware.ContextTenantID, int64(1))
+		cErr.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{IsSuperAdmin: true})
 		hErr.FlushQueue(cErr)
 		if wErr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("expected 503 when FlushQueue fails, got %d", wErr.Code)

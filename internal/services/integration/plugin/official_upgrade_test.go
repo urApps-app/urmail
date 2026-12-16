@@ -58,7 +58,7 @@ func TestLegacyPathPrefixIsNormalizedForSnapshotOnly(t *testing.T) {
 		}
 	}
 	snap := routeSnapshotEntries(prev.Routes)
-	if len(snap) != 3 || snap[0] != "/hooks/telegram/webhook" {
+	if len(snap) != 3 || snap[0] != "http /hooks/telegram/webhook" {
 		t.Fatalf("snapshot entries must use the legacy path_prefix value, got %v", snap)
 	}
 

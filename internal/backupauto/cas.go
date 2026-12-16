@@ -652,6 +652,194 @@ func hashFileSHA256(filePath string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// restoreRoot confines every restore filesystem mutation to TargetRoot and
+// refuses to traverse symlinks beneath it, so a crafted MailIndex or a
+// pre-existing symlink under the target cannot redirect writes outside it.
+type restoreRoot struct {
+	root *os.Root
+}
+
+func openRestoreRoot(targetRoot string) (*restoreRoot, error) {
+	absRoot, err := filepath.Abs(targetRoot)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(absRoot, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	return &restoreRoot{root: root}, nil
+}
+
+func (rr *restoreRoot) Close() error { return rr.root.Close() }
+
+// checkNoSymlinkParents refuses any existing symlink or non-directory on the
+// parent chain. Missing components are allowed because callers create them.
+func (rr *restoreRoot) checkNoSymlinkParents(rel string) error {
+	parts := strings.Split(rel, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		part := parts[i]
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("invalid restore path component %q in %q", part, rel)
+		}
+		prefix := strings.Join(parts[:i+1], "/")
+		info, err := rr.root.Lstat(prefix)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("restore path %q traverses symlink %q", rel, prefix)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("restore path %q parent %q is not a directory", rel, prefix)
+		}
+	}
+	return nil
+}
+
+// checkNoSymlinkPath also refuses an existing symlink at the final component.
+func (rr *restoreRoot) checkNoSymlinkPath(rel string) error {
+	parts := strings.Split(rel, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("invalid restore path component %q in %q", part, rel)
+		}
+	}
+	if err := rr.checkNoSymlinkParents(rel); err != nil {
+		return err
+	}
+	info, err := rr.root.Lstat(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("restore path %q is a symlink", rel)
+	}
+	return nil
+}
+
+func (rr *restoreRoot) ensureDir(rel string, perm fs.FileMode) error {
+	if err := rr.checkNoSymlinkPath(rel); err != nil {
+		return err
+	}
+	info, err := rr.root.Lstat(rel)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("restore path %q exists and is not a directory", rel)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return rr.root.MkdirAll(rel, perm)
+}
+
+func (rr *restoreRoot) ensureParent(rel string, perm fs.FileMode) error {
+	if err := rr.checkNoSymlinkPath(rel); err != nil {
+		return err
+	}
+	parent := path.Dir(rel)
+	if parent == "." {
+		return nil
+	}
+	return rr.root.MkdirAll(parent, perm)
+}
+
+func (rr *restoreRoot) writeFile(rel string, data []byte, perm fs.FileMode, mtime time.Time, ownership bool, uid, gid uint32) error {
+	if err := rr.ensureParent(rel, 0o700); err != nil {
+		return err
+	}
+	info, err := rr.root.Lstat(rel)
+	if err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through symlink %q", rel)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("restore destination %q is not a regular file", rel)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := rr.root.WriteFile(rel, data, perm); err != nil {
+		return err
+	}
+	if info, err := rr.root.Lstat(rel); err == nil && info.Mode().IsRegular() {
+		_ = rr.root.Chtimes(rel, mtime, mtime)
+		if ownership {
+			_ = rr.root.Lchown(rel, int(uid), int(gid))
+		}
+	}
+	return nil
+}
+
+func (rr *restoreRoot) createSymlink(rel, target string, ownership bool, uid, gid uint32) error {
+	if err := rr.checkNoSymlinkParents(rel); err != nil {
+		return err
+	}
+	if parent := path.Dir(rel); parent != "." {
+		if err := rr.root.MkdirAll(parent, 0o700); err != nil {
+			return err
+		}
+	}
+	if _, err := rr.root.Lstat(rel); err == nil {
+		if err := rr.root.Remove(rel); err != nil {
+			return fmt.Errorf("replace %q: %w", rel, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := rr.root.Symlink(target, rel); err != nil {
+		return err
+	}
+	if ownership {
+		_ = rr.root.Lchown(rel, int(uid), int(gid))
+	}
+	return nil
+}
+
+func (rr *restoreRoot) applyDirAttrs(rel string, perm fs.FileMode, mtime time.Time, ownership bool, uid, gid uint32) error {
+	info, err := rr.root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to change attributes of symlink %q", rel)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("restored directory %q is not a directory", rel)
+	}
+	_ = rr.root.Chmod(rel, perm)
+	_ = rr.root.Chtimes(rel, mtime, mtime)
+	if ownership {
+		_ = rr.root.Lchown(rel, int(uid), int(gid))
+	}
+	return nil
+}
+
+func validateRestoreSymlinkTarget(rel, target string) error {
+	if target == "" || strings.ContainsRune(target, 0) {
+		return fmt.Errorf("restore symlink %q has an invalid target", rel)
+	}
+	if path.IsAbs(target) || filepath.IsAbs(target) {
+		return fmt.Errorf("restore symlink %q target %q must be relative to TargetRoot", rel, target)
+	}
+	resolved := path.Clean(path.Join(path.Dir(rel), filepath.ToSlash(target)))
+	if resolved == ".." || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
+		return fmt.Errorf("restore symlink %q target %q escapes TargetRoot", rel, target)
+	}
+	return nil
+}
+
 // CASRestoreOptions configures restoration of a v4 CAS Maildir generation.
 type CASRestoreOptions struct {
 	Manifest   *Manifest
@@ -688,13 +876,15 @@ func RestoreMailCAS(ctx context.Context, opts CASRestoreOptions) error {
 	var dirs []MailIndexEntry
 	var symlinks []MailIndexEntry
 	var emptyFiles []MailIndexEntry
+	entryPaths := make([]string, 0, len(opts.Index.Entries))
 
 	for _, entry := range opts.Index.Entries {
 		clean := path.Clean(strings.TrimPrefix(entry.Path, "/"))
-		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsRune(clean, 0) {
 			return fmt.Errorf("invalid mail index entry path %q", entry.Path)
 		}
 		entry.Path = clean
+		entryPaths = append(entryPaths, clean)
 		switch entry.Type {
 		case "dir":
 			dirs = append(dirs, entry)
@@ -728,48 +918,71 @@ func RestoreMailCAS(ctx context.Context, opts CASRestoreOptions) error {
 				break
 			}
 		}
-		joined := filepath.Join(targetRoot, filepath.FromSlash(mapped))
+		mapped = path.Clean(mapped)
+		if mapped == "" || mapped == "." || mapped == ".." || strings.HasPrefix(mapped, "../") || strings.HasPrefix(mapped, "/") {
+			return "", fmt.Errorf("restore path escapes target root: %s", relPath)
+		}
 		absRoot, err := filepath.Abs(targetRoot)
 		if err != nil {
 			return "", err
 		}
-		absJoined, err := filepath.Abs(joined)
-		if err != nil {
-			return "", err
-		}
+		absJoined := filepath.Join(absRoot, filepath.FromSlash(mapped))
 		if absRoot != "/" && absJoined != absRoot && !strings.HasPrefix(absJoined, absRoot+string(filepath.Separator)) {
 			return "", fmt.Errorf("restore path escapes target root: %s", relPath)
 		}
-		return absJoined, nil
+		return mapped, nil
 	}
+
+	// Validate every destination path and symlink target before mutating the
+	// filesystem. Duplicate entries (including dir/symlink collisions and
+	// PathRemap collisions) and escaping symlink targets fail closed.
+	mappedOwner := make(map[string]string, len(entryPaths))
+	for _, entryPath := range entryPaths {
+		rel, err := resolveTarget(entryPath)
+		if err != nil {
+			return err
+		}
+		if prev, ok := mappedOwner[rel]; ok {
+			return fmt.Errorf("mail index entries %q and %q resolve to the same restore path %q", prev, entryPath, rel)
+		}
+		mappedOwner[rel] = entryPath
+	}
+	for _, sl := range symlinks {
+		rel, err := resolveTarget(sl.Path)
+		if err != nil {
+			return err
+		}
+		if err := validateRestoreSymlinkTarget(rel, sl.Target); err != nil {
+			return err
+		}
+	}
+
+	rr, err := openRestoreRoot(targetRoot)
+	if err != nil {
+		return fmt.Errorf("open restore target root: %w", err)
+	}
+	defer func() { _ = rr.Close() }()
 
 	// 1. Create directories first.
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Path < dirs[j].Path })
 	for _, d := range dirs {
-		dst, err := resolveTarget(d.Path)
+		rel, err := resolveTarget(d.Path)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(dst, fs.FileMode(d.Mode)&0o777); err != nil {
-			return fmt.Errorf("create dir %s: %w", dst, err)
+		if err := rr.ensureDir(rel, fs.FileMode(d.Mode)&0o777); err != nil {
+			return fmt.Errorf("create dir %s: %w", rel, err)
 		}
 	}
 
 	// 2. Create empty files.
 	for _, ef := range emptyFiles {
-		dst, err := resolveTarget(ef.Path)
+		rel, err := resolveTarget(ef.Path)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dst, nil, fs.FileMode(ef.Mode)&0o777); err != nil {
-			return err
-		}
-		_ = os.Chtimes(dst, time.Unix(ef.ModTime, 0), time.Unix(ef.ModTime, 0))
-		if opts.RestoreOwnership {
-			_ = os.Lchown(dst, int(ef.UID), int(ef.GID))
+		if err := rr.writeFile(rel, nil, fs.FileMode(ef.Mode)&0o777, time.Unix(ef.ModTime, 0), opts.RestoreOwnership, ef.UID, ef.GID); err != nil {
+			return fmt.Errorf("create file %s: %w", rel, err)
 		}
 	}
 
@@ -786,40 +999,31 @@ func RestoreMailCAS(ctx context.Context, opts CASRestoreOptions) error {
 		for _, entry := range byPack[packName] {
 			wantByHash[entry.SHA256] = append(wantByHash[entry.SHA256], entry)
 		}
-		if err := restoreFromOnePack(ctx, opts.Store, ref, opts.Identities, wantByHash, resolveTarget, opts.RestoreOwnership); err != nil {
+		if err := restoreFromOnePack(ctx, opts.Store, ref, opts.Identities, wantByHash, resolveTarget, rr, opts.RestoreOwnership); err != nil {
 			return fmt.Errorf("restore pack %s: %w", packName, err)
 		}
 	}
 
 	// 4. Create symlinks.
 	for _, sl := range symlinks {
-		dst, err := resolveTarget(sl.Path)
+		rel, err := resolveTarget(sl.Path)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return err
-		}
-		_ = os.Remove(dst)
-		if err := os.Symlink(sl.Target, dst); err != nil {
-			return fmt.Errorf("create symlink %s: %w", dst, err)
-		}
-		if opts.RestoreOwnership {
-			_ = os.Lchown(dst, int(sl.UID), int(sl.GID))
+		if err := rr.createSymlink(rel, sl.Target, opts.RestoreOwnership, sl.UID, sl.GID); err != nil {
+			return fmt.Errorf("create symlink %s: %w", rel, err)
 		}
 	}
 
 	// 5. Apply directory permissions/ownership/mtime bottom-up so restrictive modes don't block writes.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
-		dst, err := resolveTarget(d.Path)
+		rel, err := resolveTarget(d.Path)
 		if err != nil {
 			return err
 		}
-		_ = os.Chmod(dst, fs.FileMode(d.Mode)&0o777)
-		_ = os.Chtimes(dst, time.Unix(d.ModTime, 0), time.Unix(d.ModTime, 0))
-		if opts.RestoreOwnership {
-			_ = os.Lchown(dst, int(d.UID), int(d.GID))
+		if err := rr.applyDirAttrs(rel, fs.FileMode(d.Mode)&0o777, time.Unix(d.ModTime, 0), opts.RestoreOwnership, d.UID, d.GID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -832,6 +1036,7 @@ func restoreFromOnePack(
 	identities []age.Identity,
 	wantByHash map[string][]MailIndexEntry,
 	resolveTarget func(string) (string, error),
+	rr *restoreRoot,
 	restoreOwnership bool,
 ) error {
 	pr, pw := io.Pipe()
@@ -900,28 +1105,18 @@ func restoreFromOnePack(
 			return fmt.Errorf("pack entry %s content checksum mismatch", hdr.Name)
 		}
 		for _, entry := range targets {
-			dst, err := resolveTarget(entry.Path)
+			rel, err := resolveTarget(entry.Path)
 			if err != nil {
 				_ = gz.Close()
 				_ = decPR.Close()
 				drainErrs()
 				return err
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			if err := rr.writeFile(rel, data, fs.FileMode(entry.Mode)&0o777, time.Unix(entry.ModTime, 0), restoreOwnership, entry.UID, entry.GID); err != nil {
 				_ = gz.Close()
 				_ = decPR.Close()
 				drainErrs()
-				return err
-			}
-			if err := os.WriteFile(dst, data, fs.FileMode(entry.Mode)&0o777); err != nil {
-				_ = gz.Close()
-				_ = decPR.Close()
-				drainErrs()
-				return err
-			}
-			_ = os.Chtimes(dst, time.Unix(entry.ModTime, 0), time.Unix(entry.ModTime, 0))
-			if restoreOwnership {
-				_ = os.Lchown(dst, int(entry.UID), int(entry.GID))
+				return fmt.Errorf("write restored file %s: %w", rel, err)
 			}
 		}
 		satisfied[hdr.Name] = true

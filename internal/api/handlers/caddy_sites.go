@@ -243,6 +243,28 @@ func (h *CaddySitesHandler) validateSiteInput(ctx context.Context, input *caddyS
 	return nil
 }
 
+// tlsCertificateLookup is the tenant-scoped certificate lookup needed to
+// validate a custom site's certificate binding.
+type tlsCertificateLookup interface {
+	GetTLSCertificate(ctx context.Context, arg store.GetTLSCertificateParams) (store.TlsCertificates, error)
+}
+
+// validateCaddySiteCertificate rejects certificate bindings that do not belong
+// to the site's tenant. The tenant is taken from the authenticated session,
+// never from request input, so a cross-tenant certificate id is always hidden.
+func validateCaddySiteCertificate(ctx context.Context, q tlsCertificateLookup, tenantID int64, certificateID *int64) error {
+	if certificateID == nil || *certificateID <= 0 {
+		return nil
+	}
+	if q == nil || tenantID <= 0 {
+		return errors.New("CADDY_SITE_CERTIFICATE_NOT_FOUND")
+	}
+	if _, err := q.GetTLSCertificate(ctx, store.GetTLSCertificateParams{TenantID: tenantID, ID: *certificateID}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func siteToPreviewConfig(input caddySiteInput) nginx.CustomSiteConfig {
 	routes := make([]nginx.CustomSiteRouteConfig, 0, len(input.Routes))
 	for _, r := range input.Routes {
@@ -516,6 +538,14 @@ func (h *CaddySitesHandler) Create(c *gin.Context) {
 		authError(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := validateCaddySiteCertificate(c.Request.Context(), requestStore(c, h.Store), tenant, input.CertificateID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusBadRequest, "CADDY_SITE_CERTIFICATE_NOT_FOUND")
+		} else {
+			authError(c, http.StatusInternalServerError, "CADDY_SITE_CERTIFICATE_LOAD_FAILED")
+		}
+		return
+	}
 
 	enabled := true
 	if input.Enabled != nil {
@@ -653,6 +683,14 @@ func (h *CaddySitesHandler) Update(c *gin.Context) {
 	}
 	if err := h.validateSiteInput(c.Request.Context(), &input, false); err != nil {
 		authError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateCaddySiteCertificate(c.Request.Context(), requestStore(c, h.Store), tenant, input.CertificateID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			authError(c, http.StatusBadRequest, "CADDY_SITE_CERTIFICATE_NOT_FOUND")
+		} else {
+			authError(c, http.StatusInternalServerError, "CADDY_SITE_CERTIFICATE_LOAD_FAILED")
+		}
 		return
 	}
 

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 func routeManifestJSON(route string) []byte {
@@ -143,5 +145,20 @@ func TestPermissionSnapshotCoversRouteOriginsAndBackendHooks(t *testing.T) {
 	}
 	if got := snap.BackendHooks[0].TimeoutMS; got != DefaultBackendHookTimeoutMS {
 		t.Fatalf("omitted timeout must normalize to the host default %d, got %d", DefaultBackendHookTimeoutMS, got)
+	}
+}
+
+// F-f67b945a45: the route kind decides whether a path is served under the
+// platform origin as executable static content, so it must be part of the
+// permission snapshot and a kind-only change must count as an expansion.
+func TestPermissionSnapshotFlagsRouteKindChange(t *testing.T) {
+	httpRoute := Manifest{Routes: []RouteManifest{{Path: "/hook", Kind: RouteKindHTTP, Auth: RouteAuthPublic}}}
+	staticRoute := Manifest{Routes: []RouteManifest{{Path: "/hook", Kind: RouteKindStatic, Auth: RouteAuthPublic}}}
+	diff := contracts.ComputePermissionDiff(httpRoute.PermissionSnapshot(), staticRoute.PermissionSnapshot())
+	if !diff.HasExpansion() {
+		t.Fatalf("changing an approved route from http to static must be a permission expansion, got %+v", diff)
+	}
+	if same := contracts.ComputePermissionDiff(staticRoute.PermissionSnapshot(), staticRoute.PermissionSnapshot()); same.HasExpansion() {
+		t.Fatalf("identical route snapshots must not expand, got %+v", same)
 	}
 }

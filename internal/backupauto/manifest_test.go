@@ -149,3 +149,40 @@ func TestDecodeManifestV3(t *testing.T) {
 		t.Fatal("v3 without slots must be rejected")
 	}
 }
+
+func TestDecodeManifestRejectsTraversalArtifactNames(t *testing.T) {
+	const baseV2 = `{"version":2,"scope":"local-mail-and-metadata","consistent_maintenance":true,
+"created_at":"2026-01-01T00:00:00Z","encryption":{"algorithm":"age","recipient":"age1x"},
+"artifacts":[{"name":"urmail-x.dump","sha256":"abc","size":3,"mode":384,
+"encrypted_name":"urmail-x.dump.age","encrypted_sha256":"def","encrypted_size":9,
+"encryption":"age","kind":"pg_dump"}]}`
+
+	badNames := []string{"../escape.dump", "nested/x.dump", "/etc/passwd", ".", "..", "a\\b.dump", "a/../b.dump"}
+	for _, name := range badNames {
+		doc := decodeAny(t, baseV2)
+		doc["artifacts"].([]any)[0].(map[string]any)["name"] = name
+		if _, err := DecodeManifest(strings.NewReader(encodeAny(t, doc))); err == nil {
+			t.Fatalf("artifact name %q must be rejected", name)
+		}
+		doc = decodeAny(t, baseV2)
+		doc["artifacts"].([]any)[0].(map[string]any)["encrypted_name"] = name
+		if _, err := DecodeManifest(strings.NewReader(encodeAny(t, doc))); err == nil {
+			t.Fatalf("encrypted artifact name %q must be rejected", name)
+		}
+	}
+	for _, blank := range []string{"", "."} {
+		doc := decodeAny(t, baseV2)
+		doc["artifacts"].([]any)[0].(map[string]any)["name"] = blank
+		if _, err := DecodeManifest(strings.NewReader(encodeAny(t, doc))); err == nil {
+			t.Fatalf("empty artifact name %q must be rejected", blank)
+		}
+	}
+
+	// v1 manifests flow into the same upload/restore readers and must apply the
+	// same base-name rule.
+	v1 := decodeAny(t, v1Manifest)
+	v1["artifacts"].([]any)[0].(map[string]any)["name"] = "../escape.dump"
+	if _, err := DecodeManifest(strings.NewReader(encodeAny(t, v1))); err == nil {
+		t.Fatal("v1 manifest with a traversal artifact name must be rejected")
+	}
+}

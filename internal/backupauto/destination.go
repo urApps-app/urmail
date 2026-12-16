@@ -21,8 +21,9 @@ const DestinationSettingsKey = "backup_offsite_destination"
 type Destination struct {
 	// Type selects the adapter: "s3" (incl. S3-compatible), "sftp" or "webdav".
 	Type string `json:"type"`
-	// Endpoint is the non-secret address: for s3 an optional custom endpoint
-	// (empty = AWS), for sftp "host[:port]", for webdav "http(s)://host[:port]".
+	// Endpoint is the non-secret address: for s3 an optional HTTPS custom
+	// endpoint (empty = AWS), for sftp "host[:port]", for webdav
+	// "https://host[:port]".
 	Endpoint string `json:"endpoint,omitempty"`
 	// Bucket is the s3 bucket (s3 only).
 	Bucket string `json:"bucket,omitempty"`
@@ -38,6 +39,10 @@ type Destination struct {
 	// Credentials is enc:v1: ciphertext of DestinationCredentials JSON.
 	// It is never returned by any API and never logged or audited.
 	Credentials string `json:"credentials,omitempty"`
+	// CredentialTarget pins the encrypted Credentials blob to the normalized
+	// endpoint it was entered for. Changing the endpoint host or scheme
+	// requires re-entering credentials.
+	CredentialTarget string `json:"credential_target,omitempty"`
 }
 
 // DestinationCredentials is the plaintext JSON encrypted into
@@ -58,30 +63,61 @@ func (d Destination) Validate() error {
 			return fmt.Errorf("s3 destination requires bucket")
 		}
 		if d.Endpoint != "" {
-			if !strings.Contains(d.Endpoint, "://") {
-				d.Endpoint = "https://" + d.Endpoint
-			}
-			parsed, err := url.Parse(d.Endpoint)
-			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-				return fmt.Errorf("s3 endpoint must be an http(s) URL")
+			if err := validateOffsiteHTTPSURL(d.Endpoint, true); err != nil {
+				return fmt.Errorf("s3 endpoint %w", err)
 			}
 		}
 	case "sftp":
 		if d.Endpoint == "" || strings.Contains(d.Endpoint, "://") || strings.Contains(d.Endpoint, "/") {
 			return fmt.Errorf("sftp endpoint must be host[:port] without a scheme or path")
 		}
-	case "webdav":
-		parsed, err := url.Parse(d.Endpoint)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return fmt.Errorf("webdav endpoint must be an http(s) URL")
+		if err := validateOffsiteHostPortEndpoint(d.Endpoint); err != nil {
+			return fmt.Errorf("sftp endpoint %w", err)
 		}
+	case "webdav":
+		if err := validateOffsiteHTTPSURL(d.Endpoint, false); err != nil {
+			return fmt.Errorf("webdav endpoint %w", err)
+		}
+		parsed, _ := url.Parse(d.Endpoint)
 		if parsed.User != nil {
 			return fmt.Errorf("webdav endpoint must not embed credentials")
 		}
 	default:
 		return fmt.Errorf("destination type must be s3, sftp or webdav")
 	}
+	if d.Credentials != "" && d.CredentialTarget != "" && d.CredentialTarget != d.CredentialScope() {
+		return fmt.Errorf("offsite destination credentials are bound to %q; re-enter credentials for %q", d.CredentialTarget, d.CredentialScope())
+	}
 	return nil
+}
+
+// CredentialScope returns the normalized destination identity that encrypted
+// credentials are bound to. It covers the scheme and host (with port) but not
+// paths, so changing an endpoint to a different host requires re-entering
+// credentials and cannot forward a preserved credential blob to that host.
+func (d Destination) CredentialScope() string {
+	endpoint := strings.TrimSpace(d.Endpoint)
+	switch d.Type {
+	case "s3":
+		if endpoint != "" {
+			if !strings.Contains(endpoint, "://") {
+				endpoint = "https://" + endpoint
+			}
+			if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+				return "s3|" + strings.ToLower(parsed.Host)
+			}
+		}
+		return "s3|aws"
+	case "sftp":
+		return "sftp|" + strings.ToLower(endpoint)
+	case "webdav":
+		if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+			return "webdav|" + strings.ToLower(parsed.Host)
+		}
+		return "webdav|" + strings.ToLower(endpoint)
+	default:
+		return strings.ToLower(d.Type) + "|" + strings.ToLower(endpoint)
+	}
 }
 
 // SecretBox is the subset of internal/secrets used to seal and open

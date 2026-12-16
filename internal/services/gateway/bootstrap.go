@@ -379,45 +379,14 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Marketplace:       marketplaceSvc,
 		Ops:               opsSvc,
 		SessionResolver:   sessionResolver,
-		AdminScopeResolver: func(ctx context.Context, userID int64) (bool, string, []int64, error) {
-			if platformPool == nil || userID <= 0 {
-				return false, "", nil, nil
-			}
-			var isSuperAdmin bool
-			var domainScope string
-			err := platformPool.QueryRow(ctx, `
-				SELECT ap.is_super_admin, ap.domain_scope
-				FROM identity.admin_profiles ap
-				JOIN public.users u ON u.id = ap.user_id
-				WHERE ap.user_id = $1 AND u.status = 'active'
-			`, userID).Scan(&isSuperAdmin, &domainScope)
-			if err != nil {
-				return false, "", nil, err
-			}
-			var allowed []int64
-			if strings.EqualFold(domainScope, "selected") {
-				rows, err := platformPool.Query(ctx, `
-					SELECT domain_id
-					FROM identity.admin_domain_scopes
-					WHERE user_id = $1
-					ORDER BY domain_id ASC
-				`, userID)
-				if err != nil {
-					return false, "", nil, err
-				}
-				defer rows.Close()
-				for rows.Next() {
-					var id int64
-					if err := rows.Scan(&id); err != nil {
-						return false, "", nil, err
-					}
-					allowed = append(allowed, id)
-				}
-				if err := rows.Err(); err != nil {
-					return false, "", nil, err
-				}
-			}
-			return isSuperAdmin, domainScope, allowed, nil
+		// Live RBAC: every API-key authentication reloads the owner's current
+		// super-admin flag, domain scope and permissions (never creation-time state).
+		AdminScopeResolver: func(ctx context.Context, userID int64) (bool, string, []int64, []string, error) {
+			return loadLiveAdminScope(ctx, platformPool, userID)
+		},
+		// Live subject: a PAT stops authenticating as soon as its mailbox/user is disabled.
+		PATSubjectActive: func(ctx context.Context, tenantID, mailboxID, userID int64) (bool, error) {
+			return loadPATSubjectActive(ctx, platformPool, tenantID, mailboxID, userID)
 		},
 		StepUpVerifier:     newUrmaildStepUpVerifier(opts.UrmaildBaseURL),
 		PluginAuditor:      &pgPluginAuditor{pool: platformPool},

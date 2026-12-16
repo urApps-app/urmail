@@ -356,31 +356,58 @@ func checkRemovedKeys(raw []byte) error {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return nil // reported by the strict decoder
 	}
-	keys := make([]string, 0, len(removedManifestKeys))
-	for k := range removedManifestKeys {
+	lowerTop := make(map[string]json.RawMessage, len(top))
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		lowerTop[strings.ToLower(k)] = top[k]
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if _, ok := top[k]; ok {
-			return fmt.Errorf("%w: field %q was removed: %s", ErrInvalidManifest, k, removedManifestKeys[k])
+		if reason, ok := removedManifestKeys[strings.ToLower(k)]; ok {
+			return fmt.Errorf("%w: field %q was removed: %s", ErrInvalidManifest, k, reason)
 		}
 	}
 	var version int
-	_ = json.Unmarshal(top["schema_version"], &version)
+	_ = json.Unmarshal(lowerTop["schema_version"], &version)
 	if version == contracts.AppPlatformManifestVersion {
 		for _, key := range []string{"frontend", "backend_hooks", "events"} {
-			if _, exists := top[key]; exists {
+			if _, exists := lowerTop[key]; exists {
 				return fmt.Errorf("%w: %s must use a v5 Provider declaration", ErrInvalidManifest, key)
 			}
 		}
 	}
 	var routes []map[string]json.RawMessage
-	if json.Unmarshal(top["routes"], &routes) == nil {
+	if json.Unmarshal(lowerTop["routes"], &routes) == nil {
 		for i, r := range routes {
-			if _, ok := r["path_prefix"]; ok {
-				return fmt.Errorf("%w: routes[%d].path_prefix was removed: use routes[].path (relative to /_plugin/<id>)", ErrInvalidManifest, i)
+			for key := range r {
+				if strings.EqualFold(key, "path_prefix") {
+					return fmt.Errorf("%w: routes[%d].path_prefix was removed: use routes[].path (relative to /_plugin/<id>)", ErrInvalidManifest, i)
+				}
 			}
+		}
+	}
+	return nil
+}
+
+// rejectNonCanonicalTopLevelKeys rejects top-level keys whose spelling differs
+// from the canonical lowercase JSON tag (for example "Routes" or "ID"). The
+// strict decoder matches struct fields case-insensitively, so accepting mixed
+// case would let deny-list checks and validators diverge from the decoded
+// manifest.
+func rejectNonCanonicalTopLevelKeys(raw []byte) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil // reported by the strict decoder
+	}
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if lk := strings.ToLower(k); lk != k {
+			return fmt.Errorf("%w: top-level field %q must use its canonical lowercase spelling %q", ErrInvalidManifest, k, lk)
 		}
 	}
 	return nil
@@ -408,6 +435,9 @@ func ParseManifestWith(raw []byte, descriptors contracts.DescriptorSet) (Manifes
 		return Manifest{}, err
 	}
 	if err := rejectDeclarativeOnlyKeys(raw); err != nil {
+		return Manifest{}, err
+	}
+	if err := rejectNonCanonicalTopLevelKeys(raw); err != nil {
 		return Manifest{}, err
 	}
 
@@ -1042,17 +1072,21 @@ func declarativeOps(m Manifest) []string {
 	return ops
 }
 
-// routeSnapshotEntries renders route paths plus per-route script origins as the
-// string entries compared by contracts.ComputePermissionDiff.
+// routeSnapshotEntries renders route kinds, paths, bridge paths and per-route
+// script origins as the string entries compared by contracts.ComputePermissionDiff.
+// The kind is part of every entry because switching a path from the http kind to
+// static/sandbox changes the response security context (platform-origin static
+// content) and must require re-approval.
 func routeSnapshotEntries(routes []RouteManifest) []string {
 	out := make([]string, 0, len(routes))
 	for _, r := range routes {
-		out = append(out, r.Path)
+		entry := r.Kind + " " + r.Path
+		out = append(out, entry)
 		if r.BridgePath != "" {
-			out = append(out, r.Path+" bridge "+r.BridgePath)
+			out = append(out, entry+" bridge "+r.BridgePath)
 		}
 		for _, o := range r.AllowedScriptOrigins {
-			out = append(out, r.Path+" script-src "+o)
+			out = append(out, entry+" script-src "+o)
 		}
 	}
 	return out

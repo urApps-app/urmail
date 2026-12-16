@@ -37,24 +37,52 @@ type OffsiteStore interface {
 // or webdav(s)://host[:port]/path (BE-04). WebDAV URIs must not embed
 // credentials; they belong in the encrypted credential store.
 func ParseDestination(uri string, creds Credentials) (OffsiteStore, error) {
+	return parseDestination(uri, creds, true)
+}
+
+// ParseOperatorDestination builds the transport for a destination explicitly
+// supplied by the root operator through the CLI or backup environment.
+// Loopback/private targets remain permitted there because the operator already
+// has host authority and self-hosted LAN storage is legitimate. Destinations
+// saved through the admin API must use ParseDestination or Destination.Store,
+// which enforce the public-only policy.
+func ParseOperatorDestination(uri string, creds Credentials) (OffsiteStore, error) {
+	return parseDestination(uri, creds, false)
+}
+
+// parseDestination builds the transport. Production callers use
+// ParseDestination, which enforces public-only dialing; tests that exercise a
+// loopback reference server call this helper with requirePublic=false.
+func parseDestination(uri string, creds Credentials, requirePublic bool) (OffsiteStore, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
 		return nil, fmt.Errorf("parse offsite URI: %w", err)
 	}
+	var store OffsiteStore
 	switch parsed.Scheme {
 	case "s3":
-		return NewS3Store(parsed.Host, strings.TrimPrefix(parsed.Path, "/"), creds.S3)
+		store, err = NewS3Store(parsed.Host, strings.TrimPrefix(parsed.Path, "/"), creds.S3)
 	case "sftp":
 		host := parsed.Host
 		if parsed.Port() == "" {
 			host += ":22"
 		}
-		return NewSFTPStore(parsed.User.Username(), host, strings.TrimPrefix(parsed.Path, "/"), creds.SFTP)
+		store, err = NewSFTPStore(parsed.User.Username(), host, strings.TrimPrefix(parsed.Path, "/"), creds.SFTP)
 	case "webdav", "webdavs":
-		return NewWebDAVStore(parsed, creds.WebDAV)
+		store, err = NewWebDAVStore(parsed, creds.WebDAV)
 	default:
 		return nil, fmt.Errorf("unsupported offsite scheme %q (want s3://, sftp:// or webdavs://)", parsed.Scheme)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if requirePublic {
+		if err := validateOffsiteDestinationURI(parsed, creds); err != nil {
+			return nil, err
+		}
+		hardenOffsiteStore(store)
+	}
+	return store, nil
 }
 
 // Credentials bundles per-scheme credentials; unused members stay empty.

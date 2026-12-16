@@ -62,7 +62,7 @@ func TestOffsiteDestinationLifecycle(t *testing.T) {
 		t.Fatalf("unconfigured status %d %s", w.Code, w.Body.String())
 	}
 
-	putBody := `{"type":"s3","bucket":"gen","prefix":"urmail","endpoint":"http://minio.internal:9000","enabled":true,` +
+	putBody := `{"type":"s3","bucket":"gen","prefix":"urmail","endpoint":"https://minio.example.com:9000","enabled":true,` +
 		`"credentials":{"s3":{"access_key_id":"` + offsiteTestSecret + `","secret_key":"secondary-secret","region":"us-east-1"}}}`
 	w := callOffsite(ctx, t, r, http.MethodPut, putBody)
 	if w.Code != 200 {
@@ -96,7 +96,7 @@ func TestOffsiteDestinationLifecycle(t *testing.T) {
 
 	// Disabling without new credentials preserves the stored blob so
 	// re-enabling never requires re-entering secrets.
-	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"s3","bucket":"gen","endpoint":"http://minio.internal:9000","enabled":false}`)
+	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"s3","bucket":"gen","endpoint":"https://minio.example.com:9000","enabled":false}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"has_credentials":true`) {
 		t.Fatalf("disable %d %s", w.Code, w.Body.String())
 	}
@@ -110,7 +110,7 @@ func TestOffsiteDestinationLifecycle(t *testing.T) {
 
 	// Re-enabling the same destination type without resending credentials
 	// must succeed and preserve the stored credential ciphertext.
-	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"s3","bucket":"gen","endpoint":"http://minio.internal:9000","enabled":true}`)
+	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"s3","bucket":"gen","endpoint":"https://minio.example.com:9000","enabled":true}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":true`) || !strings.Contains(w.Body.String(), `"has_credentials":true`) {
 		t.Fatalf("re-enable same type without credentials %d %s", w.Code, w.Body.String())
 	}
@@ -146,10 +146,46 @@ func TestOffsiteDestinationValidationFailures(t *testing.T) {
 		"sftp no pin":     `{"type":"sftp","endpoint":"h:22","enabled":true,"credentials":{"sftp_user":"u","sftp":{"password":"p"}}}`,
 		"s3 no keys":      `{"type":"s3","bucket":"b","enabled":true,"credentials":{"s3":{"access_key_id":"","secret_key":""}}}`,
 		"bad webdav auth": `{"type":"webdav","endpoint":"https://u:p@dav/","enabled":true,"credentials":{"webdav":{"username":"u","password":"p"}}}`,
+		"plaintext http":  `{"type":"webdav","endpoint":"http://dav.example.com/","enabled":true,"credentials":{"webdav":{"username":"u","password":"p"}}}`,
+		"loopback host":   `{"type":"webdav","endpoint":"https://127.0.0.1/","enabled":true,"credentials":{"webdav":{"username":"u","password":"p"}}}`,
+		"metadata host":   `{"type":"s3","bucket":"b","endpoint":"https://169.254.169.254","enabled":true,"credentials":{"s3":{"access_key_id":"a","secret_key":"b"}}}`,
 	} {
 		if w := callOffsite(ctx, t, r, http.MethodPut, body); w.Code != 400 {
 			t.Fatalf("%s must be rejected with 400, got %d", name, w.Code)
 		}
+	}
+}
+
+// Changing the destination endpoint without resending credentials must not
+// carry the stored WebDAV/S3 secrets to the new host.
+func TestOffsiteDestinationCredentialsStayBoundToEndpoint(t *testing.T) {
+	r, q, ctx := newOffsiteAdminRouter(t)
+	initial := `{"type":"s3","bucket":"gen","endpoint":"https://minio.example.com:9000","enabled":true,` +
+		`"credentials":{"s3":{"access_key_id":"` + offsiteTestSecret + `","secret_key":"secondary-secret","region":"us-east-1"}}}`
+	if w := callOffsite(ctx, t, r, http.MethodPut, initial); w.Code != 200 {
+		t.Fatalf("initial put %d %s", w.Code, w.Body.String())
+	}
+	rawBefore, err := q.PlatformGetSetting(ctx, backupauto.DestinationSettingsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moved := `{"type":"s3","bucket":"gen","endpoint":"https://attacker.example.com:9000","enabled":true}`
+	if w := callOffsite(ctx, t, r, http.MethodPut, moved); w.Code != 400 {
+		t.Fatalf("endpoint change without credentials must be rejected with 400, got %d %s", w.Code, w.Body.String())
+	}
+	rawAfter, err := q.PlatformGetSetting(ctx, backupauto.DestinationSettingsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rawAfter.Value) != string(rawBefore.Value) {
+		t.Fatalf("rejected endpoint change modified stored destination: %s", rawAfter.Value)
+	}
+
+	movedWithCreds := `{"type":"s3","bucket":"gen","endpoint":"https://attacker.example.com:9000","enabled":true,` +
+		`"credentials":{"s3":{"access_key_id":"new-access","secret_key":"new-secret","region":"us-east-1"}}}`
+	if w := callOffsite(ctx, t, r, http.MethodPut, movedWithCreds); w.Code != 200 {
+		t.Fatalf("endpoint change with fresh credentials must succeed, got %d %s", w.Code, w.Body.String())
 	}
 }
 

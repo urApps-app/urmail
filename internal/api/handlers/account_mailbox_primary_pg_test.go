@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -154,19 +155,61 @@ func TestAdminWithoutMailboxCanNeverAuthenticate(t *testing.T) {
 	}
 }
 
-func TestEmailShapedAdminLinksToSameAddressMailbox(t *testing.T) {
+func TestUnboundAdminIsNotAutoLinkedToSameAddressMailbox(t *testing.T) {
 	f := newMailboxPrimaryFixture(t)
 	userID, mailboxID, address := f.admin(t, "unlinked", true, false)
 
-	if m, a, _ := f.verify(t, userID, address, f.mailboxPW); !m || !a {
-		t.Fatalf("same-address mailbox password rejected: matches=%v available=%v", m, a)
+	// A mailbox that merely carries the administrator's address must neither
+	// auto-link the profile nor authenticate the console account.
+	if m, a, _ := f.verify(t, userID, address, f.mailboxPW); m || !a {
+		t.Fatalf("unbound admin authenticated through a same-address mailbox: matches=%v available=%v", m, a)
 	}
-	var linkedTo, owner int64
-	if err := f.pool.QueryRow(t.Context(), "SELECT mailbox_id FROM identity.admin_profiles WHERE user_id=$1", userID).Scan(&linkedTo); err != nil || linkedTo != mailboxID {
-		t.Fatalf("admin_profiles.mailbox_id=%d want %d err=%v", linkedTo, mailboxID, err)
+	var linked sql.NullInt64
+	if err := f.pool.QueryRow(t.Context(), "SELECT mailbox_id FROM identity.admin_profiles WHERE user_id=$1", userID).Scan(&linked); err != nil {
+		t.Fatal(err)
 	}
-	if err := f.pool.QueryRow(t.Context(), "SELECT user_id FROM mailboxes WHERE id=$1", mailboxID).Scan(&owner); err != nil || owner != userID {
-		t.Fatalf("mailboxes.user_id=%d want %d err=%v", owner, userID, err)
+	if linked.Valid {
+		t.Fatalf("unbound admin was auto-linked to mailbox %d", linked.Int64)
+	}
+	var owner sql.NullInt64
+	if err := f.pool.QueryRow(t.Context(), "SELECT user_id FROM mailboxes WHERE id=$1", mailboxID).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner.Valid && owner.Int64 != 0 {
+		t.Fatalf("mailbox owner was changed to %d", owner.Int64)
+	}
+
+	// Unified login against the same address must at most sign in the mailbox,
+	// never the unbound administrator.
+	principal := StoreMailboxNative{Q: db.Queries(f.pool)}
+	native := &MailboxNativeHandler{Enabled: true, Auth: principal, Sessions: principal, Vault: mailbox.NewMemoryVault(), Pool: f.pool}
+	adminStore := middleware.NewPGAdminAccessStore(f.pool)
+	f.handler.AdminStore = adminStore
+	unified := &UnifiedAuthHandler{PlatformPool: f.pool, Auth: f.handler, Mailbox: native, AdminStore: adminStore}
+	router := gin.New()
+	router.POST("/unified-login", unified.UnifiedLogin)
+	raw, _ := json.Marshal(map[string]string{"email": address, "password": f.mailboxPW})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/unified-login", strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	var resp struct {
+		IsAdmin        bool `json:"is_admin"`
+		ConsoleAllowed bool `json:"console_allowed"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode unified login response: %v body=%s", err, w.Body.String())
+	}
+	if resp.IsAdmin || resp.ConsoleAllowed {
+		t.Fatalf("unbound admin gained console access through a same-address mailbox: %s", w.Body.String())
+	}
+	if err := f.pool.QueryRow(t.Context(), "SELECT mailbox_id FROM identity.admin_profiles WHERE user_id=$1", userID).Scan(&linked); err != nil {
+		t.Fatal(err)
+	}
+	if linked.Valid {
+		t.Fatalf("unified login auto-linked the unbound admin to mailbox %d", linked.Int64)
 	}
 }
 

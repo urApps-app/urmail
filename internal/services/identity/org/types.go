@@ -159,6 +159,7 @@ type DirectorySettings struct {
 // DirectoryMember represents an active mailbox entry visible in the directory.
 type DirectoryMember struct {
 	MailboxID     int64   `json:"mailbox_id"`
+	TenantID      int64   `json:"tenant_id,omitempty"`
 	DomainID      int64   `json:"domain_id"`
 	Address       string  `json:"address"`
 	Email         string  `json:"email,omitempty"`
@@ -170,26 +171,27 @@ type DirectoryMember struct {
 // Store defines the persistence contract for the org service.
 type Store interface {
 	ListDepartments(ctx context.Context, tenantID int64) ([]Department, error)
-	GetDepartment(ctx context.Context, id int64) (*Department, error)
+	GetDepartment(ctx context.Context, tenantID, id int64) (*Department, error)
 	CreateDepartment(ctx context.Context, dept *Department) (*Department, error)
-	UpdateDepartment(ctx context.Context, dept *Department) (*Department, error)
-	DeleteDepartment(ctx context.Context, id int64) error
-	ListDepartmentMembers(ctx context.Context, departmentID int64) ([]DepartmentMember, error)
-	UpsertDepartmentMember(ctx context.Context, member *DepartmentMember) (*DepartmentMember, error)
-	DeleteDepartmentMember(ctx context.Context, departmentID, mailboxID int64) error
+	UpdateDepartment(ctx context.Context, tenantID int64, dept *Department) (*Department, error)
+	DeleteDepartment(ctx context.Context, tenantID, id int64) error
+	ListDepartmentMembers(ctx context.Context, tenantID, departmentID int64) ([]DepartmentMember, error)
+	UpsertDepartmentMember(ctx context.Context, tenantID int64, member *DepartmentMember) (*DepartmentMember, error)
+	DeleteDepartmentMember(ctx context.Context, tenantID, departmentID, mailboxID int64) error
 	CountDepartmentMembers(ctx context.Context, tenantID int64) (map[int64]int, error)
 
 	ListGroups(ctx context.Context, tenantID int64) ([]Group, error)
-	GetGroup(ctx context.Context, id int64) (*Group, error)
+	GetGroup(ctx context.Context, tenantID, id int64) (*Group, error)
 	CreateGroup(ctx context.Context, grp *Group) (*Group, error)
-	UpdateGroup(ctx context.Context, grp *Group) (*Group, error)
-	DeleteGroup(ctx context.Context, id int64) error
-	ListGroupMembers(ctx context.Context, groupID int64) ([]GroupMember, error)
-	UpsertGroupMember(ctx context.Context, member *GroupMember) (*GroupMember, error)
-	DeleteGroupMember(ctx context.Context, groupID, mailboxID int64) error
+	UpdateGroup(ctx context.Context, tenantID int64, grp *Group) (*Group, error)
+	DeleteGroup(ctx context.Context, tenantID, id int64) error
+	ListGroupMembers(ctx context.Context, tenantID, groupID int64) ([]GroupMember, error)
+	UpsertGroupMember(ctx context.Context, tenantID int64, member *GroupMember) (*GroupMember, error)
+	DeleteGroupMember(ctx context.Context, tenantID, groupID, mailboxID int64) error
 
 	GetDirectorySettings(ctx context.Context) (*DirectorySettings, error)
 	UpdateDirectorySettings(ctx context.Context, policy string, updatedAt time.Time) (*DirectorySettings, error)
 	GetMailboxSummary(ctx context.Context, mailboxID int64) (*DirectoryMember, error)
+	GetMailboxTenant(ctx context.Context, mailboxID int64) (int64, error)
 	ListActiveDirectoryMembers(ctx context.Context, tenantID int64, departmentID, groupID *int64, query string) ([]DirectoryMember, error)
 }

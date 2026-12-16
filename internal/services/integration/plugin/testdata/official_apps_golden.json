@@ -291,10 +291,10 @@
       "api.telegram.org"
     ],
     "routes": [
-      "/webhook",
-      "/app",
-      "/app bridge /app/api",
-      "/app/api"
+      "http /webhook",
+      "sandbox /app",
+      "sandbox /app bridge /app/api",
+      "http /app/api"
     ],
     "ticks": [
       "poll_updates@5s"

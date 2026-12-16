@@ -95,7 +95,7 @@ func destinationFromEnv(uri string) (backupauto.OffsiteStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return backupauto.ParseDestination(uri, creds)
+	return backupauto.ParseOperatorDestination(uri, creds)
 }
 
 // backupOffsiteEffectiveUID mirrors upgradeEffectiveUID: the manual upload
@@ -230,7 +230,7 @@ func runBackupOffsiteUpload(ctx context.Context, args []string) (returnErr error
 				return credErr
 			}
 			configuredRecipient = get("URMAIL_BACKUP_AGE_RECIPIENT")
-			store, err = backupauto.ParseDestination(uri, creds)
+			store, err = backupauto.ParseOperatorDestination(uri, creds)
 		} else {
 			configuredRecipient, uri, creds, _, err = offsiteDestinationFromSettings(ctx, cfg, "")
 			if err == nil && uri == "" {

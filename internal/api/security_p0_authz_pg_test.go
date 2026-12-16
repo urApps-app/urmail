@@ -17,6 +17,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -30,6 +32,7 @@ type p0AuthzFixture struct {
 	app      *db.Pool
 	q        *store.Queries
 	server   *httptest.Server
+	stepUp   string
 }
 
 func newP0AuthzFixture(t *testing.T) *p0AuthzFixture {
@@ -128,6 +131,9 @@ func (f *p0AuthzFixture) call(method, path, token, body string) (int, http.Heade
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("X-CSRF-Token", "csrf")
+	if token == "platform-token" && f.stepUp != "" && strings.HasPrefix(path, "/api/v1/admins") {
+		req.Header.Set("X-UrMail-Step-Up", f.stepUp)
+	}
 	res, err := f.server.Client().Do(req)
 	if err != nil {
 		f.t.Fatal(err)
@@ -169,6 +175,21 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 
 	newAdminMailbox := f.mkMailbox(tenantA, domainA, "new-ops", "new-ops@p0-authz-a.test", "p0-mailbox-hash", 0)
 
+	// The platform administrator needs a usable mailbox account to complete the
+	// password Step-Up that now guards administrator mutations.
+	const platformPassword = "P0-Platform-StepUp-1"
+	panelHash, err := panelpassword.Hash(platformPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailboxHash, err := domainMail.HashPassword(platformPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE users SET password_hash=$1 WHERE id=$2", panelHash, platformAdmin)
+	platformMailbox := f.mkMailbox(tenantA, domainA, "p0-platform", "p0-platform@p0-authz-a.test", mailboxHash, platformAdmin)
+	f.exec("INSERT INTO identity.admin_profiles(user_id,mailbox_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,$2,'custom',false,$3,'all')", platformAdmin, platformMailbox, rbac.AllPermissions())
+
 	for token, uid := range map[string]int64{
 		"owner-token":         owner,
 		"admin-token":         admin,
@@ -178,6 +199,18 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 	} {
 		f.createSession(token, uid, tenantA)
 	}
+
+	stepCode, _, stepBody := f.call(http.MethodPost, "/api/v1/auth/step-up", "platform-token", `{"password":"`+platformPassword+`"}`)
+	if stepCode != http.StatusOK {
+		t.Fatalf("platform admin step-up: got %d body=%s", stepCode, stepBody)
+	}
+	var stepResp struct {
+		StepUpToken string `json:"step_up_token"`
+	}
+	if err := json.Unmarshal(stepBody, &stepResp); err != nil || stepResp.StepUpToken == "" {
+		t.Fatalf("platform admin step-up token: err=%v body=%s", err, stepBody)
+	}
+	f.stepUp = stepResp.StepUpToken
 
 	targetHashBefore := f.str("SELECT password_hash FROM users WHERE id=$1", target)
 	platformAdminsBefore := f.scalar("SELECT count(*) FROM platform_admins")

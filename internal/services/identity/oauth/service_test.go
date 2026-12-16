@@ -35,6 +35,13 @@ func newFakeStore() *fakeStore {
 	}
 }
 
+// ResolveMailboxSubjectStatus lets fakeStore-backed unit tests exercise live
+// mailbox status checks as active; security regression tests override it with
+// WithSubjectStatusResolver.
+func (f *fakeStore) ResolveMailboxSubjectStatus(_ context.Context, _, _, _ int64) (bool, error) {
+	return true, nil
+}
+
 func (f *fakeStore) CreateClient(_ context.Context, rec *ClientRecord) (*ClientRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -668,7 +675,16 @@ func TestDynamicRegistrationPolicyGates(t *testing.T) {
 func TestDualSubjectSeparation_MailboxAndAdmin(t *testing.T) {
 	store := newFakeStore()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	svc, err := NewService(store, "oauth-pepper", WithClock(func() time.Time { return now }))
+	svc, err := NewService(store, "oauth-pepper",
+		WithClock(func() time.Time { return now }),
+		WithAdminProfileResolver(&stubAdminResolver{snap: AdminProfileSnapshot{
+			Active:           true,
+			IsSuperAdmin:     false,
+			DomainScope:      "selected",
+			AllowedDomainIDs: []int64{10, 20},
+			Permissions:      []string{"domains:read"},
+		}}),
+	)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}

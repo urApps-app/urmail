@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -295,6 +297,17 @@ func (h *AuthHandler) MFASetup(c *gin.Context) {
 		})
 		return
 	}
+	_, mailboxMFA, mfaErr := h.accountMailboxMFAState(authCtx, userID, user.Email)
+	if mfaErr != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if mailboxMFA.MfaEnabled {
+		c.JSON(http.StatusConflict, gin.H{
+			"error": gin.H{"code": "MFA_ALREADY_ENABLED", "message": "auth.mfa_already_enabled"},
+		})
+		return
+	}
 
 	issuer := strings.TrimSpace(h.Issuer)
 	if issuer == "" {
@@ -351,6 +364,17 @@ func (h *AuthHandler) MFAEnable(c *gin.Context) {
 		return
 	}
 	if user.MfaEnabled {
+		c.JSON(http.StatusConflict, gin.H{
+			"error": gin.H{"code": "MFA_ALREADY_ENABLED", "message": "auth.mfa_already_enabled"},
+		})
+		return
+	}
+	_, mailboxMFA, mfaErr := h.accountMailboxMFAState(authCtx, userID, user.Email)
+	if mfaErr != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if mailboxMFA.MfaEnabled {
 		c.JSON(http.StatusConflict, gin.H{
 			"error": gin.H{"code": "MFA_ALREADY_ENABLED", "message": "auth.mfa_already_enabled"},
 		})
@@ -586,7 +610,12 @@ func (h *AuthHandler) MFAVerify(c *gin.Context) {
 
 	var mfaState store.PlatformGetMailboxMFAStateRow
 	if pending.MailboxID > 0 {
-		mfaState, _ = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+		var mfaErr error
+		mfaState, mfaErr = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+		if mfaErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
 	}
 	if !user.MfaEnabled && !mfaState.MfaEnabled {
 		pendingMFATokens.take(req.MFAToken)
@@ -614,12 +643,53 @@ func (h *AuthHandler) MFAVerify(c *gin.Context) {
 		authenticated = validateTOTP(req.Code, mfaSecret)
 	}
 	if !authenticated {
-		n, err := h.Store.ConsumeRecoveryCode(authCtx, store.ConsumeRecoveryCodeParams{
-			ID:      pending.UserID,
-			Column2: hashRecoveryCode(req.Code),
-		})
-		if err == nil && n > 0 {
-			authenticated = true
+		if mfaState.MfaEnabled {
+			// Mailbox MFA is authoritative: a recovery code must be consumed
+			// from the mailbox's current factor generation, never from the
+			// derived users.mfa_recovery_codes copy that a rotation can leave
+			// stale.
+			if remaining, matched := consumeMailboxRecoveryCode(mfaState.MfaRecoveryCodes, req.Code); matched {
+				saveErr := h.saveMailboxMFAState(c.Request.Context(), store.PlatformSetMailboxMFAConfigParams{
+					MfaEnabled:                true,
+					MfaSecret:                 mfaState.MfaSecret,
+					MfaRecoveryCodes:          remaining,
+					TenantID:                  pending.TenantID,
+					MailboxID:                 pending.MailboxID,
+					ExpectedCredentialVersion: mfaState.CredentialVersion,
+				})
+				switch {
+				case saveErr == nil:
+					authenticated = true
+					// The authoritative write may also mirror the MFA state to
+					// the bound users row, bumping its credential version. Bind
+					// the second-leg session to the refreshed generation.
+					fresh, readErr := h.Store.GetUserByID(authCtx, pending.UserID)
+					if readErr != nil {
+						authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+						return
+					}
+					user = fresh
+					pending.CredentialVersion = fresh.CredentialVersion
+				case errors.Is(saveErr, errMailboxMFAChanged):
+					pendingMFATokens.failed(req.MFAToken)
+					reservation.RecordFailure()
+					c.JSON(http.StatusUnauthorized, gin.H{
+						"error": gin.H{"code": "MFA_INVALID_CODE", "message": "auth.mfa_invalid_code"},
+					})
+					return
+				default:
+					authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+					return
+				}
+			}
+		} else {
+			n, err := h.Store.ConsumeRecoveryCode(authCtx, store.ConsumeRecoveryCodeParams{
+				ID:      pending.UserID,
+				Column2: hashRecoveryCode(req.Code),
+			})
+			if err == nil && n > 0 {
+				authenticated = true
+			}
 		}
 	}
 	if !authenticated {
@@ -711,16 +781,37 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 	}
 	defer reservation.Discard()
 
+	_, mailboxMFA, mfaErr := h.accountMailboxMFAState(authScopeContext(c), userID, user.Email)
+	if mfaErr != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	mfaRequired := user.MfaEnabled || mailboxMFA.MfaEnabled
 	var authMethod string
 	var mfaRecommended bool
-	if user.MfaEnabled {
+	if mfaRequired {
 		code := strings.TrimSpace(req.Code)
 		if code == "" {
 			authError(c, http.StatusBadRequest, "MFA_CODE_REQUIRED")
 			return
 		}
-		secret, err := h.decryptMFA(user.MfaSecret.String)
-		if err != nil || !totp.Validate(code, secret) {
+		var (
+			secret     string
+			decryptErr error
+		)
+		switch {
+		case mailboxMFA.MfaEnabled:
+			if mailboxMFA.MfaSecret.Valid && mailboxMFA.MfaSecret.String != "" {
+				secret, decryptErr = h.decryptMailboxMFA(mailboxMFA.MfaSecret.String)
+			}
+		case user.MfaEnabled && user.MfaSecret.Valid && user.MfaSecret.String != "":
+			secret, decryptErr = h.decryptMFA(user.MfaSecret.String)
+		}
+		if decryptErr != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		if secret == "" || !validateTOTP(code, secret) {
 			reservation.RecordFailure()
 			authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
 			return
@@ -1017,7 +1108,12 @@ func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
 	}
 	var mfaState store.PlatformGetMailboxMFAStateRow
 	if pending.MailboxID > 0 {
-		mfaState, _ = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+		var mfaErr error
+		mfaState, mfaErr = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+		if mfaErr != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
 	}
 	if !user.MfaEnabled && !mfaState.MfaEnabled {
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
@@ -1164,16 +1260,96 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 }
 
 func (h *AuthHandler) lookupMailboxMFAState(ctx context.Context, tenantID, mailboxID int64) (store.PlatformGetMailboxMFAStateRow, error) {
-	if h == nil || h.Mailbox == nil || mailboxID <= 0 {
+	if h == nil || mailboxID <= 0 {
 		return store.PlatformGetMailboxMFAStateRow{}, nil
 	}
-	if provider, ok := h.Mailbox.Auth.(mailboxMFAStateProvider); ok {
-		return provider.MailboxMFAState(ctx, tenantID, mailboxID)
+	if h.Mailbox != nil {
+		if provider, ok := h.Mailbox.Auth.(mailboxMFAStateProvider); ok {
+			return provider.MailboxMFAState(ctx, tenantID, mailboxID)
+		}
+		if h.Mailbox.Pool != nil {
+			return h.Mailbox.mailboxMFAState(ctx, tenantID, mailboxID)
+		}
 	}
-	if h.Mailbox.Pool != nil {
-		return h.Mailbox.mailboxMFAState(ctx, tenantID, mailboxID)
+	// Handlers can still hold the platform pool without the mailbox handler
+	// attached (tests, alternate wiring). Read the authoritative mailbox row
+	// directly rather than silently treating mailbox MFA as disabled.
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return store.New(h.PlatformPool.Pool).PlatformGetMailboxMFAState(ctx, store.PlatformGetMailboxMFAStateParams{
+			TenantID:  tenantID,
+			MailboxID: mailboxID,
+		})
 	}
 	return store.PlatformGetMailboxMFAStateRow{}, nil
+}
+
+// mailboxMFAStateWriter lets a mailbox auth adapter persist an authoritative
+// mailbox MFA update. Production writes keep the mailbox credential-version
+// CAS in MailboxNativeHandler.setMailboxMFA; adapters that do not expose a
+// database pool can implement the same contract.
+type mailboxMFAStateWriter interface {
+	SetMailboxMFAState(context.Context, store.PlatformSetMailboxMFAConfigParams) error
+}
+
+var errMailboxMFAStateUnavailable = errors.New("mailbox MFA state store unavailable")
+
+// accountMailboxMFAState resolves the mailbox bound to an administrator and
+// its authoritative MFA state. The mailbox row is the source of truth: the
+// derived users.mfa_enabled/mfa_secret copy may lag after a webmail enrollment
+// or rotation.
+func (h *AuthHandler) accountMailboxMFAState(ctx context.Context, userID int64, email string) (linkedMailbox, store.PlatformGetMailboxMFAStateRow, error) {
+	var (
+		mb    linkedMailbox
+		state store.PlatformGetMailboxMFAStateRow
+	)
+	if h == nil {
+		return mb, state, nil
+	}
+	switch {
+	case h.accountLinkEnabled():
+		resolved, found, err := resolveLinkedMailbox(ctx, h.PlatformPool, userID, email)
+		if err != nil {
+			return mb, state, err
+		}
+		if !found {
+			return mb, state, nil
+		}
+		mb = resolved
+	case h.Mailbox != nil && h.Mailbox.Auth != nil:
+		tenantID, mailboxID, address, hash, err := h.Mailbox.Auth.Lookup(ctx, email)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
+				return mb, state, nil
+			}
+			return mb, state, err
+		}
+		mb = linkedMailbox{ID: mailboxID, TenantID: tenantID, Address: address, PasswordHash: hash}
+	default:
+		return mb, state, nil
+	}
+	if mb.ID <= 0 {
+		return mb, state, nil
+	}
+	state, err := h.lookupMailboxMFAState(ctx, mb.TenantID, mb.ID)
+	if err != nil {
+		return mb, store.PlatformGetMailboxMFAStateRow{}, err
+	}
+	return mb, state, nil
+}
+
+// saveMailboxMFAState persists a state transition against the same mailbox
+// credential version. Production goes through MailboxNativeHandler.setMailboxMFA.
+func (h *AuthHandler) saveMailboxMFAState(ctx context.Context, params store.PlatformSetMailboxMFAConfigParams) error {
+	if h == nil || h.Mailbox == nil {
+		return errMailboxMFAStateUnavailable
+	}
+	if writer, ok := h.Mailbox.Auth.(mailboxMFAStateWriter); ok {
+		return writer.SetMailboxMFAState(ctx, params)
+	}
+	if h.Mailbox.Pool != nil {
+		return h.Mailbox.setMailboxMFA(ctx, params)
+	}
+	return errMailboxMFAStateUnavailable
 }
 
 func (h *AuthHandler) decryptMailboxMFA(value string) (string, error) {

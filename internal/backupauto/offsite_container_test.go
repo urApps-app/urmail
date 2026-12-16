@@ -127,10 +127,10 @@ func TestS3ContainerRoundtrip(t *testing.T) {
 		"server", "/data")
 	waitForTCPOpen(t, hostPort)
 	minioCreateBucket(t, hostBase, "urmail-roundtrip")
-	store, err := ParseDestination("s3://urmail-roundtrip/backups", Credentials{S3: S3Credentials{
+	store, err := parseDestination("s3://urmail-roundtrip/backups", Credentials{S3: S3Credentials{
 		AccessKeyID: "minioadmin", SecretKey: "minioadmin",
 		Endpoint: "http://" + hostBase,
-	}})
+	}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,14 +198,14 @@ func TestSFTPContainerRoundtrip(t *testing.T) {
 	fingerprint := sftpHostFingerprint(t, hostPortStr)
 	creds := Credentials{SFTP: SFTPCredentials{Password: "s3cret", HostKeyFingerprint: fingerprint}}
 	uri := "sftp://ops@" + hostPortStr + "/upload"
-	pinned, err := ParseDestination(uri, creds)
+	pinned, err := parseDestination(uri, creds, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireRoundtrip(t, pinned)
 	// Failure injection: a mismatched pinned fingerprint must fail closed.
 	creds.SFTP.HostKeyFingerprint = "sha256-not-the-real-key"
-	wrong, err := ParseDestination(uri, creds)
+	wrong, err := parseDestination(uri, creds, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestWebDAVContainerRoundtrip(t *testing.T) {
 		[]string{"-e", "AUTH_TYPE=Basic", "-e", "USERNAME=ops", "-e", "PASSWORD=s3cret"})
 	waitForTCPOpen(t, hostPort)
 	time.Sleep(2 * time.Second)
-	store, err := ParseDestination("webdav://127.0.0.1:"+hostPortStr+"/", Credentials{WebDAV: WebDAVCredentials{Username: "ops", Password: "s3cret"}})
+	store, err := parseDestination("webdav://127.0.0.1:"+hostPortStr+"/", Credentials{WebDAV: WebDAVCredentials{Username: "ops", Password: "s3cret"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,15 +97,46 @@ func parsePositiveID(c *gin.Context, param string) (int64, bool) {
 	return id, true
 }
 
+// requireConsoleTenantID binds console org operations to the authenticated
+// administrator's tenant. A missing or invalid tenant context fails closed.
+func requireConsoleTenantID(c *gin.Context) (int64, bool) {
+	tenantID, ok := middleware.GetTenantID(c)
+	if !ok || tenantID <= 0 {
+		authError(c, http.StatusUnauthorized, "UNAUTHORIZED")
+		return 0, false
+	}
+	return tenantID, true
+}
+
+// requireMailboxTenant derives the tenant for mailbox directory requests from
+// the authenticated mailbox session (with the request context as fallback).
+func requireMailboxTenant(c *gin.Context, sessionTenantID int64) (int64, bool) {
+	tenantID := sessionTenantID
+	if tenantID <= 0 {
+		if tid, ok := middleware.GetTenantID(c); ok {
+			tenantID = tid
+		}
+	}
+	if tenantID <= 0 {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return 0, false
+	}
+	return tenantID, true
+}
+
 // ListDepartments returns all departments for the console.
 func (h *OrgDirectoryHandler) ListDepartments(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
-	depts, err := h.Service.ListDepartments(c.Request.Context(), org.DefaultTenantID)
+	depts, err := h.Service.ListDepartments(c.Request.Context(), tenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -121,10 +152,14 @@ func (h *OrgDirectoryHandler) GetDepartmentTree(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
-	tree, err := h.Service.GetDepartmentTree(c.Request.Context(), org.DefaultTenantID)
+	tree, err := h.Service.GetDepartmentTree(c.Request.Context(), tenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -140,6 +175,10 @@ func (h *OrgDirectoryHandler) CreateDepartment(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -148,7 +187,8 @@ func (h *OrgDirectoryHandler) CreateDepartment(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	dept, err := h.Service.CreateDepartment(c.Request.Context(), req)
+	req.TenantID = tenantID // never trust a body-supplied tenant_id
+	dept, err := h.Service.CreateDepartment(c.Request.Context(), tenantID, req)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -159,6 +199,10 @@ func (h *OrgDirectoryHandler) CreateDepartment(c *gin.Context) {
 // UpdateDepartment updates an existing department.
 func (h *OrgDirectoryHandler) UpdateDepartment(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
+		return
+	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
 		return
 	}
 	if !h.requireService(c) {
@@ -173,7 +217,7 @@ func (h *OrgDirectoryHandler) UpdateDepartment(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	dept, err := h.Service.UpdateDepartment(c.Request.Context(), id, req)
+	dept, err := h.Service.UpdateDepartment(c.Request.Context(), tenantID, id, req)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -186,6 +230,10 @@ func (h *OrgDirectoryHandler) DeleteDepartment(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -193,7 +241,7 @@ func (h *OrgDirectoryHandler) DeleteDepartment(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.Service.DeleteDepartment(c.Request.Context(), id); err != nil {
+	if err := h.Service.DeleteDepartment(c.Request.Context(), tenantID, id); err != nil {
 		writeOrgError(c, err)
 		return
 	}
@@ -205,6 +253,10 @@ func (h *OrgDirectoryHandler) ListDepartmentMembers(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -212,7 +264,7 @@ func (h *OrgDirectoryHandler) ListDepartmentMembers(c *gin.Context) {
 	if !ok {
 		return
 	}
-	members, err := h.Service.ListDepartmentMembers(c.Request.Context(), id)
+	members, err := h.Service.ListDepartmentMembers(c.Request.Context(), tenantID, id)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -234,6 +286,10 @@ func (h *OrgDirectoryHandler) AssignDepartmentMember(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -246,7 +302,7 @@ func (h *OrgDirectoryHandler) AssignDepartmentMember(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	member, err := h.Service.AssignDepartmentMember(c.Request.Context(), org.AssignDepartmentMemberInput{
+	member, err := h.Service.AssignDepartmentMember(c.Request.Context(), tenantID, org.AssignDepartmentMemberInput{
 		DepartmentID: deptID,
 		MailboxID:    req.MailboxID,
 		IsPrimary:    req.IsPrimary,
@@ -264,6 +320,10 @@ func (h *OrgDirectoryHandler) RemoveDepartmentMember(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -275,7 +335,7 @@ func (h *OrgDirectoryHandler) RemoveDepartmentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.Service.RemoveDepartmentMember(c.Request.Context(), deptID, mailboxID); err != nil {
+	if err := h.Service.RemoveDepartmentMember(c.Request.Context(), tenantID, deptID, mailboxID); err != nil {
 		writeOrgError(c, err)
 		return
 	}
@@ -287,10 +347,14 @@ func (h *OrgDirectoryHandler) ListGroups(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
-	groups, err := h.Service.ListGroups(c.Request.Context(), org.DefaultTenantID)
+	groups, err := h.Service.ListGroups(c.Request.Context(), tenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -306,6 +370,10 @@ func (h *OrgDirectoryHandler) CreateGroup(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -314,7 +382,8 @@ func (h *OrgDirectoryHandler) CreateGroup(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	grp, err := h.Service.CreateGroup(c.Request.Context(), req)
+	req.TenantID = tenantID // never trust a body-supplied tenant_id
+	grp, err := h.Service.CreateGroup(c.Request.Context(), tenantID, req)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -325,6 +394,10 @@ func (h *OrgDirectoryHandler) CreateGroup(c *gin.Context) {
 // UpdateGroup updates an existing organization group.
 func (h *OrgDirectoryHandler) UpdateGroup(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
+		return
+	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
 		return
 	}
 	if !h.requireService(c) {
@@ -339,7 +412,7 @@ func (h *OrgDirectoryHandler) UpdateGroup(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	grp, err := h.Service.UpdateGroup(c.Request.Context(), id, req)
+	grp, err := h.Service.UpdateGroup(c.Request.Context(), tenantID, id, req)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -352,6 +425,10 @@ func (h *OrgDirectoryHandler) DeleteGroup(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -359,7 +436,7 @@ func (h *OrgDirectoryHandler) DeleteGroup(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.Service.DeleteGroup(c.Request.Context(), id); err != nil {
+	if err := h.Service.DeleteGroup(c.Request.Context(), tenantID, id); err != nil {
 		writeOrgError(c, err)
 		return
 	}
@@ -371,6 +448,10 @@ func (h *OrgDirectoryHandler) ListGroupMembers(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -378,7 +459,7 @@ func (h *OrgDirectoryHandler) ListGroupMembers(c *gin.Context) {
 	if !ok {
 		return
 	}
-	members, err := h.Service.ListGroupMembers(c.Request.Context(), id)
+	members, err := h.Service.ListGroupMembers(c.Request.Context(), tenantID, id)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -399,6 +480,10 @@ func (h *OrgDirectoryHandler) AddGroupMember(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -411,7 +496,7 @@ func (h *OrgDirectoryHandler) AddGroupMember(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	member, err := h.Service.AddGroupMember(c.Request.Context(), org.AddGroupMemberInput{
+	member, err := h.Service.AddGroupMember(c.Request.Context(), tenantID, org.AddGroupMemberInput{
 		GroupID:   groupID,
 		MailboxID: req.MailboxID,
 		Role:      req.Role,
@@ -428,6 +513,10 @@ func (h *OrgDirectoryHandler) RemoveGroupMember(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	tenantID, ok := requireConsoleTenantID(c)
+	if !ok {
+		return
+	}
 	if !h.requireService(c) {
 		return
 	}
@@ -439,7 +528,7 @@ func (h *OrgDirectoryHandler) RemoveGroupMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.Service.RemoveGroupMember(c.Request.Context(), groupID, mailboxID); err != nil {
+	if err := h.Service.RemoveGroupMember(c.Request.Context(), tenantID, groupID, mailboxID); err != nil {
 		writeOrgError(c, err)
 		return
 	}
@@ -449,6 +538,9 @@ func (h *OrgDirectoryHandler) RemoveGroupMember(c *gin.Context) {
 // GetDirectorySettings returns the current directory visibility policy.
 func (h *OrgDirectoryHandler) GetDirectorySettings(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
+		return
+	}
+	if _, ok := requireConsoleTenantID(c); !ok {
 		return
 	}
 	if !h.requireService(c) {
@@ -469,6 +561,15 @@ type updateDirectorySettingsReq struct {
 // UpdateDirectorySettings updates the directory visibility policy.
 func (h *OrgDirectoryHandler) UpdateDirectorySettings(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
+		return
+	}
+	if _, ok := requireConsoleTenantID(c); !ok {
+		return
+	}
+	// identity.directory_settings is a single global row (no tenant column);
+	// only a platform administrator may change the policy for all tenants.
+	if access := middleware.GetAdminAccess(c); access == nil || !access.IsSuperAdmin {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
 		return
 	}
 	if !h.requireService(c) {
@@ -497,12 +598,16 @@ func (h *OrgDirectoryHandler) DirectoryTree(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	tenantID, ok := requireMailboxTenant(c, session.TenantID)
+	if !ok {
+		return
+	}
 	settings, err := h.Service.GetDirectorySettings(c.Request.Context())
 	if err != nil {
 		writeOrgError(c, err)
 		return
 	}
-	tree, err := h.Service.GetDepartmentTree(c.Request.Context(), org.DefaultTenantID)
+	tree, err := h.Service.GetDepartmentTree(c.Request.Context(), tenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -566,6 +671,9 @@ func (h *OrgDirectoryHandler) DirectoryMembers(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	if _, ok := requireMailboxTenant(c, session.TenantID); !ok {
+		return
+	}
 
 	var deptID *int64
 	if raw := c.Query("department_id"); raw != "" {
@@ -611,12 +719,16 @@ func (h *OrgDirectoryHandler) DirectoryGroups(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	tenantID, ok := requireMailboxTenant(c, session.TenantID)
+	if !ok {
+		return
+	}
 	settings, err := h.Service.GetDirectorySettings(c.Request.Context())
 	if err != nil {
 		writeOrgError(c, err)
 		return
 	}
-	groups, err := h.Service.ListGroups(c.Request.Context(), org.DefaultTenantID)
+	groups, err := h.Service.ListGroups(c.Request.Context(), tenantID)
 	if err != nil {
 		writeOrgError(c, err)
 		return
@@ -643,7 +755,7 @@ func (h *OrgDirectoryHandler) DirectoryGroups(c *gin.Context) {
 				}
 				continue
 			}
-			gm, err := h.Service.ListGroupMembers(c.Request.Context(), g.ID)
+			gm, err := h.Service.ListGroupMembers(c.Request.Context(), tenantID, g.ID)
 			if err != nil {
 				writeOrgError(c, err)
 				return

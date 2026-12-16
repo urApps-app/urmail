@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -293,9 +294,22 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			user = fresh
 		}
 	}
-	if user.MfaEnabled {
+	accountMailbox, mailboxMFA, mfaErr := h.accountMailboxMFAState(authCtx, user.ID, user.Email)
+	if mfaErr != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if user.MfaEnabled || mailboxMFA.MfaEnabled {
 		// MFA 首腿通过仅释放 pending 状态，不提前重置 identity 历史；第二腿独立进行预留。
-		mfaToken, err := pendingMFATokens.issueForRequest(c, user.ID, limiterKey, user.CredentialVersion)
+		mfaToken, err := pendingMFATokens.issueUnifiedForRequest(c, pendingMFALogin{
+			UserID:              user.ID,
+			CredentialVersion:   user.CredentialVersion,
+			MailboxID:           accountMailbox.ID,
+			TenantID:            accountMailbox.TenantID,
+			CanonicalAddress:    accountMailbox.Address,
+			MailboxPasswordHash: accountMailbox.PasswordHash,
+			LimiterKey:          limiterKey,
+		})
 		if err != nil {
 			authError(c, 429, "AUTH_RATE_LIMITED")
 			return
@@ -532,6 +546,11 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 		!middleware.SessionOriginAllowed(c, session.OriginHost) {
 		return "", http.StatusUnauthorized
 	}
+	// The Grafana forward_auth routes mount outside RequireConsoleMFA, so this
+	// decision must apply the same console-MFA gate to the session itself.
+	if consoleMFAEnforced() && session.MfaVerifiedAt <= 0 {
+		return "", http.StatusForbidden
+	}
 	if h.AdminStore != nil {
 		access, loadErr := h.AdminStore.LoadAdminAccess(ctx, session.UserID)
 		if loadErr != nil {
@@ -554,6 +573,13 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 		return "", http.StatusServiceUnavailable
 	}
 	return user.Email, http.StatusOK
+}
+
+// consoleMFAEnforced mirrors the router's URMAIL_ENFORCE_CONSOLE_MFA switch
+// for the handlers that decide console authorization outside the middleware.
+func consoleMFAEnforced() bool {
+	value := strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA"))
+	return strings.EqualFold(value, "true") || value == "1"
 }
 
 // Logout revokes the authenticated session and expires the AuthProxy
@@ -794,12 +820,6 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		}
 	}
 
-	mfaSetupRequired := !user.MfaEnabled
-	consoleAllowed := false
-	if user.MfaEnabled {
-		consoleAllowed = adminSession == nil || adminSession.MfaVerifiedAt > 0
-	}
-
 	var (
 		mailboxID       int64
 		mboxTenantID    int64
@@ -856,6 +876,19 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		if mboxTenantID == 0 {
 			mboxTenantID = 1
 		}
+		if mboxState, stateErr := h.lookupMailboxMFAState(ctx, mboxTenantID, mailboxID); stateErr == nil && mboxState.ID > 0 {
+			mboxMFAEnabled = mboxMFAEnabled || mboxState.MfaEnabled
+		}
+	}
+
+	// Mailbox MFA is authoritative for the bound account: a user-side copy can
+	// still say false while the mailbox row has already required a second
+	// factor. Both the console flag and companion-session issuance must use it.
+	mfaRequired := user.MfaEnabled || mboxMFAEnabled
+	mfaSetupRequired := !mfaRequired
+	consoleAllowed := false
+	if mfaRequired {
+		consoleAllowed = adminSession != nil && adminSession.MfaVerifiedAt > 0
 	}
 
 	var mailboxObj any
@@ -868,7 +901,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 			"display_name": mboxDisplayName,
 			"mfa_enabled":  mboxMFAEnabled || user.MfaEnabled,
 		}
-		if validMailboxSession == nil && h.Mailbox != nil && h.Mailbox.Sessions != nil && (!user.MfaEnabled || consoleAllowed) {
+		if validMailboxSession == nil && h.Mailbox != nil && h.Mailbox.Sessions != nil && (!mfaRequired || consoleAllowed) {
 			_, _, _ = h.issueMasterWorkspaceSession(c, mboxTenantID, mailboxID, mboxAddr, mboxHash)
 		}
 	}

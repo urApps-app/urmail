@@ -143,6 +143,12 @@ func TestDeclarativeManifestRejected(t *testing.T) {
 		"allowed hosts":         {func(m map[string]any) { m["allowed_hosts"] = []any{"example.com"} }, IssueForbiddenField},
 		"providers (remote)":    {func(m map[string]any) { m["providers"] = map[string]any{} }, IssueForbiddenField},
 		"hooks":                 {func(m map[string]any) { m["hooks"] = []any{map[string]any{"stage": "x"}} }, IssueForbiddenField},
+		"mixed-case wasm":       {func(m map[string]any) { m["Wasm"] = map[string]any{"memory_max_mb": 8} }, IssueForbiddenField},
+		"mixed-case routes":     {func(m map[string]any) { m["Routes"] = []any{map[string]any{"kind": "http", "path": "/x"}} }, IssueForbiddenField},
+		"mixed-case providers":  {func(m map[string]any) { m["Providers"] = map[string]any{} }, IssueForbiddenField},
+		"mixed-case hooks":      {func(m map[string]any) { m["Hooks"] = []any{map[string]any{"stage": "x"}} }, IssueForbiddenField},
+		"mixed-case scopes":     {func(m map[string]any) { m["Scopes"] = []any{"mail:send"} }, IssueForbiddenField},
+		"mixed-case other key":  {func(m map[string]any) { m["Views"] = []any{} }, IssueUnknownField},
 		"self-declared scopes":  {func(m map[string]any) { m["scopes"] = []any{"mail:send"} }, IssueForbiddenField},
 		"self-declared caps":    {func(m map[string]any) { m["host_capabilities"] = []any{"net:http@1"} }, IssueForbiddenField},
 		"iframe in dsl":         {setView(func(d map[string]any) { d["root"].(map[string]any)["iframe"] = "https://evil" }), IssueExecutable},
@@ -287,17 +293,25 @@ func TestDeclarativeManifestLimits(t *testing.T) {
 // 官方 / wasm 清单路径必须拒绝所有声明式字段，且不能占用 local. 命名空间。
 func TestWasmManifestRejectsDeclarativeFields(t *testing.T) {
 	for _, field := range []string{"views", "forms", "nav", "dashboard_widgets", "search", "notification_sources", "reminders", "operations"} {
-		raw := `{"schema_version":4,"kind":"plugin","id":"abc","version":"1.0.0",
-			"compatibility":{"core_sdk":"^2.0.0","host_abi":"^2.0.0"},"config_schema":{},"scopes":[],"` + field + `":[]}`
-		_, err := ParseManifest([]byte(raw))
-		if err == nil || !strings.Contains(err.Error(), "declarative") {
-			t.Fatalf("%s: want declarative-only rejection, got %v", field, err)
+		for _, spelling := range []string{field, strings.ToUpper(field[:1]) + field[1:]} {
+			raw := `{"schema_version":4,"kind":"plugin","id":"abc","version":"1.0.0",
+				"compatibility":{"core_sdk":"^2.0.0","host_abi":"^2.0.0"},"config_schema":{},"scopes":[],"` + spelling + `":[]}`
+			_, err := ParseManifest([]byte(raw))
+			if err == nil || !strings.Contains(err.Error(), "declarative") {
+				t.Fatalf("%s: want declarative-only rejection, got %v", spelling, err)
+			}
 		}
 	}
 	rt := `{"schema_version":4,"kind":"plugin","id":"abc","version":"1.0.0","runtime":"declarative",
 		"compatibility":{"core_sdk":"^2.0.0","host_abi":"^2.0.0"},"config_schema":{},"scopes":[]}`
 	if _, err := ParseManifest([]byte(rt)); err == nil {
 		t.Fatal("runtime must stay rejected on the .urplug path")
+	}
+	for _, spelling := range []string{"Runtime", "RUNTIME"} {
+		mixed := strings.Replace(rt, "\"runtime\"", "\""+spelling+"\"", 1)
+		if _, err := ParseManifest([]byte(mixed)); err == nil {
+			t.Fatalf("%s must be rejected on the .urplug path", spelling)
+		}
 	}
 	local := `{"schema_version":4,"kind":"plugin","id":"local.abc","version":"1.0.0",
 		"compatibility":{"core_sdk":"^2.0.0","host_abi":"^2.0.0"},"config_schema":{},"scopes":[]}`

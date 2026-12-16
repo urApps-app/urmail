@@ -44,13 +44,52 @@ func (h *MailboxNativeHandler) mailboxMFAState(ctx context.Context, tenantID, ma
 }
 
 func (h *MailboxNativeHandler) setMailboxMFA(ctx context.Context, params storepg.PlatformSetMailboxMFAConfigParams) error {
+	return h.writeMailboxMFA(ctx, params, true)
+}
+
+// setMailboxMFAPending persists an unverified enrollment secret. It must not
+// mirror to the bound administrator: MFA is not enabled yet, and the users
+// row must not be altered (nor its panel sessions revoked) before the first
+// code is proven.
+func (h *MailboxNativeHandler) setMailboxMFAPending(ctx context.Context, params storepg.PlatformSetMailboxMFAConfigParams) error {
+	return h.writeMailboxMFA(ctx, params, false)
+}
+
+func (h *MailboxNativeHandler) writeMailboxMFA(ctx context.Context, params storepg.PlatformSetMailboxMFAConfigParams, mirror bool) error {
 	return runMailboxPlatformTx(ctx, h.Pool, func(tx pgx.Tx) error {
 		updated, err := storepg.NewCompat(tx).PlatformSetMailboxMFAConfig(ctx, params)
 		if err == nil && updated != 1 {
 			return errMailboxMFAChanged
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if !mirror {
+			return nil
+		}
+		return mirrorMailboxMFAToBoundAdmins(ctx, tx, params.MailboxID, params.MfaEnabled, params.MfaSecret, params.MfaRecoveryCodes)
 	})
+}
+
+// mirrorMailboxMFAToBoundAdmins copies the authoritative mailbox MFA state to
+// every administrator bound to it. The users credential_version trigger
+// (migration 0080) then invalidates all panel sessions when the factor changes.
+func mirrorMailboxMFAToBoundAdmins(ctx context.Context, tx pgx.Tx, mailboxID int64, enabled bool, secret pgtype.Text, codes []byte) error {
+	if mailboxID <= 0 {
+		return nil
+	}
+	if len(codes) == 0 {
+		codes = []byte("[]")
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE public.users u
+		    SET mfa_enabled = $2,
+		        mfa_secret = $3,
+		        mfa_recovery_codes = $4::jsonb
+		   FROM identity.admin_profiles ap
+		  WHERE ap.user_id = u.id AND ap.mailbox_id = $1`,
+		mailboxID, enabled, secret, codes)
+	return err
 }
 
 func mailboxMFADisableKey(mailboxID int64) string {
@@ -149,7 +188,7 @@ func (h *MailboxNativeHandler) EnrollMailboxMFA(c *gin.Context) {
 		return
 	}
 
-	if err := h.setMailboxMFA(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
+	if err := h.setMailboxMFAPending(c.Request.Context(), storepg.PlatformSetMailboxMFAConfigParams{
 		MfaEnabled:                false,
 		MfaSecret:                 pgtype.Text{String: encrypted, Valid: true},
 		MfaRecoveryCodes:          []byte("[]"),

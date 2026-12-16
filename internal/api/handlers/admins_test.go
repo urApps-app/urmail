@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,16 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 )
+
+// allowTestStepUp accepts a fixed test token so handler tests exercise the
+// mutation logic behind the Step-Up gate. The dedicated Step-Up regression test
+// below uses the real local verifier instead.
+func allowTestStepUp(_ context.Context, _ *http.Request, tok string) (string, error) {
+	if tok == "test-step-up" {
+		return "totp", nil
+	}
+	return "", errors.New("invalid step-up token")
+}
 
 type memoryAdminStore struct {
 	admins map[int64]AdminRecord
@@ -164,7 +176,7 @@ func (m *memoryAdminStore) DeleteAdmin(_ context.Context, targetID int64) error 
 func TestAdminsHandlerGuards(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newMemoryAdminStore()
-	h := &AdminsHandler{Store: store}
+	h := &AdminsHandler{Store: store, StepUpVerifier: allowTestStepUp}
 
 	caller := &middleware.AdminAccess{
 		UserID:       1,
@@ -177,6 +189,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextUserID, caller.UserID)
 		c.Set(middleware.ContextAdminAccess, caller)
+		c.Request.Header.Set("X-UrMail-Step-Up", "test-step-up")
 		c.Next()
 	})
 	r.GET("/admins", h.List)
@@ -225,7 +238,7 @@ func TestAdminsHandlerGuards(t *testing.T) {
 func TestAdminsHandlerNonSuperCannotModifySuperAdmin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newMemoryAdminStore()
-	h := &AdminsHandler{Store: store}
+	h := &AdminsHandler{Store: store, StepUpVerifier: allowTestStepUp}
 
 	caller := &middleware.AdminAccess{
 		UserID:       2,
@@ -238,6 +251,7 @@ func TestAdminsHandlerNonSuperCannotModifySuperAdmin(t *testing.T) {
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextUserID, caller.UserID)
 		c.Set(middleware.ContextAdminAccess, caller)
+		c.Request.Header.Set("X-UrMail-Step-Up", "test-step-up")
 		c.Next()
 	})
 	r.PATCH("/admins/:id", h.Update)
@@ -331,7 +345,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	}
 	st.nextID = 7
 
-	h := &AdminsHandler{Store: st}
+	h := &AdminsHandler{Store: st, StepUpVerifier: allowTestStepUp}
 	caller := &middleware.AdminAccess{
 		UserID:           100,
 		IsSuperAdmin:     false,
@@ -344,6 +358,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextUserID, caller.UserID)
 		c.Set(middleware.ContextAdminAccess, caller)
+		c.Request.Header.Set("X-UrMail-Step-Up", "test-step-up")
 		c.Next()
 	})
 	r.POST("/admins", h.Create)
@@ -447,7 +462,7 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 func TestAdminsCreate_WithMailboxID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newMemoryAdminStore()
-	h := &AdminsHandler{Store: store}
+	h := &AdminsHandler{Store: store, StepUpVerifier: allowTestStepUp}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set(middleware.ContextUserID, int64(1))
@@ -457,6 +472,7 @@ func TestAdminsCreate_WithMailboxID(t *testing.T) {
 			Permissions:  rbac.AllPermissions(),
 			DomainScope:  rbac.DomainScopeAll,
 		})
+		c.Request.Header.Set("X-UrMail-Step-Up", "test-step-up")
 		c.Next()
 	})
 	r.POST("/admins", h.Create)
@@ -493,4 +509,151 @@ func TestAdminsCreate_WithMailboxID(t *testing.T) {
 	if wMissing.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing mailbox_id, got %d: %s", wMissing.Code, wMissing.Body.String())
 	}
+}
+
+// TestAdminsMutationsRequireStepUp pins the Step-Up gate on every
+// administrator lifecycle mutation. A stolen console session must not be able
+// to create/promote administrators or reset credentials without re-authenticating
+// the caller's own user with a fresh short-lived Step-Up token.
+func TestAdminsMutationsRequireStepUp(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	newStore := func() *memoryAdminStore {
+		st := newMemoryAdminStore()
+		st.admins[5] = AdminRecord{
+			ID: 5, Email: "target@example.com", Status: "active",
+			RolePreset: rbac.PresetCustom, Permissions: []string{rbac.PermDomainsRead},
+			DomainScope: rbac.DomainScopeAll, AllowedDomainIDs: []int64{}, CreatedAt: time.Now(),
+		}
+		st.nextID = 10
+		return st
+	}
+
+	routes := func(h *AdminsHandler) *gin.Engine {
+		caller := &middleware.AdminAccess{
+			UserID: 1, IsSuperAdmin: true, Permissions: rbac.AllPermissions(),
+			DomainScope: rbac.DomainScopeAll,
+		}
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(middleware.ContextUserID, caller.UserID)
+			c.Set(middleware.ContextAdminAccess, caller)
+			c.Next()
+		})
+		r.POST("/admins", h.Create)
+		r.PATCH("/admins/:id", h.Update)
+		r.POST("/admins/:id/password", h.ResetPassword)
+		r.POST("/admins/:id/reset-mfa", h.ResetMFA)
+		r.POST("/admins/:id/revoke-sessions", h.RevokeSessions)
+		r.DELETE("/admins/:id", h.Delete)
+		return r
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"create", http.MethodPost, "/admins", `{"mailbox_id":42,"role_preset":"custom","permissions":["domains:read"],"domain_scope":"all"}`},
+		{"update", http.MethodPatch, "/admins/5", `{"display_name":"Changed"}`},
+		{"reset password", http.MethodPost, "/admins/5/password", `{"password":"StrongPassw0rd!!"}`},
+		{"reset mfa", http.MethodPost, "/admins/5/reset-mfa", ``},
+		{"revoke sessions", http.MethodPost, "/admins/5/revoke-sessions", ``},
+		{"delete", http.MethodDelete, "/admins/5", ``},
+	}
+
+	do := func(r *gin.Engine, method, path, body, token string) (int, string) {
+		t.Helper()
+		var reader *bytes.Reader
+		if body != "" {
+			reader = bytes.NewReader([]byte(body))
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), method, path, reader)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("X-UrMail-Step-Up", token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+" rejects missing step-up", func(t *testing.T) {
+			st := newStore()
+			h := &AdminsHandler{Store: st}
+			code, body := do(routes(h), tc.method, tc.path, tc.body, "")
+			if code != http.StatusForbidden || !strings.Contains(body, "STEP_UP_REQUIRED") {
+				t.Fatalf("got %d %s, want 403 STEP_UP_REQUIRED", code, body)
+			}
+			if len(st.admins) != 2 {
+				t.Fatalf("a denied mutation changed the store: %+v", st.admins)
+			}
+		})
+
+		t.Run(tc.name+" rejects an invalid step-up token", func(t *testing.T) {
+			st := newStore()
+			h := &AdminsHandler{Store: st}
+			code, body := do(routes(h), tc.method, tc.path, tc.body, "forged-step-up-token")
+			if code != http.StatusForbidden || !strings.Contains(body, "STEP_UP_INVALID") {
+				t.Fatalf("got %d %s, want 403 STEP_UP_INVALID", code, body)
+			}
+			if len(st.admins) != 2 {
+				t.Fatalf("an invalid step-up changed the store: %+v", st.admins)
+			}
+		})
+	}
+
+	// A token issued for another user is not accepted either, and the valid
+	// locally-issued token lets every mutation through.
+	t.Run("accepts only a local token bound to the caller", func(t *testing.T) {
+		st := newStore()
+		h := &AdminsHandler{Store: st}
+		r := routes(h)
+
+		forged := "step-up-other-user"
+		valid := "step-up-caller"
+		now := time.Now().UTC()
+		stepUpMu.Lock()
+		stepUpTokens[forged] = stepUpEntry{UserID: 999, AuthMethod: "totp", ExpiresAt: now.Add(time.Minute)}
+		stepUpTokens[valid] = stepUpEntry{UserID: 1, AuthMethod: "totp", ExpiresAt: now.Add(time.Minute)}
+		stepUpMu.Unlock()
+		t.Cleanup(func() {
+			stepUpMu.Lock()
+			delete(stepUpTokens, forged)
+			delete(stepUpTokens, valid)
+			stepUpMu.Unlock()
+		})
+
+		if code, body := do(r, http.MethodPatch, "/admins/5", `{"display_name":"Forged"}`, forged); code != http.StatusForbidden || !strings.Contains(body, "STEP_UP_INVALID") {
+			t.Fatalf("token bound to another user: got %d %s", code, body)
+		}
+		if st.admins[5].DisplayName != "" {
+			t.Fatal("a token bound to another user changed the target")
+		}
+
+		if code, body := do(r, http.MethodPatch, "/admins/5", `{"display_name":"Allowed"}`, valid); code != http.StatusOK {
+			t.Fatalf("valid step-up update: got %d %s", code, body)
+		}
+		if code, body := do(r, http.MethodPost, "/admins/5/password", `{"password":"StrongPassw0rd!!"}`, valid); code != http.StatusOK {
+			t.Fatalf("valid step-up password reset: got %d %s", code, body)
+		}
+		if code, body := do(r, http.MethodPost, "/admins/5/reset-mfa", ``, valid); code != http.StatusOK {
+			t.Fatalf("valid step-up mfa reset: got %d %s", code, body)
+		}
+		if code, body := do(r, http.MethodPost, "/admins/5/revoke-sessions", ``, valid); code != http.StatusOK {
+			t.Fatalf("valid step-up revoke sessions: got %d %s", code, body)
+		}
+		if code, body := do(r, http.MethodPost, "/admins", `{"mailbox_id":42,"role_preset":"custom","permissions":["domains:read"],"domain_scope":"all"}`, valid); code != http.StatusCreated {
+			t.Fatalf("valid step-up create: got %d %s", code, body)
+		}
+		if code, body := do(r, http.MethodDelete, "/admins/5", ``, valid); code != http.StatusNoContent {
+			t.Fatalf("valid step-up delete: got %d %s", code, body)
+		}
+	})
 }

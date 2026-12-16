@@ -37,6 +37,9 @@ type sftpStore struct {
 	hostPort string
 	root     string
 	creds    SFTPCredentials
+	// publicOnly is set by ParseDestination so scheduled and admin-configured
+	// destinations cannot dial loopback, private or link-local addresses.
+	publicOnly bool
 }
 
 // NewSFTPStore creates a generic SFTP offsite store rooted at root.
@@ -52,8 +55,16 @@ func NewSFTPStore(user, hostPort, root string, creds SFTPCredentials) (OffsiteSt
 
 func (s *sftpStore) connect(ctx context.Context) (*sftp.Client, func(), error) {
 	timeout := s.creds.ConnectTimeout
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", s.hostPort)
+	var (
+		conn net.Conn
+		err  error
+	)
+	if s.publicOnly {
+		conn, err = publicOnlyDialContextWithTimeout(ctx, "tcp", s.hostPort, timeout)
+	} else {
+		dialer := &net.Dialer{Timeout: timeout}
+		conn, err = dialer.DialContext(ctx, "tcp", s.hostPort)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("sftp dial %s: %w", s.hostPort, err)
 	}

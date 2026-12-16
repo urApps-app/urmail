@@ -3,12 +3,14 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
 )
 
 // CompatReconcileHooks provides optional callbacks for alerting, audit logging,
@@ -269,6 +271,38 @@ func (s *Service) reconcileOnePlugin(ctx context.Context, cs CompatStore, core c
 	if p.Status == StatusDisabledIncompatible && p.WasEnabledBeforeIncompat && report.Compatible {
 		diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
 		if !diff.HasExpansion() {
+			if vs, v2Err := s.v2(); v2Err == nil {
+				if err := s.ensurePublisherNotRevoked(ctx, vs, p.Publisher); err != nil {
+					if !errors.Is(err, ErrUntrustedPublisher) {
+						return err
+					}
+					// A revoked publisher's plugin must never be auto-restored.
+					// Clear the remembered enabled state so later boots do not
+					// keep attempting the restore.
+					if _, stateErr := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
+						Status:                    StatusDisabledIncompatible,
+						Enabled:                   false,
+						IncompatibleReason:        p.IncompatibleReason,
+						CheckedCoreVersion:        core.UrmailVersion,
+						WasEnabledBeforeIncompat:  false,
+						SyncSubscriptionsAndHooks: false,
+					}); stateErr != nil {
+						return stateErr
+					}
+					// Never leave a revoked publisher's OAuth credentials alive
+					// after refusing the restore.
+					if revokeErr := s.revokePluginOAuth(ctx, p.ID, p.OAuthClientID, true); revokeErr != nil {
+						return revokeErr
+					}
+					if hooks != nil {
+						_ = hooks.WriteAuditLog(ctx, "plugin.auto_restore_blocked_publisher_revoked", p.ID, map[string]any{
+							"publisher":    p.Publisher,
+							"core_version": core.UrmailVersion,
+						})
+					}
+					return nil
+				}
+			}
 			if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
 				Status:                    StatusRunning,
 				Enabled:                   true,
@@ -650,13 +684,12 @@ func clearUnusedSafeModes(ctx context.Context, store Store, cs CompatStore, hook
 	}
 	blockedStages := make(map[string]struct{})
 	for _, p := range plugins {
-		if p.Status != StatusDisabledIncompatible {
+		if p.Enabled {
+			// Its approved hooks are actually active, so no safe mode is needed.
 			continue
 		}
-		for _, h := range p.ApprovedHooks {
-			if h.SecurityCritical && h.FailPolicy == FailPolicyClosed {
-				blockedStages[h.Stage] = struct{}{}
-			}
+		for _, stage := range criticalFailClosedStagesForPlugin(p) {
+			blockedStages[stage] = struct{}{}
 		}
 	}
 	for _, sm := range stages {
@@ -670,4 +703,41 @@ func clearUnusedSafeModes(ctx context.Context, store Store, cs CompatStore, hook
 		}
 	}
 	return nil
+}
+
+// criticalFailClosedStagesForPlugin returns the sorted, distinct stages of a
+// plugin's operator-approved security_critical fail-closed hooks. Such a hook
+// must be either actually running or its stage held in safe mode; it must
+// never silently disappear while the plugin is disabled, parked for
+// re-approval/restore or otherwise not running. The approved hook list is
+// deliberately used here rather than the currently declared manifest: a
+// parked plugin's manifest may already carry an update that still awaits
+// approval, while the old approved hook was the one that protected the stage.
+func criticalFailClosedStagesForPlugin(p PluginRecord) []string {
+	return criticalFailClosedStages(p.ApprovedHooks)
+}
+
+// effectiveCriticalFailClosedStagesForPlugin is the disable-time variant: only
+// hooks that are both approved and still declared by the active manifest are
+// actually active and lose their protection when the plugin is disabled.
+func effectiveCriticalFailClosedStagesForPlugin(p PluginRecord) []string {
+	return criticalFailClosedStages(effectiveApprovedHooks(p.Manifest.Hooks, p.ApprovedHooks))
+}
+
+func criticalFailClosedStages(hooks []HookManifest) []string {
+	seen := make(map[string]struct{})
+	for _, h := range hooks {
+		if h.SecurityCritical && hookapproval.IsFailClosedPolicy(h.FailPolicy) && strings.TrimSpace(h.Stage) != "" {
+			seen[h.Stage] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for stage := range seen {
+		out = append(out, stage)
+	}
+	slices.Sort(out)
+	return out
 }

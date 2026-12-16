@@ -48,7 +48,7 @@ func (a *API) visiblePeople(ctx context.Context, s *subject, dept, group *int64,
 	if s.grant.RangeKind == RangeGroups {
 		groupMembers = map[int64]struct{}{}
 		for _, gid := range s.grant.GroupIDs {
-			members, err := a.d.OrgStore.ListGroupMembers(ctx, gid)
+			members, err := a.d.OrgStore.ListGroupMembers(ctx, s.caller.TenantID, gid)
 			if err != nil {
 				return nil, err
 			}

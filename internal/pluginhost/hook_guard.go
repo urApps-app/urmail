@@ -19,9 +19,8 @@ import (
 // least ratePercent percent of that stage's calls inside rateWindow, the hook
 // is bypassed (treated as allow) for rateBypassFor.
 //
-// Scope (see breakerExempt): approved security_critical hooks on SMTP ingestion
-// stages are NOT subject to this breaker; auth.*, console.* and login.* stages
-// are.
+// Scope (see breakerExempt): every enabled, approved security_critical hook is
+// NOT subject to this breaker, on every stage; ordinary hooks are.
 const (
 	rateWindow      = 60 * time.Second
 	rateBuckets     = 60 // one bucket per second of rateWindow

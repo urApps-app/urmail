@@ -61,7 +61,11 @@ func HoldRestoredSideEffects(ctx context.Context, databaseURL, restoreID string)
 }
 
 func restoreColumns(ctx context.Context, tx pgx.Tx, table string) (map[string]bool, error) {
-	rows, err := tx.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=$1`, table)
+	return restoreColumnsIn(ctx, tx, "public", table)
+}
+
+func restoreColumnsIn(ctx context.Context, tx pgx.Tx, schema, table string) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2`, schema, table)
 	if err != nil {
 		return nil, err
 	}
@@ -275,6 +279,9 @@ func holdRestoredWork(ctx context.Context, tx pgx.Tx, restoreID string, strict b
 			return err
 		}
 	}
+	if err := invalidateRestoredBearerCredentials(ctx, tx, held); err != nil {
+		return err
+	}
 
 	// Legacy Roundcube kept the encrypted IMAP credential in its same-PG
 	// session table (no expires_at). Skip when schema/role already retired.
@@ -324,6 +331,63 @@ func holdRestoredWork(ctx context.Context, tx pgx.Tx, restoreID string, strict b
 	}
 	if strict && len(unsupported) > 0 {
 		return fmt.Errorf("restored external work cannot yet be held by this schema; keep writers quarantined and complete migrations")
+	}
+	return nil
+}
+
+// restoreBearerCredentialSpecs lists durable bearer credential tables that
+// may have been revoked or expired after the restored snapshot. Their rows
+// carry audit identity, so quarantine revokes/expires them in place instead
+// of leaving the snapshot's old revocation state usable again.
+var restoreBearerCredentialSpecs = []struct {
+	schema, table string
+}{
+	{"public", "mailbox_app_passwords"},
+	{"identity", "api_keys"},
+	{"identity", "personal_access_tokens"},
+	{"identity", "oauth_tokens"},
+	{"identity", "oauth_authorization_codes"},
+	{"identity", "oauth_device_codes"},
+	{"identity", "client_devices"},
+	{"integration", "app_remote_credentials"},
+}
+
+func invalidateRestoredBearerCredentials(ctx context.Context, tx pgx.Tx, held map[string]int64) error {
+	for _, spec := range restoreBearerCredentialSpecs {
+		columns, err := restoreColumnsIn(ctx, tx, spec.schema, spec.table)
+		if err != nil {
+			return err
+		}
+		if len(columns) == 0 {
+			continue // table not present in this schema version
+		}
+		var assignments []string
+		if columns["revoked_at"] {
+			assignments = append(assignments, "revoked_at=COALESCE(revoked_at,statement_timestamp())")
+		}
+		if columns["expires_at"] {
+			assignments = append(assignments, "expires_at=LEAST(COALESCE(expires_at,statement_timestamp()),statement_timestamp())")
+		}
+		if columns["refresh_expires_at"] {
+			assignments = append(assignments, "refresh_expires_at=LEAST(COALESCE(refresh_expires_at,statement_timestamp()),statement_timestamp())")
+		}
+		if columns["consumed_at"] {
+			assignments = append(assignments, "consumed_at=COALESCE(consumed_at,statement_timestamp())")
+		}
+		if spec.table == "oauth_device_codes" && columns["status"] {
+			assignments = append(assignments, "status=CASE WHEN status IN ('pending','authorized') THEN 'expired' ELSE status END")
+		}
+		if len(assignments) == 0 {
+			continue
+		}
+		table := pgx.Identifier{spec.schema, spec.table}.Sanitize()
+		tag, err := tx.Exec(ctx, "UPDATE "+table+" SET "+strings.Join(assignments, ","))
+		if err != nil {
+			return fmt.Errorf("invalidate restored %s.%s credentials: %w", spec.schema, spec.table, err)
+		}
+		if tag.RowsAffected() > 0 {
+			held[spec.schema+"."+spec.table] += tag.RowsAffected()
+		}
 	}
 	return nil
 }

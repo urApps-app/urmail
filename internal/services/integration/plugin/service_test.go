@@ -1329,10 +1329,11 @@ func (m *memoryStore) RevokeTrustedPublisher(_ context.Context, publisher string
 
 	var disabledIDs []string
 	for id, p := range m.plugins {
-		if p.Publisher == publisher && p.Enabled {
+		if p.Publisher == publisher && (p.Enabled || p.WasEnabledBeforeIncompat) {
 			p.Enabled = false
 			p.Status = StatusDisabledIncompatible
 			p.LastError = "trusted publisher revoked"
+			p.WasEnabledBeforeIncompat = false
 			p.UpdatedAt = now
 			m.plugins[id] = p
 			m.hookSyncEnabled[id] = false

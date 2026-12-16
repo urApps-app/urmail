@@ -87,7 +87,7 @@ func TestApprovedPermissionSnapshotUsesStoredApprovalsOnly(t *testing.T) {
 		snap.BackendHooks[0].Type != "filter" || snap.BackendHooks[0].TimeoutMS != DefaultBackendHookTimeoutMS {
 		t.Fatalf("backend hooks must be an explicit normalized field, got %+v", snap.BackendHooks)
 	}
-	if !reflect.DeepEqual(snap.Routes, []string{"/app"}) {
+	if !reflect.DeepEqual(snap.Routes, []string{"static /app"}) {
 		t.Fatalf("routes = %v", snap.Routes)
 	}
 
