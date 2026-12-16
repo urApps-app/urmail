@@ -138,6 +138,7 @@ type Querier interface {
 	DeleteCaddySite(ctx context.Context, arg DeleteCaddySiteParams) error
 	DeleteCaddySiteRoutes(ctx context.Context, arg DeleteCaddySiteRoutesParams) error
 	DeleteDomain(ctx context.Context, arg DeleteDomainParams) error
+	DeleteExpiredClientBatchIdempotency(ctx context.Context, tenantID int64) (int64, error)
 	// sqllint:ignore-tenant
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) error
@@ -173,6 +174,7 @@ type Querier interface {
 	GetChannelAttributionByTenant(ctx context.Context, tenantID int64) (ChannelAttribution, error)
 	// sqllint:ignore-tenant
 	GetChannelByCode(ctx context.Context, code string) (Channels, error)
+	GetClientBatchIdempotency(ctx context.Context, arg GetClientBatchIdempotencyParams) (GetClientBatchIdempotencyRow, error)
 	// Compliance content grants and retention policies.
 	// Provenance columns (granted_by / revoked_by / revoked_at / created_by) are
 	// maintained by the handlers: a grant must always record who issued it, and a
@@ -243,6 +245,7 @@ type Querier interface {
 	// already reached.
 	IncrementMailboxDailySent(ctx context.Context, arg IncrementMailboxDailySentParams) (int32, error)
 	InsertCaddySiteRoute(ctx context.Context, arg InsertCaddySiteRouteParams) (CaddySiteRoutes, error)
+	ListActiveClientDevicesByProfile(ctx context.Context, arg ListActiveClientDevicesByProfileParams) ([]ListActiveClientDevicesByProfileRow, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
 	// several audit rows can share the same timestamp (M6 review D11).
@@ -776,6 +779,7 @@ type Querier interface {
 	PublicBrandByHost(ctx context.Context, hostname string) (PublicBrandByHostRow, error)
 	PublicBrandBySlug(ctx context.Context, slug string) (PublicBrandBySlugRow, error)
 	PublishDomainTransportSecurity(ctx context.Context, arg PublishDomainTransportSecurityParams) (DomainTransportSecurity, error)
+	PutClientBatchIdempotency(ctx context.Context, arg PutClientBatchIdempotencyParams) error
 	RecallMessageCopies(ctx context.Context, arg RecallMessageCopiesParams) ([]RecallMessageCopiesRow, error)
 	// A conflict returns zero rows so the collector can recognize a safe replay.
 	// Compatibility writes hash the typed canonical payload; unknown tenant IDs
@@ -788,6 +792,7 @@ type Querier interface {
 	RequestOnboardingRetry(ctx context.Context, arg RequestOnboardingRetryParams) error
 	ReserveDNSZoneVersion(ctx context.Context, arg ReserveDNSZoneVersionParams) (int64, error)
 	ReviewDNSPlan(ctx context.Context, arg ReviewDNSPlanParams) error
+	RevokeClientDevice(ctx context.Context, arg RevokeClientDeviceParams) (int64, error)
 	RevokeComplianceGrant(ctx context.Context, arg RevokeComplianceGrantParams) (ComplianceGrants, error)
 	RevokeDNSCredential(ctx context.Context, arg RevokeDNSCredentialParams) error
 	RotateDomainChallenge(ctx context.Context, arg RotateDomainChallengeParams) (RotateDomainChallengeRow, error)
@@ -829,6 +834,7 @@ type Querier interface {
 	// sqllint:ignore-tenant
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertACMESettings(ctx context.Context, arg UpsertACMESettingsParams) (AcmeSettings, error)
+	UpsertClientDevice(ctx context.Context, arg UpsertClientDeviceParams) (UpsertClientDeviceRow, error)
 	UpsertRetentionPolicy(ctx context.Context, arg UpsertRetentionPolicyParams) (RetentionPolicies, error)
 	UpsertTLSCertificate(ctx context.Context, arg UpsertTLSCertificateParams) (UpsertTLSCertificateRow, error)
 	// sqllint:ignore-tenant

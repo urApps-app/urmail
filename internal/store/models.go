@@ -596,19 +596,31 @@ type IdentityApprovalChallenges struct {
 }
 
 type IdentityClientDevices struct {
-	ID                 int64       `json:"id"`
-	TenantID           int64       `json:"tenant_id"`
-	AccountProfileID   pgtype.Int8 `json:"account_profile_id"`
-	UserID             pgtype.Int8 `json:"user_id"`
-	DeviceID           string      `json:"device_id"`
-	Platform           string      `json:"platform"`
-	DeviceName         string      `json:"device_name"`
-	PushProvider       string      `json:"push_provider"`
-	PushTokenEncrypted []byte      `json:"push_token_encrypted"`
-	AppVersion         string      `json:"app_version"`
-	LastSeenAt         int64       `json:"last_seen_at"`
-	RevokedAt          int64       `json:"revoked_at"`
-	CreatedAt          int64       `json:"created_at"`
+	ID                  int64       `json:"id"`
+	TenantID            int64       `json:"tenant_id"`
+	AccountProfileID    pgtype.Int8 `json:"account_profile_id"`
+	UserID              pgtype.Int8 `json:"user_id"`
+	DeviceID            string      `json:"device_id"`
+	Platform            string      `json:"platform"`
+	DeviceName          string      `json:"device_name"`
+	PushProvider        string      `json:"push_provider"`
+	PushTokenEncrypted  []byte      `json:"push_token_encrypted"`
+	AppVersion          string      `json:"app_version"`
+	LastSeenAt          int64       `json:"last_seen_at"`
+	RevokedAt           int64       `json:"revoked_at"`
+	CreatedAt           int64       `json:"created_at"`
+	MailboxID           pgtype.Int8 `json:"mailbox_id"`
+	TokenFamilyID       string      `json:"token_family_id"`
+	PushMode            string      `json:"push_mode"`
+	DeviceHpkePk        []byte      `json:"device_hpke_pk"`
+	RelayGrantEncrypted []byte      `json:"relay_grant_encrypted"`
+	PushEnv             string      `json:"push_env"`
+	AppID               string      `json:"app_id"`
+	Locale              string      `json:"locale"`
+	Capabilities        []byte      `json:"capabilities"`
+	FailureCount        int32       `json:"failure_count"`
+	LastPushAt          int64       `json:"last_push_at"`
+	EndpointUrl         string      `json:"endpoint_url"`
 }
 
 type IdentityDepartmentMembers struct {
@@ -1555,6 +1567,17 @@ type MailboxChanges struct {
 	Version      int64  `json:"version"`
 	Deleted      bool   `json:"deleted"`
 	CreatedAt    int64  `json:"created_at"`
+}
+
+type MailboxClientBatchIdempotency struct {
+	TenantID         int64    `json:"tenant_id"`
+	AccountProfileID int64    `json:"account_profile_id"`
+	KeySha256        []byte   `json:"key_sha256"`
+	OpIds            []string `json:"op_ids"`
+	StatusCode       int32    `json:"status_code"`
+	Response         []byte   `json:"response"`
+	ExpiresAt        int64    `json:"expires_at"`
+	CreatedAt        int64    `json:"created_at"`
 }
 
 type MailboxContactGroupMembers struct {

@@ -24,9 +24,11 @@ const (
 // Supported push provider identifiers.
 const (
 	ProviderNone        = "none"
+	ProviderSSEOnly     = "sse_only"
 	ProviderRelay       = "relay"
 	ProviderUnifiedPush = "unifiedpush"
 	ProviderAPNs        = "apns"
+	ProviderHMSPushKit  = "hms_push_kit"
 	ProviderFCM         = "fcm"
 )
 

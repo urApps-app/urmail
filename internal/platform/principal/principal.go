@@ -60,6 +60,8 @@ type Principal struct {
 	MailboxID         int64    `json:"mailbox_id,omitempty"`
 	SubType           string   `json:"sub_type,omitempty"`
 	AccountProfileID  int64    `json:"account_profile_id,omitempty"`
+	ClientID          string   `json:"client_id,omitempty"`
+	DeviceID          string   `json:"device_id,omitempty"`
 	IsSuperAdmin      bool     `json:"is_super_admin,omitempty"`
 	DomainScope       string   `json:"domain_scope,omitempty"`
 	AllowedDomainIDs  []int64  `json:"allowed_domain_ids,omitempty"`

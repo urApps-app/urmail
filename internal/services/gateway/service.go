@@ -3,9 +3,8 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -26,7 +25,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
-	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
 	"github.com/bushixiucai/urmail/internal/services/identity/oauth"
 	"github.com/bushixiucai/urmail/internal/services/integration/apptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
@@ -79,6 +77,8 @@ type Options struct {
 	MailboxAddress MailboxAddressResolver
 	// MCPAudit 写入元数据级 mcp.http.call 平台审计日志（默认写 PG audit_logs）。
 	MCPAudit MCPAuditFunc
+	// Secrets seals sensitive client device push credentials at rest.
+	Secrets SecretSealBox
 }
 
 // Service implements the gateway HTTP entrypoint.
@@ -183,9 +183,27 @@ func New(opts Options) (*Service, error) {
 	clientBFF := opts.ClientBFF
 	if clientBFF == nil {
 		var err error
-		clientBFF, err = newDefaultClientBFFHandler(opts.PrincipalSecret)
-		if err != nil {
-			return nil, err
+		if platformPool != nil {
+			var oauthSvc *oauth.Service
+			if openAPI != nil {
+				oauthSvc = openAPI.OAuth
+			}
+			// Production fail-loud: never fall back to in-memory stubs when a PG pool is present.
+			clientBFF, err = NewPGClientBFFHandler(PGClientBFFConfig{
+				PlatformPool:    platformPool,
+				PrincipalSecret: opts.PrincipalSecret,
+				Secrets:         opts.Secrets,
+				OAuth:           oauthSvc,
+				Logger:          logger.Named("client-bff"),
+			})
+			if err != nil {
+				return nil, fmt.Errorf("initialize production client BFF: %w", err)
+			}
+		} else {
+			clientBFF, err = newTestStubClientBFFHandler(opts.PrincipalSecret)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -563,31 +581,7 @@ func (s *Service) handleOpenMeta(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-func newDefaultClientBFFHandler(principalSecret string) (*ClientBFFHandler, error) {
-	var cursorKey, ticketKey [32]byte
-	if strings.TrimSpace(principalSecret) != "" {
-		cursorKey = sha256.Sum256([]byte("urmail-client-cursor:" + principalSecret))
-		ticketKey = sha256.Sum256([]byte("urmail-client-ticket:" + principalSecret))
-	} else {
-		_, _ = rand.Read(cursorKey[:])
-		_, _ = rand.Read(ticketKey[:])
-	}
-	codec, err := mailsync.NewCodec(cursorKey[:])
-	if err != nil {
-		return nil, err
-	}
-	ticketSigner, err := resourcetoken.NewSigner(ticketKey[:])
-	if err != nil {
-		return nil, err
-	}
-	return NewClientBFFHandler(ClientBFFDeps{
-		CursorCodec:  codec,
-		TicketSigner: ticketSigner,
-		SyncBackend:  &defaultClientSyncBackend{},
-		DeviceStore:  &defaultClientDeviceStore{devices: make(map[int64]map[string]DeviceRegistration)},
-	})
-}
-
+// defaultClientSyncBackend & defaultClientDeviceStore are DB-less test stubs only.
 type defaultClientSyncBackend struct{}
 
 func (b *defaultClientSyncBackend) Delta(_ context.Context, query DeltaQuery) (DeltaResult, error) {

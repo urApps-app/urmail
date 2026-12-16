@@ -3005,6 +3005,8 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 					MailboxID:        info.MailboxID,
 					SubType:          info.SubType,
 					AccountProfileID: info.AccountProfileID,
+					ClientID:         info.ClientID,
+					DeviceID:         info.DeviceID,
 					IsSuperAdmin:     info.IsSuperAdmin,
 					DomainScope:      info.DomainScope,
 					AllowedDomainIDs: info.AllowedDomainIDs,

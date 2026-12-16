@@ -102,6 +102,45 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 				"DROP TABLE IF EXISTS mailbox.external_messages",
 			},
 		},
+		{
+			name:     "0280_client_devices_v2",
+			upFile:   "0280_client_devices_v2.up.sql",
+			downFile: "0280_client_devices_v2.down.sql",
+			upContains: []string{
+				"identity.client_devices",
+				"mailbox_id",
+				"push_mode",
+				"device_hpke_pk",
+				"relay_grant_encrypted",
+				"harmonyos",
+				"hms_push_kit",
+				"UNIQUE (tenant_id, account_profile_id, device_id)",
+				"FORCE ROW LEVEL SECURITY",
+				"client_devices_mailbox_isolation",
+			},
+			downContains: []string{
+				"DROP POLICY IF EXISTS client_devices_mailbox_isolation",
+				"UNIQUE (tenant_id, device_id)",
+				"DROP COLUMN IF EXISTS relay_grant_encrypted",
+				"DROP COLUMN IF EXISTS device_hpke_pk",
+			},
+		},
+		{
+			name:     "0281_client_batch_idempotency",
+			upFile:   "0281_client_batch_idempotency.up.sql",
+			downFile: "0281_client_batch_idempotency.down.sql",
+			upContains: []string{
+				"mailbox.client_batch_idempotency",
+				"PRIMARY KEY (tenant_id, account_profile_id, key_sha256)",
+				"op_ids",
+				"FORCE ROW LEVEL SECURITY",
+				"client_batch_idempotency_tenant_isolation",
+			},
+			downContains: []string{
+				"DROP POLICY IF EXISTS client_batch_idempotency_tenant_isolation",
+				"DROP TABLE IF EXISTS mailbox.client_batch_idempotency",
+			},
+		},
 	}
 
 	for _, tc := range cases {

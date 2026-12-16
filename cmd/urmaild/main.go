@@ -581,6 +581,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		MailOps:             pluginRT.MailOps,
 		AppTools:            pluginRT.AppTools,
 		SafeMode:            pluginRT.SafeMode,
+		Secrets:             secretBox,
 	})
 	if gwErr != nil {
 		return fail(fmt.Errorf("initialize gateway: %w", gwErr))

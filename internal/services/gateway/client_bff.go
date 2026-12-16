@@ -25,6 +25,10 @@ const (
 	HeaderMinClientVersion = "X-Min-Client-Version"
 	// HeaderClientVersion is optionally sent by clients to advertise their semantic version.
 	HeaderClientVersion = "X-Client-Version"
+	// HeaderClientProtocol negotiates /api/client/v1 minor protocol version (default 1.0, max 1.1).
+	HeaderClientProtocol = "X-Client-Protocol"
+	// ClientProtocolVersion is the highest /api/client/v1 protocol minor version supported.
+	ClientProtocolVersion = "1.1"
 	// HeaderIdempotencyKey is required on POST /sync/batch.
 	HeaderIdempotencyKey = "Idempotency-Key"
 	// HeaderIdempotencyReplayed indicates whether a POST /sync/batch response came from cache.
@@ -158,17 +162,39 @@ type EventsTicketResponse struct {
 
 // RegisterDeviceRequest is the request payload for POST /devices.
 type RegisterDeviceRequest struct {
-	AccountProfileID int64  `json:"account_profile_id,omitempty"`
-	DeviceID         string `json:"device_id"`
-	Platform         string `json:"platform"`
-	DeviceName       string `json:"device_name,omitempty"`
-	AppVersion       string `json:"app_version,omitempty"`
-	PushProvider     string `json:"push_provider"`
-	PushToken        string `json:"push_token,omitempty"`
-	EndpointURL      string `json:"endpoint_url,omitempty"`
+	AccountProfileID int64          `json:"account_profile_id,omitempty"`
+	DeviceID         string         `json:"device_id"`
+	Platform         string         `json:"platform"`
+	DeviceName       string         `json:"device_name,omitempty"`
+	AppVersion       string         `json:"app_version,omitempty"`
+	PushProvider     string         `json:"push_provider"`
+	PushMode         string         `json:"push_mode,omitempty"`
+	PushToken        string         `json:"push_token,omitempty"`
+	DeviceHPKEPK     string         `json:"device_hpke_pk,omitempty"`
+	RelayGrant       string         `json:"relay_grant,omitempty"`
+	PushEnv          string         `json:"push_env,omitempty"`
+	AppID            string         `json:"app_id,omitempty"`
+	Locale           string         `json:"locale,omitempty"`
+	Capabilities     map[string]any `json:"capabilities,omitempty"`
+	TokenFamilyID    string         `json:"token_family_id,omitempty"`
+	EndpointURL      string         `json:"endpoint_url,omitempty"`
 }
 
-// DeviceRegistration is returned by POST /devices.
+// PatchDeviceRequest is the request payload for PATCH /devices/:device_id.
+type PatchDeviceRequest struct {
+	DeviceName   *string `json:"device_name,omitempty"`
+	AppVersion   *string `json:"app_version,omitempty"`
+	PushProvider *string `json:"push_provider,omitempty"`
+	PushMode     *string `json:"push_mode,omitempty"`
+	PushToken    *string `json:"push_token,omitempty"`
+	DeviceHPKEPK *string `json:"device_hpke_pk,omitempty"`
+	RelayGrant   *string `json:"relay_grant,omitempty"`
+	PushEnv      *string `json:"push_env,omitempty"`
+	Locale       *string `json:"locale,omitempty"`
+	EndpointURL  *string `json:"endpoint_url,omitempty"`
+}
+
+// DeviceRegistration is returned by POST/GET/PATCH /devices.
 type DeviceRegistration struct {
 	AccountProfileID int64     `json:"account_profile_id"`
 	DeviceID         string    `json:"device_id"`
@@ -176,7 +202,24 @@ type DeviceRegistration struct {
 	DeviceName       string    `json:"device_name,omitempty"`
 	AppVersion       string    `json:"app_version,omitempty"`
 	PushProvider     string    `json:"push_provider"`
+	PushMode         string    `json:"push_mode,omitempty"`
+	PushEnv          string    `json:"push_env,omitempty"`
+	AppID            string    `json:"app_id,omitempty"`
+	Locale           string    `json:"locale,omitempty"`
 	RegisteredAt     time.Time `json:"registered_at"`
+}
+
+// ClientDeviceManager is optionally implemented by ClientDeviceStore to support
+// GET /devices and PATCH /devices/:device_id.
+type ClientDeviceManager interface {
+	ListDevices(ctx context.Context, profileID int64) ([]DeviceRegistration, error)
+	PatchDevice(ctx context.Context, profileID int64, deviceID string, req PatchDeviceRequest) (DeviceRegistration, error)
+}
+
+// BatchIdempotencyStore is optionally implemented by IdempotencyBackend to store op_ids in PG.
+type BatchIdempotencyStore interface {
+	GetBatch(ctx context.Context, tenantID, profileID int64, rawKey string) (int, []byte, bool)
+	PutBatch(ctx context.Context, tenantID, profileID int64, rawKey string, opIDs []string, status int, body []byte)
 }
 
 // ClientEvent represents a real-time SSE event pushed to a subscribed client.
@@ -277,13 +320,16 @@ func (h *ClientBFFHandler) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/sync/batch", h.handleSyncBatch)
 	rg.POST("/events/ticket", h.handleEventsTicket)
 	rg.GET("/events", h.handleEventsStream)
+	rg.GET("/devices", h.handleListDevices)
 	rg.POST("/devices", h.handleRegisterDevice)
+	rg.PATCH("/devices/:device_id", h.handlePatchDevice)
 	rg.DELETE("/devices/:device_id", h.handleDeleteDevice)
 }
 
 func (h *ClientBFFHandler) versionNegotiationMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header(HeaderMinClientVersion, h.minClientVersion)
+		c.Header(HeaderClientProtocol, ClientProtocolVersion)
 		raw := strings.TrimSpace(c.GetHeader(HeaderClientVersion))
 		if raw != "" {
 			clientVer, err := parseSemver(raw)
@@ -428,7 +474,13 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 	}
 
 	scopedKey := fmt.Sprintf("client_bff:batch:%d:%s", p.AccountProfileID, idemKey)
-	if status, cachedBody, hit := h.idempotency.Get(c.Request.Context(), scopedKey); hit {
+	if batchIdem, ok := h.idempotency.(BatchIdempotencyStore); ok {
+		if status, cachedBody, hit := batchIdem.GetBatch(c.Request.Context(), effectiveTenantID(p), p.AccountProfileID, idemKey); hit {
+			c.Header(HeaderIdempotencyReplayed, "true")
+			c.Data(status, "application/json; charset=utf-8", cachedBody)
+			return
+		}
+	} else if status, cachedBody, hit := h.idempotency.Get(c.Request.Context(), scopedKey); hit {
 		c.Header(HeaderIdempotencyReplayed, "true")
 		c.Data(status, "application/json; charset=utf-8", cachedBody)
 		return
@@ -485,7 +537,15 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 		return
 	}
 
-	h.idempotency.Put(c.Request.Context(), scopedKey, p.TenantID, http.StatusOK, body)
+	if batchIdem, ok := h.idempotency.(BatchIdempotencyStore); ok {
+		opIDs := make([]string, 0, len(req.Operations))
+		for _, op := range req.Operations {
+			opIDs = append(opIDs, strings.TrimSpace(op.OpID))
+		}
+		batchIdem.PutBatch(c.Request.Context(), effectiveTenantID(p), p.AccountProfileID, idemKey, opIDs, http.StatusOK, body)
+	} else {
+		h.idempotency.Put(c.Request.Context(), scopedKey, p.TenantID, http.StatusOK, body)
+	}
 	c.Header(HeaderIdempotencyReplayed, "false")
 	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 }
@@ -611,6 +671,27 @@ func (h *ClientBFFHandler) handleEventsStream(c *gin.Context) {
 	}
 }
 
+func (h *ClientBFFHandler) handleListDevices(c *gin.Context) {
+	p, ok := requireClientProfilePrincipal(c)
+	if !ok {
+		return
+	}
+	mgr, ok := h.deviceStore.(ClientDeviceManager)
+	if !ok {
+		c.JSON(http.StatusOK, gin.H{"devices": []DeviceRegistration{}})
+		return
+	}
+	devices, err := mgr.ListDevices(c.Request.Context(), p.AccountProfileID)
+	if err != nil {
+		problem.Write(c, problem.InternalError("DEVICE_LIST_FAILED", "Internal Server Error", err.Error()))
+		return
+	}
+	if devices == nil {
+		devices = []DeviceRegistration{}
+	}
+	c.JSON(http.StatusOK, gin.H{"devices": devices})
+}
+
 func (h *ClientBFFHandler) handleRegisterDevice(c *gin.Context) {
 	p, ok := requireClientProfilePrincipal(c)
 	if !ok {
@@ -627,8 +708,12 @@ func (h *ClientBFFHandler) handleRegisterDevice(c *gin.Context) {
 		return
 	}
 	req.DeviceID = strings.TrimSpace(req.DeviceID)
-	if req.DeviceID == "" || len(req.DeviceID) > 128 {
-		problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Bad Request", "device_id must be 1..128 characters"))
+	if req.DeviceID == "" || len(req.DeviceID) > 128 || !isValidOAuthDeviceID(req.DeviceID) {
+		problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Bad Request", "device_id must be 1..128 characters from [A-Za-z0-9._-]"))
+		return
+	}
+	if p.DeviceID != "" && req.DeviceID != p.DeviceID {
+		problem.Write(c, problem.Forbidden("DEVICE_MISMATCH", "Forbidden", "device_id does not match OAuth token device"))
 		return
 	}
 	if !isValidDevicePlatform(req.Platform) {
@@ -639,6 +724,20 @@ func (h *ClientBFFHandler) handleRegisterDevice(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_PUSH_PROVIDER", "Bad Request", "unsupported push_provider"))
 		return
 	}
+	if req.PushMode != "" && !isValidPushMode(req.PushMode) {
+		problem.Write(c, problem.BadRequest("INVALID_PUSH_MODE", "Bad Request", "push_mode must be off, wake, or e2ee"))
+		return
+	}
+	if req.PushEnv != "" && req.PushEnv != "production" && req.PushEnv != "sandbox" {
+		problem.Write(c, problem.BadRequest("INVALID_PUSH_ENV", "Bad Request", "push_env must be production or sandbox"))
+		return
+	}
+	if strings.TrimSpace(req.DeviceHPKEPK) != "" {
+		if _, err := decodeHPKEPublicKey(req.DeviceHPKEPK); err != nil {
+			problem.Write(c, problem.BadRequest("INVALID_HPKE_PUBLIC_KEY", "Bad Request", err.Error()))
+			return
+		}
+	}
 
 	reg, err := h.deviceStore.RegisterDevice(c.Request.Context(), p.AccountProfileID, req)
 	if err != nil {
@@ -646,6 +745,60 @@ func (h *ClientBFFHandler) handleRegisterDevice(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, reg)
+}
+
+func (h *ClientBFFHandler) handlePatchDevice(c *gin.Context) {
+	p, ok := requireClientProfilePrincipal(c)
+	if !ok {
+		return
+	}
+	deviceID := strings.TrimSpace(c.Param("device_id"))
+	if deviceID == "" {
+		problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Bad Request", "device_id is required"))
+		return
+	}
+	if p.DeviceID != "" && deviceID != p.DeviceID {
+		problem.Write(c, problem.Forbidden("DEVICE_MISMATCH", "Forbidden", "device_id does not match OAuth token device"))
+		return
+	}
+	var req PatchDeviceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+		return
+	}
+	if req.PushProvider != nil && !isValidPushProvider(*req.PushProvider) {
+		problem.Write(c, problem.BadRequest("INVALID_PUSH_PROVIDER", "Bad Request", "unsupported push_provider"))
+		return
+	}
+	if req.PushMode != nil && !isValidPushMode(*req.PushMode) {
+		problem.Write(c, problem.BadRequest("INVALID_PUSH_MODE", "Bad Request", "push_mode must be off, wake, or e2ee"))
+		return
+	}
+	if req.PushEnv != nil && *req.PushEnv != "production" && *req.PushEnv != "sandbox" {
+		problem.Write(c, problem.BadRequest("INVALID_PUSH_ENV", "Bad Request", "push_env must be production or sandbox"))
+		return
+	}
+	if req.DeviceHPKEPK != nil && strings.TrimSpace(*req.DeviceHPKEPK) != "" {
+		if _, err := decodeHPKEPublicKey(*req.DeviceHPKEPK); err != nil {
+			problem.Write(c, problem.BadRequest("INVALID_HPKE_PUBLIC_KEY", "Bad Request", err.Error()))
+			return
+		}
+	}
+	mgr, ok := h.deviceStore.(ClientDeviceManager)
+	if !ok {
+		problem.Write(c, problem.New(http.StatusNotImplemented, "NOT_IMPLEMENTED", "Not Implemented", "device update unsupported"))
+		return
+	}
+	reg, err := mgr.PatchDevice(c.Request.Context(), p.AccountProfileID, deviceID, req)
+	if err != nil {
+		if errors.Is(err, ErrDeviceNotFound) {
+			problem.Write(c, problem.NotFound("DEVICE_NOT_FOUND", "Not Found", "device not found"))
+			return
+		}
+		problem.Write(c, problem.InternalError("DEVICE_UPDATE_FAILED", "Internal Server Error", err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, reg)
 }
 
 func (h *ClientBFFHandler) handleDeleteDevice(c *gin.Context) {
@@ -657,6 +810,10 @@ func (h *ClientBFFHandler) handleDeleteDevice(c *gin.Context) {
 	deviceID := strings.TrimSpace(c.Param("device_id"))
 	if deviceID == "" {
 		problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Bad Request", "device_id is required"))
+		return
+	}
+	if p.DeviceID != "" && deviceID != p.DeviceID {
+		problem.Write(c, problem.Forbidden("DEVICE_MISMATCH", "Forbidden", "device_id does not match OAuth token device"))
 		return
 	}
 
@@ -696,7 +853,7 @@ func isValidBatchAction(action string) bool {
 
 func isValidDevicePlatform(platform string) bool {
 	switch platform {
-	case "ios", "android", "macos", "windows", "linux":
+	case "ios", "ipados", "macos", "harmonyos", "android", "windows", "linux":
 		return true
 	default:
 		return false
@@ -705,7 +862,16 @@ func isValidDevicePlatform(platform string) bool {
 
 func isValidPushProvider(provider string) bool {
 	switch provider {
-	case push.ProviderNone, push.ProviderRelay, push.ProviderUnifiedPush, push.ProviderAPNs, push.ProviderFCM:
+	case push.ProviderNone, push.ProviderSSEOnly, push.ProviderRelay, push.ProviderUnifiedPush, push.ProviderAPNs, push.ProviderHMSPushKit, push.ProviderFCM:
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidPushMode(mode string) bool {
+	switch mode {
+	case "off", "wake", "e2ee":
 		return true
 	default:
 		return false
