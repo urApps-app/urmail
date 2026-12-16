@@ -2205,6 +2205,51 @@ func (s *Service) ApproveDeviceCode(ctx context.Context, req ApproveDeviceCodeRe
 	return ds.UpdateDeviceCode(ctx, rec)
 }
 
+// DeviceCodeLookup holds safe display metadata for /oauth/device user approval UI.
+// Never includes device_code or device_code_hash.
+type DeviceCodeLookup struct {
+	UserCode   string    `json:"user_code"`
+	ClientID   string    `json:"client_id"`
+	ClientName string    `json:"client_name"`
+	SubType    string    `json:"sub_type"`
+	Scopes     []string  `json:"scopes"`
+	Status     string    `json:"status"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// LookupDeviceCodeByUserCode returns non-sensitive metadata for a pending device code
+// so the /oauth/device approval page can show client name and requested scopes.
+func (s *Service) LookupDeviceCodeByUserCode(ctx context.Context, userCode string) (*DeviceCodeLookup, error) {
+	ds, ok := s.store.(deviceFlowStore)
+	if !ok {
+		return nil, errors.New("oauth: device flow unsupported by store")
+	}
+	userCode = strings.ToUpper(strings.TrimSpace(userCode))
+	if userCode == "" {
+		return nil, ErrInvalidInput
+	}
+	rec, err := ds.GetDeviceCodeByUserCode(ctx, userCode)
+	if err != nil {
+		return nil, err
+	}
+	if !s.now().Before(rec.ExpiresAt) || rec.Status == DeviceStatusExpired {
+		return nil, ErrExpiredToken
+	}
+	clientName := rec.ClientID
+	if client, cerr := s.loadActiveClient(ctx, rec.ClientID); cerr == nil && strings.TrimSpace(client.Name) != "" {
+		clientName = client.Name
+	}
+	return &DeviceCodeLookup{
+		UserCode:   rec.UserCode,
+		ClientID:   rec.ClientID,
+		ClientName: clientName,
+		SubType:    rec.SubType,
+		Scopes:     append([]string(nil), rec.Scopes...),
+		Status:     rec.Status,
+		ExpiresAt:  rec.ExpiresAt,
+	}, nil
+}
+
 // PollDeviceToken exchanges an authorized device_code for a TokenPair or returns RFC 8628 polling errors.
 func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (*TokenPair, error) {
 	ds, ok := s.store.(deviceFlowStore)

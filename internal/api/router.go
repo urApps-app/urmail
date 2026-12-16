@@ -393,6 +393,20 @@ func New(opts Options) *gin.Engine {
 	brandingHandler.PrimaryHost = opts.MyHostname
 	brandingHandler.AppName = opts.AppName
 	brandingHandler.Reconcile = opts.Reconcile
+	calDAVEnabled := opts.CalDAVEnabled == nil || *opts.CalDAVEnabled
+	cardDAVEnabled := opts.CardDAVEnabled == nil || *opts.CardDAVEnabled
+	easEnabled := opts.EASEnabled == nil || *opts.EASEnabled
+	clientDiscoveryHandler := &handlers.ClientDiscoveryHandler{
+		Version:        opts.Version,
+		PrimaryHost:    opts.MyHostname,
+		AppName:        opts.AppName,
+		Branding:       brandingHandler,
+		CalDAVEnabled:  calDAVEnabled,
+		CardDAVEnabled: cardDAVEnabled,
+		EASEnabled:     easEnabled,
+		WritableSync:   opts.SyncEngine != nil,
+	}
+	engine.GET("/.well-known/urmail-client", clientDiscoveryHandler.Handle)
 	platformHandler := handlers.NewPlatformHandler(platformQueries)
 	platformHandler.Pool = opts.PlatformPool
 	platformHandler.Reconcile = opts.Reconcile

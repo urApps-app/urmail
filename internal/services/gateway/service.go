@@ -163,11 +163,16 @@ func New(opts Options) (*Service, error) {
 	oauthBrowser := opts.OAuthBrowser
 	if oauthBrowser == nil {
 		var resolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+		var deviceStore DeviceCodeStore
 		if openAPI != nil {
 			resolver = openAPI.SessionResolver
+			if openAPI.OAuth != nil {
+				deviceStore = NewOAuthServiceDeviceCodeStore(openAPI.OAuth)
+			}
 		}
 		oauthBrowser = NewOAuthBrowserHandler(OAuthBrowserOptions{
 			Issuer:          opts.MCPResourceBaseURL,
+			DeviceStore:     deviceStore,
 			SessionResolver: resolver,
 			MCPServerSource: mcpSrc,
 		})

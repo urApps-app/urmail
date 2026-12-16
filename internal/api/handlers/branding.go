@@ -89,46 +89,43 @@ type PublicBrand struct {
 // Public resolves authorized host branding before link or default branding.
 func (h *BrandingHandler) Public(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	defaultName := "urMail"
-	if h.AppName != "" {
-		defaultName = h.AppName
-	}
-	fallback := PublicBrand{Slug: "default", Name: defaultName, MailHost: h.PrimaryHost, Theme: map[string]string{}}
-	// brand174 fix: dual-nil guard — the SQLite/slice runtime carries Store=nil
-	// with PublicReads set (router wires public reads there), so falling back to
-	// the hardcoded default on Store==nil alone would make the whole public
-	// brand read path dead code there. PG engine keeps Store!=nil and behaves
-	// exactly as before; dual-nil still returns the hardcoded fallback.
-	if h.Store == nil && h.PublicReads == nil {
-		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
-		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
+	out, source, err := h.ResolvePublicBrand(c)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	// PublicBrandByHost/BySlug are registered platform-scoped reads; this
-	// public route is the trusted entry, so bind the scope once.
+	c.JSON(http.StatusOK, gin.H{"brand": out, "source": source})
+}
+
+// ResolvePublicBrand resolves the public brand for the current request host/query
+// without writing an HTTP response, so /.well-known/urmail-client can share the
+// exact same brand-host boundary as /api/v1/branding.
+func (h *BrandingHandler) ResolvePublicBrand(c *gin.Context) (PublicBrand, string, error) {
+	defaultName := "urMail"
+	if h != nil && h.AppName != "" {
+		defaultName = h.AppName
+	}
+	var primaryHost string
+	if h != nil {
+		primaryHost = h.PrimaryHost
+	}
+	fallback := PublicBrand{Slug: "default", Name: defaultName, MailHost: primaryHost, Theme: map[string]string{}}
+	if h == nil || (h.Store == nil && h.PublicReads == nil) {
+		if h != nil {
+			h.overlayPlatformAppearance(c.Request.Context(), &fallback)
+		}
+		return fallback, "default", nil
+	}
 	var q PublicBrandReads
 	switch {
 	case h.PublicReads != nil:
-		// slice runtime: SQLite public reads with application-layer tenant
-		// binding (pm-be-brand174-sqlite-public-read).
 		q = h.PublicReads
 	case h.Store != nil:
-		// PG engine: platform store behind the mailbox-scope transaction.
-		// brand174-503 fix: the scoped querier enforces the platform scope in
-		// the context (method_scopes.json registers PublicBrandByHost/BySlug/
-		// PlatformPublicThemeSettings as platform), and no tenant middleware
-		// runs on this public route, so the draft's unbound request context
-		// failed isolation with ErrPlatformScopeRequired and surfaced as 503
-		// DB_ERROR on every request. This route is the trusted entry the
-		// comment above already declares: bind the platform scope once here.
-		// Fail-closed semantics are unchanged — real database faults still
-		// surface as 503 below.
 		c.Request = c.Request.WithContext(isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform}))
 		q = requestStore(c, h.Store)
 	default:
 		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
-		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
-		return
+		return fallback, "default", nil
 	}
 	var row store.PublicBrandBySlugRow
 	var found bool
@@ -140,8 +137,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 			found = true
 			source = "host"
 		} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
-			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-			return
+			return PublicBrand{}, "", err
 		}
 	}
 	if !found {
@@ -153,8 +149,7 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 				found = true
 				source = "link"
 			} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
-				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-				return
+				return PublicBrand{}, "", err
 			}
 		}
 	}
@@ -164,23 +159,16 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 		if err == nil {
 			found = true
 		} else if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
-			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-			return
+			return PublicBrand{}, "", err
 		}
 	}
 	if !found {
 		h.overlayPlatformAppearance(c.Request.Context(), &fallback)
-		c.JSON(http.StatusOK, gin.H{"brand": fallback, "source": "default"})
-		return
+		return fallback, "default", nil
 	}
 	rows, err := q.PlatformPublicThemeSettings(c.Request.Context(), row.ID)
 	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-		return
-	}
-	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-		return
+		return PublicBrand{}, "", err
 	}
 	entries := make([]domainSettings.SettingEntry, 0, len(rows))
 	for _, setting := range rows {
@@ -188,17 +176,16 @@ func (h *BrandingHandler) Public(c *gin.Context) {
 	}
 	effective, err := domainSettings.BuildEffectiveTheme(domainSettings.BrandThemeSource{BrandID: row.ID, BrandSlug: row.Slug, Theme: row.Theme, PrimaryColor: textPtr(row.PrimaryColor)}, entries)
 	if err != nil {
-		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-		return
+		return PublicBrand{}, "", err
 	}
-	theme, _ := sanitizeBrandTheme(effective.Theme)
+	themeMap, _ := sanitizeBrandTheme(effective.Theme)
 	primary := effective.PrimaryColor
 	if primary != nil && !validBrandThemeValue("primary", *primary) {
 		primary = nil
 	}
-	out := PublicBrand{Slug: row.Slug, Name: row.Name, MailHost: h.PrimaryHost, Theme: theme, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}
+	out := PublicBrand{Slug: row.Slug, Name: row.Name, MailHost: h.PrimaryHost, Theme: themeMap, LogoURL: safeVisualURL(row.LogoUrl.String), FaviconURL: safeVisualURL(row.FaviconUrl.String), PrimaryColor: primary}
 	h.overlayPlatformAppearance(c.Request.Context(), &out)
-	c.JSON(http.StatusOK, gin.H{"brand": out, "source": source})
+	return out, source, nil
 }
 
 func (h *BrandingHandler) overlayPlatformAppearance(ctx context.Context, brand *PublicBrand) {

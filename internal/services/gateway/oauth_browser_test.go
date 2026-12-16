@@ -189,3 +189,79 @@ func TestOAuthDeviceCodeAndApprove(t *testing.T) {
 		t.Fatalf("device/approve status = %v, want approved", approveResp["status"])
 	}
 }
+
+func TestOAuthBrowserDeviceCodeUnifiedWithOAuthServiceAcrossRestart(t *testing.T) {
+	store := newV2TestOAuthStore()
+	svc, err := oauth.NewService(store, "test-pepper")
+	if err != nil {
+		t.Fatalf("oauth.NewService: %v", err)
+	}
+	if _, err := svc.EnsureOfficialPublicClient(context.Background()); err != nil {
+		t.Fatalf("EnsureOfficialPublicClient: %v", err)
+	}
+
+	sessionResolver := func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+		return &principal.Principal{
+			TenantID:         1,
+			MailboxID:        42,
+			AccountProfileID: 9,
+			SubType:          principal.SubTypeMailbox,
+		}, nil
+	}
+
+	// Handler instance 1 issues the device code into the shared oauth.Service store.
+	h1 := NewOAuthBrowserHandler(OAuthBrowserOptions{
+		Issuer:          "https://mail.example.com",
+		DeviceStore:     NewOAuthServiceDeviceCodeStore(svc),
+		SessionResolver: sessionResolver,
+	})
+	r1 := newOAuthBrowserTestRouter(h1)
+
+	codeReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/code",
+		bytes.NewBufferString(`{"client_id":"urmail-official-app","scope":"mail:read offline_access"}`))
+	codeReq.Header.Set("Content-Type", "application/json")
+	codeRec := httptest.NewRecorder()
+	r1.ServeHTTP(codeRec, codeReq)
+	if codeRec.Code != http.StatusOK {
+		t.Fatalf("device/code status = %d, body = %s", codeRec.Code, codeRec.Body.String())
+	}
+	var codeResp struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+	}
+	if err := json.Unmarshal(codeRec.Body.Bytes(), &codeResp); err != nil {
+		t.Fatalf("decode device/code: %v", err)
+	}
+	if codeResp.DeviceCode == "" || codeResp.UserCode == "" {
+		t.Fatalf("missing codes: %+v", codeResp)
+	}
+
+	// Handler instance 2 (simulating process restart backed by same PG store) approves the user_code.
+	h2 := NewOAuthBrowserHandler(OAuthBrowserOptions{
+		Issuer:          "https://mail.example.com",
+		DeviceStore:     NewOAuthServiceDeviceCodeStore(svc),
+		SessionResolver: sessionResolver,
+	})
+	r2 := newOAuthBrowserTestRouter(h2)
+
+	approveReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/device/approve",
+		bytes.NewBufferString(`{"user_code":"`+codeResp.UserCode+`","approved":true}`))
+	approveReq.Header.Set("Content-Type", "application/json")
+	approveRec := httptest.NewRecorder()
+	r2.ServeHTTP(approveRec, approveReq)
+	if approveRec.Code != http.StatusOK {
+		t.Fatalf("device/approve status = %d, body = %s", approveRec.Code, approveRec.Body.String())
+	}
+
+	// Token polling via oauth.Service succeeds and returns tokens bound to mailbox 42 / profile 9.
+	pair, err := svc.PollDeviceToken(context.Background(), oauth.DeviceTokenRequest{
+		ClientID:   oauth.OfficialPublicClientID,
+		DeviceCode: codeResp.DeviceCode,
+	})
+	if err != nil {
+		t.Fatalf("PollDeviceToken: %v", err)
+	}
+	if pair.AccessToken == "" || pair.RefreshToken == "" || pair.MailboxID != 42 || pair.AccountProfileID != 9 {
+		t.Fatalf("unexpected token pair: %+v", pair)
+	}
+}

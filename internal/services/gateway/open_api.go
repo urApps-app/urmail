@@ -1480,6 +1480,23 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			c.JSON(http.StatusOK, res)
 		})
+		authed.GET("/oauth/device/lookup", func(c *gin.Context) {
+			if deps.OAuth == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "device flow unavailable"))
+				return
+			}
+			userCode := strings.ToUpper(strings.TrimSpace(c.Query("user_code")))
+			if userCode == "" {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "user_code is required"))
+				return
+			}
+			info, err := deps.OAuth.LookupDeviceCodeByUserCode(c.Request.Context(), userCode)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, info)
+		})
 		authed.POST("/oauth/device/approve", func(c *gin.Context) {
 			if deps.OAuth != nil {
 				p, _ := principal.FromContext(c.Request.Context())
@@ -1503,6 +1520,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "user_code is required"))
 					return
 				}
+				deviceID := strings.TrimSpace(req.DeviceID)
+				if deviceID != "" && !isValidOAuthDeviceID(deviceID) {
+					problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Invalid Device ID", "device_id must be 1..128 characters from [A-Za-z0-9._-]"))
+					return
+				}
 				deny := req.Deny || (req.Approved != nil && !*req.Approved)
 				subType := p.SubType
 				if subType == "" {
@@ -1512,14 +1534,25 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 						subType = oauth.SubTypeAdmin
 					}
 				}
+				tenantID := effectiveTenantID(p)
+				accountProfileID := p.AccountProfileID
+				if subType == oauth.SubTypeMailbox && accountProfileID <= 0 && p.MailboxID > 0 && s.platformPool != nil {
+					var profID int64
+					if err := s.platformPool.QueryRow(c.Request.Context(),
+						`SELECT id FROM mailbox.account_profiles WHERE tenant_id = $1 AND primary_mailbox_id = $2`,
+						tenantID, p.MailboxID,
+					).Scan(&profID); err == nil && profID > 0 {
+						accountProfileID = profID
+					}
+				}
 				err := deps.OAuth.ApproveDeviceCode(c.Request.Context(), oauth.ApproveDeviceCodeRequest{
 					UserCode:         userCode,
-					TenantID:         effectiveTenantID(p),
+					TenantID:         tenantID,
 					SubType:          subType,
 					UserID:           p.UserID,
 					MailboxID:        p.MailboxID,
-					AccountProfileID: p.AccountProfileID,
-					DeviceID:         strings.TrimSpace(req.DeviceID),
+					AccountProfileID: accountProfileID,
+					DeviceID:         deviceID,
 					IsSuperAdmin:     p.IsSuperAdmin,
 					DomainScope:      p.DomainScope,
 					AllowedDomainIDs: p.AllowedDomainIDs,

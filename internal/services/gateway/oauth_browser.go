@@ -50,6 +50,143 @@ type DeviceCodeStore interface {
 	UpdateDeviceCodeDecision(ctx context.Context, userCode string, approved bool, p principal.Principal) (*DeviceCodeRecord, error)
 }
 
+// OAuthServiceDeviceCodeStore adapts *oauth.Service (backed by PostgreSQL
+// identity.oauth_device_codes) to DeviceCodeStore so browser device endpoints
+// and RFC 8628 token polling always share the same durable PG table.
+type OAuthServiceDeviceCodeStore struct {
+	svc *oauth.Service
+}
+
+// NewOAuthServiceDeviceCodeStore constructs a DeviceCodeStore backed by *oauth.Service.
+func NewOAuthServiceDeviceCodeStore(svc *oauth.Service) *OAuthServiceDeviceCodeStore {
+	if svc == nil {
+		return nil
+	}
+	return &OAuthServiceDeviceCodeStore{svc: svc}
+}
+
+// CreateDeviceCode creates a durable device authorization record via oauth.Service.
+func (s *OAuthServiceDeviceCodeStore) CreateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) error {
+	if s == nil || s.svc == nil || rec == nil {
+		return errors.New("gateway: oauth device store unavailable")
+	}
+	var scopes []string
+	if strings.TrimSpace(rec.Scope) != "" {
+		scopes = strings.Fields(rec.Scope)
+	}
+	resp, err := s.svc.StartDeviceAuthorization(ctx, oauth.DeviceAuthorizationRequest{
+		ClientID:        strings.TrimSpace(rec.ClientID),
+		Scopes:          scopes,
+		SubType:         strings.TrimSpace(rec.SubType),
+		VerificationURI: strings.TrimSpace(rec.VerificationURI),
+	})
+	if err != nil {
+		return err
+	}
+	rec.DeviceCode = resp.DeviceCode
+	rec.UserCode = resp.UserCode
+	rec.VerificationURI = resp.VerificationURI
+	rec.VerificationURIComplete = resp.VerificationURIComplete
+	rec.Interval = resp.Interval
+	rec.ExpiresAt = time.Now().UTC().Add(time.Duration(resp.ExpiresIn) * time.Second)
+	return nil
+}
+
+// GetByUserCode looks up a pending device code record from oauth.Service.
+func (s *OAuthServiceDeviceCodeStore) GetByUserCode(ctx context.Context, userCode string) (*DeviceCodeRecord, error) {
+	if s == nil || s.svc == nil {
+		return nil, errors.New("gateway: oauth device store unavailable")
+	}
+	info, err := s.svc.LookupDeviceCodeByUserCode(ctx, userCode)
+	if err != nil {
+		switch {
+		case errors.Is(err, oauth.ErrNotFound):
+			return nil, ErrDeviceCodeNotFound
+		case errors.Is(err, oauth.ErrExpiredToken):
+			return nil, ErrDeviceCodeExpired
+		default:
+			return nil, err
+		}
+	}
+	return &DeviceCodeRecord{
+		UserCode:  info.UserCode,
+		ClientID:  info.ClientID,
+		Scope:     strings.Join(info.Scopes, " "),
+		Status:    info.Status,
+		SubType:   info.SubType,
+		ExpiresAt: info.ExpiresAt,
+	}, nil
+}
+
+// UpdateDeviceCodeDecision approves or denies a pending device code in oauth.Service.
+func (s *OAuthServiceDeviceCodeStore) UpdateDeviceCodeDecision(ctx context.Context, userCode string, approved bool, p principal.Principal) (*DeviceCodeRecord, error) {
+	if s == nil || s.svc == nil {
+		return nil, errors.New("gateway: oauth device store unavailable")
+	}
+	norm := strings.ToUpper(strings.TrimSpace(userCode))
+	lookup, err := s.svc.LookupDeviceCodeByUserCode(ctx, norm)
+	if err != nil {
+		switch {
+		case errors.Is(err, oauth.ErrNotFound):
+			return nil, ErrDeviceCodeNotFound
+		case errors.Is(err, oauth.ErrExpiredToken):
+			return nil, ErrDeviceCodeExpired
+		default:
+			return nil, err
+		}
+	}
+	subType := p.SubType
+	if subType == "" {
+		if p.MailboxID > 0 {
+			subType = oauth.SubTypeMailbox
+		} else {
+			subType = oauth.SubTypeAdmin
+		}
+	}
+	tenantID := p.TenantID
+	if tenantID <= 0 {
+		tenantID = 1
+	}
+	err = s.svc.ApproveDeviceCode(ctx, oauth.ApproveDeviceCodeRequest{
+		UserCode:         norm,
+		TenantID:         tenantID,
+		SubType:          subType,
+		UserID:           p.UserID,
+		MailboxID:        p.MailboxID,
+		AccountProfileID: p.AccountProfileID,
+		IsSuperAdmin:     p.IsSuperAdmin,
+		DomainScope:      p.DomainScope,
+		AllowedDomainIDs: p.AllowedDomainIDs,
+		AdminPermissions: p.Scopes,
+		Deny:             !approved,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, oauth.ErrNotFound):
+			return nil, ErrDeviceCodeNotFound
+		case errors.Is(err, oauth.ErrExpiredToken):
+			return nil, ErrDeviceCodeExpired
+		default:
+			return nil, err
+		}
+	}
+	status := "approved"
+	if !approved {
+		status = "denied"
+	}
+	return &DeviceCodeRecord{
+		UserCode:  lookup.UserCode,
+		ClientID:  lookup.ClientID,
+		Scope:     strings.Join(lookup.Scopes, " "),
+		Status:    status,
+		TenantID:  tenantID,
+		UserID:    p.UserID,
+		MailboxID: p.MailboxID,
+		SubType:   subType,
+		ExpiresAt: lookup.ExpiresAt,
+	}, nil
+}
+
 // MemoryDeviceCodeStore is an in-memory DeviceCodeStore for tests and dev mode.
 type MemoryDeviceCodeStore struct {
 	mu         sync.RWMutex

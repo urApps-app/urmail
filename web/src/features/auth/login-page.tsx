@@ -150,6 +150,9 @@ function isSafeNext(next: string | null): next is string {
     next === "/oauth/consent" ||
     next.startsWith("/oauth/consent?") ||
     next.startsWith("/oauth/consent/") ||
+    next === "/oauth/device" ||
+    next.startsWith("/oauth/device?") ||
+    next.startsWith("/oauth/device/") ||
     next === "/webmail/oauth/authorize" ||
     next.startsWith("/webmail/oauth/authorize?") ||
     next.startsWith("/webmail/oauth/authorize/")

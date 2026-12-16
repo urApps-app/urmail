@@ -173,6 +173,11 @@ const WebmailOAuthAuthorizePage = lazyWithRetry(() =>
     default: m.WebmailOAuthAuthorizePage,
   })),
 );
+const OAuthDevicePage = lazyWithRetry(() =>
+  import("@/features/oauth/oauth-device-page").then((m) => ({
+    default: m.OAuthDevicePage,
+  })),
+);
 
 const MailPopoutRead = lazyWithRetry(() =>
   import("@/features/mail/mail-popout-read").then((m) => ({
@@ -563,12 +568,20 @@ export function App() {
                     </LazyPage>
                   }
                 />
-                {/* Canonical member OAuth consent route + legacy /webmail alias. */}
+                {/* Canonical member OAuth consent route + legacy /webmail alias + device code flow. */}
                 <Route
                   path="/oauth/consent"
                   element={
                     <LazyPage>
                       <WebmailOAuthAuthorizePage />
+                    </LazyPage>
+                  }
+                />
+                <Route
+                  path="/oauth/device"
+                  element={
+                    <LazyPage>
+                      <OAuthDevicePage />
                     </LazyPage>
                   }
                 />
