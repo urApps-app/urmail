@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.11.0] - 2026-12-16
+
+### 安全加固（基于全量安全审计，493 条 findings：Critical 5 / High 95 / Medium 227 / Low 166 全量处置）
+
+- **平台管理员边界**：`/api/v1/admins`、`/api/v1/system/*`（platformOps/systemProbes）、metrics 与平台级 console 路由统一要求平台管理员；租户 owner/admin 回退不再获得平台级权限。
+- **管理员—邮箱绑定**：`BindMailbox` 仅接受本租户内属于调用者身份或已归属调用者的邮箱，拒绝路径不再写入任何会话；移除按邮箱地址自动关联管理员账户的路径（仅接受显式 `admin_profiles.mailbox_id` 或系统归属 `mailboxes.user_id`）。
+- **生命周期吊销**：管理员/邮箱禁用与删除现在吊销 mailbox_sessions、IMAP secret、tickets、PAT、OAuth tokens/codes/device codes 与 API keys；管理端 RBAC/密码/MFA 变更强制 Step-Up；邮箱/管理员改密要求对被绑定管理员严格 outrank。
+- **MFA 权威**：mailbox MFA 成为 console 登录、`/auth/me` 主会话、AuthProxy 与 Step-Up 的权威门禁；mailbox MFA 启用时密码回退不可用；MFA 轮换后旧恢复码失效，Webmail 注册/变更吊销既有 panel sessions。
+- **OAuth/PAT/API key**：动态注册客户端禁止 `client_credentials` 且 scope 限成员 allow-list；access/refresh token 实时重解析 admin RBAC 与邮箱活跃状态（fail-closed）；授权撤销按主体撤销全部 tokens/codes/device codes。
+- **备份/恢复**：离站目的地强制 HTTPS 并拒绝私网/环回/元数据地址（操作员显式 CLI/env 目的地除外），凭据与 endpoint 绑定；恢复 CAS 拒绝 symlink 逃逸与目录冲突；manifest artifact 名拒绝遍历；恢复隔离同时吊销已撤销的持久凭据。
+- **插件安全**：publisher 撤销覆盖 parked 插件且 boot 不再复活；禁用插件自动激活 hook-stage safe mode；安全关键钩子豁免 reject-breaker；路由 kind 变更触发 pending_reapproval；declarative 混合大小写键拒绝。
+- **租户隔离**：org directory、投递队列、Caddy 证书绑定全部按租户限定；迁移 0281 为 org 表补 RLS。
+- **解析与 DoS 防护**：WBXML/EAS/collab(ical/vcard/csv)、sanitize-html、idna、HTML 节点放大等增加上限/预算/拒绝策略；EAS 设备数与并发配额；attachment scan 覆盖全部附件。
+- **前端信任边界**：OAuth consent 页不再信任 query 参数（fail-closed）；审批披露补齐 5 类权限扩张；bridge 回复限定发帖插件；CSP meta 压制；vCard/图标路径/笔记预览等修复。
+- **依赖与供应链**：Go 1.27.5；release workflow 固定不可变 ref、签名限受保护 tag、catalog 条目绑定源仓库。
+
+### 数据库迁移
+
+- 新增 `0274`–`0281`（up/down 成对）：Dovecot 解析器去 loopback 旁路、OAuth client/code 租户 RLS、清理租户管理员回填、DNS 凭据不再自动激活、插件 KV 租户维度、Telegram 撤销触发器恢复、AI 平台配置隔离、org 目录租户 RLS。生产（`URMAIL_AUTO_MIGRATE=0`）必须显式 `urmailctl migrate up` 并确认 `dirty=false`。
+
+### 行为变更提示
+
+- 严格多租户与不可信离站存储模型下部分既有宽松行为收紧：Step-Up 会话绑定、BindMailbox 吊销存量邮箱会话、consent 页 fail-closed、deny 路径不再回跳 redirect_uri。完整清单见发布说明。
 ## [2.10.0] - 2026-12-15
 
 ### 新特性与优化
