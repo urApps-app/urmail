@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.11.2] - 2026-12-16
+
+### 修复与优化
+- **AI 任务默认绑定与同意状态同步**：安装或启用 AI 插件时自动绑定默认语义任务，同步 BYOK 云端授权状态，并新增邮件摘要同意状态 API。
+- **插件沙箱签名图片代理与运维状态增强**：允许插件沙箱内加载签名图片代理 URL，并丰富插件运维状态接口的诊断字段。
+
+## [2.11.1] - 2026-12-16
+
+### 修复与回归处置（v2.11.0 发版后 P0–P3 回归修复）
+- **插件存储与绑定 KV 租户隔离**：插件存储切换使用 `platformPool`，并在绑定 KV 写入时显式设置 `tenant_id`。
+- **迁移 `0282` 与前后端回归**：新增可逆迁移 `0282_dovecot_plugin_scopes_and_rls_fixes`，同步修复 RBAC、合规授权、网关、管理员页、账户安全设置、工作台插件应用框架与 OAuth 回调状态、插件图标及 vCard 解析回归。
+
 ## [2.11.0] - 2026-12-16
 
 ### 安全加固（基于全量安全审计，493 条 findings：Critical 5 / High 95 / Medium 227 / Low 166 全量处置）
