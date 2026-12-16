@@ -60,6 +60,19 @@ func resolveLinkedMailbox(ctx context.Context, pool *db.Pool, userID int64, _ st
 		ORDER BY m.id ASC
 		LIMIT 1`, userID).Scan(&mb.ID, &mb.TenantID, &mb.Address, &mb.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		// A mailbox whose system-managed owner (mailboxes.user_id) is this user
+		// is an explicit ownership link: the column is only set by the platform
+		// (mailbox provisioning or the hardened BindMailbox, which requires the
+		// caller to own the identity) and can never be claimed by registering a
+		// colliding address, unlike the removed email auto-link.
+		err = pool.QueryRow(ctx, `
+			SELECT m.id, m.tenant_id, m.address, m.password_hash
+			FROM public.mailboxes m
+			WHERE m.user_id = $1 AND m.status = 'active'
+			ORDER BY m.id ASC
+			LIMIT 1`, userID).Scan(&mb.ID, &mb.TenantID, &mb.Address, &mb.PasswordHash)
+	}
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return linkedMailbox{}, false, nil
 	}
 	if err != nil {
