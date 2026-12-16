@@ -398,6 +398,9 @@ func TestPluginHostAPI_AuthAndLifecycle(t *testing.T) {
 				"tok-tg": {
 					PluginID:       "telegram-bot",
 					ApprovedScopes: []string{"ops:read", "alerts:read", "mail:read"},
+					// P2/P3 audit fix (X-7512e99dc9/X-e793823663): KV writes and
+					// deletes now require the approved core:kv@1 host capability.
+					ApprovedHostCapabilities: []string{"core:kv@1"},
 				},
 			},
 		},

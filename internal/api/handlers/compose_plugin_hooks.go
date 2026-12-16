@@ -62,9 +62,16 @@ func (c *HTTPPluginHookInvoker) hostGuard() *breaker.HostGuard {
 }
 
 // FailClosed reports whether the plugin host last said stage has an approved
-// security_critical fail-closed hook. Unknown stages are fail-open.
+// security_critical fail-closed hook. Unknown stages are fail-open — except
+// before the first authoritative stage-policy snapshot has been loaded: a
+// cold-start process must not silently skip possibly protected stages when
+// the host is unreachable.
 func (c *HTTPPluginHookInvoker) FailClosed(stage string) bool {
-	return c.hostGuard().FailClosed(stage)
+	guard := c.hostGuard()
+	if !guard.Policy.Synced() {
+		return true
+	}
+	return guard.FailClosed(stage)
 }
 
 // stageFailClosedReporter is implemented by invokers that can tell whether a
@@ -136,6 +143,9 @@ func StartStagePolicyRefresh(ctx context.Context, inv PluginHookInvoker, src Sta
 	if !ok || c == nil || src == nil {
 		return
 	}
+	// Load the first snapshot synchronously so requests are never served
+	// while the stage policy is unknown; the refresher keeps it current.
+	_ = breaker.RefreshStagePolicy(ctx, c.hostGuard().Policy, src.FailClosedStages)
 	go breaker.RunStagePolicyRefresher(ctx, c.hostGuard().Policy, src.FailClosedStages, breaker.DefaultStagePolicyRefreshInterval, nil)
 }
 

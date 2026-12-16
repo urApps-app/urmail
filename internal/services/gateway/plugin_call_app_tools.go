@@ -77,13 +77,17 @@ func (h *appToolsCallHandler) Handle(ctx context.Context, call PluginCallContext
 			Status:     http.StatusServiceUnavailable,
 		}
 	}
+	// 每个工具的风险 scope（apps:read/write/destructive）不得因为「应用发起、
+	// 无调用方令牌」而被跳过：只有已验证的会话调用者才允许绕过令牌 scope 校验，
+	// 其余主体的匹配 scope 由 apptools 服务按调用方/批准/委托授权复核。
+	bypassTokenScopes := !call.EnforceCallerScopes && call.CallerAuthType == principal.AuthTypeSession
 	caller := apptools.CallerInfo{
 		TenantID:          plugin.BuiltinTenantID,
 		MailboxID:         call.MailboxID,
 		SubType:           principal.SubTypeMailbox,
 		AuthType:          call.CallerAuthType,
 		Scopes:            call.CallerScopes,
-		BypassTokenScopes: !call.EnforceCallerScopes,
+		BypassTokenScopes: bypassTokenScopes,
 	}
 	switch op {
 	case apptools.OpList:

@@ -102,6 +102,9 @@ func (a stubAccess) IsEnabled(context.Context, string, string, int64, int64) (bo
 func (a stubAccess) HasDelegatedScopes(context.Context, int64, int64, string, []string) (bool, error) {
 	return a.enabled, nil
 }
+func (a stubAccess) HasActiveAccountLink(context.Context, int64, int64, string) (bool, error) {
+	return a.enabled, nil
+}
 
 type stubBindings struct{}
 

@@ -110,6 +110,16 @@ const DIFF_SECTIONS = [
   ["diff_added_routes", "added_routes"],
   ["diff_added_provider_access", "added_provider_access"],
   ["diff_elevated_hooks", "elevated_hooks"],
+  // Every field the backend treats as a permission expansion
+  // (PermissionDiff.HasExpansion) must be rendered before the super admin can
+  // confirm approve_expanded:true — omitting any category would let a plugin
+  // version win approval for permissions the approver never saw.
+  // (F-aa08bccac0)
+  ["diff_added_published_events", "added_published_events"],
+  ["diff_added_provides", "added_provides"],
+  ["diff_added_requires", "added_requires"],
+  ["diff_added_collections", "added_collections"],
+  ["diff_added_declarative_ops", "added_declarative_ops"],
 ] as const;
 
 /**

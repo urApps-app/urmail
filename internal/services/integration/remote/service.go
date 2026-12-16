@@ -79,7 +79,15 @@ type Service struct {
 
 	statSlots chan struct{}
 	credFails *ratelimit.FixedWindow
+
+	// touchOnce/touchSema bound the best-effort credential-touch background
+	// writes so a burst of token verifications cannot spawn unbounded work.
+	touchOnce sync.Once
+	touchSema chan struct{}
 }
+
+// maxConcurrentCredentialTouches bounds concurrent credential-touch writes.
+const maxConcurrentCredentialTouches = 4
 
 type cachedPlugin struct {
 	rec plugin.PluginRecord
@@ -518,7 +526,19 @@ func (s *Service) VerifyToken(ctx context.Context, token string) (TokenClaims, e
 		if cred.RevokedAt != nil || !s.cfg.Now().Before(cred.ExpiresAt) || cred.PluginID != c.PluginID || cred.ServiceID != c.ServiceID {
 			return TokenClaims{}, ErrTokenInvalid
 		}
-		go s.cfg.Store.TouchCredential(context.WithoutCancel(ctx), c.CredID)
+		// 触摸更新是尽力而为的记账：用有界信号量 + 短超时限制后台写，
+		// 并发洪峰时直接丢弃，避免 goroutine 与行锁竞争无界堆积。
+		s.touchOnce.Do(func() { s.touchSema = make(chan struct{}, maxConcurrentCredentialTouches) })
+		select {
+		case s.touchSema <- struct{}{}:
+			go func() {
+				defer func() { <-s.touchSema }()
+				tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				s.cfg.Store.TouchCredential(tctx, c.CredID)
+			}()
+		default:
+		}
 	}
 	return c, nil
 }

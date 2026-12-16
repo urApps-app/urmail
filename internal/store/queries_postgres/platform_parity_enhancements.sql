@@ -49,6 +49,7 @@ ORDER BY c.display_name ASC;
 SELECT c.* FROM tenant_directory_contacts c
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
+  AND length(sqlc.arg(query)::text) BETWEEN 1 AND 100
   AND (
     c.display_name ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
     OR c.emails::text ILIKE '%' || replace(replace(replace(sqlc.arg(query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'

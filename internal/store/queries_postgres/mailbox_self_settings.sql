@@ -145,6 +145,11 @@ UPDATE mailbox_app_passwords
 SET revoked_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND id = sqlc.arg(id)::bigint AND revoked_at IS NULL;
 
+-- name: PlatformRevokeAllMailboxAppPasswords :execrows
+UPDATE mailbox_app_passwords
+SET revoked_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id)::bigint AND mailbox_id = sqlc.arg(mailbox_id)::bigint AND revoked_at IS NULL;
+
 -- name: PlatformGetMailboxMFAState :one
 SELECT id, mfa_enabled, mfa_secret, mfa_recovery_codes, credential_version
 FROM mailboxes

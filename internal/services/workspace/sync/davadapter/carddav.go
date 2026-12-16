@@ -561,8 +561,8 @@ func (a *cardDAV) multiget(ctx context.Context, hrefs []string) (map[string]fetc
 			}
 		}
 		f := fetched{item: item}
-		if n, ok := rs.prop(nsCardDAV, "address-data"); ok && strings.TrimSpace(n.text) != "" {
-			content := []byte(n.text)
+		if n, ok := rs.prop(nsCardDAV, "address-data"); ok && strings.TrimSpace(n.text()) != "" {
+			content := []byte(n.text())
 			if len(content) > maxItemBytes {
 				content = content[:maxItemBytes+1]
 			}

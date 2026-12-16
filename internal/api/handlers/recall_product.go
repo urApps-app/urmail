@@ -103,6 +103,10 @@ func recallPreviewProjection(row store.RecallRequests) gin.H {
 // Inventory RPCs run after the request transaction commits: the agent acquires
 // the tenant fence itself, so holding that fence across RPC would self-deadlock.
 func (h *RecallHandler) Preview(c *gin.Context) {
+	// Recall preview spans the whole tenant archive; require all-domain scope.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, actor, ok := recallPrincipal(c)
 	if !ok {
 		return
@@ -264,6 +268,10 @@ type recallConfirmation struct {
 }
 
 func (h *RecallHandler) confirmReviewed(c *gin.Context) {
+	// Confirming a recall acts across the tenant archive; require all-domain scope.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	if h.Platform == nil || h.AppPool == nil {
 		authError(c, 503, "ARCHIVE_UNAVAILABLE")
 		return

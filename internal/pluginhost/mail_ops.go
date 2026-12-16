@@ -244,6 +244,12 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 	if _, guarded := aiProviderCallFrom(ctx); guarded {
 		return plugingo.IMAPOpResponse{Error: "mail operations unavailable during an AI task"}
 	}
+	// Synchronous hooks must stay read-only with regard to the mail pipeline;
+	// this dedicated binding bypasses the host_call ReadOnly gate, so the
+	// same guard that handleMailSMTPSend applies runs here too.
+	if IsSyncHookContext(ctx) {
+		return plugingo.IMAPOpResponse{Error: "mail_imap_op is not allowed inside synchronous hooks"}
+	}
 	if !e.HasHostCapability("net:imap_smtp@1") {
 		return plugingo.IMAPOpResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
 	}

@@ -561,15 +561,23 @@ func (m *ApplyManager) SiteFSCopy(raw json.RawMessage) (string, string, error) {
 		srcClean string
 		dstAbs   string
 	}
+	if len(p.Sources) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many sources (max %d)", ErrRejected, maxSiteFSSources)
+	}
 	items := make([]copyItem, 0, len(p.Sources))
 	var addCount int
 	var addBytes int64
+	seenSources := make(map[string]struct{}, len(p.Sources))
 
 	for _, src := range p.Sources {
 		_, srcAbs, srcClean, resolveErr := resolveSitePath(m, p.SiteKey, src, false)
 		if resolveErr != nil {
 			return "", "", resolveErr
 		}
+		if _, dup := seenSources[srcClean]; dup {
+			continue
+		}
+		seenSources[srcClean] = struct{}{}
 		srcInfo, statErr := os.Lstat(srcAbs)
 		if statErr != nil {
 			if os.IsNotExist(statErr) {
@@ -595,15 +603,17 @@ func (m *ApplyManager) SiteFSCopy(raw json.RawMessage) (string, string, error) {
 		addCount += cnt
 		addBytes += sz
 
+		// Abort as soon as the quota would be exceeded instead of walking the
+		// whole remaining source list first.
+		if curCount+addCount > maxSiteFileCount {
+			return "", "", fmt.Errorf("%w: site file count would exceed %d", ErrRejected, maxSiteFileCount)
+		}
+		if curBytes+addBytes > maxSiteUncompressedBytes {
+			return "", "", fmt.Errorf("%w: site total size would exceed %d bytes", ErrRejected, maxSiteUncompressedBytes)
+		}
+
 		dstAbs := filepath.Join(destAbs, filepath.Base(srcAbs))
 		items = append(items, copyItem{srcAbs: srcAbs, srcClean: srcClean, dstAbs: dstAbs})
-	}
-
-	if curCount+addCount > maxSiteFileCount {
-		return "", "", fmt.Errorf("%w: site file count would exceed %d", ErrRejected, maxSiteFileCount)
-	}
-	if curBytes+addBytes > maxSiteUncompressedBytes {
-		return "", "", fmt.Errorf("%w: site total size would exceed %d bytes", ErrRejected, maxSiteUncompressedBytes)
 	}
 
 	if err := os.MkdirAll(destAbs, 0o755); err != nil {
@@ -769,7 +779,11 @@ func (m *ApplyManager) SiteFSCompress(raw json.RawMessage) (string, string, erro
 		abs   string
 		clean string
 	}
+	if len(p.Paths) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many paths (max %d)", ErrRejected, maxSiteFSSources)
+	}
 	sources := make([]srcItem, 0, len(p.Paths))
+	seenPaths := make(map[string]struct{}, len(p.Paths))
 	for _, rp := range p.Paths {
 		_, absPath, cleanRel, err := resolveSitePath(m, p.SiteKey, rp, false)
 		if err != nil {
@@ -781,11 +795,23 @@ func (m *ApplyManager) SiteFSCompress(raw json.RawMessage) (string, string, erro
 			}
 			return "", "", err
 		}
+		if _, dup := seenPaths[cleanRel]; dup {
+			continue
+		}
+		seenPaths[cleanRel] = struct{}{}
 		sources = append(sources, srcItem{abs: absPath, clean: cleanRel})
 	}
 
 	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	// Bound the archive while it is being built: the zip writer stops at the
+	// applicable compressed-output ceiling instead of buffering an unbounded
+	// archive in memory and checking only afterwards.
+	zipLimit := int64(maxSiteZipBytes)
+	if p.ReturnBase64 {
+		zipLimit = maxFSBinaryBytes
+	}
+	lw := &limitedBufferWriter{buf: &buf, rem: zipLimit}
+	zw := zip.NewWriter(lw)
 	var archivedCount int
 	var archivedBytes int64
 	maxRaw := int64(maxSiteUncompressedBytes)
@@ -808,6 +834,13 @@ func (m *ApplyManager) SiteFSCompress(raw json.RawMessage) (string, string, erro
 			}
 			relSlash := filepath.ToSlash(rel)
 			if d.IsDir() {
+				// Directory headers count against the entry budget too, or
+				// repeated empty directories could grow the archive without
+				// bound.
+				archivedCount++
+				if archivedCount > maxSiteFileCount {
+					return fmt.Errorf("%w: archive entry count exceeds %d", ErrRejected, maxSiteFileCount)
+				}
 				hdr := &zip.FileHeader{Name: relSlash + "/", Method: zip.Deflate}
 				hdr.SetMode(0o755 | os.ModeDir)
 				_, err := zw.CreateHeader(hdr)
@@ -1001,4 +1034,29 @@ func (m *ApplyManager) SiteFSExtract(raw json.RawMessage) (string, string, error
 		"total_bytes": extractedBytes,
 	})
 	return string(out), "", nil
+}
+
+// maxSiteFSSources caps the per-request source/path list for site.fs.copy and
+// site.fs.compress so one small request cannot trigger unbounded tree walks.
+const maxSiteFSSources = 16
+
+// limitedBufferWriter writes into a bytes.Buffer until a byte budget is
+// exhausted, then fails instead of growing the buffer further.
+type limitedBufferWriter struct {
+	buf *bytes.Buffer
+	rem int64
+}
+
+func (l *limitedBufferWriter) Write(p []byte) (int, error) {
+	if l.rem <= 0 {
+		return 0, fmt.Errorf("%w: archive exceeds size limit", ErrRejected)
+	}
+	if int64(len(p)) > l.rem {
+		n := int(l.rem)
+		l.buf.Write(p[:n])
+		l.rem = 0
+		return n, fmt.Errorf("%w: archive exceeds size limit", ErrRejected)
+	}
+	l.rem -= int64(len(p))
+	return l.buf.Write(p)
 }

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/db"
@@ -35,11 +36,15 @@ import (
 type MailboxImports struct {
 	Native *MailboxNativeHandler
 	slots  chan struct{}
+	// perMailbox guards one in-flight operation per mailbox so a single
+	// mailbox cannot occupy every global slot; slots stay the global cap.
+	perMailboxMu sync.Mutex
+	perMailbox   map[int64]struct{}
 }
 
 // RegisterMailboxImportRoutes exposes one bounded mailbox-owner workflow.
 func RegisterMailboxImportRoutes(group *gin.RouterGroup, native *MailboxNativeHandler) {
-	h := &MailboxImports{Native: native, slots: make(chan struct{}, 2)}
+	h := &MailboxImports{Native: native, slots: make(chan struct{}, 2), perMailbox: make(map[int64]struct{})}
 	limit := middleware.RateLimitWindow(120, time.Minute, func(c *gin.Context) (string, bool) {
 		sess, ok := middleware.GetMailboxSession(c)
 		return strconv.FormatInt(sess.TenantID, 10) + "/" + strconv.FormatInt(sess.MailboxID, 10), ok
@@ -127,14 +132,33 @@ func (h *MailboxImports) fresh(c *gin.Context, sess mailbox.Session, password st
 	reservation.CompleteSuccess()
 	return true
 }
-func (h *MailboxImports) slot(c *gin.Context) bool {
+func (h *MailboxImports) acquireSlot(c *gin.Context, sess mailbox.Session) bool {
+	h.perMailboxMu.Lock()
+	if _, busy := h.perMailbox[sess.MailboxID]; busy {
+		h.perMailboxMu.Unlock()
+		authError(c, 429, "MAIL_IMPORT_BUSY")
+		return false
+	}
+	h.perMailbox[sess.MailboxID] = struct{}{}
+	h.perMailboxMu.Unlock()
 	select {
 	case h.slots <- struct{}{}:
 		return true
 	default:
+		h.releaseSlot(sess)
 		authError(c, 429, "MAIL_IMPORT_BUSY")
 		return false
 	}
+}
+
+func (h *MailboxImports) releaseSlot(sess mailbox.Session) {
+	select {
+	case <-h.slots:
+	default:
+	}
+	h.perMailboxMu.Lock()
+	delete(h.perMailbox, sess.MailboxID)
+	h.perMailboxMu.Unlock()
 }
 func importID(c *gin.Context) (int64, bool) {
 	id, e := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -368,10 +392,9 @@ type mailboxImportPreviewRequest struct {
 // Preview inventories exact destination copies, without ever APPENDing mail.
 func (h *MailboxImports) Preview(c *gin.Context) {
 	sess, ok := h.principal(c)
-	if !ok || !h.slot(c) {
+	if !ok {
 		return
 	}
-	defer func() { <-h.slots }()
 	var in mailboxImportPreviewRequest
 	if !importDecode(c, &in, 29<<20) {
 		return
@@ -411,6 +434,12 @@ func (h *MailboxImports) Preview(c *gin.Context) {
 		importDBError(c, e)
 		return
 	}
+	// The bounded slot is taken only after validation and body decoding so a
+	// large upload cannot hold global import capacity while it transfers.
+	if !h.acquireSlot(c, sess) {
+		return
+	}
+	defer h.releaseSlot(sess)
 	client, _, ok := h.Native.dialIMAP(c)
 	if !ok {
 		return

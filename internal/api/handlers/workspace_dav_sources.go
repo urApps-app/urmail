@@ -22,7 +22,7 @@ func ReconcileDAVGrants(svc davsource.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.FullPath()
 		usesMirror := strings.Contains(path, "/carddav") || strings.Contains(path, "/caldav") || strings.Contains(path, "/contacts") ||
-			strings.Contains(path, "/calendars") || strings.Contains(path, "/dav-sources") || path == "/Microsoft-Server-ActiveSync" || path == "/api/v1/eas" || path == "/api/v1/workspace/search"
+			strings.Contains(path, "/calendars") || strings.Contains(path, "/dav-sources") || path == "/Microsoft-Server-ActiveSync" || path == "/api/v1/eas" || path == "/api/v1/mailbox/eas" || path == "/api/v1/workspace/search"
 		if svc.Pool == nil || !usesMirror {
 			return
 		}

@@ -197,12 +197,26 @@ func handleContactTxError(c *gin.Context, err error) {
 		authError(c, httpErr.status, httpErr.code)
 		return
 	}
+	var gateErr *batchGateTxError
+	if errors.As(err, &gateErr) {
+		writeBatchGateError(c, gateErr.err, gateErr.linkName)
+		return
+	}
 	if appcollab.IsReadOnlySource(err) {
 		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
 		return
 	}
 	authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
 }
+
+// batchGateTxError carries a batch-gate rejection raised inside the write
+// transaction so it maps to the same 428/422 response as the preflight gate.
+type batchGateTxError struct {
+	err      error
+	linkName string
+}
+
+func (e *batchGateTxError) Error() string { return e.err.Error() }
 
 func (h MailboxContactsHandler) principal(c *gin.Context) (appcollab.Principal, bool) {
 	bindPlatformScope(c)
@@ -403,6 +417,11 @@ func (h MailboxContactsHandler) ListContacts(c *gin.Context) {
 					}
 				}
 				rows = filtered
+			}
+			// Bound the group listing to the same page limit as search so one
+			// oversized group cannot force an unbounded response.
+			if err == nil && len(rows) > 200 {
+				rows = rows[:200]
 			}
 		default:
 			rows, err = deps.searchContacts(ctx, p, query, 200)
@@ -1166,10 +1185,17 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 		}
 		bookCounts := map[int64]int{}
 		for _, cid := range ids {
-			if row, gerr := h.Service.Q.PlatformGetContact(c.Request.Context(), store.PlatformGetContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid}); gerr == nil {
-				contactBooks[cid] = row.AddressbookID
-				bookCounts[row.AddressbookID]++
+			row, gerr := h.Service.Q.PlatformGetContact(c.Request.Context(), store.PlatformGetContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid})
+			if gerr != nil {
+				if errors.Is(gerr, pgx.ErrNoRows) || errors.Is(gerr, sql.ErrNoRows) {
+					// Deleted concurrently; the transaction skips it too.
+					continue
+				}
+				authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
+				return
 			}
+			contactBooks[cid] = row.AddressbookID
+			bookCounts[row.AddressbookID]++
 		}
 		bookIDs := make([]int64, 0, len(bookCounts))
 		for bid := range bookCounts {
@@ -1233,8 +1259,29 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 				affected++
 			}
 			if deps.tx != nil {
-				for bid, dec := range bookDecisions {
-					if dec.HoldAfter && dec.LinkID > 0 && len(deletedByBook[bid]) > 0 {
+				// Re-check coverage inside the transaction against the books that
+				// actually had rows deleted: a stale preflight lookup or a link
+				// added after the gate ran must not bypass confirmation.
+				for bid, deletedIDs := range deletedByBook {
+					cov, covered, cerr := batchgate.CoveringTx(ctx, deps.tx, p.TenantID, p.MailboxID, bid)
+					if cerr != nil {
+						return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+					}
+					if !covered {
+						continue
+					}
+					dec, known := bookDecisions[bid]
+					if !known {
+						if !batchConfirmed(c) {
+							return &batchGateTxError{err: batchgate.ErrConfirmRequired, linkName: cov.Name}
+						}
+						recent, rerr := batchgate.RecentWrites(ctx, h.Pool, p.TenantID, p.MailboxID, cov.LinkID, batchgate.Window)
+						if rerr != nil {
+							return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+						}
+						dec = batchgate.Decision{Covered: true, LinkID: cov.LinkID, LinkName: cov.Name, HoldAfter: recent+len(deletedIDs) > batchgate.ReviewThreshold}
+					}
+					if dec.HoldAfter && dec.LinkID > 0 && len(deletedIDs) > 0 {
 						n, herr := batchgate.HoldDeletesTx(ctx, deps.tx, dec.LinkID, deletedByBook[bid])
 						if herr != nil {
 							return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}

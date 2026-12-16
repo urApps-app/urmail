@@ -91,7 +91,7 @@ func TestAfterStorePayloadHasMetadataOnly(t *testing.T) {
 	if got := f.taskStatuses(KindAfterStore); !slices.Equal(got, []string{TaskSucceeded}) {
 		t.Fatalf("statuses = %v", got)
 	}
-	st, err := f.svc.Tasks.Stats(f.ctx, "notify", f.clock.Now())
+	st, err := f.svc.Tasks.Stats(f.ctx, "notify", 0, f.clock.Now())
 	if err != nil || st.AfterStoreDelivered != 1 {
 		t.Fatalf("stats = %+v err=%v", st, err)
 	}

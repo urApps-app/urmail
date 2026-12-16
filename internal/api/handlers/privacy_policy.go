@@ -222,6 +222,10 @@ func (h *PrivacyPolicyHandler) Get(c *gin.Context) {
 
 // Put updates the platform privacy policy settings from /console/system.
 func (h *PrivacyPolicyHandler) Put(c *gin.Context) {
+	// Platform-wide policy must not be writable by a domain-scoped admin.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	var in PrivacyPolicyConfig
 	if err := c.ShouldBindJSON(&in); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")

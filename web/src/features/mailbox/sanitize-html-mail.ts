@@ -211,15 +211,19 @@ function isMetaRefresh(el: Element): boolean {
   return equiv != null && equiv.trim().toLowerCase() === "refresh";
 }
 
-/** True when the document already carries a CSP meta (server-injected). */
-function hasCspMeta(doc: Document): boolean {
+/**
+ * Remove every CSP meta from the parsed document. Any such meta inside mail
+ * HTML is attacker-authored — the server injects its policy outside the
+ * message body — so a sender must not be able to "declare" a policy and
+ * suppress the controlled one injected below. (F-e017ebc504)
+ */
+function removeCspMetas(doc: Document): void {
   for (const meta of Array.from(doc.querySelectorAll("meta"))) {
     const equiv = meta.getAttribute("http-equiv");
     if (equiv && equiv.trim().toLowerCase() === "content-security-policy") {
-      return true;
+      meta.remove();
     }
   }
-  return false;
 }
 
 // Only CSS properties that cannot fetch or decode image resources are kept.
@@ -419,28 +423,26 @@ export function sanitizeHtmlMail(
     sanitizeElement(doc.documentElement, allowRemote, trustedImages);
   }
   // This policy is independent of the host page: CSS backgrounds, imports,
-  // fonts, SVG references and media cannot contact remote origins. When the
-  // server already wrapped the body with its own CSP meta (single source of
-  // truth), do not inject a second policy — but the sanitizer itself still
-  // runs as defense in depth.
-  if (!hasCspMeta(doc)) {
-    const hasProxyImages = Array.from(doc.querySelectorAll("img")).some((img) =>
-      isImageProxyUrl(img.getAttribute("src") ?? ""),
-    );
-    const imgSrcParts: string[] = [];
-    if (hasProxyImages) imgSrcParts.push("'self'");
-    if (allowRemote) imgSrcParts.push("https:", "http:");
-    if (trustedImages.size) imgSrcParts.push("data:");
-    const imgSrc = imgSrcParts.length > 0 ? imgSrcParts.join(" ") : "'none'";
+  // fonts, SVG references and media cannot contact remote origins. It is
+  // always injected after any attacker-authored CSP metas were removed
+  // above, so the document carries exactly one policy: ours.
+  removeCspMetas(doc);
+  const policy = doc.createElement("meta");
+  const hasProxyImages = Array.from(doc.querySelectorAll("img")).some((img) =>
+    isImageProxyUrl(img.getAttribute("src") ?? ""),
+  );
+  const imgSrcParts: string[] = [];
+  if (hasProxyImages) imgSrcParts.push("'self'");
+  if (allowRemote) imgSrcParts.push("https:", "http:");
+  if (trustedImages.size) imgSrcParts.push("data:");
+  const imgSrc = imgSrcParts.length > 0 ? imgSrcParts.join(" ") : "'none'";
 
-    const policy = doc.createElement("meta");
-    policy.httpEquiv = "Content-Security-Policy";
-    policy.content =
-      "default-src 'none'; img-src " +
-      imgSrc +
-      "; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; script-src 'none'";
-    doc.head.prepend(policy);
-  }
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content =
+    "default-src 'none'; img-src " +
+    imgSrc +
+    "; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; script-src 'none'";
+  doc.head.prepend(policy);
   const baseStyle = doc.createElement("style");
   baseStyle.setAttribute("data-urmail-base", "1");
   baseStyle.textContent =

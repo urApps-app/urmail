@@ -368,7 +368,7 @@ func (a *calDAV) probePrincipal(ctx context.Context, pu *url.URL) (self []string
 		rs := &ms.responses[i]
 		if n, ok := rs.prop(nsCalDAV, "calendar-user-address-set"); ok {
 			for _, h := range n.children(nsDAV, "href") {
-				v := strings.TrimSpace(h.text)
+				v := strings.TrimSpace(h.text())
 				if len(v) < 8 || !strings.EqualFold(v[:7], "mailto:") {
 					continue
 				}
@@ -748,8 +748,8 @@ func (a *calDAV) multiget(ctx context.Context, hrefs []string) (map[string]fetch
 			}
 		}
 		f := fetched{item: item}
-		if n, ok := rs.prop(nsCalDAV, "calendar-data"); ok && strings.TrimSpace(n.text) != "" {
-			content := []byte(n.text)
+		if n, ok := rs.prop(nsCalDAV, "calendar-data"); ok && strings.TrimSpace(n.text()) != "" {
+			content := []byte(n.text())
 			if len(content) > maxItemBytes {
 				content = content[:maxItemBytes+1]
 			}

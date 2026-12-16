@@ -15,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/backupauto"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -26,6 +27,15 @@ func newOffsiteAdminRouter(t *testing.T) (*gin.Engine, *store.Queries, context.C
 	q := store.New(p)
 	h := &BackupOffsiteAdminHandler{Store: q, Secrets: authFixtureSecrets()}
 	r := gin.New()
+	// The test caller is a backup-manage platform admin: test-connection is a
+	// manage-level probe and rejects read-only admins (F-baa5a8f2ad).
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+			UserID: 1, IsSuperAdmin: true, Permissions: []string{rbac.PermBackupRead, rbac.PermBackupManage},
+			DomainScope: rbac.DomainScopeAll,
+		})
+		c.Next()
+	})
 	r.GET("/offsite", h.Get)
 	r.PUT("/offsite", middleware.RequirePlatformTx(p, zap.NewNop()), h.Put)
 	r.POST("/offsite/test-connection", h.TestConnection)

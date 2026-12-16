@@ -34,6 +34,7 @@ import {
   parseBridgeDataParams,
   type BridgeDataRequest,
 } from "./workspace-bridge-data";
+import { recordPluginOAuthPendingState } from "./plugin-oauth-callback-state";
 import { cn } from "@/lib/utils";
 import { ApiRequestError, looksLikeI18nKey } from "@/lib/api/client";
 
@@ -678,6 +679,23 @@ export function WorkspaceAppFrame({
 
       const current = latestRef.current;
 
+      // Async replies must still belong to the plugin that sent the
+      // request: after an app switch the preserved iframe WindowProxy can
+      // host a different plugin's document, so a late reply would deliver
+      // plugin A's mailbox RPC data to plugin B. Drop any reply whose
+      // issuing plugin is no longer the current one. (X-e9ecff2838)
+      const replyToIssuer = (payload: {
+        result?: unknown;
+        error?: { message: string; code?: string; message_key?: string };
+      }) => {
+        if (latestRef.current.pluginId !== current.pluginId) return;
+        postBridgeReply(event.source, {
+          channel: PLUGIN_UI_BRIDGE_CHANNEL,
+          id,
+          ...payload,
+        });
+      };
+
       try {
         switch (method) {
           case "rpc": {
@@ -689,20 +707,12 @@ export function WorkspaceAppFrame({
               method: rpcMethod,
               body,
             });
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result,
-            });
+            replyToIssuer({ result });
             return;
           }
 
           case "getThemeTokens": {
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result: collectThemeTokens(),
-            });
+            replyToIssuer({ result: collectThemeTokens() });
             return;
           }
 
@@ -721,9 +731,7 @@ export function WorkspaceAppFrame({
               !Array.isArray(rawMessages)
                 ? rawMessages
                 : {};
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
+            replyToIssuer({
               result: {
                 locale: reqLocale,
                 messages,
@@ -733,9 +741,7 @@ export function WorkspaceAppFrame({
           }
 
           case "getContext": {
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
+            replyToIssuer({
               result: {
                 mailbox_email: current.mailboxEmail,
                 locale: current.locale,
@@ -756,11 +762,7 @@ export function WorkspaceAppFrame({
             const nextHeight = clampHeight(Number(params.height));
             setHeight(nextHeight);
             markIframeReady();
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result: { height: nextHeight },
-            });
+            replyToIssuer({ result: { height: nextHeight } });
             return;
           }
 
@@ -798,11 +800,7 @@ export function WorkspaceAppFrame({
                 toast(text);
               }
             }
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result: { ok: true },
-            });
+            replyToIssuer({ result: { ok: true } });
             return;
           }
 
@@ -831,23 +829,42 @@ export function WorkspaceAppFrame({
               mode,
               confirm: requestWriteConfirm,
             });
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result,
-            });
+            replyToIssuer({ result });
             return;
           }
 
           case "openMessage":
           case "openComposer":
           case "navigate": {
+            // openComposer with a body saves a server-side draft: apply the
+            // same user-activation and rate-limit gates as data.write so a
+            // gestureless plugin iframe cannot script unlimited draft
+            // creation and storage use. (F-631f86a045)
+            if (
+              method === "openComposer" &&
+              typeof params.body === "string" &&
+              params.body.trim()
+            ) {
+              if (!rateLimiterRef.current.take("write")) {
+                throw new BridgeError(
+                  "RATE_LIMITED",
+                  "Too many bridge requests",
+                );
+              }
+              if (
+                !hasFrameUserActivation(
+                  iframeRef.current,
+                  focusGestureAtRef.current,
+                )
+              ) {
+                throw new BridgeError(
+                  "USER_ACTIVATION_REQUIRED",
+                  "openComposer with a draft body requires a recent user gesture",
+                );
+              }
+            }
             await current.onAction?.(method, params);
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result: { ok: true },
-            });
+            replyToIssuer({ result: { ok: true } });
             return;
           }
 
@@ -869,18 +886,12 @@ export function WorkspaceAppFrame({
             } else {
               await current.onAction?.(actionType, params.payload);
             }
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
-              result: { ok: true },
-            });
+            replyToIssuer({ result: { ok: true } });
             return;
           }
 
           default: {
-            postBridgeReply(event.source, {
-              channel: PLUGIN_UI_BRIDGE_CHANNEL,
-              id,
+            replyToIssuer({
               error: { message: `Unsupported bridge method: ${method}` },
             });
           }
@@ -918,11 +929,7 @@ export function WorkspaceAppFrame({
         } = { message };
         if (code) errorPayload.code = code;
         if (messageKey) errorPayload.message_key = messageKey;
-        postBridgeReply(event.source, {
-          channel: PLUGIN_UI_BRIDGE_CHANNEL,
-          id,
-          error: errorPayload,
-        });
+        replyToIssuer({ error: errorPayload });
       }
     };
 
@@ -998,7 +1005,13 @@ export function WorkspaceAppFrame({
           target="_blank"
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
-          onClick={() => setOAuthLink(null)}
+          onClick={() => {
+            // Record the flow's state as pending in this browser so the
+            // workspace callback handler only completes flows that were
+            // actually initiated here (single-use). (F-1544a40977)
+            recordPluginOAuthPendingState(pluginId, oauthLink.url);
+            setOAuthLink(null);
+          }}
           className="mb-3 inline-flex rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 py-2 text-sm font-medium text-[var(--um-ink)] underline underline-offset-4"
         >
           {t("workspace.apps.continue_oauth", { host: oauthLink.url.host })}

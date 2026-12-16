@@ -79,6 +79,32 @@ export function isSafePluginIconUrl(url?: string | null): url is string {
   ) {
     return false;
   }
+  // Resolve the URL and check the *normalized* path: the browser URL parser
+  // treats percent-encoded dot segments (e.g. %2e%2e) as "..", so raw-string
+  // checks alone would let "/_ext/plugins/%2e%2e/%2e%2e/…" reach arbitrary
+  // same-origin paths. (F-aa5c57d00f)
+  try {
+    const resolved = new URL(trimmed, "http://urmail.invalid");
+    if (!resolved.pathname.startsWith("/_ext/plugins/")) return false;
+    for (const segment of resolved.pathname.split("/")) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(segment);
+      } catch {
+        return false;
+      }
+      if (
+        decoded === "." ||
+        decoded === ".." ||
+        decoded.includes("\\") ||
+        decoded.includes("/")
+      ) {
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
   return true;
 }
 

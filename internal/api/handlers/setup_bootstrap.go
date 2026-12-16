@@ -152,6 +152,13 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Serialize concurrent cold-start bootstraps. The setup_state row may not
+	// exist yet, so its FOR UPDATE alone cannot serialize first-time setup and
+	// two simultaneous requests could both create a super_admin.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('urmail.setup_bootstrap'))`); err != nil {
+		return SetupBootstrapResult{}, fmt.Errorf("lock setup bootstrap: %w", err)
+	}
+
 	var already bool
 	err = tx.QueryRow(ctx, `SELECT initialized FROM identity.setup_state WHERE id = 1 FOR UPDATE`).Scan(&already)
 	if err == nil && already {

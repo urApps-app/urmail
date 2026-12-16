@@ -22,7 +22,7 @@ type QueryRequest struct {
 	State  map[string]any `json:"state,omitempty"`
 	// Ctx 是挂载插槽的上下文（如 contacts.card 的 email、邮件插槽的 folder / uid），对应表达式根 `ctx`。
 	// 它与 state 同等不可信：只能作为过滤值使用，且只接受插槽上下文白名单内的标量键（见 sanitizeCtx）。
-	Ctx    map[string]any `json:"ctx,omitempty"`
+	Ctx         map[string]any `json:"ctx,omitempty"`
 	Cursor      string         `json:"cursor,omitempty"`
 	Limit       int            `json:"limit,omitempty"`
 	BypassCache bool           `json:"bypass_cache,omitempty"`

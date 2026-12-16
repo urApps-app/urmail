@@ -39,6 +39,20 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "USER_NOT_FOUND"}})
 		return
 	}
+	// The current-password check is an online guessable secret: bound it with
+	// the same per-user/per-IP failure budget as the other re-auth paths.
+	reservation, limiterErr := passwordChangeAttempts.BeginAttempt(passwordChangeKey(userID), "ip|"+c.ClientIP(), LimiterBudgets{
+		IdentityMaxFailures: mfaDisableMaxFailures,
+		IPMaxFailures:       loginMaxIPFailures,
+		Window:              loginWindow,
+	})
+	if limiterErr != nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error": gin.H{"code": "AUTH_RATE_LIMITED", "message": "auth.rate_limited"},
+		})
+		return
+	}
+	defer reservation.Discard()
 	matches, available, healed := h.verifyAdminPassword(c, user.ID, user.Email, user.PasswordHash, req.CurrentPassword)
 	if !available {
 		return
@@ -50,6 +64,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	if !matches {
+		reservation.RecordFailure()
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
 		})
@@ -82,5 +97,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		}
 	}
 	pendingMFATokens.revokeUser(userID)
+	revokeStepUpUser(userID)
+	reservation.CompleteSuccess()
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }

@@ -61,10 +61,19 @@ func NormalizeFQDN(raw string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
 }
 
-// ValidateFQDN checks basic DNS hostname syntax.
+// ValidateFQDN checks basic DNS hostname syntax. The raw value must equal its
+// normalization up to case and one trailing dot: leading/trailing whitespace,
+// doubled dots or any Caddyfile-significant characters are refused so the
+// raw value can always be rendered verbatim.
 func ValidateFQDN(raw string) error {
 	fqdn := NormalizeFQDN(raw)
 	if len(fqdn) > 253 || !fqdnPattern.MatchString(fqdn) {
+		return errors.New("CADDY_SITE_DOMAIN_INVALID")
+	}
+	if raw != fqdn && strings.ToLower(strings.TrimSuffix(raw, ".")) != fqdn {
+		return errors.New("CADDY_SITE_DOMAIN_INVALID")
+	}
+	if strings.ContainsAny(raw, " \t\r\n\\{}\"'") {
 		return errors.New("CADDY_SITE_DOMAIN_INVALID")
 	}
 	return nil
@@ -160,10 +169,17 @@ func ValidateUpstreamURL(raw string) error {
 }
 
 func isLoopbackOrWildcardHost(host string) bool {
-	if host == "localhost" || host == "0.0.0.0" || host == "::" {
+	// Normalize case and trailing dots first: "localhost." and "0.0.0.0.."
+	// resolve to the same loopback destinations and must not bypass the
+	// literal-host guard.
+	h := strings.ToLower(strings.TrimRight(host, "."))
+	if h == "localhost" || h == "0.0.0.0" || h == "::" || h == "::1" {
 		return true
 	}
-	ip := net.ParseIP(host)
+	if strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
 	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
@@ -268,6 +284,16 @@ func ValidateCustomDirectives(raw string, siteKey string) error {
 			if err := validateDirectiveReverseProxy(tokens[1:]); err != nil {
 				return err
 			}
+		case "forward_auth":
+			// forward_auth dials the same upstream class as reverse_proxy and
+			// must pass the identical checks (unix sockets, loopback ports).
+			if err := validateDirectiveReverseProxy(tokens[1:]); err != nil {
+				return err
+			}
+		case "tls":
+			// Certificates are managed by the core; a site-level tls directive
+			// could load arbitrary key material.
+			return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
 		}
 	}
 
@@ -303,7 +329,13 @@ func validateDirectiveReverseProxy(args []string) error {
 		if !strings.Contains(candidate, "://") {
 			candidate = "http://" + candidate
 		}
-		if u, err := url.Parse(candidate); err == nil && u.Host != "" {
+		u, err := url.Parse(candidate)
+		if err != nil {
+			// An argument the URL parser cannot understand could still be a
+			// valid Caddy dial address; fail closed instead of skipping it.
+			return errors.New("CADDY_SITE_UPSTREAM_INVALID")
+		}
+		if u.Host != "" {
 			host := strings.ToLower(u.Hostname())
 			port := u.Port()
 			if port == "" {
@@ -324,7 +356,7 @@ func validateDirectiveReverseProxy(args []string) error {
 }
 
 func stripCaddyComment(line string) string {
-	inQuote := false
+	inQuote, inBacktick := false, false
 	escaped := false
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
@@ -340,7 +372,11 @@ func stripCaddyComment(line string) string {
 			inQuote = !inQuote
 			continue
 		}
-		if ch == '#' && !inQuote {
+		if ch == '`' {
+			inBacktick = !inBacktick
+			continue
+		}
+		if ch == '#' && !inQuote && !inBacktick {
 			return strings.TrimSpace(line[:i])
 		}
 	}
@@ -350,7 +386,7 @@ func stripCaddyComment(line string) string {
 func tokenizeCaddyLine(line string) []string {
 	var tokens []string
 	var cur strings.Builder
-	inQuote := false
+	inQuote, inBacktick := false, false
 	escaped := false
 	flush := func() {
 		if cur.Len() > 0 {
@@ -373,11 +409,18 @@ func tokenizeCaddyLine(line string) []string {
 			inQuote = !inQuote
 			continue
 		}
-		if !inQuote && (ch == ' ' || ch == '\t' || ch == '\r') {
+		// Caddyfile backtick quoting: the token content is what Caddy's lexer
+		// will see, so the guard must inspect it too instead of leaving the
+		// backticks glued to the value.
+		if ch == '`' {
+			inBacktick = !inBacktick
+			continue
+		}
+		if !inQuote && !inBacktick && (ch == ' ' || ch == '\t' || ch == '\r') {
 			flush()
 			continue
 		}
-		if !inQuote && (ch == '{' || ch == '}') {
+		if !inQuote && !inBacktick && (ch == '{' || ch == '}') {
 			flush()
 			tokens = append(tokens, string(ch))
 			continue

@@ -195,11 +195,11 @@ describe("same-origin image proxy (server-rewritten src)", () => {
   });
 });
 
-describe("CSP injection idempotency (server-injected policy)", () => {
+describe("CSP injection (single controlled policy)", () => {
   const SERVER_CSP =
     "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
 
-  it("does not inject a second CSP when the server already wrapped the body", () => {
+  it("replaces a meta CSP from the mail body with the controlled policy (F-e017ebc504)", () => {
     const serverHtml =
       `<!doctype html><html><head><meta charset="utf-8">` +
       `<meta http-equiv="Content-Security-Policy" content="${SERVER_CSP.replace(/"/g, "&quot;")}">` +
@@ -212,10 +212,13 @@ describe("CSP injection idempotency (server-injected policy)", () => {
         "content-security-policy",
     );
     expect(csps).toHaveLength(1);
-    expect(csps[0]!.getAttribute("content")).toBe(SERVER_CSP);
+    // The attacker-authored meta is removed; the one remaining policy is ours.
+    expect(csps[0]!.getAttribute("content")).not.toBe(SERVER_CSP);
+    expect(csps[0]!.getAttribute("content")).toContain("connect-src 'none'");
+    expect(csps[0]!.getAttribute("content")).toContain("script-src 'none'");
   });
 
-  it("detects a case-variant http-equiv as an existing policy", () => {
+  it("removes a case-variant http-equiv CSP meta from the mail body", () => {
     const serverHtml =
       `<html><head><meta HTTP-EQUIV="Content-Security-Policy" content="${SERVER_CSP}"></head>` +
       `<body><img src="/api/v1/mailbox/images/proxy?u=x&sig=y"></body></html>`;
@@ -227,6 +230,7 @@ describe("CSP injection idempotency (server-injected policy)", () => {
         "content-security-policy",
     );
     expect(csps).toHaveLength(1);
+    expect(csps[0]!.getAttribute("content")).toContain("connect-src 'none'");
   });
 
   it("still injects its own policy when no server CSP is present (legacy path)", () => {

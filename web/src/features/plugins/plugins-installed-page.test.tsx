@@ -366,6 +366,49 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
     expect(screen.queryByTestId("mock-step-up")).toBeNull();
   });
 
+  it("discloses the five expansion categories in the re-approval dialog (F-aa08bccac0)", async () => {
+    vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
+      devMode: false,
+      plugins: [
+        {
+          id: "staged-expansion",
+          plugin_id: "staged-expansion",
+          name: "Staged Expansion",
+          version: "2.0.0",
+          enabled: true,
+          status: "pending_reapproval",
+          approved_by_operator: true,
+          permission_diff: {
+            added_collections: ["crm_contacts"],
+            added_declarative_ops: ["op:fetch:read:crm_contacts"],
+            added_published_events: ["crm.contact.created"],
+            added_provides: ["cap:crm.crm_contacts@1"],
+            added_requires: ["cap:core.notes@1"],
+          },
+          manifest: {
+            id: "staged-expansion",
+            name: "Staged Expansion",
+            version: "2.0.0",
+          },
+        },
+      ],
+    } as never);
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve & Restore" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    // Every added permission must be visible before the super admin can
+    // confirm approve_expanded:true — the dialog used to omit these five
+    // categories entirely, so an expansion could be approved unseen.
+    expect(dialog.textContent).toContain("crm_contacts");
+    expect(dialog.textContent).toContain("op:fetch:read:crm_contacts");
+    expect(dialog.textContent).toContain("crm.contact.created");
+    expect(dialog.textContent).toContain("cap:crm.crm_contacts@1");
+    expect(dialog.textContent).toContain("cap:core.notes@1");
+  });
+
   it("shows a safe-mode alert ONLY when listSafeMode returns an unacked stage", async () => {
     vi.mocked(pluginsApi.listSafeMode).mockResolvedValue([
       {

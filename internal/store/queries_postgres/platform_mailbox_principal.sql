@@ -48,6 +48,13 @@ DELETE FROM mailbox_operation_tickets WHERE expires_at<now()-interval '1 day';
 DELETE FROM mailbox_sessions s WHERE s.expires_at<now()-interval '1 day'
 AND NOT EXISTS(SELECT 1 FROM mailbox_operation_tickets ticket WHERE ticket.session_hash=s.token_hash AND ticket.tenant_id=s.tenant_id);
 
+-- name: PlatformClearExpiredMailboxIMAPSecrets :execrows
+-- Sealed IMAP credentials must not outlive their session: clear them the
+-- moment the session expires or is revoked (the pruner runs even when the
+-- Roundcube bridge is disabled).
+UPDATE mailbox_sessions SET imap_secret=''
+WHERE imap_secret<>'' AND (expires_at<now() OR revoked_at IS NOT NULL);
+
 
 -- name: PlatformCreateSieveBridge :exec
 INSERT INTO mailbox_operation_tickets(token_hash,tenant_id,mailbox_id,session_hash,scope,kind,expires_at)

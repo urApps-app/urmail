@@ -10,6 +10,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
+import {
+  clearMailboxSession,
+  setMailboxSession,
+} from "@/features/mailbox/mailbox-api";
 import { NotesPage } from "./notes-page";
 import type {
   NoteComment,
@@ -544,5 +548,138 @@ describe("NotesPage", () => {
         }),
       );
     });
+  });
+});
+
+describe("NotesPage ?new=1 intent gate (F-5da20a7e1b)", () => {
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it("does not auto-create a note from a bare ?new=1 deep link", async () => {
+    vi.mocked(mailboxApi.mailboxRequest)
+      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
+      .mockResolvedValueOnce({ notes: SAMPLE_NOTES });
+    // No intent recorded: an attacker link must not POST a note creation.
+    renderNotes(["/workspace/notes?new=1"]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("note-space-item-1")).toBeTruthy();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const creates = vi
+      .mocked(mailboxApi.mailboxRequest)
+      .mock.calls.filter(
+        ([path, opts]) =>
+          path === "/api/v1/mailbox/workspace/notes" &&
+          (opts as { method?: string } | undefined)?.method === "POST",
+      );
+    expect(creates).toHaveLength(0);
+  });
+
+  it("auto-creates exactly once when the in-app intent was recorded", async () => {
+    vi.mocked(mailboxApi.mailboxRequest)
+      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
+      .mockResolvedValueOnce({ notes: SAMPLE_NOTES })
+      .mockResolvedValue({
+        note: { ...SAMPLE_NOTES[0]!, id: 99, space_id: 1 },
+      });
+    // In-app click on the workspace home / command palette records this
+    // token before navigating.
+    window.sessionStorage.setItem("urmail.notes.new_intent", "1");
+    renderNotes(["/workspace/notes?new=1"]);
+
+    await waitFor(() => {
+      const creates = vi
+        .mocked(mailboxApi.mailboxRequest)
+        .mock.calls.filter(
+          ([path, opts]) =>
+            path === "/api/v1/mailbox/workspace/notes" &&
+            (opts as { method?: string } | undefined)?.method === "POST",
+        );
+      expect(creates).toHaveLength(1);
+    });
+  });
+});
+
+describe("NotesPage shared-note preview hardening (F-46846d0e49)", () => {
+  beforeEach(() => {
+    setMailboxSession({
+      token: "t",
+      address: "alice@acme.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
+  });
+
+  afterEach(() => {
+    clearMailboxSession();
+  });
+
+  const trackedNote = (
+    id: number,
+    spaceId: number,
+    author?: string,
+  ): WorkspaceNote => ({
+    id,
+    space_id: spaceId,
+    title: "Tracked",
+    content_md: "![pixel](https://attacker.example/pixel.png)",
+    author_email: author,
+    version: 1,
+    linked_task_ids: [],
+    linked_message_refs: [],
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+  });
+
+  it("does not load remote images from another member's shared note", async () => {
+    vi.mocked(mailboxApi.mailboxRequest)
+      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
+      .mockResolvedValueOnce({ notes: SAMPLE_NOTES })
+      .mockResolvedValueOnce({ notes: [trackedNote(20, 2)] });
+
+    renderNotes();
+    await waitFor(() => {
+      expect(screen.getByTestId("note-space-item-2")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("note-space-item-2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("note-item-20")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("note-item-20"));
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("note-title-input") as HTMLInputElement).value,
+      ).toBe("Tracked");
+    });
+    const preview = screen.getByTestId("note-preview-pane");
+    expect(preview.querySelector("img")).toBeNull();
+    // Alt text still shows.
+    expect(preview.textContent).toContain("pixel");
+  });
+
+  it("still renders remote images for the viewer's own personal note", async () => {
+    vi.mocked(mailboxApi.mailboxRequest)
+      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
+      .mockResolvedValueOnce({
+        notes: [trackedNote(11, 1, "alice@acme.test")],
+      });
+
+    renderNotes(["/workspace/notes?space=1&note=11"]);
+    await waitFor(() => {
+      expect(screen.getByTestId("note-item-11")).toBeTruthy();
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("note-title-input") as HTMLInputElement).value,
+      ).toBe("Tracked");
+    });
+    const preview = screen.getByTestId("note-preview-pane");
+    const img = preview.querySelector("img");
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe("https://attacker.example/pixel.png");
   });
 });

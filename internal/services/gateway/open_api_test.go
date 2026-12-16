@@ -393,17 +393,26 @@ func TestOpenAPIAuthIsolationAndCompliance(t *testing.T) {
 		t.Fatalf("admin key without grant status = %d, want 403, body=%s", w.Code, w.Body.String())
 	}
 
-	// 6. Grant compliance read access -> admin key now succeeds (200) and records audit
+	// 6. P2/P3 audit fix (X-29c9e05242/X-25d5ac9f3c): an API key can no longer
+	// self-approve a mailbox read grant over HTTP (403), and target_mailbox_id
+	// is owner-resolved. The fixture creates the grant via the service like an
+	// interactive session admin would.
 	wGrant := doReq(http.MethodPost, "/api/open/v1/compliance/grants", adminKeyRes.Plaintext, grants.RequestAndApproveParams{
+		TenantID:        10,
+		TargetMailboxID: 100,
+	})
+	if wGrant.Code != http.StatusForbidden {
+		t.Fatalf("api key grant creation status = %d, want 403, body=%s", wGrant.Code, wGrant.Body.String())
+	}
+	if _, err := grantSvc.RequestAndApprove(context.Background(), grants.RequestAndApproveParams{
 		TenantID:         10,
 		TargetMailboxID:  100,
 		GrantedToUserID:  500,
 		ApprovedByUserID: 999,
 		Reason:           "legal discovery",
 		ExpiresAt:        time.Now().UTC().Add(time.Hour),
-	})
-	if wGrant.Code != http.StatusCreated {
-		t.Fatalf("create compliance grant status = %d, want 201, body=%s", wGrant.Code, wGrant.Body.String())
+	}); err != nil {
+		t.Fatalf("create compliance grant via service: %v", err)
 	}
 	if w := doReq(http.MethodGet, "/api/open/v1/mailboxes/100/messages/1", adminKeyRes.Plaintext, nil); w.Code != http.StatusOK {
 		t.Fatalf("admin key with grant status = %d, want 200, body=%s", w.Code, w.Body.String())
@@ -577,6 +586,9 @@ func TestOpenAPISessionBearerAndRoleIsolation(t *testing.T) {
 	}
 
 	// POST /compliance/grants forces ApprovedByUserID and GrantedToUserID to p.UserID (88).
+	// P2/P3 audit fix (X-29c9e05242): grant creation now requires an
+	// interactive admin principal with compliance:write (session-admin in
+	// this fixture); tenant_id is server-forced from the principal.
 	reqGrant := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/compliance/grants", strings.NewReader(`{
 		"tenant_id": 999,
 		"target_mailbox_id": 100,

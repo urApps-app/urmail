@@ -120,6 +120,13 @@ func (h *MailboxNativeHandler) CreateMailboxLabel(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	q := storepg.NewCompat(tx)
+	// Serialize concurrent creates on the mailbox row so the max-labels
+	// count below cannot be raced past by parallel requests.
+	var lockID int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM mailboxes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, session.TenantID, session.MailboxID).Scan(&lockID); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	existing, err := q.PlatformListMailboxLabels(ctx, storepg.PlatformListMailboxLabelsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,

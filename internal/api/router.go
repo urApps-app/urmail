@@ -35,6 +35,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/onboarding"
 	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/rendercache"
+	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
@@ -374,6 +375,12 @@ func New(opts Options) *gin.Engine {
 	recallHandler := &handlers.RecallHandler{AppPool: opts.AppPool, Store: appQueries, Platform: platformQueries, Expunger: opts.Recall}
 	auditHandler := handlers.NewAuditHandler(appQueries)
 	complianceGrantHandler := &handlers.ComplianceGrantHandler{Store: appQueries}
+	if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+		if grantsSvc, grantsErr := grants.New(grants.NewPGStore(opts.PlatformPool.Pool), nil); grantsErr == nil {
+			complianceGrantHandler.MailboxReadGrants = grantsSvc
+			complianceGrantHandler.MailboxReadGrantStore = grants.NewPGStore(opts.PlatformPool.Pool)
+		}
+	}
 	brandingHandler := handlers.NewBrandingHandler(platformQueries)
 	brandingHandler.Pool = opts.PlatformPool
 	brandingHandler.PrimaryHost = opts.MyHostname
@@ -429,6 +436,9 @@ func New(opts Options) *gin.Engine {
 		// host defers the send from the very first request. The loop lives for
 		// the process lifetime.
 		handlers.StartStagePolicyRefresh(context.Background(), composeHookInvoker, &handlers.PGStagePolicySource{Pool: opts.PlatformPool})
+		// Expired mailbox sessions and their sealed IMAP credentials must be
+		// pruned even when the Roundcube bridge is disabled.
+		handlers.StartMailboxSessionPruner(context.Background(), opts.PlatformPool)
 	}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:            opts.MyHostname,
@@ -561,7 +571,7 @@ func New(opts Options) *gin.Engine {
 			}
 			handlers.StatusReady(c)
 		})
-		v1.POST("/mailbox/session", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) {
+		v1.POST("/mailbox/session", middleware.RequireSameOrigin(), middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) {
 			return c.ClientIP(), true
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
@@ -828,8 +838,8 @@ func New(opts Options) *gin.Engine {
 		// 在 slice 模式放行（SQLiteAuthStore 已接；fail-closed 语义在 handler/中间件内）；
 		// 未迁移认证面在 userLevelGated 保持 503 fail-closed。PG 模式行为零改动。
 		{
-			authGroup.POST("/login", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), authHandler.Login)
-			authGroup.POST("/unified-login", middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), unifiedAuthHandler.UnifiedLogin)
+			authGroup.POST("/login", middleware.RequireSameOrigin(), middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), authHandler.Login)
+			authGroup.POST("/unified-login", middleware.RequireSameOrigin(), middleware.RateLimitWindow(20, time.Minute, func(c *gin.Context) (string, bool) { return c.ClientIP(), true }), unifiedAuthHandler.UnifiedLogin)
 			// Grafana AuthProxy chain (GRAFANA-DESIGN §4): Caddy forward_auth
 			// calls this with the browser's parent-domain cookie. Fail-closed
 			// for any non-platform-admin credential; no session is created.
@@ -1132,10 +1142,10 @@ func New(opts Options) *gin.Engine {
 			platformOps.POST("/system/backup/trigger", middleware.RequirePermission(rbac.PermBackupManage), offsiteBackup.TriggerBackup)
 
 			notifConfig := &handlers.NotificationConfigHandler{Store: platformQueries, Secrets: opts.Secrets}
-			platformOps.GET("/notifications/alerts", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), platformNotifications.Alerts)
-			platformOps.GET("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), notifConfig.ReminderPolicy)
-			platformOps.PUT("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.SaveReminderPolicy)
-			platformOps.PUT("/notifications/channel", middleware.RequirePermission(rbac.PermNotificationsManage), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.Save)
+			platformOps.GET("/notifications/alerts", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), handlers.RequireAllDomainsScope(), platformNotifications.Alerts)
+			platformOps.GET("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), handlers.RequireAllDomainsScope(), notifConfig.ReminderPolicy)
+			platformOps.PUT("/notifications/reminder-policy", middleware.RequirePermission(rbac.PermNotificationsManage), handlers.RequireAllDomainsScope(), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.SaveReminderPolicy)
+			platformOps.PUT("/notifications/channel", middleware.RequirePermission(rbac.PermNotificationsManage), handlers.RequireAllDomainsScope(), middleware.RequirePlatformTx(opts.PlatformPool, opts.Logger), notifConfig.Save)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 

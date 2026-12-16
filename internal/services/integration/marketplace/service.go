@@ -344,6 +344,12 @@ func (s *Service) ListCatalog(ctx context.Context, tenantID string) ([]CatalogIt
 				if !sub.Enabled {
 					continue
 				}
+				// 过期的持久化缓存不得继续对外提供：只在最近一次验证过的
+				// 同步仍位于缓存窗口内时使用，否则条目会在索引早已过期后
+				// 仍被当作有效目录展示。
+				if sub.LastSyncedAt == nil || s.now().Sub(*sub.LastSyncedAt) > maxRemoteIndexCacheAge {
+					continue
+				}
 				for _, entry := range sub.CachedEntries {
 					items[entry.ID] = catalogItemFromEntry(entry, "remote:"+sub.Name)
 				}
@@ -532,6 +538,10 @@ func cloneStrings(in []string) []string {
 }
 
 // RemoteIndexSubscription represents a persisted Ed25519-verified remote marketplace index.
+// maxRemoteIndexCacheAge bounds how long persisted remote-index entries stay
+// listable without a fresh verified sync.
+const maxRemoteIndexCacheAge = 24 * time.Hour
+
 type RemoteIndexSubscription struct {
 	ID            int64        `json:"id"`
 	Name          string       `json:"name"`

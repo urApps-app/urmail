@@ -223,7 +223,15 @@ func ValidatePersonalDeclarativeManifest(raw []byte, ownerMailboxID int64) (Mani
 				})
 			}
 		}
-		if c.Quota != nil && c.Quota.MaxRecords > MaxPersonalCollectionRecords {
+		// 个人应用必须显式声明配额：缺省或 0 会在运行时落到 DefaultMaxRecords
+		// （100000），等于绕过个人应用的记录上限。
+		if c.Quota == nil || c.Quota.MaxRecords <= 0 {
+			issues = append(issues, DeclarativeIssue{
+				Path:    fmt.Sprintf("collections[%d].quota.max_records", i),
+				Code:    IssueForbiddenField,
+				Message: "personal app collections must declare an explicit quota.max_records > 0",
+			})
+		} else if c.Quota.MaxRecords > MaxPersonalCollectionRecords {
 			issues = append(issues, DeclarativeIssue{
 				Path:    fmt.Sprintf("collections[%d].quota.max_records", i),
 				Code:    IssueLimitExceeded,

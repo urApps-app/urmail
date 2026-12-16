@@ -12,6 +12,10 @@ import (
 
 const calendarHeader = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//Calendar//EN\r\n"
 
+// maxUnfoldedLineBytes bounds one unfolded content line while parsing so a
+// pathological fold pattern cannot amplify the 1 MiB input cap.
+const maxUnfoldedLineBytes = 1 << 20
+
 // ICalendar renders a series and its exceptions in the same RFC 5545 resource.
 func ICalendar(in Event) (string, error) {
 	event, err := NormalizeEvent(in)
@@ -109,6 +113,12 @@ func foldICal(value string) string {
 		for split > 0 && !utf8.RuneStart(value[split]) {
 			split--
 		}
+		if split == 0 {
+			// A run of invalid UTF-8 continuation bytes left no rune
+			// boundary inside the window; emit one raw byte so the loop
+			// always makes progress instead of folding forever.
+			split = 1
+		}
 		out.WriteString(value[:split])
 		out.WriteString("\r\n ")
 		value = value[split:]
@@ -135,14 +145,37 @@ func ParseCalendar(raw string) ([]Event, error) {
 	}
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	lines := []string{}
+	var cur strings.Builder
+	started := false
+	flush := func() {
+		if started {
+			lines = append(lines, cur.String())
+			cur.Reset()
+		}
+	}
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') && len(lines) > 0 {
-			lines[len(lines)-1] += line[1:]
+			if !started {
+				flush()
+				// Re-open the last logical line so folded continuations
+				// accumulate in the builder instead of re-copying the
+				// whole string on every continuation line.
+				cur.WriteString(lines[len(lines)-1])
+				lines = lines[:len(lines)-1]
+				started = true
+			}
+			if cur.Len()+len(line) > maxUnfoldedLineBytes {
+				return nil, ErrInvalidEvent
+			}
+			cur.WriteString(line[1:])
 		} else {
-			lines = append(lines, line)
+			flush()
+			cur.WriteString(line)
+			started = true
 		}
 	}
+	flush()
 	components := []Event{}
 	var block []string
 	inEvent := false

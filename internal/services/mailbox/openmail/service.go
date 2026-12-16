@@ -207,7 +207,9 @@ func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targ
 	if p.TenantID <= 0 || targetMailboxID <= 0 {
 		return ErrUnauthorized
 	}
-	if isAdminRole(p) && p.HasScope("compliance:read") {
+	// API-key 主体不走管理员捷径：它们必须经过下方的授权授予（compliance
+	// grant）检查与审计；compliance:read 单独不足以跳过授权授予。
+	if p.AuthType != principal.AuthTypeAPIKey && isAdminRole(p) && p.HasScope("compliance:read") {
 		return nil
 	}
 	requiredScope := readScopeForResource(resource)

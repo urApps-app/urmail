@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // SchedulingMessage is a bounded iTIP request, response or cancellation. The
@@ -24,7 +25,7 @@ type SchedulingMessage struct {
 // silently applied to the entire series.
 func ParseSchedulingMessage(raw string) (SchedulingMessage, error) {
 	var out SchedulingMessage
-	if len(raw) > 200000 {
+	if len(raw) > 200000 || !utf8.ValidString(raw) {
 		return out, ErrInvalidEvent
 	}
 	unfolded := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n ", ""), "\r\n\t", ""), "\r\n", "\n")

@@ -22,17 +22,25 @@ import (
 var appearanceSHA256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type stepUpUserIDCtxKey struct{}
+type stepUpSessionIDCtxKey struct{}
 
 // WithStepUpUserID attaches the authenticated user ID to ctx for local step-up verification.
 func WithStepUpUserID(ctx context.Context, userID int64) context.Context {
 	return context.WithValue(ctx, stepUpUserIDCtxKey{}, userID)
 }
 
+// WithStepUpSessionID attaches the console session ID to ctx so step-up
+// tokens can be bound to the session that requested them.
+func WithStepUpSessionID(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, stepUpSessionIDCtxKey{}, sessionID)
+}
+
 // NewLocalStepUpVerifier returns a StepUpVerifier that validates tokens issued by AuthHandler.StepUp.
 func NewLocalStepUpVerifier() func(ctx context.Context, r *http.Request, stepUpToken string) (string, error) {
 	return func(ctx context.Context, _ *http.Request, stepUpToken string) (string, error) {
 		uid, _ := ctx.Value(stepUpUserIDCtxKey{}).(int64)
-		method, ok := ValidateStepUpToken(uid, stepUpToken)
+		sessionID, _ := ctx.Value(stepUpSessionIDCtxKey{}).(string)
+		method, ok := ValidateStepUpToken(uid, sessionID, stepUpToken)
 		if !ok {
 			return "", errors.New("invalid or expired step-up token")
 		}
@@ -608,6 +616,10 @@ func (h *AppearanceHandler) GetAsset(c *gin.Context) {
 
 // ListMigrationReports handles GET /api/v1/console/appearance/migration-reports.
 func (h *AppearanceHandler) ListMigrationReports(c *gin.Context) {
+	if access := middleware.GetAdminAccess(c); !adminHasPlatformAppearanceAccess(access) {
+		authError(c, http.StatusForbidden, "DOMAIN_SCOPE_DENIED")
+		return
+	}
 	aStore := h.appearanceStore()
 	if aStore == nil {
 		authError(c, http.StatusServiceUnavailable, "APPEARANCE_STORE_UNAVAILABLE")

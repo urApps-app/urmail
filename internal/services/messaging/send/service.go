@@ -297,7 +297,9 @@ func (s *Service) checkSuppressions(ctx context.Context, tenantID int64, recipie
 }
 
 func isAuthorizedForMailbox(p principal.Principal, mb MailboxRecord) bool {
-	if p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeOAuth {
+	// API key 与 PAT/OAuth 一样必须显式携带 mail:send：key 归属创建者的
+	// 邮箱不足以授权以其身份发信。
+	if p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeOAuth || p.AuthType == principal.AuthTypeAPIKey {
 		if !p.HasScope("mail:send") {
 			return false
 		}

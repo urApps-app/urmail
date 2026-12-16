@@ -302,6 +302,36 @@ func (s *PGStore) GetIdentity(ctx context.Context, tenantID, providerID int64, e
 	return &out, nil
 }
 
+// ListIdentities returns every identity bound to providerID for tenantID.
+func (s *PGStore) ListIdentities(ctx context.Context, tenantID, providerID int64) ([]Identity, error) {
+	var out []Identity
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT id, tenant_id, provider_id, external_subject, user_id, mailbox_id, created_at
+			 FROM identity.sso_identities
+			 WHERE tenant_id = $1 AND provider_id = $2
+			 ORDER BY id ASC`,
+			tenantID, providerID,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it Identity
+			if err := rows.Scan(&it.ID, &it.TenantID, &it.ProviderID, &it.ExternalSubject, &it.UserID, &it.MailboxID, &it.CreatedAt); err != nil {
+				return err
+			}
+			out = append(out, it)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RecordLDAPSyncRun persists an LDAP directory sync run record.
 func (s *PGStore) RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDAPSyncRun) (*LDAPSyncRun, error) {
 	startedAt := run.StartedAt

@@ -7,6 +7,7 @@ import {
 } from "../ui-actions";
 import { toast } from "@/components/ui/toast";
 import { canOpenBuiltin, useBuiltinAccess } from "../builtin-access";
+import { markNotesNewIntent } from "../notes/notes-new-intent";
 import {
   useCallback,
   useEffect,
@@ -480,6 +481,9 @@ export function WorkspaceCommandPalette({
       }
       if (item.to) {
         onOpenChange(false);
+        // Record the in-app intent before navigating: `?new=1` deep links
+        // only auto-create for clicks made inside the app (F-5da20a7e1b).
+        if (item.to === "/workspace/notes?new=1") markNotesNewIntent();
         navigate(item.to);
       }
     },

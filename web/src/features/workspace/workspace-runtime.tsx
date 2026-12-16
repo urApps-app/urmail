@@ -30,6 +30,7 @@ import {
   readStoredHiddenCoreApps,
   writeStorageValue,
 } from "./workspace-storage";
+import { consumePluginOAuthPendingState } from "./apps/plugin-oauth-callback-state";
 import {
   WorkspaceThemeContext,
   type ThemeBootstrapPreview,
@@ -119,6 +120,18 @@ function PluginOAuthCallbackHandler() {
     const callbackKey = `${pluginId}:${code}:${state}`;
     if (handledOAuthCallbackRef.current === callbackKey) return;
     handledOAuthCallbackRef.current = callbackKey;
+
+    if (!consumePluginOAuthPendingState(pluginId, state)) {
+      // No OAuth flow was initiated from this browser for this
+      // (plugin, state) pair — the parameters are URL-supplied and could
+      // have been crafted by an attacker. Do NOT POST them to the
+      // authenticated callback endpoint; just clean the URL.
+      // (F-1544a40977)
+      navigate(`/workspace/apps/${encodeURIComponent(pluginId)}`, {
+        replace: true,
+      });
+      return;
+    }
 
     let cancelled = false;
     void (async () => {

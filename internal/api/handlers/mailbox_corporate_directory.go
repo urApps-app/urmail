@@ -176,6 +176,10 @@ func (h *MailboxCorporateDirectoryHandler) Search(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"contacts": []corporateContactJSON{}})
 		return
 	}
+	if utf8.RuneCountInString(query) > 100 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()

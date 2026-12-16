@@ -313,10 +313,13 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 					-- granted content access (and whose content scope is still approved).
 					'attachment_content', (h.stage = 'attachment.scan@1'
 						AND 'attachment:scan_content' = ANY(COALESCE(p.approved_scopes, '{}'))
-						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false))
+						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false)
+						AND 'attachment_scan' = ANY(COALESCE((SELECT st.stages FROM integration.plugin_pipeline_settings st WHERE st.plugin_id = p.id), '{}')))
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
+				  -- 管理员未启用 attachment_scan 阶段时，attachment.scan@1 钩子不下发给宿主。
+				  AND (h.stage <> 'attachment.scan@1' OR 'attachment_scan' = ANY(COALESCE((SELECT st.stages FROM integration.plugin_pipeline_settings st WHERE st.plugin_id = p.id), '{}')))
 				  -- hookapproval.ApprovedPredicate: same stage AND the registered hook
 				  -- still fits inside the approved envelope (priority equal, timeout not
 				  -- longer, security_critical / fail-closed not beyond the approval), so

@@ -218,17 +218,6 @@ func (s *Server) HandleCommand(c *gin.Context) {
 			}
 		}
 	}
-	// Persist/refresh device state inside the session mailbox scope. A device
-	// id therefore never gains access to another mailbox's rows.
-	ua := c.GetHeader("User-Agent")
-	if len(ua) > 200 {
-		ua = ua[:200]
-	}
-	if err := s.st().UpsertDevice(c.Request.Context(), sess, Device{DeviceID: deviceID, ProtocolVersion: version, UserAgent: ua}); err != nil {
-		s.logError(c, "persist device", err)
-		c.Status(http.StatusInternalServerError)
-		return
-	}
 	if !s.SliceEAS {
 		var err error
 		body, err = readBody(c)
@@ -241,6 +230,19 @@ func (s *Server) HandleCommand(c *gin.Context) {
 	if derr != nil {
 		s.logWarn("bad wbxml", "cmd", cmd, "err", derr)
 		c.String(http.StatusBadRequest, "undecodable WBXML")
+		return
+	}
+	// Persist/refresh device state inside the session mailbox scope, and only
+	// after the request body and command validated: a request that never
+	// becomes a command must not mint a device row. A device id therefore
+	// never gains access to another mailbox's rows either.
+	ua := c.GetHeader("User-Agent")
+	if len(ua) > 200 {
+		ua = ua[:200]
+	}
+	if err := s.st().UpsertDevice(c.Request.Context(), sess, Device{DeviceID: deviceID, ProtocolVersion: version, UserAgent: ua}); err != nil {
+		s.logError(c, "persist device", err)
+		c.Status(http.StatusInternalServerError)
 		return
 	}
 	if cmd == CmdSendMail || cmd == CmdSmartReply || cmd == CmdSmartForward {

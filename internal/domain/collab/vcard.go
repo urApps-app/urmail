@@ -16,6 +16,30 @@ func VCard(in Contact) (string, error) {
 	}
 	var b strings.Builder
 	line := func(value string) { b.WriteString(foldICal(value)); b.WriteString("\r\n") }
+	// vCard 3.0 TEXT values must not carry bare control characters: they
+	// would survive escaping and could inject properties into the rendered
+	// card. Reject them the same way VcardExtra values are rejected below.
+	if hasUnsafeVCardControl(norm.DisplayName) || hasUnsafeVCardControl(norm.GivenName) || hasUnsafeVCardControl(norm.FamilyName) ||
+		hasUnsafeVCardControl(norm.Organization) || hasUnsafeVCardControl(norm.Department) || hasUnsafeVCardControl(norm.JobTitle) ||
+		hasUnsafeVCardControl(norm.Birthday) || hasUnsafeVCardControl(norm.Note) {
+		return "", ErrInvalidContact
+	}
+	for _, email := range norm.Emails {
+		if hasUnsafeVCardControl(email.Address) || hasUnsafeVCardControl(email.Label) {
+			return "", ErrInvalidContact
+		}
+	}
+	for _, phone := range norm.Phones {
+		if hasUnsafeVCardControl(phone.Number) || hasUnsafeVCardControl(phone.Label) {
+			return "", ErrInvalidContact
+		}
+	}
+	for _, addr := range norm.Addresses {
+		if hasUnsafeVCardControl(addr.Street) || hasUnsafeVCardControl(addr.City) || hasUnsafeVCardControl(addr.Region) ||
+			hasUnsafeVCardControl(addr.PostalCode) || hasUnsafeVCardControl(addr.Country) || hasUnsafeVCardControl(addr.Label) {
+			return "", ErrInvalidContact
+		}
+	}
 	line("BEGIN:VCARD")
 	line("VERSION:3.0")
 	line("FN:" + escapeVCard(norm.DisplayName))
@@ -313,11 +337,27 @@ func splitVCardValues(value string) []string {
 }
 
 func escapeVCard(value string) string {
-	replacer := strings.NewReplacer("\\", "\\\\", "\n", "\\n", ",", "\\,", ";", "\\;")
+	// Bare CR (and any other C0 control) would otherwise break the property
+	// structure of the rendered card; CR folds as an escaped newline and
+	// remaining controls are dropped.
+	replacer := strings.NewReplacer("\\", "\\\\", "\r\n", "\\n", "\r", "\\n", "\n", "\\n", ",", "\\,", ";", "\\;")
 	return replacer.Replace(value)
 }
 
 func unescapeVCard(value string) string {
 	replacer := strings.NewReplacer("\\n", "\n", "\\,", ",", "\\;", ";", "\\\\", "\\")
 	return replacer.Replace(value)
+}
+
+// hasUnsafeVCardControl reports whether a value carries a control character
+// that escapeVCard cannot neutralize. Newlines, tabs and carriage returns are
+// allowed: they are escaped on serialization, so they cannot inject a new
+// property line into the rendered card.
+func hasUnsafeVCardControl(value string) bool {
+	for _, r := range value {
+		if (r < 0x20 && r != '\n' && r != '\t' && r != '\r') || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }

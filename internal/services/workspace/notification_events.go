@@ -17,6 +17,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 )
 
+// maxCalendarInvitationAttendees caps one calendar-invitation fan-out.
+const maxCalendarInvitationAttendees = 50
+
 // Keep generated display metadata below the notification envelope limit even
 // for unusual MIME headers. Truncation always preserves UTF-8 boundaries.
 func notificationHeader(s string) string {
@@ -141,6 +144,11 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 	case "workspace.notification.calendar_invitation":
 		n.SourceApp, n.TypeID, n.Link = "core:calendar", "calendar.invitation", "/workspace/calendar"
 		n.TitleKey = "workspace.notifications.calendar.invitation"
+		// 一次触发最多通知 maxCalendarInvitationAttendees 个参会人，且只通知
+		// 事件所属租户内的邮箱：跨租户地址不解析、不落通知。
+		if len(m.Attendees) > maxCalendarInvitationAttendees {
+			m.Attendees = m.Attendees[:maxCalendarInvitationAttendees]
+		}
 		for _, address := range m.Attendees {
 			var mailbox, tenant int64
 			var id *int64
@@ -149,7 +157,8 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 				LEFT JOIN LATERAL (SELECT id,starts_at FROM public.mailbox_events
 				  WHERE tenant_id=m.tenant_id AND mailbox_id=m.id AND uid=$2 AND $2<>'' AND organizer=$3 AND $3<>''
 					AND deleted_at IS NULL ORDER BY id LIMIT 1) e ON true
-				WHERE m.address=$1 AND m.status='active'`, strings.ToLower(strings.TrimSpace(address)), m.CalendarUID, m.Organizer).Scan(&mailbox, &tenant, &id, &starts)
+				WHERE m.address=$1 AND m.status='active' AND m.tenant_id=$4`,
+				strings.ToLower(strings.TrimSpace(address)), m.CalendarUID, m.Organizer, tenantID).Scan(&mailbox, &tenant, &id, &starts)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}

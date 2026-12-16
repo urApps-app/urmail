@@ -66,6 +66,12 @@ type pgWorkspacePluginCatalogStore struct {
 	pgPluginResolver
 }
 
+// GetDeclarativePolicy delegates to the embedded PG store so the production
+// catalog satisfies the personal-app kill-switch policy reader.
+func (s *pgWorkspacePluginCatalogStore) GetDeclarativePolicy(ctx context.Context) (plugin.DeclarativePolicy, error) {
+	return s.store.GetDeclarativePolicy(ctx)
+}
+
 func (h *WorkspacePluginsHandler) catalogStore() WorkspacePluginCatalogStore {
 	if h != nil && h.PluginStore != nil {
 		return h.PluginStore
@@ -319,8 +325,12 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		grantByPlugin[g.PluginID] = g
 	}
 
-	personalEnabled := true
-	if ps, ok := catalog.(plugin.DeclarativePolicyStore); ok {
+	// Fail closed: when the policy cannot be read, member personal apps stay
+	// hidden until the kill-switch state is known.
+	personalEnabled := false
+	if ps, ok := catalog.(interface {
+		GetDeclarativePolicy(ctx context.Context) (plugin.DeclarativePolicy, error)
+	}); ok {
 		if pol, perr := ps.GetDeclarativePolicy(ctx); perr == nil {
 			personalEnabled = pol.PersonalEnabled
 		}

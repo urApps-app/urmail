@@ -204,8 +204,20 @@ func (h *OAuthBrowserHandler) HandleAuthorize(c *gin.Context) {
 	if h.isMailboxConsentTarget(c, q) {
 		targetPath = "/webmail/oauth/authorize"
 	}
-	if rawQuery := c.Request.URL.RawQuery; rawQuery != "" {
-		targetPath += "?" + rawQuery
+	// 只转发 OAuth 协议参数：调用方可控的 client_name / logo / verified 等
+	// 元数据参数会在同意页上伪装成服务端出示的客户端信息（UI 欺骗），
+	// 同意页一律只从 client_id 对应的服务端记录读取客户端元数据。
+	protocol := url.Values{}
+	for _, key := range []string{
+		"response_type", "client_id", "redirect_uri", "scope", "state",
+		"code_challenge", "code_challenge_method", "subject_type", "actor",
+	} {
+		if vals, ok := q[key]; ok {
+			protocol[key] = vals
+		}
+	}
+	if enc := protocol.Encode(); enc != "" {
+		targetPath += "?" + enc
 	}
 	c.Redirect(http.StatusFound, targetPath)
 }

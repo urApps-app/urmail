@@ -355,6 +355,10 @@ type Querier interface {
 	PlatformClaimOwnedSendCopy(ctx context.Context, arg PlatformClaimOwnedSendCopyParams) (MailboxSendReceipts, error)
 	PlatformClaimScheduledSentCopy(ctx context.Context) (MailboxScheduledSends, error)
 	PlatformClaimSendCopy(ctx context.Context) (MailboxSendReceipts, error)
+	// Sealed IMAP credentials must not outlive their session: clear them the
+	// moment the session expires or is revoked (the pruner runs even when the
+	// Roundcube bridge is disabled).
+	PlatformClearExpiredMailboxIMAPSecrets(ctx context.Context) (int64, error)
 	PlatformCollectorHealth(ctx context.Context) ([]CollectorCheckpoints, error)
 	PlatformCommissionRate(ctx context.Context, id int64) (int32, error)
 	PlatformCompleteDNSAction(ctx context.Context, arg PlatformCompleteDNSActionParams) (int64, error)
@@ -670,6 +674,7 @@ type Querier interface {
 	PlatformResolveDeliveryMailboxTenant(ctx context.Context, address string) (int64, error)
 	PlatformRestoreSyncEpoch(ctx context.Context) (int64, error)
 	PlatformReviewDNSPlan(ctx context.Context, arg PlatformReviewDNSPlanParams) (int64, error)
+	PlatformRevokeAllMailboxAppPasswords(ctx context.Context, arg PlatformRevokeAllMailboxAppPasswordsParams) (int64, error)
 	PlatformRevokeMailboxAppPassword(ctx context.Context, arg PlatformRevokeMailboxAppPasswordParams) (int64, error)
 	PlatformRevokeMailboxCredentials(ctx context.Context, arg PlatformRevokeMailboxCredentialsParams) error
 	PlatformRevokeMailboxSession(ctx context.Context, tokenHash string) error

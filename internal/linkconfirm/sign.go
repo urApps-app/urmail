@@ -118,7 +118,9 @@ func NeedsConfirm(href string) bool {
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
-		return true
+		// Hostless http(s) URLs (for example "https:/example.com/x") render
+		// an empty destination domain and must never be confirmed or signed.
+		return u.Host != ""
 	default:
 		return false
 	}

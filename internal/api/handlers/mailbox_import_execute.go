@@ -81,10 +81,10 @@ func (h *MailboxImports) Confirm(c *gin.Context) {
 		authError(c, 400, "MAIL_IMPORT_CONFIRM_REQUIRED")
 		return
 	}
-	if !h.slot(c) {
+	if !h.acquireSlot(c, sess) {
 		return
 	}
-	defer func() { <-h.slots }()
+	defer h.releaseSlot(sess)
 	if !h.fresh(c, sess, in.CurrentPassword) {
 		return
 	}
@@ -185,10 +185,10 @@ func (h *MailboxImports) Confirm(c *gin.Context) {
 // Resume advances only already-confirmed pending items, never unknown attempts.
 func (h *MailboxImports) Resume(c *gin.Context) {
 	sess, id, in, ok := h.action(c)
-	if !ok || !h.slot(c) {
+	if !ok || !h.acquireSlot(c, sess) {
 		return
 	}
-	defer func() { <-h.slots }()
+	defer h.releaseSlot(sess)
 	if !h.fresh(c, sess, in.CurrentPassword) {
 		return
 	}
@@ -206,10 +206,10 @@ func (h *MailboxImports) Resume(c *gin.Context) {
 // Reconcile reads complete destination bytes and never APPENDs anything.
 func (h *MailboxImports) Reconcile(c *gin.Context) {
 	sess, id, in, ok := h.action(c)
-	if !ok || !h.slot(c) {
+	if !ok || !h.acquireSlot(c, sess) {
 		return
 	}
-	defer func() { <-h.slots }()
+	defer h.releaseSlot(sess)
 	if !h.fresh(c, sess, in.CurrentPassword) {
 		return
 	}
@@ -227,10 +227,10 @@ func (h *MailboxImports) Reconcile(c *gin.Context) {
 // Retry is an explicit, audited human statement after a recent absent scan.
 func (h *MailboxImports) Retry(c *gin.Context) {
 	sess, id, in, ok := h.action(c)
-	if !ok || !h.slot(c) {
+	if !ok || !h.acquireSlot(c, sess) {
 		return
 	}
-	defer func() { <-h.slots }()
+	defer h.releaseSlot(sess)
 	selection, valid := importSelection(in.Indices)
 	if !valid || !in.ConfirmedNotAppended || len(strings.TrimSpace(in.Reason)) < 10 || len(in.Reason) > 2000 {
 		authError(c, 400, "MAIL_IMPORT_REVIEW_REQUIRED")

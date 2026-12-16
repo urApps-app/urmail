@@ -198,6 +198,16 @@ func (h *SieveBridgeHandler) rules(c *gin.Context, write bool) {
 			return
 		}
 		rules = input.Rules
+		previousRules, _ := sieve.Decode(mailbox.SieveScript.String)
+		verified, verr := forwardingTargetsAllVerified(c.Request.Context(), h.Pool, tx, principal.TenantID, principal.MailboxID, rules, previousRules.Forwarding)
+		if verr != nil {
+			authError(c, 503, "DB_ERROR")
+			return
+		}
+		if !verified {
+			authError(c, 400, "FORWARDING_TARGET_UNVERIFIED")
+			return
+		}
 		script, err = sieve.Compile(rules)
 		if err != nil {
 			authError(c, 400, "SIEVE_RULES_INVALID")

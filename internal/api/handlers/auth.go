@@ -203,9 +203,16 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	authCtx := authScopeContext(c)
 	user, err := h.Store.GetUserByEmail(authCtx, req.Email)
 	if err != nil {
-		// Unknown user: burn the same hash cost as the verify path so the
-		// response time does not reveal whether the account exists.
-		if _, available := panelPasswordMatches(c, req.Password, dummyPasswordHash); !available {
+		// Unknown user: burn the same hash cost AND the same credential
+		// scheme as the verify path. With account linking enabled, known
+		// administrators verify a mailbox SHA512-CRYPT hash, so the Argon2id
+		// dummy would make unknown-user responses measurably slower and
+		// reveal that the account does not exist.
+		dummy := dummyPasswordHash
+		if h.accountLinkEnabled() {
+			dummy = dummyMailboxPasswordHash
+		}
+		if _, available := panelPasswordMatches(c, req.Password, dummy); !available {
 			return
 		}
 		reservation.RecordFailure()
@@ -556,7 +563,12 @@ func (h *AuthHandler) dashboardAdmin(c *gin.Context, token string) (string, int)
 		if loadErr != nil {
 			return "", http.StatusServiceUnavailable
 		}
-		if access == nil || !rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermMonitoringRead) {
+		// X-WEBAUTH-ROLE: Admin maps to Grafana's server-wide Admin role, so
+		// only a verified platform-scope administrator may earn it. A
+		// monitoring:read-only or domain-scoped admin is rejected outright:
+		// there is no Viewer mapping on this plane.
+		if access == nil || !rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermMonitoringRead) ||
+			(!access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected) {
 			return "", http.StatusForbidden
 		}
 	} else {
@@ -613,6 +625,9 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	middleware.ClearAdminSessionCookie(c)
 	middleware.ClearMailboxSessionCookie(c)
 	clearSieveCookie(c)
+	// Outstanding step-up tokens die with the session that requested them.
+	revokeStepUpSession(sessionID)
+	revokeStepUpUser(userID)
 	middleware.ClearCSRFCookie(c)
 	if h.PanelDomain != "" {
 		c.SetSameSite(http.SameSiteLaxMode)

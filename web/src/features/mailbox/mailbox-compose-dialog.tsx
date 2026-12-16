@@ -2,6 +2,7 @@ import { MailboxAIPanel, plainToHTML } from "./mailbox-ai-panel";
 import { chooseMailboxIdentity } from "@/features/mail/identity";
 import { decodeFolderName } from "@/features/mail/lib/folder-names";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { sanitizeHtmlMail } from "./sanitize-html-mail";
 import {
   FormEvent,
   useEffect,
@@ -151,6 +152,33 @@ function originalQuoteBody(msg: MessageDetail): string {
   return template.content.textContent?.trim() ?? "";
 }
 
+/** Escape untrusted text before interpolating it into compose HTML. */
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Sanitize a quoted message body with the reading-pane sanitizer before it is
+ * embedded into a reply/forward draft. The compose editor renders at app
+ * origin (no sandbox iframe, no CSP), so raw message HTML would load tracking
+ * pixels the reading pane blocks and inject arbitrary markup into the
+ * document (and into the saved draft / outbound body). Only the sanitized
+ * body content is kept: the sanitizer emits a full document for the iframe
+ * viewer, which must not be nested under the blockquote. (F-1da6d1eea7)
+ */
+function sanitizeQuotedMailHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(
+    sanitizeHtmlMail(html),
+    "text/html",
+  );
+  return doc.body?.innerHTML ?? "";
+}
+
 export function draftFromMessage(
   mode: "reply" | "reply-all" | "forward",
   msg: MessageDetail,
@@ -176,7 +204,7 @@ export function draftFromMessage(
       : `Re: ${msg.subject || ""}`;
     const quoted = `\n\n---\n${from}\n\n${originalQuoteBody(msg)}`;
     const quotedHtml = msg.html
-      ? `<br><br><div class="urmail-quoted-message"><p>On ${msg.date ? formatH23DateTime(msg.date) : ""}, ${from} wrote:</p><blockquote style="border-left: 2px solid #ccc; padding-left: 8px; margin-left: 8px;">${msg.html}</blockquote></div>`
+      ? `<br><br><div class="urmail-quoted-message"><p>On ${escapeHtmlText(msg.date ? formatH23DateTime(msg.date) : "")}, ${escapeHtmlText(from)} wrote:</p><blockquote style="border-left: 2px solid #ccc; padding-left: 8px; margin-left: 8px;">${sanitizeQuotedMailHtml(msg.html)}</blockquote></div>`
       : undefined;
     return {
       mode,
@@ -207,7 +235,7 @@ export function draftFromMessage(
     : `Fwd: ${msg.subject || ""}`;
   const body = `\n\n---------- Forwarded message ----------\nFrom: ${from}\nSubject: ${msg.subject || ""}\n\n${originalQuoteBody(msg)}`;
   const forwardedHtml = msg.html
-    ? `<br><br><div class="urmail-forwarded-message"><p>---------- Forwarded message ----------<br>From: ${from}<br>Subject: ${msg.subject || ""}</p><div>${msg.html}</div></div>`
+    ? `<br><br><div class="urmail-forwarded-message"><p>---------- Forwarded message ----------<br>From: ${escapeHtmlText(from)}<br>Subject: ${escapeHtmlText(msg.subject || "")}</p><div>${sanitizeQuotedMailHtml(msg.html)}</div></div>`
     : undefined;
   return {
     mode,

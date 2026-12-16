@@ -18,14 +18,26 @@ const (
 
 	maxXMLDepth = 24
 	maxXMLNodes = 150000
+	// maxXMLTextBytes bounds one node's accumulated character data; the whole
+	// document is already capped at 16 MiB by the connection layer, and the
+	// budget keeps comment/CDATA runs from amplifying a single node.
+	maxXMLTextBytes = 1 << 20
 )
 
 // xnode 是有界 XML DOM 的一个元素。
 type xnode struct {
-	name  xml.Name
-	attrs []xml.Attr
-	text  string
-	kids  []*xnode
+	name    xml.Name
+	attrs   []xml.Attr
+	textBuf []byte // 线性累积的字符数据（解析完成后经 text() 读取）
+	kids    []*xnode
+}
+
+// text 返回该元素的字符数据（解析完成后调用）。
+func (n *xnode) text() string {
+	if n == nil {
+		return ""
+	}
+	return string(n.textBuf)
 }
 
 var errXML = errors.New("davadapter: invalid XML")
@@ -75,7 +87,13 @@ func parseXMLDoc(data []byte) (*xnode, error) {
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
 			if len(stack) > 0 {
-				stack[len(stack)-1].text += string(t)
+				// 线性累积：逐段字符串拼接在多段 CDATA/注释分隔的正文上是平方级拷贝。
+				// 同时把字符数据计入总量预算，防止注释/CDATA 绕过节点计数。
+				cur := stack[len(stack)-1]
+				cur.textBuf = append(cur.textBuf, t...)
+				if len(cur.textBuf) > maxXMLTextBytes {
+					return nil, errXML
+				}
 			}
 		case xml.Directive:
 			if bytes.Contains(bytes.ToUpper(t), []byte("ENTITY")) {
@@ -130,7 +148,7 @@ func (n *xnode) trimmed() string {
 	if n == nil {
 		return ""
 	}
-	return strings.TrimSpace(n.text)
+	return strings.TrimSpace(n.text())
 }
 
 // ---- multistatus ----
@@ -200,7 +218,7 @@ func parseMultistatus(body []byte) (*multistatus, error) {
 		}
 		status := 0
 		if st := rn.child(nsDAV, "status"); st != nil {
-			status = parseStatusLine(st.text)
+			status = parseStatusLine(st.text())
 			if status == 0 {
 				return nil, errXML
 			}

@@ -149,11 +149,17 @@ function sortContactsUncached(
 }
 
 function escapeVCardValue(val: string): string {
-  return val
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,");
+  return (
+    val
+      .replace(/\\/g, "\\\\")
+      // A bare CR is a line break too: without escaping it, a stored value
+      // can inject additional vCard lines/properties into the exported file.
+      // (F-db595e09c9)
+      .replace(/\r/g, "\\r")
+      .replace(/\n/g, "\\n")
+      .replace(/;/g, "\\;")
+      .replace(/,/g, "\\,")
+  );
 }
 
 function vCardTypeParam(label?: string): string {
@@ -189,12 +195,16 @@ export function contactsToVcf(contacts: PeopleContact[]): string {
     for (const em of c.emails || []) {
       const addr = em.address?.trim();
       if (!addr) continue;
-      lines.push(`EMAIL;TYPE=${vCardTypeParam(em.label)}:${addr}`);
+      lines.push(
+        `EMAIL;TYPE=${vCardTypeParam(em.label)}:${escapeVCardValue(addr)}`,
+      );
     }
     for (const ph of c.phones || []) {
       const num = ph.number?.trim();
       if (!num) continue;
-      lines.push(`TEL;TYPE=${vCardTypeParam(ph.label)}:${num}`);
+      lines.push(
+        `TEL;TYPE=${vCardTypeParam(ph.label)}:${escapeVCardValue(num)}`,
+      );
     }
     for (const addr of c.addresses || []) {
       const hasAny =
@@ -209,7 +219,7 @@ export function contactsToVcf(contacts: PeopleContact[]): string {
       );
     }
     if (c.birthday) {
-      lines.push(`BDAY:${c.birthday}`);
+      lines.push(`BDAY:${escapeVCardValue(c.birthday)}`);
     }
     if (c.note) {
       lines.push(`NOTE:${escapeVCardValue(c.note)}`);

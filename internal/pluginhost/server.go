@@ -65,6 +65,11 @@ type Server struct {
 	maxBodyBytes  int64
 	logger        *slog.Logger
 	handler       http.Handler
+	// httpInflight bounds how many public route requests are reading,
+	// base64-encoding and marshalling bodies at the same time. It is acquired
+	// before the body is touched so a burst of large requests cannot pin
+	// unbounded memory ahead of the per-plugin WASM gate.
+	httpInflight chan struct{}
 }
 
 // NewServer creates a Server backed by manager.
@@ -96,6 +101,7 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 		sigTolerance:  tol,
 		maxBodyBytes:  maxBody,
 		logger:        logger,
+		httpInflight:  make(chan struct{}, maxPublicHTTPInflight),
 	}
 
 	mux := http.NewServeMux()
@@ -452,8 +458,19 @@ func (s *Server) handleStagePolicy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	// An empty policy from a not-yet-loaded manager would tell the milters
+	// "no fail-closed stages" and disable their deferral behavior; refuse to
+	// publish a snapshot until the first reconciliation pass completed.
+	if !s.manager.Ready() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "plugins not loaded yet"})
+		return
+	}
 	writeJSON(w, http.StatusOK, stagePolicyResponse{FailClosedStages: s.manager.FailClosedStages()})
 }
+
+// maxPublicHTTPInflight bounds concurrent public-route request processing
+// before the per-plugin WASM semaphore.
+const maxPublicHTTPInflight = 32
 
 // pluginNamespacePrefix is the external URL namespace of every plugin route:
 // "/_plugin/<plugin_id>" + routes[].path. Plugins can only ever be reached
@@ -673,6 +690,14 @@ func (s *Server) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMatch, relPath string) {
+	// Admission control first: only a bounded number of requests may buffer
+	// and encode bodies before the per-plugin concurrency gate runs.
+	select {
+	case s.httpInflight <- struct{}{}:
+		defer func() { <-s.httpInflight }()
+	case <-r.Context().Done():
+		return
+	}
 	body, err := readCapped(r.Body, s.maxBodyBytes)
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})

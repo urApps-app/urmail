@@ -1169,7 +1169,9 @@ it("renders the reply quote header in deterministic h23 shape (QA P3-3)", () => 
   const draft = draftFromMessage("reply", msg);
   const quoteHtml = (draft as { html?: string }).html ?? "";
   expect(quoteHtml).toMatch(
-    /On \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}, Alice <alice@example\.test> wrote:/,
+    // The From header is HTML-escaped before interpolation (F-1da6d1eea7),
+    // so the literal angle brackets around the address are entities.
+    /On \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}, Alice &lt;alice@example\.test&gt; wrote:/,
   );
   // h23 contract: never the locale-default 12h rendering.
   expect(quoteHtml).not.toMatch(/AM|PM/);

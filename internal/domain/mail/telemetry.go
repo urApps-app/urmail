@@ -299,37 +299,44 @@ func ParsePostfixLogLineWithOptions(line string, opts ParserOptions) (*ParsedDel
 		event.Timestamp = fallbackTimestamp(line)
 	}
 
+	// Address values inside <...> are attacker-controlled free text; field
+	// markers must only be recognized at the top level of the record, never
+	// inside an address span. All field regexes therefore run against a
+	// masked copy of the record, and captured values are sliced from the
+	// original text at the same offsets (masking preserves byte length).
+	masked := maskAngleBracketSpans(prefix.rest)
+
 	// Correlation fields are collected from wherever the line carries them,
 	// not from a single "branch" of the line, so that one event can hold a
 	// message id and a recipient at the same time.
-	if m := recipientRe.FindStringSubmatch(prefix.rest); m != nil {
-		event.Recipient = strings.ToLower(strings.TrimSpace(m[1]))
+	if m := recipientRe.FindStringSubmatchIndex(masked); m != nil {
+		event.Recipient = strings.ToLower(strings.TrimSpace(prefix.rest[m[2]:m[3]]))
 		event.RecipientDomain = ExtractDomain(event.Recipient)
 	}
 	hasSender := false
-	if m := senderRe.FindStringSubmatch(prefix.rest); m != nil {
+	if m := senderRe.FindStringSubmatchIndex(masked); m != nil {
 		hasSender = true
-		event.Sender = strings.ToLower(strings.TrimSpace(m[1]))
+		event.Sender = strings.ToLower(strings.TrimSpace(prefix.rest[m[2]:m[3]]))
 		event.SenderDomain = ExtractDomain(event.Sender)
 	}
-	if m := messageIDRe.FindStringSubmatch(prefix.rest); m != nil {
-		event.MessageID = strings.TrimSpace(m[1])
+	if m := messageIDRe.FindStringSubmatchIndex(masked); m != nil {
+		event.MessageID = strings.TrimSpace(prefix.rest[m[2]:m[3]])
 	}
-	if m := relayRe.FindStringSubmatch(prefix.rest); m != nil {
-		event.Relay = strings.TrimSpace(m[1])
+	if m := relayRe.FindStringSubmatchIndex(masked); m != nil {
+		event.Relay = strings.TrimSpace(prefix.rest[m[2]:m[3]])
 	}
-	if m := dsnRe.FindStringSubmatch(prefix.rest); m != nil {
-		event.DSN = m[1]
+	if m := dsnRe.FindStringSubmatchIndex(masked); m != nil {
+		event.DSN = prefix.rest[m[2]:m[3]]
 	}
 	// A delay that cannot be parsed is left unset; the event itself is kept,
 	// because the recipient and the status are still known.
-	if m := delayRe.FindStringSubmatch(prefix.rest); m != nil {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+	if m := delayRe.FindStringSubmatchIndex(masked); m != nil {
+		if v, err := strconv.ParseFloat(prefix.rest[m[2]:m[3]], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			event.DelaySeconds = v
 		}
 	}
 
-	rawStatus, detail := extractStatus(prefix.rest)
+	rawStatus, detail := extractStatus(prefix.rest, masked)
 	if detail != "" {
 		event.ResponseDetail = detail
 	}
@@ -386,8 +393,8 @@ func splitPostfixPrefix(line string) (postfixPrefix, bool) {
 // extractStatus returns the Postfix status word of a delivery status record
 // and the optional detail that follows it, e.g. "sent" and
 // "250 2.0.0 Ok: queued as ABCD1234".
-func extractStatus(rest string) (string, string) {
-	m := statusRe.FindStringSubmatchIndex(rest)
+func extractStatus(rest, masked string) (string, string) {
+	m := statusRe.FindStringSubmatchIndex(masked)
 	if m == nil {
 		return "", ""
 	}
@@ -401,6 +408,32 @@ func extractStatus(rest string) (string, string) {
 		return raw, ""
 	}
 	return raw, after[2:end]
+}
+
+// maskAngleBracketSpans returns a copy of a Postfix record in which the
+// interior of every <...> address span is replaced with filler of identical
+// byte length. Field markers such as "to=", "status=" or "relay=" that an
+// address value carries inside its span are thereby invisible to the field
+// regexes, while match offsets still index into the original record.
+func maskAngleBracketSpans(rest string) string {
+	out := []byte(rest)
+	for i := 0; i < len(out); i++ {
+		if out[i] != '<' {
+			continue
+		}
+		end := i + 1
+		for end < len(out) && out[end] != '>' {
+			end++
+		}
+		if end >= len(out) {
+			break
+		}
+		for j := i + 1; j < end; j++ {
+			out[j] = 'x'
+		}
+		i = end
+	}
+	return string(out)
 }
 
 // resolveStatus maps a parsed Postfix line onto one of the delivery statuses

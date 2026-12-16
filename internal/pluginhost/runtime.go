@@ -1107,6 +1107,10 @@ type HostManager struct {
 	// callContextSecret 是 host_call 转发时签名调用上下文用的密钥（URMAIL_PLUGIN_HOST_CONTROL_SECRET）。
 	callContextSecret []byte
 
+	// loaded turns true after the first full reconciliation pass; the stage
+	// policy endpoint refuses to serve an authoritative snapshot before it.
+	loaded bool
+
 	safeModeReporter SafeModeReporter
 	// safeModeStatusDriven is true when the control plane itself activates
 	// safe mode while processing a disabled_crashloop status report.
@@ -1125,6 +1129,20 @@ func NewHostManager(logger *slog.Logger, onStatus StatusChangeCallback) *HostMan
 		logger:         logger,
 		onStatusChange: onStatus,
 	}
+}
+
+// MarkLoaded records that the watcher completed one full reconciliation pass.
+func (m *HostManager) MarkLoaded() {
+	m.mu.Lock()
+	m.loaded = true
+	m.mu.Unlock()
+}
+
+// Ready reports whether MarkLoaded has run at least once.
+func (m *HostManager) Ready() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.loaded
 }
 
 // LoadOrUpdate compiles and loads a plugin or hot-reloads it if version/digest/config changed.

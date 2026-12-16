@@ -320,6 +320,25 @@ func (s *PGStore) GetMailbox(ctx context.Context, tenantID, mailboxID int64) (Ma
 	return out, nil
 }
 
+// MailboxHasAdminBinding reports whether the mailbox is bound to an
+// administrator profile (identity.admin_profiles), so directory sync must not
+// disable a possibly higher-privileged principal's mailbox.
+func (s *PGStore) MailboxHasAdminBinding(ctx context.Context, tenantID, mailboxID int64) (bool, error) {
+	var exists bool
+	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (
+				SELECT 1 FROM identity.admin_profiles
+				 WHERE tenant_id = $1 AND mailbox_id = $2
+			)`, tenantID, mailboxID,
+		).Scan(&exists)
+	})
+	if err != nil {
+		return false, mapPGError(err)
+	}
+	return exists, nil
+}
+
 // ListMailboxes lists mailboxes for tenantID with cursor pagination after afterID.
 func (s *PGStore) ListMailboxes(ctx context.Context, tenantID, afterID int64, limit int) ([]Mailbox, error) {
 	var out []Mailbox

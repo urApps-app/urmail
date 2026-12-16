@@ -165,14 +165,19 @@ export function WebmailOAuthAuthorizePage() {
   const mailboxAddress = getMailboxAddress();
 
   const clientId = searchParams.get("client_id")?.trim() ?? "";
-  const clientName = searchParams.get("client_name")?.trim() || clientId;
+  // The app name and trust tier are security-relevant display values and
+  // must not come from the query string: an attacker-crafted authorize link
+  // could otherwise present an unverified client as a verified, arbitrarily
+  // named application. Identify the client by client_id and always render
+  // the unverified badge (fail-closed until the server supplies client
+  // metadata). (F-c06ecbe6bc)
+  const clientName = clientId;
   const redirectUri = searchParams.get("redirect_uri")?.trim() ?? "";
   const state = searchParams.get("state")?.trim() ?? "";
   const codeChallenge = searchParams.get("code_challenge")?.trim() ?? "";
   const codeChallengeMethod =
     searchParams.get("code_challenge_method")?.trim() || "S256";
-  const trustedParam = searchParams.get("trusted")?.trim() ?? "";
-  const isVerified = trustedParam === "true" || trustedParam === "1";
+  const isVerified = false;
 
   const requestedScopes = useMemo(() => {
     const raw = searchParams.get("scope") ?? "";
@@ -258,13 +263,12 @@ export function WebmailOAuthAuthorizePage() {
 
   const handleDeny = () => {
     setDenied(true);
-    const target = buildRedirectUrl(redirectUri, {
-      error: "access_denied",
-      state,
-    });
-    if (target && typeof window !== "undefined") {
-      window.location.assign(target);
-    }
+    // Do NOT navigate to redirect_uri on deny: the browser cannot check it
+    // against the client's registered redirect URIs, so an attacker-crafted
+    // consent link could bounce the member to an arbitrary site after they
+    // click 拒绝. The server re-validates redirect_uri when a code is
+    // actually issued (approve), so only that path may redirect.
+    // (F-12adeff4e6)
   };
 
   return (

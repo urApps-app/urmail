@@ -101,7 +101,7 @@ func requirePluginSuperAdminStepUp(c *gin.Context, verifier func(ctx context.Con
 		verifier = NewLocalStepUpVerifier()
 	}
 	userID, _ := middleware.GetUserID(c)
-	if _, err := verifier(WithStepUpUserID(c.Request.Context(), userID), c.Request, tok); err != nil {
+	if _, err := verifier(WithStepUpSessionID(WithStepUpUserID(c.Request.Context(), userID), currentPanelSessionID(c)), c.Request, tok); err != nil {
 		authError(c, http.StatusForbidden, "STEP_UP_INVALID")
 		return false
 	}

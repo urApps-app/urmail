@@ -103,6 +103,40 @@ func (s *PGStore) RevokeGrant(ctx context.Context, tenantID, grantID int64, revo
 	})
 }
 
+// ListGrants returns the tenant's compliance mailbox read grants, newest
+// first, capped at limit rows. It backs the console grant review view so the
+// enforced grants are visible and revocable.
+func (s *PGStore) ListGrants(ctx context.Context, tenantID int64, limit int) ([]Grant, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, tenant_id, target_mailbox_id, granted_to_user_id, approved_by_user_id,
+		        reason, expires_at, revoked_at, created_at
+		 FROM compliance.mailbox_read_grants
+		 WHERE tenant_id = $1
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT $2`,
+		tenantID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Grant, 0, limit)
+	for rows.Next() {
+		var g Grant
+		if err := rows.Scan(
+			&g.ID, &g.TenantID, &g.TargetMailboxID, &g.GrantedToUserID, &g.ApprovedByUserID,
+			&g.Reason, &g.ExpiresAt, &g.RevokedAt, &g.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // FindActiveGrant returns the latest non-revoked, non-expired grant for
 // (tenantID, targetMailboxID, grantedToUserID) at now, or nil if none exists.
 func (s *PGStore) FindActiveGrant(ctx context.Context, tenantID, targetMailboxID, grantedToUserID int64, now time.Time) (*Grant, error) {

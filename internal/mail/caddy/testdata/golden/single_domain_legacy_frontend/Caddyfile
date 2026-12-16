@@ -21,6 +21,10 @@ box.example.test {
 		format filter {
 			wrap json
 			request>uri regexp (/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]* ${1}${2}***
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			request>headers>Proxy-Authorization delete
+			resp_headers>Set-Cookie delete
 		}
 	}
 	handle /internal/* {

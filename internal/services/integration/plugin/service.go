@@ -234,18 +234,18 @@ type CompatStore interface {
 
 // PackageRecord represents a row in integration.plugin_packages.
 type PackageRecord struct {
-	ID            int64     `json:"id"`
-	PluginID      string    `json:"plugin_id"`
-	Version       string    `json:"version"`
-	Digest        string    `json:"digest"`
-	PackageBytes  []byte    `json:"-"`
-	Signature     string    `json:"signature"`
-	Publisher     string    `json:"publisher"`
-	Manifest      Manifest  `json:"manifest"`
-	InstalledAt   time.Time `json:"installed_at"`
-	InstallSource string    `json:"install_source,omitempty"`
-	StagedOnly    bool      `json:"-"`
-	AllowOverwrite bool     `json:"-"`
+	ID             int64     `json:"id"`
+	PluginID       string    `json:"plugin_id"`
+	Version        string    `json:"version"`
+	Digest         string    `json:"digest"`
+	PackageBytes   []byte    `json:"-"`
+	Signature      string    `json:"signature"`
+	Publisher      string    `json:"publisher"`
+	Manifest       Manifest  `json:"manifest"`
+	InstalledAt    time.Time `json:"installed_at"`
+	InstallSource  string    `json:"install_source,omitempty"`
+	StagedOnly     bool      `json:"-"`
+	AllowOverwrite bool      `json:"-"`
 	// ClaimLegacyOwner lets SavePackage assign the package publisher to an installed
 	// plugin whose stored publisher is empty (legacy row). Only the service sets it, and
 	// only after the package signature was verified against a trusted publisher key.
@@ -975,7 +975,9 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 
 	var liveUpgradeDiff contracts.PermissionDiff
 	liveUpgradeNeedsReapproval := false
-	if report.Compatible && hasPrev && (prev.Enabled || prev.WasEnabledBeforeIncompat) {
+	// 已批准过的停用应用同样要参与重审：否则一个被停用的应用可以在
+	// 不触发重审的情况下升级出更大的权限面，等待再次启用时直接生效。
+	if report.Compatible && hasPrev {
 		liveUpgradeDiff = contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
 		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion() || backendHooksExpanded(prev.Manifest.BackendHooks, pkg.Manifest.BackendHooks)
 		// 声明式应用（独立安装轨道）：同 ID 不同摘要即新版本，无论权限是否扩大都必须重新批准。
@@ -997,14 +999,14 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 	}
 
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
-		PluginID:      pkg.Manifest.ID,
-		Version:       pkg.Manifest.Version,
-		Digest:        pkg.Digest,
-		PackageBytes:  archiveBytes,
-		Signature:     pkg.Signature,
-		Publisher:     publisher,
-		Manifest:      pkg.Manifest,
-		InstalledAt:   time.Now().UTC(),
+		PluginID:       pkg.Manifest.ID,
+		Version:        pkg.Manifest.Version,
+		Digest:         pkg.Digest,
+		PackageBytes:   archiveBytes,
+		Signature:      pkg.Signature,
+		Publisher:      publisher,
+		Manifest:       pkg.Manifest,
+		InstalledAt:    time.Now().UTC(),
 		InstallSource:  opts.InstallSource,
 		StagedOnly:     liveUpgradeNeedsReapproval,
 		AllowOverwrite: opts.AllowOverwrite,
@@ -1312,7 +1314,13 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		effHostCaps = intersectStringSlice(declaredHostCaps, opts.ApprovedHostCapabilities)
 	case p.ApprovedByOperator && len(p.ApprovedHostCapabilities) > 0:
 		effHostCaps = intersectStringSlice(declaredHostCaps, p.ApprovedHostCapabilities)
+	case p.ApprovedByOperator && (p.WasEnabledBeforeIncompat || p.Enabled):
+		// 运营者已批准过且插件此前启用过（含显式批准零能力的情形）：
+		// 严格沿用已批准清单，绝不放大回「全部声明能力」。
+		effHostCaps = intersectStringSlice(declaredHostCaps, p.ApprovedHostCapabilities)
 	default:
+		// 首次启用沿用既有语义：批准清单未记录时按声明能力批准，后续
+		// 升级扩权必须重审（见 persistVerifiedPackage 的重审条件）。
 		effHostCaps = slices.Clone(declaredHostCaps)
 	}
 	if effHostCaps == nil {

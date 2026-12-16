@@ -175,8 +175,15 @@ func ValidateAndNormalizeSecurityConfig(cfg *SecurityConfig) error {
 	return nil
 }
 
+// maxBasicAuthUsers caps the Basic Auth user list: each new password costs a
+// full bcrypt derivation, so an unbounded list would burn handler CPU.
+const maxBasicAuthUsers = 50
+
 func validateBasicAuth(ba *BasicAuthConfig) error {
 	if strings.ContainsAny(ba.Realm, "\r\n{}\"") || len(ba.Realm) > 64 {
+		return errors.New("CADDY_SITE_BASIC_AUTH_INVALID")
+	}
+	if len(ba.Users) > maxBasicAuthUsers {
 		return errors.New("CADDY_SITE_BASIC_AUTH_INVALID")
 	}
 	for _, p := range ba.Paths {

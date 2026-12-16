@@ -993,6 +993,14 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 	}
 
 	if err := s.store.MarkTokenRotated(ctx, tok.ID, now); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			// 条件更新影响 0 行：并发重放赢者已轮换该令牌。按重用处理并
+			// 撤销整个令牌族，保证不会签出两对有效令牌。
+			if tok.FamilyID != "" {
+				_ = s.store.RevokeTokenFamily(ctx, tok.FamilyID, now)
+			}
+			return nil, ErrRefreshTokenReuse
+		}
 		return nil, err
 	}
 
@@ -2093,6 +2101,11 @@ func (s *Service) ApproveDeviceCode(ctx context.Context, req ApproveDeviceCodeRe
 	if err != nil {
 		return err
 	}
+	// 设备授权必须校验 OAuth 客户端的租户归属：租户 A 的客户端不得拿到
+	// 在租户 B 批准的令牌（与 Authorize / ClientCredentials 同一规则）。
+	if client.TenantID != nil && *client.TenantID != tenantID {
+		return ErrInvalidGrant
+	}
 	if err := enforceTierAndSubjectScopes(client, subType, rec.Scopes, req.IsSuperAdmin, req.AdminPermissions); err != nil {
 		return err
 	}
@@ -2144,6 +2157,11 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 	if rec.ClientID != client.ClientID {
 		return nil, ErrInvalidGrant
 	}
+	// 与 ApproveDeviceCode 一致的租户归属校验：租户 A 的客户端不得换取
+	// 在租户 B 批准的设备授权令牌。
+	if rec.Status == DeviceStatusAuthorized && rec.TenantID > 0 && client.TenantID != nil && *client.TenantID != rec.TenantID {
+		return nil, ErrInvalidGrant
+	}
 
 	now := s.now()
 	if !now.Before(rec.ExpiresAt) || rec.Status == DeviceStatusExpired {
@@ -2180,9 +2198,11 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 		if err != nil {
 			return nil, err
 		}
-		deviceID := strings.TrimSpace(req.DeviceID)
+		// 令牌的 device_id 以批准记录为准；批准时未携带 device_id 才接受
+		// 轮询请求的值。设备撤销按 token.device_id 生效，不能被轮询方改写。
+		deviceID := consumed.DeviceID
 		if deviceID == "" {
-			deviceID = consumed.DeviceID
+			deviceID = strings.TrimSpace(req.DeviceID)
 		}
 		issueRefresh := slices.Contains(client.GrantTypes, GrantRefreshToken)
 		return s.issueTokenPair(ctx, tokenIssueParams{

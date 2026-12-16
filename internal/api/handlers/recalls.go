@@ -63,6 +63,10 @@ func (h *RecallHandler) Create(c *gin.Context) { h.confirmReviewed(c) }
 
 // List returns at most the latest hundred tenant recalls.
 func (h *RecallHandler) List(c *gin.Context) {
+	// Tenant-wide recall listing requires all-domain scope.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, _ := middleware.GetTenantID(c)
 	rows, err := requestStore(c, h.Store).ListRecalls(c.Request.Context(), tenantID)
 	if err != nil {
@@ -78,6 +82,9 @@ func (h *RecallHandler) List(c *gin.Context) {
 
 // Get returns one recall without exposing another tenant's target.
 func (h *RecallHandler) Get(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, _ := middleware.GetTenantID(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {

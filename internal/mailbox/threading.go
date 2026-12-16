@@ -99,18 +99,50 @@ func NormalizeThreadSubject(s string) string {
 	s = strings.TrimSpace(s)
 	for {
 		prev := s
-		lower := strings.ToLower(s)
-		for _, prefix := range []string{"re:", "fw:", "fwd:", "回复:", "转发:", "转发："} {
-			if strings.HasPrefix(lower, prefix) {
-				s = strings.TrimSpace(s[len(prefix):])
-				break
-			}
-		}
+		s = stripOneThreadSubjectPrefix(s)
 		if s == prev {
 			break
 		}
 	}
 	return s
+}
+
+// threadSubjectPrefixes are the stripped reply/forward markers (RFC 5256 base
+// subject approximation, extended with common CJK markers).
+var threadSubjectPrefixes = []string{"re:", "fw:", "fwd:", "回复:", "转发:", "转发："}
+
+// stripOneThreadSubjectPrefix removes one reply/forward marker from the front
+// of s. The comparison is ASCII case-insensitive at the current index only:
+// lowercasing the whole remainder per iteration made long subjects quadratic.
+func stripOneThreadSubjectPrefix(s string) string {
+	for _, prefix := range threadSubjectPrefixes {
+		if len(s) >= len(prefix) && equalFoldPrefix(s[:len(prefix)], prefix) {
+			return strings.TrimSpace(s[len(prefix):])
+		}
+	}
+	return s
+}
+
+// equalFoldPrefix reports whether a and b are equal, folding only ASCII
+// letters (the marker set is ASCII plus multi-byte CJK, which compares
+// byte-for-byte).
+func equalFoldPrefix(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // threadParticipants returns the addresses that identify the people involved

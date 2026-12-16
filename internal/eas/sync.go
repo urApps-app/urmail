@@ -17,6 +17,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,6 +50,41 @@ const (
 
 // Dedicated guard connections are process-bounded as well as request-timed.
 var syncGuardSlots = make(chan struct{}, 8)
+
+// maxSyncsPerMailbox reserves a fair share of the process-wide guard slots:
+// one mailbox may hold at most this many concurrent Sync runs, so a single
+// client cannot monopolize all slots and starve every other mailbox.
+const maxSyncsPerMailbox = 2
+
+var (
+	syncPerMailboxMu   sync.Mutex
+	syncPerMailboxRefs = map[string]int{}
+)
+
+func syncMailboxKey(tenantID, mailboxID int64) string {
+	return strconv.FormatInt(tenantID, 10) + ":" + strconv.FormatInt(mailboxID, 10)
+}
+
+// acquireSyncPerMailboxSlot reports whether the mailbox still has headroom
+// under the per-mailbox concurrency quota.
+func acquireSyncPerMailboxSlot(key string) bool {
+	syncPerMailboxMu.Lock()
+	defer syncPerMailboxMu.Unlock()
+	if syncPerMailboxRefs[key] >= maxSyncsPerMailbox {
+		return false
+	}
+	syncPerMailboxRefs[key]++
+	return true
+}
+
+func releaseSyncPerMailboxSlot(key string) {
+	syncPerMailboxMu.Lock()
+	defer syncPerMailboxMu.Unlock()
+	syncPerMailboxRefs[key]--
+	if syncPerMailboxRefs[key] <= 0 {
+		delete(syncPerMailboxRefs, key)
+	}
+}
 
 // SyncRequest carries everything HandleSync needs beyond the parsed node.
 type SyncRequest struct {
@@ -138,6 +174,13 @@ func (b *SyncBackend) HandleSync(ctx context.Context, req *SyncRequest) (*Node, 
 	// their own scoped transactions, including installations with MaxConns=1.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// Fair share first: an exhausted per-mailbox quota answers server-error
+	// immediately instead of queueing behind its own earlier requests.
+	key := syncMailboxKey(req.Session.TenantID, req.Session.MailboxID)
+	if !acquireSyncPerMailboxSlot(key) {
+		return resp.Add(Text(pageAirSync, tokStatus, syncStatusServerError)), nil
+	}
+	defer releaseSyncPerMailboxSlot(key)
 	select {
 	case syncGuardSlots <- struct{}{}:
 		defer func() { <-syncGuardSlots }()

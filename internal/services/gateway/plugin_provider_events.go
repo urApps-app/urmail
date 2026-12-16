@@ -28,7 +28,9 @@ func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, deli
 	if !record.Enabled || !record.ApprovedByOperator || !slices.Contains(record.Manifest.DeclaredEvents(), delivery.EventType) {
 		return false, nil
 	}
-	if record.Manifest.SchemaVersion != contracts.AppPlatformManifestVersion {
+	// auth.login_challenge.v1 的授权检查对一切 schema 版本都必须生效：
+	// 旧清单插件不得借 legacy 早退绕过审批通道校验。
+	if record.Manifest.SchemaVersion != contracts.AppPlatformManifestVersion && delivery.EventType != "auth.login_challenge.v1" {
 		return !delivery.ProviderOnly, nil
 	}
 	if contracts.IsExtensionEventID(delivery.EventType) {
@@ -95,7 +97,9 @@ func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, deli
 	if err != nil || !granted {
 		return false, err
 	}
-	if record.Manifest.AccountLinking != nil && *record.Manifest.AccountLinking {
+	// 用 SupportsAccountLinking 判定：AccountLinking 缺省（nil）在 v5 清单
+	// 里同样表示账号链接型应用，缺省时也要校验活跃链接。
+	if record.Manifest.SupportsAccountLinking() {
 		var linked bool
 		err = s.pool.QueryRow(ctx, `SELECT EXISTS(
 			SELECT 1 FROM integration.plugin_account_links

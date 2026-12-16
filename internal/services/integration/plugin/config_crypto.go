@@ -206,43 +206,71 @@ func MergeConfigSecrets(schema json.RawMessage, existingPlainJSON json.RawMessag
 	return bytes.TrimSpace(out), nil
 }
 
+// getNestedString resolves a dot path but tries each remaining path as a
+// literal key first: config_schema property names may themselves contain dots,
+// and splitting those naively would miss the field and leave the plaintext
+// value unmasked in API output.
 func getNestedString(root map[string]any, dotPath string) (string, bool) {
-	parts := strings.Split(dotPath, ".")
 	cur := root
-	for i := 0; i < len(parts)-1; i++ {
-		next, ok := cur[parts[i]].(map[string]any)
+	for {
+		if s, ok := cur[dotPath].(string); ok {
+			return s, true
+		}
+		idx := strings.IndexByte(dotPath, '.')
+		if idx < 0 {
+			s, ok := cur[dotPath].(string)
+			return s, ok
+		}
+		next, ok := cur[dotPath[:idx]].(map[string]any)
 		if !ok || next == nil {
 			return "", false
 		}
 		cur = next
+		dotPath = dotPath[idx+1:]
 	}
-	s, ok := cur[parts[len(parts)-1]].(string)
-	return s, ok
 }
 
+// setNestedValue mirrors getNestedString: the whole remaining path is tried
+// as a literal key first, so dotted property names are written in place.
 func setNestedValue(root map[string]any, dotPath string, val any) {
-	parts := strings.Split(dotPath, ".")
 	cur := root
-	for i := 0; i < len(parts)-1; i++ {
-		next, ok := cur[parts[i]].(map[string]any)
+	for {
+		if _, exists := cur[dotPath]; exists {
+			cur[dotPath] = val
+			return
+		}
+		idx := strings.IndexByte(dotPath, '.')
+		if idx < 0 {
+			cur[dotPath] = val
+			return
+		}
+		next, ok := cur[dotPath[:idx]].(map[string]any)
 		if !ok || next == nil {
 			next = make(map[string]any)
-			cur[parts[i]] = next
+			cur[dotPath[:idx]] = next
 		}
 		cur = next
+		dotPath = dotPath[idx+1:]
 	}
-	cur[parts[len(parts)-1]] = val
 }
 
 func deleteNestedValue(root map[string]any, dotPath string) {
-	parts := strings.Split(dotPath, ".")
 	cur := root
-	for i := 0; i < len(parts)-1; i++ {
-		next, ok := cur[parts[i]].(map[string]any)
+	for {
+		if _, exists := cur[dotPath]; exists {
+			delete(cur, dotPath)
+			return
+		}
+		idx := strings.IndexByte(dotPath, '.')
+		if idx < 0 {
+			delete(cur, dotPath)
+			return
+		}
+		next, ok := cur[dotPath[:idx]].(map[string]any)
 		if !ok || next == nil {
 			return
 		}
 		cur = next
+		dotPath = dotPath[idx+1:]
 	}
-	delete(cur, parts[len(parts)-1])
 }

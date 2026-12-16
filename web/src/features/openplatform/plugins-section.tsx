@@ -2518,6 +2518,26 @@ export function PluginsSection() {
                     "diff_elevated_hooks",
                     reapprovalPlugin.permission_diff?.elevated_hooks,
                   ],
+                  [
+                    "diff_added_published_events",
+                    reapprovalPlugin.permission_diff?.added_published_events,
+                  ],
+                  [
+                    "diff_added_provides",
+                    reapprovalPlugin.permission_diff?.added_provides,
+                  ],
+                  [
+                    "diff_added_requires",
+                    reapprovalPlugin.permission_diff?.added_requires,
+                  ],
+                  [
+                    "diff_added_collections",
+                    reapprovalPlugin.permission_diff?.added_collections,
+                  ],
+                  [
+                    "diff_added_declarative_ops",
+                    reapprovalPlugin.permission_diff?.added_declarative_ops,
+                  ],
                 ] as const
               )
                 .filter(([, list]) => Array.isArray(list) && list.length > 0)

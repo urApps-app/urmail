@@ -49,6 +49,8 @@ const (
 	// bridgeQueriesPerMinute / bridgeWritesPerMinute 是同一 (邮箱, 应用) 的桥接限速。
 	bridgeQueriesPerMinute = 120
 	bridgeWritesPerMinute  = 30
+	// bridgeLimiterMaxWindows bounds the in-process limiter map.
+	bridgeLimiterMaxWindows = 4096
 )
 
 // bridgeAccess 是复核启用范围与成员授予 scope 的最小接口（*plugin.PGWorkspaceAccessStore 满足）。
@@ -231,11 +233,6 @@ func (h *WorkspaceBridgeHandler) serve(c *gin.Context, write bool) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if !h.limiter.allow(sess.MailboxID, pluginID, write) {
-		c.Header("Retry-After", "60")
-		authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
-		return
-	}
 	payload, perr := checkBridgePayload(req.Payload, sess.MailboxID)
 	if perr != "" {
 		status := http.StatusBadRequest
@@ -249,6 +246,13 @@ func (h *WorkspaceBridgeHandler) serve(c *gin.Context, write bool) {
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if code, status := h.authorize(ctx, sess.TenantID, sess.MailboxID, pluginID, op); code != "" {
 		authError(c, status, code)
+		return
+	}
+	// Rate limit only authorized requests: unauthorized floods must not
+	// allocate limiter windows for arbitrary plugin IDs.
+	if !h.limiter.allow(sess.MailboxID, pluginID, write) {
+		c.Header("Retry-After", "60")
+		authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
 		return
 	}
 
@@ -402,7 +406,9 @@ func checkBridgePayload(raw json.RawMessage, sessionMailboxID int64) (json.RawMe
 type bridgeLimiter struct {
 	mu      sync.Mutex
 	windows map[string]*bridgeWindow
-	now     func() time.Time
+	// order 按 FIFO 记录窗口键，使 map 在上限处 O(1) 淘汰，而不是每次新键请求全表扫描。
+	order []string
+	now   func() time.Time
 }
 
 type bridgeWindow struct {
@@ -428,15 +434,24 @@ func (l *bridgeLimiter) allow(mailboxID int64, pluginID string, write bool) bool
 	key := strconv.FormatInt(mailboxID, 10) + "\x00" + pluginID + "\x00" + kind
 	w := l.windows[key]
 	if w == nil || t.Sub(w.start) >= time.Minute {
-		if len(l.windows) >= 4096 {
+		if len(l.windows) >= bridgeLimiterMaxWindows {
 			for k, v := range l.windows {
 				if t.Sub(v.start) >= time.Minute {
 					delete(l.windows, k)
 				}
 			}
 		}
+		// FIFO 淘汰保证 map 有界，即使所有窗口都仍活跃。
+		for len(l.windows) >= bridgeLimiterMaxWindows && len(l.order) > 0 {
+			oldest := l.order[0]
+			l.order = l.order[1:]
+			if _, ok := l.windows[oldest]; ok {
+				delete(l.windows, oldest)
+			}
+		}
 		w = &bridgeWindow{start: t}
 		l.windows[key] = w
+		l.order = append(l.order, key)
 	}
 	if w.count >= limit {
 		return false

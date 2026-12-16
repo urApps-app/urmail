@@ -54,6 +54,15 @@ type consoleAgentStatus struct {
 	AppliedAt         any    `json:"applied_at,omitempty"`
 }
 
+// callerHasPlatformScope reports whether the caller sees tenant-wide data:
+// super admins, callers with no selected-domain restriction, or legacy
+// sessions without an admin access record. Selected-domain admins must not
+// receive platform backup state or tenant-wide audit rows.
+func callerHasPlatformScope(c *gin.Context) bool {
+	access := middleware.GetAdminAccess(c)
+	return access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected
+}
+
 // Overview returns the Ops Command Center snapshot filtered by caller RBAC and domain_scope.
 func (h *ConsoleHandler) Overview(c *gin.Context) {
 	tenantID, ok := middleware.GetTenantID(c)
@@ -97,6 +106,14 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 				}
 				theme, _ = domainSettings.BuildEffectiveTheme(src, entries)
 			}
+		}
+	}
+
+	if theme != nil {
+		// Only the public theme allowlist may leave the server: the merged
+		// raw theme can carry non-public settings keys.
+		if clean, _ := sanitizeBrandTheme(theme.Theme); clean != nil {
+			theme.Theme, _ = json.Marshal(clean)
 		}
 	}
 
@@ -242,7 +259,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	if hasAnyPerm(c, rbac.PermBackupRead, rbac.PermBackupManage) && h.PlatformPool != nil {
+	if hasAnyPerm(c, rbac.PermBackupRead, rbac.PermBackupManage) && h.PlatformPool != nil && callerHasPlatformScope(c) {
 		if tx, txErr := h.PlatformPool.PlatformTx(c.Request.Context()); txErr == nil {
 			defer func() { _ = tx.Rollback(c.Request.Context()) }()
 			if runs, err := store.NewCompat(tx).PlatformListBackupRuns(c.Request.Context()); err == nil && len(runs) > 0 {
@@ -267,9 +284,10 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	// 5. Recent audits (RBAC gated)
+	// 5. Recent audits (RBAC gated; tenant-wide rows need all-domain scope,
+	// matching AuditHandler.List)
 	var recentAudits []gin.H
-	if hasAnyPerm(c, rbac.PermAuditRead, rbac.PermAuditExport) && q != nil {
+	if hasAnyPerm(c, rbac.PermAuditRead, rbac.PermAuditExport) && q != nil && callerHasPlatformScope(c) {
 		if logs, err := q.ListAuditLogsByTenant(c.Request.Context(), store.ListAuditLogsByTenantParams{
 			TenantID: pgtype.Int8{Int64: tenantID, Valid: true},
 			Limit:    5,

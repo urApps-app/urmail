@@ -68,9 +68,10 @@ describe("ConsoleOAuthAuthorizePage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("oauth-app-name").textContent).toBe(
-      "Acme Console",
-    );
+    // The app name is no longer taken from the attacker-controllable
+    // client_name query parameter (F-80eca97abf): the consent screen
+    // identifies the client by its client_id instead.
+    expect(screen.getByTestId("oauth-app-name").textContent).toBe("cli_1");
     expect(screen.getByText("未审核")).toBeTruthy();
     expect(screen.getByText("domains:read")).toBeTruthy();
     expect(screen.getByText("mailboxes:write")).toBeTruthy();
@@ -150,7 +151,9 @@ describe("WebmailOAuthAuthorizePage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("已审核")).toBeTruthy();
+    // trusted=true from the query no longer renders the verified badge
+    // (F-c06ecbe6bc): trust always renders fail-closed as unverified.
+    expect(screen.getByText("未审核")).toBeTruthy();
     const readBox = screen.getByRole("checkbox", { name: "mail:read" });
     const sendBox = screen.getByRole("checkbox", { name: "mail:send" });
     const deleteBox = screen.getByRole("checkbox", { name: "mail:delete" });
@@ -336,5 +339,140 @@ describe("WebmailOAuthAuthorizePage", () => {
         screen.getByTestId("oauth-destructive-ack").getAttribute("data-state"),
       ).toBe("unchecked");
     });
+  });
+});
+
+describe("OAuth consent hardening (regression)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** jsdom's location.assign is non-configurable; swap the property. */
+  function spyLocationAssign() {
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, "location", {
+      value: { ...original, assign },
+      writable: true,
+      configurable: true,
+    });
+    return {
+      assign,
+      restore() {
+        Object.defineProperty(window, "location", {
+          value: original,
+          writable: true,
+          configurable: true,
+        });
+      },
+    };
+  }
+
+  it("console: query-supplied trusted/domain_scope/client_name cannot spoof the consent UI", () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/console/oauth/authorize?client_id=cli_evil&client_name=Trusted+Bank&trusted=true&domain_scope=all&scope=domains:read",
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/console/oauth/authorize"
+            element={<ConsoleOAuthAuthorizePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Identity falls back to the client_id, never the injected name.
+    expect(screen.getByTestId("oauth-app-name").textContent).toBe("cli_evil");
+    expect(screen.queryByText("Trusted Bank")).toBeNull();
+    // Trust badge is always unverified.
+    expect(screen.getByText("未审核")).toBeTruthy();
+    expect(screen.queryByText("已审核")).toBeNull();
+    // Domain scope comes from the session (selected: 2 domains), not ?domain_scope=all.
+    expect(screen.getByTestId("oauth-domain-scope").textContent).toContain(
+      "指定域名",
+    );
+    expect(screen.getByTestId("oauth-domain-scope").textContent).not.toContain(
+      "全部域名",
+    );
+  });
+
+  it("console: deny no longer navigates to the unvalidated redirect_uri", () => {
+    const { assign: assignSpy, restore } = spyLocationAssign();
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/console/oauth/authorize?client_id=cli_evil&redirect_uri=https%3A%2F%2Fattacker.example%2Fphish&state=s1",
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/console/oauth/authorize"
+            element={<ConsoleOAuthAuthorizePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(screen.getByText("已拒绝该授权请求。")).toBeTruthy();
+    expect(assignSpy).not.toHaveBeenCalled();
+    restore();
+  });
+
+  it("webmail: deny no longer navigates to the unvalidated redirect_uri", () => {
+    setMailboxSession({
+      token: "mb-tok",
+      address: "alice@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
+    const { assign: assignSpy, restore } = spyLocationAssign();
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/webmail/oauth/authorize?client_id=cli_evil&redirect_uri=https%3A%2F%2Fattacker.example%2Fphish&state=s1&scope=mail:read",
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/webmail/oauth/authorize"
+            element={<WebmailOAuthAuthorizePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(screen.getByText("已拒绝该授权请求。")).toBeTruthy();
+    expect(assignSpy).not.toHaveBeenCalled();
+    restore();
+  });
+
+  it("webmail: query-supplied client_name cannot spoof the app name", () => {
+    setMailboxSession({
+      token: "mb-tok",
+      address: "alice@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    });
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/webmail/oauth/authorize?client_id=cli_evil&client_name=Your+Mail+Team&scope=mail:read",
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/webmail/oauth/authorize"
+            element={<WebmailOAuthAuthorizePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("oauth-app-name").textContent).toBe("cli_evil");
+    expect(screen.queryByText("Your Mail Team")).toBeNull();
+    expect(screen.getByText("未审核")).toBeTruthy();
   });
 });

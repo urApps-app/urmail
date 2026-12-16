@@ -29,6 +29,9 @@ func fx1Server(t *testing.T, cfg ServerConfig) *Server {
 	cfg.Logger = quietLogger()
 	m := NewHostManager(quietLogger(), nil)
 	registerTestRuntime(t, m, PluginSpec{PluginID: "plug-one"})
+	// The fixture simulates a host after its first reconciliation pass; the
+	// stage-policy endpoint refuses to serve before that (X-bd8d6fe2e4).
+	m.MarkLoaded()
 	return NewServer(m, cfg)
 }
 
@@ -178,7 +181,14 @@ func TestStagePolicyEndpointListsFailClosedStages(t *testing.T) {
 	})
 	srv := NewServer(m, ServerConfig{HookSecret: []byte(fx1HookSecret), ControlSecret: []byte(fx1ControlSecret), Logger: quietLogger()})
 
+	// P2/P3 audit fix (X-bd8d6fe2e4): the endpoint refuses to publish an
+	// authoritative snapshot before the first reconciliation pass completed.
 	rec := fx1Do(srv, http.MethodGet, "/_internal/stage-policy", fx1HookSecret, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pre-load stage-policy status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	m.MarkLoaded()
+	rec = fx1Do(srv, http.MethodGet, "/_internal/stage-policy", fx1HookSecret, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -194,7 +204,9 @@ func TestStagePolicyEndpointListsFailClosedStages(t *testing.T) {
 
 	// With no fail-closed hook the member is still present (an empty array,
 	// not absent) so the milter can tell "none" from "host too old to say".
-	empty := NewServer(NewHostManager(quietLogger(), nil), ServerConfig{HookSecret: []byte(fx1HookSecret), Logger: quietLogger()})
+	emptyMgr := NewHostManager(quietLogger(), nil)
+	emptyMgr.MarkLoaded()
+	empty := NewServer(emptyMgr, ServerConfig{HookSecret: []byte(fx1HookSecret), Logger: quietLogger()})
 	rec = fx1Do(empty, http.MethodGet, "/_internal/stage-policy", fx1HookSecret, "")
 	if !strings.Contains(rec.Body.String(), `"fail_closed_stages":[]`) {
 		t.Fatalf("empty policy body = %s, want an explicit empty array", rec.Body.String())

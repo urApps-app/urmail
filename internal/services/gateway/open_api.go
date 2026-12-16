@@ -529,13 +529,27 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.Grants != nil {
 		authed.POST("/compliance/grants", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || (!p.HasScope("compliance:write") && !p.HasScope("compliance:read")) {
+			// 创建授权授予必须持有 compliance:write（compliance:read 只读）；
+			// 只允许为调用者自己的用户自助授予，target_mailbox_id 由服务层
+			// 从授予者解析，不能指定他人邮箱（跨域越权读）。
+			if !isAdminRole(p) || !p.HasScope("compliance:write") {
+				writeForbidden(c)
+				return
+			}
+			if p.AuthType == principal.AuthTypeAPIKey || p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeOAuth {
 				writeForbidden(c)
 				return
 			}
 			var req grants.RequestAndApproveParams
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				return
+			}
+			// target_mailbox_id 允许指定（合规取证跨邮箱），但必须是调用者
+			// 租户内的邮箱：授予强制落在调用者租户（下方 TenantID 覆盖），
+			// 域受限管理员不可创建租户级合规授予。
+			if !p.IsSuperAdmin && p.DomainScope == "selected" {
+				writeForbidden(c)
 				return
 			}
 			req.TenantID = effectiveTenantID(p)
@@ -1072,6 +1086,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 	if deps.SSO != nil {
 		authed.GET("/sso/providers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			// SSO/LDAP 提供方是租户级配置：域受限管理员不可读写。
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:read")
 			if !ok {
 				return
@@ -1102,6 +1121,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/sso/providers", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:write")
 			if !ok {
 				return
@@ -1138,6 +1161,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/sso/providers/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:write")
 			if !ok {
 				return
@@ -1173,6 +1200,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.DELETE("/sso/providers/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:write")
 			if !ok {
 				return
@@ -1189,6 +1220,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/sso/providers/:id/sync", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:write")
 			if !ok {
 				return
@@ -1206,6 +1241,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/sso/providers/:id/sync-runs", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:read")
 			if !ok {
 				return
@@ -1369,6 +1408,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				req.DomainScope = p.DomainScope
 				req.AllowedDomainIDs = p.AllowedDomainIDs
 			} else {
+				// 同意页代邮箱主体签发授权码必须来自交互会话：低权限 OAuth
+				// 令牌或 PAT 不得借此换取超出其 scope 的邮箱授权码。
+				if p.AuthType == principal.AuthTypeOAuth || p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeAPIKey {
+					writeForbidden(c)
+					return
+				}
 				if p.MailboxID <= 0 && p.AccountProfileID <= 0 {
 					writeForbidden(c)
 					return
@@ -1395,6 +1440,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 				if err := c.ShouldBindJSON(&req); err != nil {
 					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+					return
+				}
+				// 设备授权批准同样只接受交互会话主体。
+				if p.AuthType == principal.AuthTypeOAuth || p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeAPIKey {
+					writeForbidden(c)
 					return
 				}
 				userCode := strings.ToUpper(strings.TrimSpace(req.UserCode))
@@ -1898,9 +1948,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
-				Enabled        *bool    `json:"enabled"`
-				ApprovedScopes []string `json:"approved_scopes"`
-				ApprovedHosts  []string `json:"approved_hosts"`
+				Enabled              *bool                        `json:"enabled"`
+				ApprovedScopes       []string                     `json:"approved_scopes"`
+				ApprovedHosts        []string                     `json:"approved_hosts"`
+				ApprovedHostCaps     []string                     `json:"approved_host_capabilities"`
+				ApprovedHooks        []plugin.HookManifest        `json:"approved_hooks"`
+				ApprovedBackendHooks []plugin.BackendHookManifest `json:"approved_backend_hooks"`
 			}
 			_ = c.ShouldBindJSON(&req)
 			enable := true
@@ -1912,7 +1965,27 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				err error
 			)
 			if enable {
-				rec, err = deps.Plugins.EnablePlugin(c.Request.Context(), pluginID, req.ApprovedScopes, req.ApprovedHosts)
+				// 审批端点不得隐式批准全部声明能力/钩子：批准清单必须显式给出
+				// （空数组 = 不批准任何能力/钩子；省略字段时不再默认全量批准）。
+				caps := req.ApprovedHostCaps
+				if caps == nil {
+					caps = []string{}
+				}
+				hooks := req.ApprovedHooks
+				if hooks == nil {
+					hooks = []plugin.HookManifest{}
+				}
+				backendHooks := req.ApprovedBackendHooks
+				if backendHooks == nil {
+					backendHooks = []plugin.BackendHookManifest{}
+				}
+				rec, err = deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{
+					ApprovedScopes:           req.ApprovedScopes,
+					ApprovedHosts:            req.ApprovedHosts,
+					ApprovedHostCapabilities: caps,
+					ApprovedHooks:            hooks,
+					ApprovedBackendHooks:     backendHooks,
+				})
 			} else {
 				rec, err = deps.Plugins.DisablePlugin(c.Request.Context(), pluginID)
 			}
@@ -2224,9 +2297,15 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 			}
 			disabledIDs, err := deps.Plugins.RevokeTrustedPublisher(c.Request.Context(), publisher)
-			if err != nil {
+			if err != nil && len(disabledIDs) == 0 {
 				writeDomainError(c, err)
 				return
+			}
+			if err != nil {
+				// 撤销已部分提交（有插件被停用）：即使 OAuth 撤销等后续步骤
+				// 失败，也必须先激活安全模式并写审计，再报告错误。
+				zap.L().Error("publisher revocation partially committed", zap.String("publisher", publisher),
+					zap.Strings("disabled", disabledIDs), zap.Error(err))
 			}
 			if disabledIDs == nil {
 				disabledIDs = []string{}
@@ -2737,6 +2816,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.PUT("/plugins/capabilities/:capability/default", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			// 平台级默认提供方覆盖所有租户：仅超管可写（与其它平台级插件设置一致）。
+			if !requirePluginSuperAdmin(c, p) {
+				return
+			}
 			if !isAdminRole(p) || !p.HasScope("plugins:write") {
 				writeForbidden(c)
 				return
@@ -2771,7 +2854,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			items, err := deps.Marketplace.ListCatalog(c.Request.Context(), "1")
+			items, err := deps.Marketplace.ListCatalog(c.Request.Context(), strconv.FormatInt(effectiveTenantID(p), 10))
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -2916,7 +2999,16 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 			p.ExpiresAt = now.Add(principal.DefaultTTL).Unix()
 		}
 		if p.JTI == "" {
-			p.JTI = uuid.NewString()
+			// 会话主体使用稳定的限流键：每请求随机 JTI 会让基于凭据的
+			// 速率限制对会话流量完全失效。
+			switch {
+			case p.AuthType == principal.AuthTypeSession && p.MailboxID > 0:
+				p.JTI = "sess-mb:" + strconv.FormatInt(p.MailboxID, 10)
+			case p.AuthType == principal.AuthTypeSession && p.UserID > 0:
+				p.JTI = "sess:" + strconv.FormatInt(p.UserID, 10) + ":" + strconv.FormatInt(effectiveTenantID(p), 10)
+			default:
+				p.JTI = uuid.NewString()
+			}
 		}
 		if s.signer != nil {
 			if signed, err := s.signer.Sign(p); err == nil {
@@ -3029,7 +3121,7 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 				return principal.Principal{}, &prob
 			}
 		}
-		return principal.Principal{
+		pat := principal.Principal{
 			TenantID:  tok.TenantID,
 			UserID:    tok.UserID,
 			MailboxID: tok.MailboxID,
@@ -3037,7 +3129,20 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 			Scopes:    tok.Scopes,
 			AuthType:  "pat",
 			JTI:       "urp:" + tok.Prefix,
-		}, nil
+		}
+		// PAT 所有者本身是管理员时，实时解析其 RBAC 范围（与 urk_ 分支一致）：
+		// 域受限管理员保持其域范围，凭据类型不得成为丢失范围、绕过域名
+		// 隔离检查的途径。
+		if deps.AdminScopeResolver != nil && tok.UserID > 0 {
+			if ownerSuper, ownerScope, ownerIDs, _, resErr := deps.AdminScopeResolver(c.Request.Context(), tok.UserID); resErr == nil {
+				if ownerSuper || len(ownerIDs) > 0 || ownerScope != "" {
+					pat.IsSuperAdmin = ownerSuper
+					pat.DomainScope = ownerScope
+					pat.AllowedDomainIDs = ownerIDs
+				}
+			}
+		}
+		return pat, nil
 
 	default:
 		var oauthErr error

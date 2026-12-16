@@ -21,16 +21,16 @@ import (
 )
 
 const (
-	httpSourceTimeout       = 5 * time.Second
-	httpSourceMaxBodyBytes  = 64 << 10 // 64 KiB
-	httpSourceMaxRedirects  = 2
-	httpSourceDefaultTTL    = 60 * time.Second
-	httpSourceDefaultLimit  = 50
-	httpSourceMaxLimit      = 100
-	httpCacheMaxEntries     = 512
-	httpBreakerThreshold    = 5
-	httpBreakerCooldown     = 30 * time.Second
-	httpSourceUserAgent     = "urMail-Declarative/1.0"
+	httpSourceTimeout      = 5 * time.Second
+	httpSourceMaxBodyBytes = 64 << 10 // 64 KiB
+	httpSourceMaxRedirects = 2
+	httpSourceDefaultTTL   = 60 * time.Second
+	httpSourceDefaultLimit = 50
+	httpSourceMaxLimit     = 100
+	httpCacheMaxEntries    = 512
+	httpBreakerThreshold   = 5
+	httpBreakerCooldown    = 30 * time.Second
+	httpSourceUserAgent    = "urMail-Declarative/1.0"
 )
 
 // queryHTTP 执行 DSL v1.1 的受控只读公开 HTTPS JSON 数据源。
@@ -118,7 +118,7 @@ func (r *Runtime) queryHTTP(
 		return nil, newErr(http.StatusServiceUnavailable, CodeHTTPCircuitOpen)
 	}
 
-	body, statusCode, latency, ferr := r.fetchHTTPSJSON(ctx, finalURL)
+	body, statusCode, latency, ferr := r.fetchHTTPSJSON(ctx, finalURL, rec.ApprovedHosts, appID)
 	r.auditHTTPFetch(ctx, tenantID, mailboxID, appID, host, statusCode, latency, ferr)
 	if ferr != nil {
 		r.httpBreaker.recordFailure(host, now)
@@ -161,7 +161,7 @@ func (r *Runtime) httpClient() *http.Client {
 	return r.ssrfGuard().NewHTTPClient(httpSourceTimeout)
 }
 
-func (r *Runtime) fetchHTTPSJSON(ctx context.Context, startURL string) ([]byte, int, time.Duration, error) {
+func (r *Runtime) fetchHTTPSJSON(ctx context.Context, startURL string, approvedHosts []string, appID string) ([]byte, int, time.Duration, error) {
 	guard := r.ssrfGuard()
 	client := r.httpClient()
 	currentURL := startURL
@@ -198,6 +198,17 @@ func (r *Runtime) fetchHTTPSJSON(ctx context.Context, startURL string) ([]byte, 
 			next, perr := base.Parse(loc)
 			if perr != nil || strings.ToLower(next.Scheme) != "https" || next.User != nil {
 				return nil, resp.StatusCode, r.now().Sub(started), newErr(http.StatusForbidden, CodeHTTPHostNotAllowed)
+			}
+			// 重定向目标必须重新通过批准主机白名单 / 声明式 HTTP 主机策略，
+			// 否则已批准应用可以被一个 302 带到任意外部主机。
+			nextHost := strings.ToLower(next.Hostname())
+			if len(approvedHosts) > 0 && !slices.Contains(approvedHosts, nextHost) {
+				return nil, resp.StatusCode, r.now().Sub(started), newErr(http.StatusForbidden, CodeHTTPHostNotAllowed)
+			}
+			if r.HTTPPolicy != nil {
+				if perr := r.HTTPPolicy.CheckDeclarativeHTTPHost(ctx, appID, nextHost); perr != nil {
+					return nil, resp.StatusCode, r.now().Sub(started), newErr(http.StatusForbidden, CodeHTTPHostNotAllowed)
+				}
 			}
 			currentURL = next.String()
 			continue

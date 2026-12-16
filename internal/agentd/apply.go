@@ -503,7 +503,7 @@ func (m *ApplyManager) Apply(raw json.RawMessage) (stdout, stderr string, result
 
 	dnsDomains := map[string]struct{}{}
 	for _, z := range p.DNS.Zones {
-		dnsDomains[z.Domain] = struct{}{}
+		dnsDomains[normalizedDNSZoneDomain(z.Domain)] = struct{}{}
 	}
 	for _, path := range m.paths {
 		if strings.HasPrefix(path, "/etc/nsd/zones/") {
@@ -1209,12 +1209,25 @@ func (m *ApplyManager) check(ctx context.Context, p ApplyParams) error {
 		return nil
 	}
 	for _, z := range p.DNS.Zones {
-		if err := m.run(ctx, "/usr/sbin/nsd-checkzone", z.Domain, "/etc/nsd/zones/"+z.Domain+".txt"); err != nil {
+		// nsd.Generate writes zones/<domain>.txt with the normalized name
+		// (lowercase, no trailing dot); the check must use exactly the same
+		// path or a trailing-dot zone would be checked under a file that was
+		// never generated.
+		zone := normalizedDNSZoneDomain(z.Domain)
+		if err := m.run(ctx, "/usr/sbin/nsd-checkzone", zone, "/etc/nsd/zones/"+zone+".txt"); err != nil {
 			return fmt.Errorf("check zone: %w", err)
 		}
 	}
 	return nil
 }
+
+// normalizedDNSZoneDomain normalizes a DNS zone name the same way
+// nsd.Generate does (lowercase, trailing dot trimmed) so every consumer of a
+// zone name builds identical file paths.
+func normalizedDNSZoneDomain(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(domain, "."))
+}
+
 func (m *ApplyManager) restore(j applyJournal) error {
 	// If legacy version 1 journal has DNS files, fail closed because it lacks typed DNS context
 	if j.Version < ApplyJournalVersion {
@@ -1466,7 +1479,7 @@ func (m *ApplyManager) collectManifestFiles(paths []string, dns nsd.Snapshot) (m
 	}
 	for _, zone := range dns.Zones {
 		if zone.Sign {
-			allPaths["/etc/nsd/zones/"+zone.Domain+".signed"] = struct{}{}
+			allPaths["/etc/nsd/zones/"+normalizedDNSZoneDomain(zone.Domain)+".signed"] = struct{}{}
 		}
 	}
 	sortedPaths := make([]string, 0, len(allPaths))

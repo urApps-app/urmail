@@ -149,6 +149,21 @@ type uiActionContext struct {
 
 const maxUIActionContextField = 256
 
+// uiProviderLimiter bounds plugin provider calls per mailbox+plugin+action so
+// a misbehaving workspace client cannot drive unbounded provider work.
+var uiProviderLimiter bridgeLimiter
+
+// allowUIProviderCall reports whether this mailbox may invoke the given
+// provider endpoint now; on failure the caller answers 429 + Retry-After.
+func allowUIProviderCall(c *gin.Context, mailboxID int64, pluginID, endpoint string) bool {
+	if !uiProviderLimiter.allow(mailboxID, pluginID+"\x00"+endpoint, false) {
+		c.Header("Retry-After", "60")
+		authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
+		return false
+	}
+	return true
+}
+
 func (in uiActionContext) valid() bool {
 	for _, v := range []string{in.Folder, in.ContactID, in.Email, in.DisplayName, in.EventUID, in.StartsAt, in.EndsAt, in.ResultType, in.ResultID} {
 		if len(v) > maxUIActionContextField || !utf8.ValidString(v) {
@@ -194,6 +209,9 @@ func (h *WorkspacePlatformHandler) invokeUIAction(c *gin.Context) {
 		return
 	}
 	a := actions[index]
+	if !allowUIProviderCall(c, sess.MailboxID, a.PluginID, "action:"+a.ID) {
+		return
+	}
 	res, err := h.Provider.Call(ctx, a.PluginID, plugingo.ProviderRequest{ID: a.ID, Contract: plugingo.ProviderUIAction, Operation: "invoke", MailboxID: sess.MailboxID, Payload: payload})
 	if err != nil || !res.OK {
 		authError(c, http.StatusBadGateway, "PLUGIN_REQUEST_FAILED")

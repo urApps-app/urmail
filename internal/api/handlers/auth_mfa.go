@@ -514,6 +514,7 @@ func (h *AuthHandler) MFADisable(c *gin.Context) {
 		return
 	}
 	pendingMFATokens.revokeUser(userID)
+	revokeStepUpUser(userID)
 
 	reservation.CompleteSuccess()
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "mfa_enabled": false})
@@ -730,9 +731,55 @@ func (h *AuthHandler) MFAStatus(c *gin.Context) {
 }
 
 type stepUpEntry struct {
-	UserID     int64
-	AuthMethod string
-	ExpiresAt  time.Time
+	UserID            int64
+	SessionID         string
+	CredentialVersion int64
+	AuthMethod        string
+	ExpiresAt         time.Time
+}
+
+// currentPanelSessionID returns the console session bound to the request,
+// or an empty string when the request carries no panel session.
+func currentPanelSessionID(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if value, exists := c.Get(middleware.ContextSession); exists {
+		if session, ok := value.(store.Sessions); ok {
+			return session.ID
+		}
+	}
+	return ""
+}
+
+// revokeStepUpUser drops every outstanding step-up token of a user. Call it
+// whenever their credential or session posture changes (logout, password
+// change, MFA disable, session revocation).
+func revokeStepUpUser(userID int64) {
+	if userID <= 0 {
+		return
+	}
+	stepUpMu.Lock()
+	defer stepUpMu.Unlock()
+	for token, entry := range stepUpTokens {
+		if entry.UserID == userID {
+			delete(stepUpTokens, token)
+		}
+	}
+}
+
+// revokeStepUpSession drops step-up tokens bound to one console session.
+func revokeStepUpSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	stepUpMu.Lock()
+	defer stepUpMu.Unlock()
+	for token, entry := range stepUpTokens {
+		if entry.SessionID == sessionID {
+			delete(stepUpTokens, token)
+		}
+	}
 }
 
 var (
@@ -850,10 +897,15 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 			delete(stepUpTokens, k)
 		}
 	}
+	// Bind the token to the issuing console session and credential version
+	// so a stolen token is useless from another session or after a credential
+	// change.
 	stepUpTokens[tok] = stepUpEntry{
-		UserID:     userID,
-		AuthMethod: authMethod,
-		ExpiresAt:  exp,
+		UserID:            userID,
+		SessionID:         currentPanelSessionID(c),
+		CredentialVersion: user.CredentialVersion,
+		AuthMethod:        authMethod,
+		ExpiresAt:         exp,
 	}
 	stepUpMu.Unlock()
 
@@ -866,8 +918,12 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 }
 
 // ValidateStepUpToken checks a previously issued step-up token for userID and
-// returns its auth method when valid.
-func ValidateStepUpToken(userID int64, tok string) (string, bool) {
+// returns its auth method when valid. The token is bound to the issuing
+// console session; a wrong session burns it. Successful checks keep the token
+// valid until expiry so one confirmed step-up can cover a console mutation
+// flow, but logout, password change, MFA disable, and session revocation drop
+// it immediately.
+func ValidateStepUpToken(userID int64, sessionID, tok string) (string, bool) {
 	tok = strings.TrimSpace(tok)
 	if userID <= 0 || tok == "" {
 		return "", false
@@ -875,12 +931,14 @@ func ValidateStepUpToken(userID int64, tok string) (string, bool) {
 	now := time.Now().UTC()
 	stepUpMu.Lock()
 	entry, exists := stepUpTokens[tok]
-	if exists && !now.Before(entry.ExpiresAt) {
+	if exists && (now.After(entry.ExpiresAt) || entry.UserID != userID || (entry.SessionID != "" && entry.SessionID != sessionID)) {
+		// Expired, wrong user, or wrong session: burn the token so retries
+		// cannot keep probing it.
 		delete(stepUpTokens, tok)
 		exists = false
 	}
 	stepUpMu.Unlock()
-	if !exists || entry.UserID != userID {
+	if !exists {
 		return "", false
 	}
 	return entry.AuthMethod, true
@@ -909,13 +967,13 @@ func (h *AuthHandler) VerifyStepUp(c *gin.Context) {
 	now := time.Now().UTC()
 	stepUpMu.Lock()
 	entry, exists := stepUpTokens[tok]
-	if exists && !now.Before(entry.ExpiresAt) {
+	if exists && (now.After(entry.ExpiresAt) || entry.UserID != userID || (entry.SessionID != "" && entry.SessionID != currentPanelSessionID(c))) {
 		delete(stepUpTokens, tok)
 		exists = false
 	}
 	stepUpMu.Unlock()
 
-	if !exists || entry.UserID != userID {
+	if !exists {
 		authError(c, http.StatusUnauthorized, "STEP_UP_INVALID")
 		return
 	}

@@ -380,6 +380,9 @@ func (h *RuleEvalHandler) Handle(ctx context.Context, t Task) error {
 		return err
 	}
 	budget := MaxPluginConditionsPerMessage
+	// 每条消息入队的插件动作任务同样要有上限：条件调用已受 budget 约束，
+	// 无上限的动作入队会让一封邮件放大成数百个任务。
+	actionBudget := maxRuleActionsPerMessage
 	var (
 		sess    MailSession
 		firstEr error
@@ -395,6 +398,10 @@ func (h *RuleEvalHandler) Handle(ctx context.Context, t Task) error {
 		}
 		for i, a := range r.Actions {
 			if appID, id, ok := ParseRuleType(a.Type); ok {
+				if actionBudget <= 0 {
+					continue
+				}
+				actionBudget--
 				ref := strconv.FormatInt(r.ID, 10) + ":" + strconv.Itoa(i)
 				payload, _ := json.Marshal(ruleActionPayload{Message: msg, ActionID: id, Params: a.Params, RuleID: r.ID, Index: i})
 				if _, err := s.Tasks.Insert(ctx, Task{
@@ -435,6 +442,9 @@ func (h *RuleEvalHandler) Handle(ctx context.Context, t Task) error {
 	}
 	return nil
 }
+
+// maxRuleActionsPerMessage caps the plugin action tasks one message may enqueue.
+const maxRuleActionsPerMessage = 16
 
 func (h *RuleEvalHandler) matches(ctx context.Context, t Task, msg TaskMessage, r Rule, budget *int) bool {
 	if len(r.Conditions) == 0 {
@@ -490,6 +500,12 @@ func (h *RuleEvalHandler) evalCondition(ctx context.Context, t Task, msg TaskMes
 	m := msg.PipelineMessage
 	m.MailboxID = t.MailboxID
 	payload, _ := json.Marshal(plugingo.RuleConditionRequest{Type: id, Params: params, Message: m})
+	// 条件调用同样消耗应用的每分钟/每日预算：预算耗尽时跳过（视为不匹配），
+	// 而不是绕过预算直接占用共享 worker 槽位。
+	if err := s.budgetDefer(ctx, g, KindRuleAction); err != nil {
+		log.Warn("pipeline rule condition skipped: app budget exhausted", zap.Error(err))
+		return false
+	}
 	data, err := s.callProvider(ctx, appID, g.Settings.TimeoutMS, plugingo.ProviderRequest{
 		Contract: plugingo.ProviderRuleCondition, ID: id, Operation: "evaluate", MailboxID: t.MailboxID, Payload: payload,
 	})

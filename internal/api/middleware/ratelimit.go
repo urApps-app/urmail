@@ -27,11 +27,35 @@ func (l *windowLimiter) allow(key string, limit int, window time.Duration) bool 
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.hits) > maxRateLimitEntries {
-		// Bound memory when a distributed client sprays unique keys.
-		l.hits = make(map[string][]time.Time)
-	}
 	cutoff := now.Add(-window)
+	if len(l.hits) >= maxRateLimitEntries {
+		// Bound memory when a distributed client sprays unique keys without
+		// wiping live counters: drop expired entries first, then the least
+		// recently active key. The current key is never evicted.
+		for k, ts := range l.hits {
+			if len(ts) == 0 || !ts[len(ts)-1].After(cutoff) {
+				delete(l.hits, k)
+			}
+		}
+		if _, exists := l.hits[key]; !exists && len(l.hits) >= maxRateLimitEntries {
+			oldestKey := ""
+			var oldest time.Time
+			for k, ts := range l.hits {
+				if len(ts) == 0 {
+					delete(l.hits, k)
+					continue
+				}
+				last := ts[len(ts)-1]
+				if oldest.IsZero() || last.Before(oldest) {
+					oldestKey = k
+					oldest = last
+				}
+			}
+			if oldestKey != "" {
+				delete(l.hits, oldestKey)
+			}
+		}
+	}
 	kept := l.hits[key][:0]
 	for _, ts := range l.hits[key] {
 		if ts.After(cutoff) {

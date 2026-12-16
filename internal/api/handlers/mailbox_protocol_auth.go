@@ -69,34 +69,36 @@ func (h *MailboxNativeHandler) protocolAuth(scope string) gin.HandlerFunc {
 		} else if h.Pool != nil && mailboxID > 0 {
 			prefix, _, hasAppPrefix := strings.Cut(strings.TrimPrefix(password, "urma_"), "_")
 			if !strings.HasPrefix(password, "urma_") || !hasAppPrefix || prefix == "" {
-				reservation.RecordFailure()
-				protocolUnauthorized(c)
-				return
-			}
-			var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
-			err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
-				var lookupErr error
-				row, lookupErr = storepg.NewCompat(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
-					TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
+				// The mailbox exists but this is not an app-password credential.
+				// Fall through to the dummy-hash comparison below so the response
+				// cost matches the app-password path and does not leak mailbox
+				// existence by timing.
+				verifyHash = dummyMailboxPasswordHash
+			} else {
+				var row storepg.PlatformGetMailboxAppPasswordByPrefixRow
+				err := runMailboxPlatformTx(c.Request.Context(), h.Pool, func(tx pgx.Tx) error {
+					var lookupErr error
+					row, lookupErr = storepg.NewCompat(tx).PlatformGetMailboxAppPasswordByPrefix(c.Request.Context(), storepg.PlatformGetMailboxAppPasswordByPrefixParams{
+						TenantID: tenantID, MailboxID: mailboxID, Prefix: prefix,
+					})
+					return lookupErr
 				})
-				return lookupErr
-			})
-			switch {
-			case err == nil:
-				if !strings.Contains(","+row.Scopes+",", ","+scope+",") {
-					reservation.RecordFailure()
-					protocolUnauthorized(c)
+				switch {
+				case err == nil:
+					if !strings.Contains(","+row.Scopes+",", ","+scope+",") {
+						// Scope denied: same fixed verification cost as a miss.
+						verifyHash = dummyMailboxPasswordHash
+					} else {
+						verifyHash = row.PasswordHash
+						usedAppPasswordID = row.ID
+					}
+				case errors.Is(err, pgx.ErrNoRows):
+					// Unknown prefix: same fixed verification cost as a miss.
+					verifyHash = dummyMailboxPasswordHash
+				default:
+					c.AbortWithStatus(http.StatusServiceUnavailable)
 					return
 				}
-				verifyHash = row.PasswordHash
-				usedAppPasswordID = row.ID
-			case errors.Is(err, pgx.ErrNoRows):
-				reservation.RecordFailure()
-				protocolUnauthorized(c)
-				return
-			default:
-				c.AbortWithStatus(http.StatusServiceUnavailable)
-				return
 			}
 		}
 		matches, verifyErr := domainMail.VerifyPasswordContext(c.Request.Context(), password, verifyHash)

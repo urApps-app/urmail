@@ -101,6 +101,7 @@ type Store interface {
 	DeleteProvider(ctx context.Context, tenantID, providerID int64) error
 	BindIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string, userID int64, mailboxID *int64) (*Identity, error)
 	GetIdentity(ctx context.Context, tenantID, providerID int64, externalSubject string) (*Identity, error)
+	ListIdentities(ctx context.Context, tenantID, providerID int64) ([]Identity, error)
 	RecordLDAPSyncRun(ctx context.Context, tenantID int64, run LDAPSyncRun) (*LDAPSyncRun, error)
 	ListLDAPSyncRuns(ctx context.Context, tenantID, providerID int64, limit int) ([]LDAPSyncRun, error)
 }

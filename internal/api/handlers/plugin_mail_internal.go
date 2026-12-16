@@ -34,7 +34,28 @@ const (
 	pluginMaxTrustedSendersStringLen = 2048
 	pluginMaxInlineCIDBytes          = 512 * 1024
 	pluginMaxInlineCIDTotalBytes     = 2 * 1024 * 1024
+	// maxPluginMessageActions bounds the per-request IMAP action fan-out.
+	maxPluginMessageActions = 10
 )
+
+// dedupePluginMessageActions removes duplicate (case-normalized) actions while
+// preserving order, so one request cannot multiply identical IMAP work.
+func dedupePluginMessageActions(actions []string) []string {
+	seen := make(map[string]struct{}, len(actions))
+	out := actions[:0]
+	for _, act := range actions {
+		key := strings.ToLower(strings.TrimSpace(act))
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, act)
+	}
+	return out
+}
 
 // PluginMailInternalHandler exposes Dovecot IMAP / SMTP / AI / Settings operations over
 // /api/v1/internal/plugin-mail for urmail-gateway's /api/plugin/v1 proxy.
@@ -548,6 +569,11 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 		if allowRemote {
 			sanitizeOpts.RemoteImageProxy = pluginImageProxyRewriter(h.RenderKey, mbID, m.UID)
 		}
+		if len(h.RenderKey) > 0 {
+			// Outbound links get the same one-click confirmation page as the
+			// native reader; without a render key the sanitizer drops the href.
+			sanitizeOpts.LinkRewriter = newLinkConfirmRewriter(h.RenderKey, mbID, m.UID, pluginFormatAddressHeader(m.From), m.Subject)
+		}
 		safe, notes := mailbox.SanitizeHTMLOpts(inlined, sanitizeOpts)
 		hasRemoteImages = slices.Contains(notes, mailbox.NoteRemoteImagesBlocked)
 		htmlBody = mailbox.AdaptHTMLForViewport(safe, mailbox.Viewport{
@@ -679,6 +705,11 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 	if len(actions) == 0 && strings.TrimSpace(req.Action) != "" {
 		actions = []string{strings.TrimSpace(req.Action)}
 	}
+	if len(actions) > maxPluginMessageActions {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too many actions"})
+		return
+	}
+	actions = dedupePluginMessageActions(actions)
 	if len(actions) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing action"})
 		return

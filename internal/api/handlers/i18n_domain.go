@@ -29,6 +29,7 @@ type I18nDomainHandler struct {
 	Messages                   *i18n.Store
 	PluginReader               PluginPackageReader
 	PluginAllowlist            PluginI18nAllowlist
+	PluginAccessStore          plugin.WorkspaceAccessStore
 	DomainResolver             ThemeDomainResolver
 	AuthSessionChecker         func(c *gin.Context) bool
 	PublicLoginPluginAllowlist func(ctx context.Context, rec plugin.PluginRecord) bool
@@ -60,6 +61,16 @@ func (h *I18nDomainHandler) domainResolver() ThemeDomainResolver {
 	}
 	if h != nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
 		return &pgThemeDomainResolver{pool: h.PlatformPool}
+	}
+	return nil
+}
+
+func (h *I18nDomainHandler) pluginAccessStore() plugin.WorkspaceAccessStore {
+	if h != nil && h.PluginAccessStore != nil {
+		return h.PluginAccessStore
+	}
+	if h != nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
 	}
 	return nil
 }
@@ -172,6 +183,31 @@ func (h *I18nDomainHandler) authorizePluginI18nRequest(ctx context.Context, c *g
 	}
 
 	if sess, ok := middleware.GetMailboxSession(c); ok && sess.MailboxID > 0 {
+		// Mailbox sessions must pass the same visibility policy as ListActive:
+		// domain allowlist plus department/group audience visibility.
+		if access := h.pluginAccessStore(); access != nil {
+			var (
+				domainID          int64
+				deptIDs, groupIDs []int64
+			)
+			if pg, isPG := access.(*plugin.PGWorkspaceAccessStore); isPG {
+				var audErr error
+				domainID, deptIDs, groupIDs, audErr = pg.ResolveMailboxAudience(ctx, sess.TenantID, sess.MailboxID)
+				if audErr != nil {
+					return false
+				}
+			} else if resolver := h.domainResolver(); resolver != nil {
+				domainID, _, _ = resolver.ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
+			}
+			if allowlist := h.pluginAllowlist(); allowlist != nil {
+				allowed, allowErr := allowlist.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
+				if allowErr != nil || !allowed {
+					return false
+				}
+			}
+			policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
+			return polErr == nil && plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs)
+		}
 		if allowlist := h.pluginAllowlist(); allowlist != nil {
 			var domainID int64
 			if resolver := h.domainResolver(); resolver != nil {
@@ -199,11 +235,13 @@ func (h *I18nDomainHandler) authorizePluginI18nRequest(ctx context.Context, c *g
 	if allowlist := h.pluginAllowlist(); allowlist != nil {
 		var domainID int64
 		if resolver := h.domainResolver(); resolver != nil {
-			rawHost := strings.TrimSpace(c.Query("domain"))
-			if rawHost == "" {
-				rawHost = c.Request.Host
+			// The allowlist domain must come from the request the server
+			// actually served; a caller-supplied ?domain= value must never
+			// satisfy it. Unresolvable hosts deny access.
+			domainID, _, _ = resolver.ResolveDomainByHost(ctx, c.Request.Host)
+			if domainID <= 0 {
+				return false
 			}
-			domainID, _, _ = resolver.ResolveDomainByHost(ctx, rawHost)
 		}
 		allowed, err := allowlist.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
 		return err == nil && allowed

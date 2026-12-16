@@ -14,10 +14,11 @@ import (
 // ExportMBOX exports only explicitly selected original UIDs from one generation.
 // Standard mboxrd framing is delegated to the same parser's round-trip contract.
 func (h *MailboxImports) ExportMBOX(c *gin.Context) {
-	if _, ok := h.principal(c); !ok || !h.slot(c) {
+	sess, ok := h.principal(c)
+	if !ok || !h.acquireSlot(c, sess) {
 		return
 	}
-	defer func() { <-h.slots }()
+	defer h.releaseSlot(sess)
 	folder, ok := h.Native.folderParam(c)
 	if !ok {
 		return

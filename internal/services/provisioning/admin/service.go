@@ -281,6 +281,26 @@ type SyncDirectoryResult struct {
 	Updated   int `json:"updated"`
 	Disabled  int `json:"disabled"`
 	Unchanged int `json:"unchanged"`
+	// SkippedAdminBound counts mailboxes left untouched because an
+	// administrator profile is bound to them (never disabled by directory sync).
+	SkippedAdminBound int `json:"skipped_admin_bound,omitempty"`
+}
+
+// AdminBindingChecker is an optional Store capability used to protect
+// administrator-bound mailboxes from directory-sync deprovisioning.
+type AdminBindingChecker interface {
+	MailboxHasAdminBinding(ctx context.Context, tenantID, mailboxID int64) (bool, error)
+}
+
+// adminBoundMailbox reports whether the mailbox is admin-bound; store
+// implementations without the capability report false (legacy behavior).
+func adminBoundMailbox(ctx context.Context, st Store, tenantID, mailboxID int64) bool {
+	ac, ok := st.(AdminBindingChecker)
+	if !ok {
+		return false
+	}
+	bound, err := ac.MailboxHasAdminBinding(ctx, tenantID, mailboxID)
+	return err == nil && bound
 }
 
 // DNSVerifier checks whether a domain's verification token is published in DNS.
@@ -1208,6 +1228,11 @@ func (s *Service) SyncDirectory(ctx context.Context, p principal.Principal, in S
 			continue
 		}
 
+		// 管理员绑定的邮箱不得被目录同步停用（不可被低权限操作降级登录路径）。
+		if desiredStatus == MailboxStatusDisabled && cur.Status != MailboxStatusDisabled && adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID) {
+			res.SkippedAdminBound++
+			continue
+		}
 		if cur.DisplayName == displayName && cur.QuotaBytes == entry.QuotaBytes && cur.Status == desiredStatus {
 			res.Unchanged++
 			continue
@@ -1228,6 +1253,10 @@ func (s *Service) SyncDirectory(ctx context.Context, p principal.Principal, in S
 	if in.DisableMissing {
 		for localPart, cur := range byLocal {
 			if _, ok := seen[localPart]; ok || cur.Status == MailboxStatusDisabled {
+				continue
+			}
+			if adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID) {
+				res.SkippedAdminBound++
 				continue
 			}
 			cur.Status = MailboxStatusDisabled

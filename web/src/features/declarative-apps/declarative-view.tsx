@@ -27,9 +27,28 @@ import type { DeclarativeViewsResponse } from "./types";
  * workspace is refused (the host never navigates to arbitrary paths).
  */
 export function toWorkspaceRoute(to: string): string | null {
-  if (to === "/workspace" || to.startsWith("/workspace/")) return to;
-  if (to === "/apps" || to.startsWith("/apps/")) return `/workspace${to}`;
-  return null;
+  if (!to.startsWith("/") || to.startsWith("//")) return null;
+  // Control characters and backslashes have no place in an app-relative
+  // route and are classic parser-confusion carriers; reject them before
+  // the URL is resolved.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(to) || to.includes("\\")) return null;
+  const candidate =
+    to === "/apps" || to.startsWith("/apps/") ? `/workspace${to}` : to;
+  let url: URL;
+  try {
+    url = new URL(candidate, "http://urmail.invalid");
+  } catch {
+    return null;
+  }
+  // Check the NORMALIZED pathname: the URL parser resolves dot segments,
+  // so escapes like "/workspace/../console" (raw or percent-encoded) can
+  // no longer leave the workspace namespace. (F-a531a7a6b7)
+  const { pathname } = url;
+  if (pathname !== "/workspace" && !pathname.startsWith("/workspace/")) {
+    return null;
+  }
+  return pathname + url.search + url.hash;
 }
 
 export function declarativeViewsKey(mailbox: string, appId: string) {

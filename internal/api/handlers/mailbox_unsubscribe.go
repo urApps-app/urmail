@@ -116,6 +116,29 @@ func isPrivateOrBlockedIP(ip net.IP) bool {
 	return false
 }
 
+// validUnsubscribeHost accepts only alphanumeric ASCII hostname labels of the
+// usual length bounds (plus - and _), with no trailing dot: anything else
+// would be sent through IDNA conversion, which attacker-controlled Unicode
+// labels can turn into disproportionate CPU work.
+func validUnsubscribeHost(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for _, r := range label {
+			switch {
+			case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '-', r == '_':
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func isAllowedUnsubscribePort(port string) bool {
 	return port == "" || port == "80" || port == "443"
 }
@@ -186,6 +209,18 @@ func (h *MailboxNativeHandler) UnsubscribeMessage(c *gin.Context) {
 	rawURL := strings.TrimSpace(req.URL)
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || !isAllowedUnsubscribePort(parsed.Port()) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	// Only plain, length-bounded ASCII hostnames proceed: IDNA conversion of
+	// attacker-controlled Unicode labels is disproportionate CPU work.
+	if !validUnsubscribeHost(parsed.Hostname()) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	// Only plain, length-bounded ASCII hostnames proceed: IDNA conversion of
+	// attacker-controlled Unicode labels is disproportionate CPU work.
+	if !validUnsubscribeHost(parsed.Hostname()) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}

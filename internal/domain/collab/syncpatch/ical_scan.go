@@ -8,6 +8,7 @@ package syncpatch
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,6 +17,7 @@ import (
 const (
 	maxDocBytes  = 1 << 20
 	maxDocLines  = 20000
+	maxPhysLines = 200000
 	maxCompDepth = 4
 )
 
@@ -64,6 +66,14 @@ func parseDoc(raw []byte) (*doc, error) {
 		d.eol = "\n"
 	}
 	i := 0
+	// cur 累积当前逻辑行的展开文本，避免逐条折行字符串拼接的平方级拷贝。
+	var cur []byte
+	flushCur := func() {
+		if n := len(d.lines); n > 0 {
+			d.lines[n-1].text = string(cur)
+		}
+	}
+	phys := 0
 	for i < len(raw) {
 		next := len(raw)
 		lineEnd := len(raw)
@@ -78,17 +88,24 @@ func parseDoc(raw []byte) (*doc, error) {
 		if bytes.IndexByte(content, '\r') >= 0 {
 			return nil, errBadICS
 		}
+		phys++
+		if phys > maxPhysLines {
+			return nil, errBadICS
+		}
 		if n := len(d.lines); n > 0 && len(content) > 0 && (content[0] == ' ' || content[0] == '\t') && !d.lines[n-1].blank {
-			d.lines[n-1].text += string(content[1:])
+			cur = append(cur, content[1:]...)
 			d.lines[n-1].end = next
 		} else {
+			flushCur()
 			d.lines = append(d.lines, icsLine{start: i, end: next, blank: len(content) == 0, text: string(content)})
+			cur = append(cur[:0], content...)
 		}
 		if len(d.lines) > maxDocLines {
 			return nil, errBadICS
 		}
 		i = next
 	}
+	flushCur()
 	for k := range d.lines {
 		l := &d.lines[k]
 		if l.blank {
@@ -104,25 +121,21 @@ func parseDoc(raw []byte) (*doc, error) {
 // splitContentLine 把展开后的行拆成 name / params / value（引号内的 ':' ';' 不分隔）。
 func splitContentLine(l *icsLine) error {
 	t := l.text
-	quoted := false
-	colon := -1
-	for i := 0; i < len(t); i++ {
-		switch t[i] {
-		case '"':
-			quoted = !quoted
-		case ':':
-			if !quoted {
-				colon = i
-			}
-		}
-		if colon >= 0 {
-			break
-		}
-	}
+	// 与消费方解析器（collab.cutICalProperty）一致：反斜杠转义不参与
+	// 引号/冒号判定。若「转义感知」与「转义无感知」两种切法不一致，
+	// 扫描器与消费方会对同一行得出不同的属性视图（可绕过 ORGANIZER/
+	// ATTENDEE 锁），此类行直接判为不可补丁。
+	colon := scanColon(t, true)
 	if colon <= 0 {
 		return errBadICS
 	}
+	if scanColon(t, false) != colon {
+		return errBadICS
+	}
 	head := t[:colon]
+	if !paramSplitUnambiguous(head) {
+		return errBadICS
+	}
 	l.value = t[colon+1:]
 	name := head
 	if semi := strings.IndexByte(head, ';'); semi >= 0 {
@@ -139,6 +152,66 @@ func splitContentLine(l *icsLine) error {
 	}
 	l.name = strings.ToUpper(name)
 	return nil
+}
+
+// scanColon 返回第一个未在引号内的 ':' 下标（无则 -1）。escapeAware 为真时
+// 跳过反斜杠转义后的一个字符，语义与 collab.cutICalProperty 相同。
+func scanColon(t string, escapeAware bool) int {
+	quoted, escaped := false, false
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if escapeAware {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+		}
+		if c == '"' {
+			quoted = !quoted
+			continue
+		}
+		if c == ':' && !quoted {
+			return i
+		}
+	}
+	return -1
+}
+
+// paramSplitUnambiguous 报告 head 的 ';' 参数切分是否与转义语义无关。
+func paramSplitUnambiguous(head string) bool {
+	return slices.Equal(splitParamAt(head, true), splitParamAt(head, false))
+}
+
+// splitParamAt 按 ';' 切分 head，返回切分点下标切片；quote 感知，
+// escapeAware 控制是否跳过反斜杠转义字符。
+func splitParamAt(head string, escapeAware bool) []int {
+	var out []int
+	quoted, escaped := false, false
+	for i := 0; i < len(head); i++ {
+		c := head[i]
+		if escapeAware {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+		}
+		if c == '"' {
+			quoted = !quoted
+			continue
+		}
+		if c == ';' && !quoted {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (d *doc) buildTree() error {
@@ -236,6 +309,7 @@ func splitParams(raw string) []param {
 	var out []param
 	start := 0
 	quoted := false
+	escaped := false
 	flush := func(end int) {
 		part := raw[start:end]
 		if part == "" {
@@ -245,7 +319,16 @@ func splitParams(raw string) []param {
 		out = append(out, param{name: strings.ToUpper(name), value: value})
 	}
 	for i := 0; i < len(raw); i++ {
-		switch raw[i] {
+		c := raw[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		switch c {
 		case '"':
 			quoted = !quoted
 		case ';':

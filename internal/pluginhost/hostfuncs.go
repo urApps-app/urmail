@@ -526,8 +526,18 @@ func (e *HostEnv) gatewayAPICall(ctx context.Context, req plugingo.HostAPICallRe
 
 	if IsSyncHookContext(ctx) && method == http.MethodPost {
 		pathOnly, _, _ := strings.Cut(cleanPath, "?")
-		if strings.HasSuffix(pathOnly, "/send") && strings.Contains(pathOnly, "/mail/") {
+		// Match both the legacy /mail/.../send routes and the real gateway
+		// send route /api/plugin/v1/mailboxes/:id/send, on the raw and the
+		// gateway-decoded form of the path.
+		if syncHookBlockedSendPath(pathOnly) || syncHookBlockedSendPath(decodedPluginAPIPath(pathOnly)) {
 			return plugingo.HostAPICallResponse{Error: "re-entrant mail send is not allowed inside synchronous hooks"}
+		}
+		// The workspace REST entry point is POST-only and carries no signed
+		// call context; block it wholesale during synchronous hooks so the
+		// REST path cannot be used to dodge the /call ReadOnly gate.
+		if strings.HasPrefix(pathOnly, "/api/plugin/v1/workspace/") ||
+			strings.HasPrefix(decodedPluginAPIPath(pathOnly), "/api/plugin/v1/workspace/") {
+			return plugingo.HostAPICallResponse{Error: "workspace calls are not allowed inside synchronous hooks"}
 		}
 	}
 
@@ -594,6 +604,21 @@ func (e *HostEnv) gatewayAPICall(ctx context.Context, req plugingo.HostAPICallRe
 	}
 }
 
+// syncHookBlockedSendPath reports whether the (already decoded) request path
+// targets a gateway mail-send route during a synchronous hook.
+func syncHookBlockedSendPath(p string) bool {
+	if !strings.HasPrefix(p, "/api/plugin/v1/") || !strings.HasSuffix(p, "/send") {
+		return false
+	}
+	if strings.Contains(p, "/mail/") {
+		return true
+	}
+	// POST /api/plugin/v1/mailboxes/:id/send
+	rest := strings.TrimPrefix(p, "/api/plugin/v1/mailboxes/")
+	rest = strings.TrimSuffix(rest, "/send")
+	return rest != "" && !strings.Contains(rest, "/")
+}
+
 // decodedPluginAPIPath 返回网关解码并清理后实际路由的路径；解码失败时原样返回（调用方另行拒绝）。
 func decodedPluginAPIPath(p string) string {
 	if d, err := url.PathUnescape(p); err == nil {
@@ -608,6 +633,12 @@ func normalizePluginAPIPath(rawPath string) (string, error) {
 	}
 	if strings.Contains(rawPath, "://") {
 		return "", errors.New("absolute URLs are not allowed in host_api_call")
+	}
+	// A '#' would never reach the gateway path itself, but http.NewRequest
+	// would strip it as a fragment, so the literal-path prohibitions below
+	// (for example on /api/plugin/v1/call) could be bypassed with it.
+	if strings.Contains(rawPath, "#") {
+		return "", errors.New("URL fragments are not allowed in host_api_call")
 	}
 	pathPart, queryPart, hasQuery := strings.Cut(rawPath, "?")
 	if strings.Contains(pathPart, "..") {
@@ -700,6 +731,15 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		if timeout > 60*time.Second {
 			timeout = 60 * time.Second
 		}
+	}
+
+	// With a resolving proxy configured, the transport dials the proxy host
+	// and the proxy re-resolves the destination after the guard's one-time
+	// DNS check, which defeats SSRF protection. DNS-name destinations are
+	// therefore refused on the proxied path; IP literals were validated by
+	// the guard and cannot re-resolve.
+	if !explicitAllowed && !localAI && e.ProxyURL != "" && net.ParseIP(host) == nil {
+		return plugingo.OutboundHTTPResponse{Error: "outbound requests through the configured proxy require an IP-literal host"}
 	}
 
 	var (

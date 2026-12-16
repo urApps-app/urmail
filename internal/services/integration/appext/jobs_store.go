@@ -67,8 +67,8 @@ func (s *PGJobStore) Insert(ctx context.Context, j Job, limits JobLimits) (Job, 
 		if j.IdempotencyKey != "" {
 			// 幂等键按（应用, 邮箱）隔离：绝不返回别的邮箱的任务（M1-E 渗透测试修复，迁移 0233）。
 			existing, err := scanJob(tx.QueryRow(ctx, `SELECT `+jobColumns+` FROM integration.plugin_jobs
-				WHERE plugin_id = $1 AND idempotency_key = $2 AND COALESCE(mailbox_id, 0) = $3`,
-				j.PluginID, j.IdempotencyKey, max(j.MailboxID, 0)))
+				WHERE plugin_id = $1 AND idempotency_key = $2 AND COALESCE(mailbox_id, 0) = $3 AND tenant_id = $4`,
+				j.PluginID, j.IdempotencyKey, max(j.MailboxID, 0), j.TenantID))
 			if err == nil {
 				out, created = existing, false
 				return nil
@@ -79,7 +79,7 @@ func (s *PGJobStore) Insert(ctx context.Context, j Job, limits JobLimits) (Job, 
 		}
 		var total, perMailbox int
 		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE $2::bigint > 0 AND mailbox_id = $2)
-			FROM integration.plugin_jobs WHERE plugin_id = $1 AND `+activeJobsPredicate, j.PluginID, j.MailboxID).Scan(&total, &perMailbox); err != nil {
+			FROM integration.plugin_jobs WHERE plugin_id = $1 AND tenant_id = $3 AND `+activeJobsPredicate, j.PluginID, j.MailboxID, j.TenantID).Scan(&total, &perMailbox); err != nil {
 			return err
 		}
 		if total >= limits.MaxJobsPerApp {
@@ -190,9 +190,15 @@ func (s *PGJobStore) Claim(ctx context.Context, now time.Time, limits JobLimits,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// 候选窗口排除已达并发上限的应用：单个应用的积压不能把窗口内的位置
+	// 全部占掉，否则其他应用的任务会一直得不到认领（饥饿）。
 	rows, err := tx.Query(ctx, `SELECT id, plugin_id FROM integration.plugin_jobs
 		WHERE status = 'queued' AND run_at <= $1 AND NOT public.urmail_restore_quarantine_active()
-		ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`, now, batch*4)
+		  AND plugin_id NOT IN (
+		    SELECT plugin_id FROM integration.plugin_jobs
+		     WHERE status = 'running' AND lease_until > $1
+		     GROUP BY plugin_id HAVING count(*) >= $3)
+		ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`, now, batch*4, limits.MaxRunningPerApp)
 	if err != nil {
 		return nil, err
 	}

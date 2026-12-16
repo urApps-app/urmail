@@ -1781,6 +1781,23 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 			return err
 		}
 
+		// 撤销/断开后的令牌不得再建立链接：绑定令牌只有在邮箱对该应用的
+		// 授权仍然有效（未撤销且已加入工作台）时才能消费。
+		var grantActive bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM integration.mailbox_plugin_grants
+				 WHERE tenant_id = $1 AND mailbox_id = $2 AND plugin_id = $3
+				   AND revoked_at IS NULL AND added_to_workspace = true
+			)`,
+			tok.TenantID, tok.MailboxID, tok.PluginID,
+		).Scan(&grantActive); err != nil {
+			return err
+		}
+		if !grantActive {
+			return ErrBindTokenInvalid
+		}
+
 		var hasDefault bool
 		if err := tx.QueryRow(ctx,
 			`SELECT EXISTS(

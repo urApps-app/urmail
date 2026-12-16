@@ -18,6 +18,12 @@ export interface NoteEditorProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
+  /**
+   * Render the preview in strict mode (no remote images). Required for
+   * notes that may have been authored by someone else, so a shared note
+   * cannot embed tracking pixels. (F-46846d0e49)
+   */
+  strictPreview?: boolean;
   /** Optional linked-tasks / linked-emails bar rendered inside the full-width document header. */
   linksSlot?: ReactNode;
 }
@@ -31,6 +37,7 @@ export function NoteEditor({
   textareaRef,
   onTitleChange,
   onContentChange,
+  strictPreview = false,
   linksSlot,
 }: NoteEditorProps) {
   const { t } = useTranslation();
@@ -105,6 +112,7 @@ export function NoteEditor({
               <MarkdownPreview
                 content={previewContent}
                 emptyText={t("workspace.notes.preview_empty")}
+                strict={strictPreview}
               />
             </div>
           </div>

@@ -80,6 +80,11 @@ func InvitationICS(inv Invitation) (string, error) {
 		for i := range event.Overrides {
 			event.Overrides[i].Status = statusCancelled
 		}
+	} else {
+		// METHOD:REQUEST invitations always announce NEEDS-ACTION for every
+		// invitee: stored PARTSTAT values are the attendees' answers, never
+		// something the organizer can pre-fill on their behalf.
+		event.AttendeeStatus = nil
 	}
 	body, err := ICalendar(event)
 	if err != nil {

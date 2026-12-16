@@ -10,7 +10,10 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { WorkspaceAppFrame } from "./workspace-app-frame";
+import {
+  executeWorkspaceFrameAction,
+  WorkspaceAppFrame,
+} from "./workspace-app-frame";
 import {
   isSettingsOnlyWorkspaceApp,
   WorkspaceAppsPage,
@@ -19,6 +22,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   mailboxRequest: vi.fn(),
+  saveDraft: vi.fn(),
   getMailboxAddress: vi.fn(() => "alice@acme.test"),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -36,6 +40,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/features/mailbox/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
+  saveDraft: mocks.saveDraft,
   getMailboxAddress: mocks.getMailboxAddress,
 }));
 
@@ -283,6 +288,7 @@ describe("WorkspaceAppsPage", () => {
 describe("WorkspaceAppFrame", () => {
   beforeEach(() => {
     mocks.mailboxRequest.mockReset();
+    mocks.saveDraft.mockReset();
     document.documentElement.style.setProperty("--primary", "220 90% 56%");
     document.documentElement.classList.remove("dark");
   });
@@ -465,6 +471,171 @@ describe("WorkspaceAppFrame", () => {
         "*",
       );
     });
+  });
+
+  it("gates openComposer draft saves behind a user gesture (F-631f86a045)", async () => {
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/index.html" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "null",
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-compose",
+          method: "openComposer",
+          params: { body: "scripted draft without any gesture" },
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "req-compose",
+          error: expect.objectContaining({
+            code: "USER_ACTIVATION_REQUIRED",
+          }),
+        }),
+        "*",
+      );
+    });
+    // No server write was attempted.
+    expect(mocks.mailboxRequest).not.toHaveBeenCalled();
+  });
+
+  it("allows an openComposer draft save with a recent in-frame gesture (F-631f86a045)", async () => {
+    mocks.mailboxRequest.mockResolvedValue({
+      saved: true,
+      uid: 7,
+      name_enc: "ZGF0YQ==",
+      uid_validity: 1,
+    });
+    const navigate = vi.fn();
+    render(
+      <WorkspaceAppFrame
+        pluginId="urmail-ai"
+        entry="ui/index.html"
+        onAction={(method, params) =>
+          executeWorkspaceFrameAction(method, params, navigate)
+        }
+      />,
+    );
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    // Simulate the gesture gates: jsdom has no UserActivation API, so
+    // stub it and put focus inside the iframe (the host blur records the
+    // trusted-gesture timestamp used by the fallback path).
+    Object.defineProperty(navigator, "userActivation", {
+      value: { isActive: true, hasBeenActive: true },
+      configurable: true,
+    });
+    iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "null",
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-compose-ok",
+          method: "openComposer",
+          params: { body: "draft written by a real click" },
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "draft written by a real click" }),
+      );
+    });
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "req-compose-ok",
+          result: expect.objectContaining({ ok: true }),
+        }),
+        "*",
+      );
+    });
+    Object.defineProperty(navigator, "userActivation", {
+      value: undefined,
+      configurable: true,
+    });
+  });
+
+  it("drops async bridge replies after an app switch (X-e9ecff2838)", async () => {
+    let resolveRpc: (value: unknown) => void = () => {};
+    mocks.mailboxRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRpc = resolve;
+        }),
+    );
+
+    const { rerender } = render(
+      <WorkspaceAppFrame pluginId="plugin-a" entry="ui/index.html" />,
+    );
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-plugin-a",
+    ) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    // Plugin A issues an async rpc request…
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "null",
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-a",
+          method: "rpc",
+          params: { method: "GET", path: "/items" },
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalled();
+    });
+
+    // …the user switches apps; the iframe ELEMENT persists (same component
+    // instance, src changes), so the WindowProxy would deliver plugin A's
+    // late reply into plugin B's document.
+    rerender(<WorkspaceAppFrame pluginId="plugin-b" entry="ui/index.html" />);
+    resolveRpc({ secret: "plugin-a-data" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(postMessageSpy).not.toHaveBeenCalled();
   });
 
   it("pushes themeChanged on iframe load and on root/head theme mutations", async () => {

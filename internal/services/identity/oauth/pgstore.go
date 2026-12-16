@@ -421,11 +421,13 @@ func (s *PGStore) MarkTokenRotated(ctx context.Context, id int64, rotatedAt time
 	if s == nil || s.pool == nil {
 		return errors.New("oauth: nil pgx pool")
 	}
+	// 条件更新保证轮换是单次原子操作：并发重放只有一个请求能置位
+	// rotated_at，另一个请求影响行数为 0（由调用方按重用处理）。
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE identity.oauth_tokens
 		 SET rotated_at = $2,
 		     revoked_at = COALESCE(revoked_at, $2)
-		 WHERE id = $1`,
+		 WHERE id = $1 AND rotated_at IS NULL AND revoked_at IS NULL`,
 		id, rotatedAt,
 	)
 	if err != nil {

@@ -243,8 +243,13 @@ func TestStepUpRequiresMailboxMFAWhenUserCopyIsStale(t *testing.T) {
 		t.Fatalf("mailbox TOTP did not satisfy step-up: status=%d body=%v", code, body)
 	}
 	tok, _ := body["step_up_token"].(string)
-	if method, ok := ValidateStepUpToken(uid, tok); !ok || method != "totp" {
+	// The token is bound to the console session that requested it ("current"
+	// in this fixture).
+	if method, ok := ValidateStepUpToken(uid, "current", tok); !ok || method != "totp" {
 		t.Fatalf("step-up token method=%q ok=%v", method, ok)
+	}
+	if _, ok := ValidateStepUpToken(uid, "", tok); ok {
+		t.Fatal("step-up token accepted without its bound session")
 	}
 }
 

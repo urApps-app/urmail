@@ -312,7 +312,9 @@ func reserve(ctx context.Context, q *store.Queries, r RunRequest, key, opID, has
 		if !limits.Initialized {
 			return ErrBudgetImport
 		}
-		if limits.CostMicros > 0 && !res.CostKnown {
+		// cost_known=true 搭配 0 上限不构成可用预算约束：公司限额存在时必须
+		// 提供一个正的成本上界，否则预算检查形同虚设。
+		if limits.CostMicros > 0 && (!res.CostKnown || res.MaxCostMicros <= 0) {
 			return ErrBudget
 		}
 		hold.CallLimit, hold.TokenLimit, hold.CostLimit = limits.Calls, limits.Tokens, limits.CostMicros
@@ -356,6 +358,10 @@ func validCompletedReceipt(op store.WorkspaceAiOperations, r Receipt) bool {
 		return false
 	}
 	if op.HeldCostMicros > 0 && r.CostMicros > op.HeldCostMicros {
+		return false
+	}
+	// 零成本上界（held=0）的操作不允许结算任何正成本：上界就是 0。
+	if op.HeldCostMicros == 0 && r.CostMicros > 0 {
 		return false
 	}
 	return true

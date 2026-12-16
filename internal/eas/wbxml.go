@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // WBXML token values shared by all code pages.
@@ -127,8 +128,19 @@ func Encode(root *Node) []byte {
 			out = append(out, n.Opaque...)
 			out = append(out, tokenEnd)
 		case n.Text != "":
+			// A 0x00 byte would terminate the inline string early and let the
+			// following bytes be read as WBXML tokens; strip NULs first.
+			text := n.Text
+			if strings.IndexByte(text, 0x00) >= 0 {
+				text = strings.Map(func(r rune) rune {
+					if r == 0 {
+						return -1
+					}
+					return r
+				}, text)
+			}
 			out = append(out, n.Token|contentFlag, tokenInlineStr)
-			out = append(out, n.Text...)
+			out = append(out, text...)
 			out = append(out, 0x00, tokenEnd)
 		default:
 			// Empty element: bare token without the content flag.

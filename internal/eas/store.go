@@ -36,6 +36,16 @@ type Folder struct {
 // ErrNotFound marks a missing device or snapshot row.
 var ErrNotFound = errors.New("eas: not found")
 
+const (
+	// maxEASDevicesPerMailbox caps the distinct device rows a single mailbox
+	// can accumulate, so arbitrary DeviceId values cannot grow the table
+	// without bound.
+	maxEASDevicesPerMailbox = 20
+	// easDeviceStaleAfter prunes devices that have not been seen for this
+	// long before the row-count cap is enforced.
+	easDeviceStaleAfter = 90 * 24 * time.Hour
+)
+
 // UpsertDevice stores or refreshes device state for this mailbox only. The
 // MailboxTx scope makes cross-mailbox writes impossible (RLS + predicates).
 func UpsertDevice(ctx context.Context, pool *db.Pool, sess Session, d Device) error {
@@ -44,6 +54,30 @@ func UpsertDevice(ctx context.Context, pool *db.Pool, sess Session, d Device) er
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Prune long-inactive devices, then keep the row count per mailbox under
+	// the cap: when this device is new and the mailbox is full, evict the
+	// least recently seen rows first.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM mailbox_eas_devices
+		   WHERE tenant_id = current_setting('urmail.tenant_id')::bigint
+		     AND mailbox_id = current_setting('urmail.mailbox_id')::bigint
+		     AND last_seen_at < now() - $1::interval`, easDeviceStaleAfter); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM mailbox_eas_devices
+		   WHERE tenant_id = current_setting('urmail.tenant_id')::bigint
+		     AND mailbox_id = current_setting('urmail.mailbox_id')::bigint
+		     AND device_id <> $1
+		     AND device_id NOT IN (
+		       SELECT device_id FROM mailbox_eas_devices
+		        WHERE tenant_id = current_setting('urmail.tenant_id')::bigint
+		          AND mailbox_id = current_setting('urmail.mailbox_id')::bigint
+		          AND device_id <> $1
+		        ORDER BY last_seen_at DESC
+		        LIMIT $2)`, d.DeviceID, maxEASDevicesPerMailbox-1); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO mailbox_eas_devices
 			   (tenant_id, mailbox_id, device_id, protocol_version, user_agent,

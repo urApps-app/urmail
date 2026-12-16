@@ -797,13 +797,25 @@ func (c *pgPublisherRevocationChecker) IsPublisherRevoked(ctx context.Context, p
 	return revoked, nil
 }
 
+// isHostReservedKVKey reports keys the host itself owns (_bind_secret:*) that
+// must never be exposed or writable through the plugin KV API.
+func isHostReservedKVKey(key string) bool {
+	return strings.HasPrefix(key, "_bind_secret:")
+}
+
 func (s *pgPluginHostStore) ListKV(ctx context.Context, pluginID, prefix string) ([]PluginKVEntry, error) {
+	if isHostReservedKVKey(prefix) {
+		return nil, nil
+	}
 	recs, err := s.plugins.KVList(ctx, pluginID, prefix, 100)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]PluginKVEntry, 0, len(recs))
 	for _, r := range recs {
+		if isHostReservedKVKey(r.Key) {
+			continue
+		}
 		out = append(out, PluginKVEntry{
 			Key:       r.Key,
 			ExpiresAt: r.ExpiresAt,
@@ -813,6 +825,9 @@ func (s *pgPluginHostStore) ListKV(ctx context.Context, pluginID, prefix string)
 }
 
 func (s *pgPluginHostStore) GetKV(ctx context.Context, pluginID, key string) (PluginKVEntry, error) {
+	if isHostReservedKVKey(key) {
+		return PluginKVEntry{}, ErrPluginNotFound
+	}
 	rec, err := s.plugins.KVGet(ctx, pluginID, key)
 	if err != nil {
 		return PluginKVEntry{}, ErrPluginNotFound
@@ -825,6 +840,9 @@ func (s *pgPluginHostStore) GetKV(ctx context.Context, pluginID, key string) (Pl
 }
 
 func (s *pgPluginHostStore) PutKV(ctx context.Context, pluginID, key string, value []byte, ttlSeconds *int64) error {
+	if isHostReservedKVKey(key) {
+		return errors.New("kv key is host-reserved")
+	}
 	var ttl int64
 	if ttlSeconds != nil {
 		ttl = *ttlSeconds
@@ -833,6 +851,9 @@ func (s *pgPluginHostStore) PutKV(ctx context.Context, pluginID, key string, val
 }
 
 func (s *pgPluginHostStore) DeleteKV(ctx context.Context, pluginID, key string) error {
+	if isHostReservedKVKey(key) {
+		return errors.New("kv key is host-reserved")
+	}
 	return s.plugins.KVDelete(ctx, pluginID, key)
 }
 
@@ -1441,8 +1462,28 @@ type pgSuppressionChecker struct {
 	pool *pgxpool.Pool
 }
 
-func (c *pgSuppressionChecker) IsSuppressed(_ context.Context, _ int64, _ string) (bool, error) {
-	return false, nil
+// IsSuppressed reports whether the normalized recipient address is on the
+// tenant's suppression list. A lookup failure is an error, never a silent
+// "not suppressed".
+func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64, recipient string) (bool, error) {
+	if c == nil || c.pool == nil {
+		return false, errors.New("suppression checker unavailable")
+	}
+	email := strings.ToLower(strings.TrimSpace(recipient))
+	if email == "" {
+		return false, errors.New("suppression check requires a recipient address")
+	}
+	var suppressed bool
+	err := c.pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM marketing_suppressions
+			 WHERE tenant_id = $1 AND email = $2
+		)`, tenantID, email,
+	).Scan(&suppressed)
+	if err != nil {
+		return false, err
+	}
+	return suppressed, nil
 }
 
 type pgSendQuotaLimiter struct {
@@ -1996,12 +2037,17 @@ func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http
 			if body.Admin.IsSuperAdmin {
 				role = "platform_admin"
 			}
+			// 回退解析器同样必须携带管理员的 RBAC 主体字段，否则本地解析器
+			// 不可用时，域受限管理员会被当成全租户管理员。
 			return &principal.Principal{
-				TenantID: tenantID,
-				UserID:   body.User.ID,
-				Role:     role,
-				AuthType: principal.AuthTypeSession,
-				Scopes:   rbac.AllowedOpenAPIScopes(body.Admin.IsSuperAdmin, body.Admin.Permissions),
+				TenantID:         tenantID,
+				UserID:           body.User.ID,
+				Role:             role,
+				AuthType:         principal.AuthTypeSession,
+				IsSuperAdmin:     body.Admin.IsSuperAdmin,
+				DomainScope:      body.Admin.DomainScope,
+				AllowedDomainIDs: append([]int64(nil), body.Admin.AllowedDomainIDs...),
+				Scopes:           rbac.AllowedOpenAPIScopes(body.Admin.IsSuperAdmin, body.Admin.Permissions),
 			}, nil
 		}
 		if body.IsAdmin {

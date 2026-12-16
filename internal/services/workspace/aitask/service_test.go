@@ -302,8 +302,14 @@ func TestValidCompletedReceiptCostCap(t *testing.T) {
 	}
 	zeroCapOp := baseOp
 	zeroCapOp.HeldCostMicros = 0
-	if !validCompletedReceipt(zeroCapOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 25}) {
-		t.Fatal("expected HeldCostMicros == 0 to allow reported CostMicros within maxAmount")
+	// P2/P3 audit fix (F-6bcda64580): a zero held cost bound is a real cap of
+	// zero — a completed receipt may not report any positive cost against it,
+	// otherwise a known-zero bound would bypass the company cost budget.
+	if validCompletedReceipt(zeroCapOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 25}) {
+		t.Fatal("expected HeldCostMicros == 0 to reject any positive reported CostMicros")
+	}
+	if !validCompletedReceipt(zeroCapOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 0}) {
+		t.Fatal("expected HeldCostMicros == 0 to allow a zero reported CostMicros")
 	}
 }
 

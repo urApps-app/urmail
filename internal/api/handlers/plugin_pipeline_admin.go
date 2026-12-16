@@ -112,6 +112,9 @@ func (h *PluginPipelineHandler) load(c *gin.Context) (*pipeline.Service, plugin.
 
 // Get 返回应用的管线声明、设置与最近 24 小时统计。
 func (h *PluginPipelineHandler) Get(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	svc, rec, ok := h.load(c)
 	if !ok {
 		return
@@ -121,7 +124,7 @@ func (h *PluginPipelineHandler) Get(c *gin.Context) {
 		pipelineAbort(c, http.StatusInternalServerError, "failed to load pipeline settings")
 		return
 	}
-	stats, err := svc.Tasks.Stats(c.Request.Context(), rec.ID, time.Now().UTC())
+	stats, err := svc.Tasks.Stats(c.Request.Context(), rec.ID, serviceGrantTenant(c), time.Now().UTC())
 	if err != nil {
 		pipelineAbort(c, http.StatusInternalServerError, "failed to load pipeline stats")
 		return
@@ -204,6 +207,9 @@ func (h *PluginPipelineHandler) Requeue(c *gin.Context) {
 
 // Findings 返回当前租户内该应用最近的附件扫描发现。
 func (h *PluginPipelineHandler) Findings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	svc, rec, ok := h.load(c)
 	if !ok {
 		return
@@ -234,7 +240,7 @@ func (h *PluginPipelineHandler) requireTenantAdminStepUp(c *gin.Context) bool {
 		verifier = NewLocalStepUpVerifier()
 	}
 	userID, _ := middleware.GetUserID(c)
-	if _, err := verifier(WithStepUpUserID(c.Request.Context(), userID), c.Request, tok); err != nil {
+	if _, err := verifier(WithStepUpSessionID(WithStepUpUserID(c.Request.Context(), userID), currentPanelSessionID(c)), c.Request, tok); err != nil {
 		authError(c, http.StatusForbidden, "STEP_UP_INVALID")
 		return false
 	}
@@ -272,6 +278,9 @@ func (h *PluginPipelineHandler) ExportTargets(c *gin.Context) {
 
 // ListExports 返回本租户的导出作业。
 func (h *PluginPipelineHandler) ListExports(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	svc := h.service()
 	if svc == nil {
 		pipelineAbort(c, http.StatusServiceUnavailable, "pipeline unavailable")

@@ -478,10 +478,24 @@ func (l *loginLimiter) reset(key string) {
 }
 
 // ipKeyFromLimiterKey turns "ip|email" into "ip|ip"; the login key already
-// starts with the client address.
+// starts with the client address. Unified-login keys ("unified|ip|address")
+// map to their own per-IP bucket ("unified-ip|ip") instead of collapsing
+// every unified attempt into one shared "ip|unified" bucket.
 func ipKeyFromLimiterKey(limiterKey string) string {
+	if rest, ok := strings.CutPrefix(limiterKey, "unified|"); ok {
+		if i := strings.IndexByte(rest, '|'); i >= 0 {
+			return "unified-ip|" + rest[:i]
+		}
+		return "unified-ip|" + rest
+	}
 	if i := strings.IndexByte(limiterKey, '|'); i >= 0 {
 		return "ip|" + limiterKey[:i]
 	}
 	return "ip|" + limiterKey
+}
+
+var passwordChangeAttempts = newLoginLimiter()
+
+func passwordChangeKey(userID int64) string {
+	return "password-change|" + strconv.FormatInt(userID, 10)
 }

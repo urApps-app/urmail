@@ -310,6 +310,11 @@ func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
 
 // IssueCertificate creates or updates a TLS certificate record and issues it via agentd.
 func (h *SystemCertificateHandler) IssueCertificate(c *gin.Context) {
+	// Certificates are tenant-wide resources; a selected-domain admin must not
+	// issue them for domains outside its scope.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -432,6 +437,9 @@ func (h *SystemCertificateHandler) IssueCertificate(c *gin.Context) {
 // UploadCertificate validates a PEM certificate + private key pair, stores it
 // encrypted, and installs it to disk via agentd.
 func (h *SystemCertificateHandler) UploadCertificate(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -544,6 +552,9 @@ func (h *SystemCertificateHandler) UploadCertificate(c *gin.Context) {
 
 // RenewCertificate triggers immediate renewal of a managed ACME certificate.
 func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -591,6 +602,9 @@ func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
 
 // RenewDomainCertificate triggers renewal of a system-managed panel or mail-domain certificate.
 func (h *SystemCertificateHandler) RenewDomainCertificate(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	var input struct {
 		Domain string `json:"domain"`
 	}

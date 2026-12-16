@@ -27,6 +27,10 @@ import (
 // styleTagRE captures the body of one <style> element.
 var styleTagRE = regexp.MustCompile(`(?is)(<style[^>]*>)(.*?)(</style>)`)
 
+// externalStylesheetRefRE matches sender-controlled external stylesheet
+// references: <link> elements (any relation) and @import at-rules.
+var externalStylesheetRefRE = regexp.MustCompile(`(?is)<link\b[^>]*>|@import\b[^;{]*;`)
+
 // InlineCSS inlines the document's <style> rules for the reading bucket
 // (desktop / mobile / tablet, empty = desktop) and the requested color
 // scheme (empty = browser preference; the media evaluation then leaves
@@ -35,6 +39,12 @@ var styleTagRE = regexp.MustCompile(`(?is)(<style[^>]*>)(.*?)(</style>)`)
 // error the input comes back unchanged — the sanitizer's whole-attribute
 // behavior of dropping styles remains the safe fallback.
 func InlineCSS(doc string, bucket string, scheme ColorScheme) string {
+	// Size cap before any parsing or regex work: the sanitizer's own
+	// MaxHTMLBytes cap applies later, but InlineCSS runs first and must not
+	// amplify a document the sanitizer would refuse anyway.
+	if len(doc) > MaxHTMLBytes {
+		return doc
+	}
 	if !strings.Contains(doc, "<style") {
 		return doc
 	}
@@ -48,6 +58,11 @@ func InlineCSS(doc string, bucket string, scheme ColorScheme) string {
 		}
 		return parts[1] + css + parts[3]
 	})
+	// External stylesheet references must never reach premailer: it runs
+	// before sanitization, so a sender-controlled <link> or @import could
+	// turn the server into an SSRF client. Strip them first; the sanitizer
+	// would drop the elements anyway, and no fetch callback is provided.
+	doc = externalStylesheetRefRE.ReplaceAllString(doc, "")
 	prem, err := premailer.NewPremailerFromBytes([]byte(doc), &premailer.Options{
 		RemoveClasses:     false,
 		CssToAttributes:   false,

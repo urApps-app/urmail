@@ -28,6 +28,28 @@ interface WidgetData {
   items?: { title: string; count?: number; icon?: string; link?: string }[];
 }
 
+/** Polling bounds for plugin-provided widgets. */
+const WIDGET_REFRESH_MIN_SECONDS = 15;
+const WIDGET_REFRESH_MAX_SECONDS = 3600;
+
+/**
+ * Clamp a plugin-controlled refresh_seconds into a safe polling interval:
+ * a value of 1 would poll every second and a value above ~2^31 ms overflows
+ * the browser timer delay down to ~0, both letting one widget manifest
+ * monopolize the browser, the API and the plugin host. (F-4b2c8ef472)
+ */
+export function clampedWidgetRefreshMs(
+  refreshSeconds: number | undefined | null,
+): number | false {
+  const raw = Number(refreshSeconds);
+  if (!Number.isFinite(raw) || raw <= 0) return false;
+  const clamped = Math.min(
+    WIDGET_REFRESH_MAX_SECONDS,
+    Math.max(WIDGET_REFRESH_MIN_SECONDS, Math.floor(raw)),
+  );
+  return clamped * 1000;
+}
+
 function ProviderWidgetCard({
   widget,
   mailbox,
@@ -48,9 +70,7 @@ function ProviderWidgetCard({
         `/api/v1/workspace/widgets/${encodeURIComponent(widget.plugin_id)}/${encodeURIComponent(widget.id)}`,
         { signal },
       ),
-    refetchInterval: widget.refresh_seconds
-      ? widget.refresh_seconds * 1000
-      : false,
+    refetchInterval: clampedWidgetRefreshMs(widget.refresh_seconds),
     retry: false,
   });
   const data = query.isError ? undefined : query.data;

@@ -226,7 +226,7 @@ func (m *ApplyManager) issueACMEOrder(
 	if order.Status != acme.StatusReady && order.Status != acme.StatusValid {
 		for _, authzURL := range order.AuthzURLs {
 			if source == "acme_dns01" {
-				if err := m.fulfillDNS01Authorization(ctx, client, authzURL, platformCredID); err != nil {
+				if err := m.fulfillDNS01Authorization(ctx, client, authzURL, platformCredID, domains); err != nil {
 					return nil, err
 				}
 			} else {
@@ -261,6 +261,7 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 	client *acme.Client,
 	authzURL string,
 	platformCredID pgtype.Int8,
+	requestedDomains []string,
 ) error {
 	if !platformCredID.Valid || m.pool == nil {
 		return fmt.Errorf("dns-01 requires a platform DNS credential")
@@ -271,6 +272,14 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 	}
 	if authz.Status == acme.StatusValid {
 		return nil
+	}
+	// The authorization identifier comes from the ACME server response and is
+	// used to pick the DNS zone and record name below with the platform DNS
+	// credential; it must be one of the domains actually requested, or a
+	// forged authorization could make the agent write records into another
+	// zone.
+	if !authorizationIdentifierRequested(authz.Identifier.Value, requestedDomains) {
+		return fmt.Errorf("acme authorization identifier %q is not part of the requested order", authz.Identifier.Value)
 	}
 	var challenge *acme.Challenge
 	for _, ch := range authz.Challenges {
@@ -337,6 +346,28 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 		return fmt.Errorf("wait for dns-01 authorization: %w", err)
 	}
 	return nil
+}
+
+// authorizationIdentifierRequested reports whether the authorization
+// identifier matches one of the requested order domains, comparing
+// case-insensitively without trailing dots and treating a wildcard request
+// ("*.example.com") as covering its base identifier.
+func authorizationIdentifierRequested(ident string, domains []string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		s = strings.TrimPrefix(s, "*.")
+		return strings.TrimSuffix(s, ".")
+	}
+	id := norm(ident)
+	if id == "" {
+		return false
+	}
+	for _, d := range domains {
+		if norm(d) == id {
+			return true
+		}
+	}
+	return false
 }
 
 func waitForDNS01Propagation(ctx context.Context, recordName, expectedTXT string, timeout time.Duration) {

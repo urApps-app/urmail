@@ -1370,7 +1370,35 @@ func eventFrom(c *gin.Context, req eventRequest) (collab.Event, bool) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return collab.Event{}, false
 	}
+	selfAddress := ""
+	if sess, ok := middleware.GetMailboxSession(c); ok {
+		selfAddress = sess.Address
+	}
+	event = restrictAttendeeStatusToSelf(event, selfAddress)
 	return event, true
+}
+
+// restrictAttendeeStatusToSelf keeps caller-supplied PARTSTAT values only for
+// the authenticated mailbox. Every other attendee's answer must arrive via
+// METHOD:REPLY, so a forged status can never be stored or re-emitted in
+// invitations.
+func restrictAttendeeStatusToSelf(event collab.Event, selfAddress string) collab.Event {
+	if len(event.AttendeeStatus) == 0 {
+		return event
+	}
+	self := strings.ToLower(strings.TrimSpace(selfAddress))
+	kept := make(map[string]string, 1)
+	for email, state := range event.AttendeeStatus {
+		if email == self {
+			kept[email] = state
+		}
+	}
+	if len(kept) == 0 {
+		event.AttendeeStatus = nil
+	} else {
+		event.AttendeeStatus = kept
+	}
+	return event
 }
 
 func eventWindow(c *gin.Context) (time.Time, time.Time, bool) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,10 +17,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/backupauto"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
@@ -357,6 +360,12 @@ func (h *BackupOffsiteAdminHandler) Put(c *gin.Context) {
 // endpoint-level error detail; credential values never appear because the
 // transport contract keeps them out of URIs and error strings.
 func (h *BackupOffsiteAdminHandler) TestConnection(c *gin.Context) {
+	// Probing an arbitrary endpoint is a manage-level capability: a read-only
+	// backup admin must not be able to turn the server into a port scanner.
+	if !middleware.HasPermission(c, rbac.PermBackupManage) {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return
+	}
 	if h.Secrets == nil {
 		authError(c, 503, "SECRETS_UNCONFIGURED")
 		return
@@ -400,6 +409,24 @@ func (h *BackupOffsiteAdminHandler) TestConnection(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"ok": false, "error": "invalid destination or credentials"})
 		return
+	}
+	if rawEndpoint := destination.Endpoint; rawEndpoint != "" {
+		host := rawEndpoint
+		if u, parseErr := url.Parse(rawEndpoint); parseErr == nil && u.Host != "" {
+			host = u.Hostname()
+		} else if h, _, splitErr := net.SplitHostPort(rawEndpoint); splitErr == nil {
+			host = h
+		}
+		if host != "" {
+			if addrs, lookupErr := net.LookupHost(host); lookupErr == nil {
+				for _, addr := range addrs {
+					if ip := net.ParseIP(addr); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsPrivate() || ip.IsUnspecified()) {
+						c.JSON(http.StatusOK, gin.H{"ok": false, "error": "endpoint resolves to a private or loopback address"})
+						return
+					}
+				}
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), probeTimeout)
 	defer cancel()

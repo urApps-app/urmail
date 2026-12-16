@@ -102,10 +102,13 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 					-- granted content access (and whose content scope is still approved).
 					'attachment_content', (h.stage = 'attachment.scan@1'
 						AND 'attachment:scan_content' = ANY(COALESCE(p.approved_scopes, '{}'))
-						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false))
+						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false)
+						AND 'attachment_scan' = ANY(COALESCE((SELECT st.stages FROM integration.plugin_pipeline_settings st WHERE st.plugin_id = p.id), '{}')))
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
+				  -- 管理员未启用 attachment_scan 阶段时，attachment.scan@1 钩子不进入宿主调度。
+				  AND (h.stage <> 'attachment.scan@1' OR 'attachment_scan' = ANY(COALESCE((SELECT st.stages FROM integration.plugin_pipeline_settings st WHERE st.plugin_id = p.id), '{}')))
 			), '[]'::json)::text,
 			COALESCE(p.approved_backend_hooks, '[]'::jsonb)::text,
 			COALESCE(p.oauth_client_id, ''),
@@ -597,6 +600,7 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 	if w.scheduler != nil {
 		w.scheduler.Sync()
 	}
+	w.manager.MarkLoaded()
 	return nil
 }
 

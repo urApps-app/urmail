@@ -147,6 +147,13 @@ export interface PermissionDiff {
   added_routes?: string[];
   added_provider_access?: string[];
   elevated_hooks?: string[];
+  /** M1 expansion categories (EX-14): every one of these requires re-approval. */
+  added_published_events?: string[];
+  added_provides?: string[];
+  added_requires?: string[];
+  /** M2 declarative-app expansion categories (EX-08). */
+  added_collections?: string[];
+  added_declarative_ops?: string[];
 }
 
 export interface HookStageSafeMode {

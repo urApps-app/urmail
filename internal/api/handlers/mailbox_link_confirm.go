@@ -35,18 +35,42 @@ func (h *MailboxNativeHandler) LinkConfirm(c *gin.Context) {
 		return
 	}
 	target, err := url.Parse(payload.URL)
-	if err != nil || !linkconfirm.NeedsConfirm(payload.URL) {
+	if err != nil || !linkconfirm.NeedsConfirm(payload.URL) || target.Hostname() == "" {
 		h.linkConfirmError(c, http.StatusBadRequest)
 		return
 	}
 	switch c.Request.Method {
 	case http.MethodPost:
+		if !linkConfirmPOSTAllowed(c) {
+			h.linkConfirmError(c, http.StatusForbidden)
+			return
+		}
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")
 		c.Redirect(http.StatusFound, payload.URL)
 	default:
 		h.linkConfirmPage(c, payload, target, token)
 	}
+}
+
+// linkConfirmPOSTAllowed rejects cross-site POSTs: the redirect must only
+// follow the reader's own click-through from the same-origin confirmation
+// page, never a form posted from attacker-controlled content.
+func linkConfirmPOSTAllowed(c *gin.Context) bool {
+	if site := strings.TrimSpace(c.GetHeader("Sec-Fetch-Site")); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	origin := strings.TrimSpace(c.GetHeader("Origin"))
+	if origin == "" {
+		// Same-origin form POSTs may omit Origin; Sec-Fetch-Site above already
+		// rejected explicit cross-site context.
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Host == c.Request.Host
 }
 
 func (h *MailboxNativeHandler) linkConfirmError(c *gin.Context, status int) {
@@ -103,7 +127,13 @@ func (h *MailboxNativeHandler) linkConfirmPage(c *gin.Context, payload linkconfi
 // absolute http(s) href into a same-origin confirmation URL. A signing
 // failure drops the href: there is no direct-URL fallback.
 func (h *MailboxNativeHandler) linkConfirmRewriter(mailboxID int64, uid uint32, from, subject string) func(string) (string, bool) {
-	signer := linkconfirm.NewSigner(h.RenderKey)
+	return newLinkConfirmRewriter(h.RenderKey, mailboxID, uid, from, subject)
+}
+
+// newLinkConfirmRewriter is the shared link-confirmation hook used by both
+// the native reader and the plugin internal mail reader.
+func newLinkConfirmRewriter(renderKey []byte, mailboxID int64, uid uint32, from, subject string) func(string) (string, bool) {
+	signer := linkconfirm.NewSigner(renderKey)
 	return func(href string) (string, bool) {
 		if !linkconfirm.NeedsConfirm(href) {
 			return "", false

@@ -43,6 +43,7 @@ import {
 } from "./api";
 import { NoteEditor } from "./note-editor";
 import { NoteLinks } from "./note-links";
+import { consumeNotesNewIntent } from "./notes-new-intent";
 import {
   BTN_PRIMARY_LG,
   BTN_SECONDARY,
@@ -169,10 +170,25 @@ function NotesPageDefault() {
   const newNoteParamConsumedRef = useRef(false);
   const syncedNoteIdRef = useRef<number | null>(null);
 
+  // Preview markdown in strict (no-remote-image) mode unless this viewer
+  // verifiably authored the note in this browser session: another member's
+  // shared note must not be able to load attacker image URLs and leak the
+  // viewer's IP / view time. Unknown authorship fails closed (strict).
+  // (F-46846d0e49)
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selectedNoteId) ?? null,
     [notes, selectedNoteId],
   );
+
+  const strictPreview = useMemo(() => {
+    if (!selectedNote) return false;
+    const space = spaces.find((s) => s.id === selectedNote.space_id);
+    if (space?.visibility === "personal") return false;
+    return (
+      !selectedNote.author_email ||
+      selectedNote.author_email.toLowerCase() !== mailboxScope
+    );
+  }, [spaces, selectedNote, mailboxScope]);
 
   const loadRevisions = useCallback(async (noteId: number) => {
     setLoadingRevisions(true);
@@ -491,6 +507,12 @@ function NotesPageDefault() {
     const next = new URLSearchParams(searchParams);
     next.delete("new");
     setSearchParams(next, { replace: true });
+    if (!consumeNotesNewIntent()) {
+      // No in-app intent recorded: this is a bare deep link (possibly
+      // cross-site), so strip the parameter and do NOT create anything.
+      // (F-5da20a7e1b)
+      return;
+    }
     void handleCreateNote();
   }, [
     loadingSpaces,
@@ -711,6 +733,7 @@ function NotesPageDefault() {
                   draftContent={draftContent}
                   selectedNoteId={selectedNote.id}
                   spaceId={selectedNote.space_id}
+                  strictPreview={strictPreview}
                   textareaRef={textareaRef}
                   onTitleChange={setDraftTitle}
                   onContentChange={setDraftContent}

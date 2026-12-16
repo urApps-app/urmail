@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/mailbox"
@@ -149,6 +150,13 @@ func (h *MailboxNativeHandler) CreateForwardingTarget(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	q := storepg.NewCompat(tx)
+	// Serialize concurrent creates on the mailbox row so the max-targets
+	// count below cannot be raced past by parallel requests.
+	var lockID int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM mailboxes WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, session.TenantID, session.MailboxID).Scan(&lockID); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	existing, err := q.PlatformListMailboxForwardingTargets(ctx, storepg.PlatformListMailboxForwardingTargetsParams{
 		TenantID:  session.TenantID,
 		MailboxID: session.MailboxID,
@@ -385,6 +393,14 @@ func (h *MailboxNativeHandler) DeleteForwardingTarget(c *gin.Context) {
 }
 
 func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context, tenantID, mailboxID int64, rules sieve.Rules, grandfathered *sieve.Forwarding, tx pgx.Tx) (bool, error) {
+	return forwardingTargetsAllVerified(ctx, h.Pool, tx, tenantID, mailboxID, rules, grandfathered)
+}
+
+// forwardingTargetsAllVerified reports whether every forwarding destination in
+// rules points at a verified forwarding target of the mailbox. It is shared by
+// the native rules API and both bridge save paths so the check cannot be
+// bypassed through another entry point.
+func forwardingTargetsAllVerified(ctx context.Context, pool *db.Pool, tx pgx.Tx, tenantID, mailboxID int64, rules sieve.Rules, grandfathered *sieve.Forwarding) (bool, error) {
 	needed := forwardingDestinations(rules)
 	if grandfathered != nil && grandfathered.Enabled {
 		// Preserve an already active legacy single-target setting when editing
@@ -397,13 +413,13 @@ func (h *MailboxNativeHandler) allForwardingTargetsVerified(ctx context.Context,
 		return true, nil
 	}
 
-	if h.Pool == nil {
+	if pool == nil {
 		return false, nil
 	}
 	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	if tx == nil {
 		var err error
-		tx, err = h.Pool.PlatformTx(pctx)
+		tx, err = pool.PlatformTx(pctx)
 		if err != nil {
 			return false, err
 		}

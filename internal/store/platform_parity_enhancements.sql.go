@@ -790,6 +790,7 @@ const platformSearchPublishedCorporateContacts = `-- name: PlatformSearchPublish
 SELECT c.id, c.tenant_id, c.display_name, c.given_name, c.family_name, c.organization, c.department, c.job_title, c.emails, c.phones, c.addresses, c.note, c.created_at, c.updated_at FROM tenant_directory_contacts c
 JOIN tenant_directory_settings s ON s.tenant_id = c.tenant_id
 WHERE c.tenant_id = $1 AND s.enabled = true
+  AND length($2::text) BETWEEN 1 AND 100
   AND (
     c.display_name ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'
     OR c.emails::text ILIKE '%' || replace(replace(replace($2::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' ESCAPE '\'

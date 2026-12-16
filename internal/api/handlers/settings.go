@@ -156,6 +156,11 @@ func (h *PlatformHandler) Settings(c *gin.Context) {
 
 // UpdateSettings atomically updates allowlisted platform defaults.
 func (h *PlatformHandler) UpdateSettings(c *gin.Context) {
+	// Platform defaults are tenant-wide; a selected-domain admin must not
+	// rewrite them.
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	var input settingsPatch
 	if c.ShouldBindJSON(&input) != nil || !validateSettings(input.Settings) {
 		c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
@@ -197,6 +202,11 @@ func (h *PlatformHandler) BrandSettings(c *gin.Context) { h.brandSettings(c, fal
 func (h *PlatformHandler) UpdateBrandSettings(c *gin.Context) { h.brandSettings(c, true) }
 func (h *PlatformHandler) brandSettings(c *gin.Context, patch bool) {
 	bindPlatformScope(c)
+	// Brand settings are tenant-wide platform data; only all-domain scope
+	// may patch them.
+	if patch && !requireAllDomainsScope(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})

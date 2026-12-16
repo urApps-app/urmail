@@ -67,6 +67,9 @@ func NormalizeEvent(in Event) (Event, error) {
 	if out.Sequence < 0 || out.Sequence > 2147483647 || (out.Organizer != "" && !validAttendee(out.Organizer)) {
 		return Event{}, ErrInvalidEvent
 	}
+	if hasUnsafeDescriptionControl(out.Description) {
+		return Event{}, ErrInvalidEvent
+	}
 	if out.Timezone == "" {
 		out.Timezone = "UTC"
 	}
@@ -119,6 +122,19 @@ func NormalizeEvent(in Event) (Event, error) {
 		return Event{}, err
 	}
 	return out, nil
+}
+
+// hasUnsafeDescriptionControl reports whether a description carries a C0
+// control character that serialization cannot neutralize. Newlines, tabs and
+// carriage returns are allowed: escapeVCard escapes them, so they cannot
+// inject a property line into rendered iCalendar output.
+func hasUnsafeDescriptionControl(value string) bool {
+	for _, r := range value {
+		if (r < 0x20 && r != '\n' && r != '\t' && r != '\r') || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func allowedRRule(rule string) bool {

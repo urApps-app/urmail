@@ -46,16 +46,21 @@ export function ConsoleOAuthAuthorizePage() {
   const [searchParams] = useSearchParams();
 
   const clientId = searchParams.get("client_id")?.trim() ?? "";
-  const clientName = searchParams.get("client_name")?.trim() || clientId;
+  // Security-relevant display values (app name, trust tier, domain scope)
+  // must never come from the query string: anyone can craft an authorize
+  // link with arbitrary client_name/trusted/domain_scope values and spoof a
+  // verified, arbitrarily named application. The client is identified by its
+  // client_id, the trust badge always renders as unverified (fail-closed
+  // until the server supplies client metadata), and the domain scope is the
+  // session's own server-issued value. (F-80eca97abf)
+  const clientName = clientId;
   const redirectUri = searchParams.get("redirect_uri")?.trim() ?? "";
   const state = searchParams.get("state")?.trim() ?? "";
   const codeChallenge = searchParams.get("code_challenge")?.trim() ?? "";
   const codeChallengeMethod =
     searchParams.get("code_challenge_method")?.trim() || "S256";
-  const trustedParam = searchParams.get("trusted")?.trim() ?? "";
-  const isVerified = trustedParam === "true" || trustedParam === "1";
-  const requestedDomainScope =
-    searchParams.get("domain_scope")?.trim() || domainScope;
+  const isVerified = false;
+  const requestedDomainScope = domainScope;
 
   const requestedScopes = useMemo(() => {
     const raw = searchParams.get("scope") ?? "";
@@ -122,13 +127,12 @@ export function ConsoleOAuthAuthorizePage() {
 
   const handleDeny = () => {
     setDenied(true);
-    const target = buildRedirectUrl(redirectUri, {
-      error: "access_denied",
-      state,
-    });
-    if (target && typeof window !== "undefined") {
-      window.location.assign(target);
-    }
+    // Do NOT navigate to redirect_uri on deny: the browser cannot check it
+    // against the client's registered redirect URIs, so an attacker-crafted
+    // consent link could bounce the admin to an arbitrary site after they
+    // click 拒绝. The server re-validates redirect_uri when a code is
+    // actually issued (approve), so only that path may redirect.
+    // (F-ceceaf2257)
   };
 
   return (

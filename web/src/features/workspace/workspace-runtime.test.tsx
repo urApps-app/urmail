@@ -136,9 +136,16 @@ describe("WorkspaceRuntimeProvider (permanent shell)", () => {
         );
     const oauthEntry =
       "/workspace/mail?plugin_oauth_id=ext-mail&code=abc&state=xyz";
+    const recordPendingState = () =>
+      window.sessionStorage.setItem(
+        "urmail.plugin_oauth.pending.ext-mail",
+        "xyz",
+      );
 
     it("is completed with the default shell and the URL is cleaned up", async () => {
       installFetch();
+      // The callback only completes a flow this browser initiated.
+      recordPendingState();
       renderShell(oauthEntry);
 
       await waitFor(() => {
@@ -155,6 +162,7 @@ describe("WorkspaceRuntimeProvider (permanent shell)", () => {
     });
 
     it("navigates to the plugin app even when the callback fails", async () => {
+      recordPendingState();
       vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
         async (path: string) => {
           if (String(path).includes("/oauth/callback")) {
@@ -168,6 +176,34 @@ describe("WorkspaceRuntimeProvider (permanent shell)", () => {
 
       await waitFor(() => {
         expect(screen.getByText("Plugin App View")).toBeTruthy();
+      });
+      expect(callbackCalls()).toHaveLength(1);
+    });
+
+    it("refuses a callback whose state was never initiated in this browser (F-1544a40977)", async () => {
+      installFetch();
+      // No pending state recorded: the URL parameters are attacker-supplied.
+      renderShell(oauthEntry);
+
+      await waitFor(() => {
+        expect(screen.getByText("Plugin App View")).toBeTruthy();
+      });
+      expect(callbackCalls()).toHaveLength(0);
+    });
+
+    it("is single-use: a replayed callback with the same state is not POSTed again", async () => {
+      installFetch();
+      recordPendingState();
+      renderShell(oauthEntry);
+      await waitFor(() => expect(callbackCalls()).toHaveLength(1));
+
+      // Re-rendering the shell with the same URL (a replayed link) must
+      // not re-complete the consumed flow.
+      renderShell(oauthEntry);
+      await waitFor(() => {
+        expect(screen.getAllByText("Plugin App View").length).toBeGreaterThan(
+          0,
+        );
       });
       expect(callbackCalls()).toHaveLength(1);
     });

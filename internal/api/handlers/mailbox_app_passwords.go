@@ -19,6 +19,9 @@ import (
 type createAppPasswordRequest struct {
 	Name   string `json:"name" binding:"required"`
 	Scopes string `json:"scopes"`
+	// CurrentPassword is the fresh mailbox-password proof required to mint a
+	// client credential from a webmail session.
+	CurrentPassword string `json:"current_password"`
 }
 
 type mailboxAppPasswordView struct {
@@ -150,6 +153,30 @@ func (h *MailboxNativeHandler) CreateMailboxAppPassword(c *gin.Context) {
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok || session.TenantID <= 0 || session.MailboxID <= 0 {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	// Minting a client credential is a sensitive action: require a fresh
+	// current-password proof instead of trusting the long-lived web session.
+	if strings.TrimSpace(req.CurrentPassword) == "" {
+		authError(c, http.StatusBadRequest, "MAILBOX_PASSWORD_REQUIRED")
+		return
+	}
+	if h.Auth == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return
+	}
+	lookupTenant, lookupMailbox, _, lookupHash, lookupErr := h.Auth.Lookup(c.Request.Context(), session.Address)
+	if lookupErr != nil || lookupTenant != session.TenantID || lookupMailbox != session.MailboxID {
+		authError(c, http.StatusForbidden, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	proofOK, proofErr := domainMail.VerifyPasswordContext(c.Request.Context(), req.CurrentPassword, lookupHash)
+	if proofErr != nil {
+		authError(c, http.StatusTooManyRequests, "AUTH_RATE_LIMITED")
+		return
+	}
+	if !proofOK {
+		authError(c, http.StatusForbidden, "MAILBOX_PASSWORD_INVALID")
 		return
 	}
 

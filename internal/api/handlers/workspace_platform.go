@@ -41,11 +41,11 @@ type WorkspacePlatformHandler struct {
 	badges       badgeGuard
 	PlatformPool *db.Pool
 	// AppPool 是租户/成员库连接池（urmail_app 角色），供集合搜索成员路径事务使用；nil 时回退到 PlatformPool。
-	AppPool *db.Pool
-	Native       *MailboxNativeHandler
-	Directory    *org.Service
-	Provider     WorkspaceProviderCaller
-	Access       workspace.MemberAppAccess
+	AppPool   *db.Pool
+	Native    *MailboxNativeHandler
+	Directory *org.Service
+	Provider  WorkspaceProviderCaller
+	Access    workspace.MemberAppAccess
 	// Collections 为声明式集合（core:collections@1）的统一搜索来源；为空时按 PlatformPool 惰性构造。
 	Collections *collectionsvc.Service
 	// InstalledApps 覆盖已安装应用的读取（测试与无库环境使用）；为空时读取平台库。

@@ -199,8 +199,9 @@ func (s *TaskStore) Purge(ctx context.Context, finishedBefore, deadBefore time.T
 	return err
 }
 
-// Stats 汇总应用最近 24 小时的管线计数。
-func (s *TaskStore) Stats(ctx context.Context, pluginID string, now time.Time) (Stats, error) {
+// Stats 汇总应用最近 24 小时的管线计数。tenantID > 0 时按租户过滤：
+// 平台池带 BYPASSRLS，没有租户谓词的聚合会把其他租户的计数泄露给本租户的管理员。
+func (s *TaskStore) Stats(ctx context.Context, pluginID string, tenantID int64, now time.Time) (Stats, error) {
 	var st Stats
 	since := now.Add(-24 * time.Hour)
 	err := s.Pool.QueryRow(ctx, `SELECT
@@ -209,19 +210,19 @@ func (s *TaskStore) Stats(ctx context.Context, pluginID string, now time.Time) (
 		count(*) FILTER (WHERE kind='after_store' AND status='dead'),
 		count(*) FILTER (WHERE kind='rule_action' AND status='succeeded' AND finished_at > $2),
 		count(*) FILTER (WHERE kind='rule_action' AND status='dead' AND finished_at > $2)
-		FROM integration.pipeline_tasks WHERE plugin_id=$1`, pluginID, since).
+		FROM integration.pipeline_tasks WHERE plugin_id=$1 AND ($3::bigint=0 OR tenant_id=$3)`, pluginID, since, tenantID).
 		Scan(&st.AfterStoreDelivered, &st.AfterStorePending, &st.AfterStoreDead, &st.RuleActionsApplied, &st.RuleActionsFailed)
 	if err != nil {
 		return st, err
 	}
 	err = s.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE action='quarantined')
-		FROM integration.pipeline_scan_findings WHERE plugin_id=$1 AND created_at > $2`, pluginID, since).
+		FROM integration.pipeline_scan_findings WHERE plugin_id=$1 AND ($3::bigint=0 OR tenant_id=$3) AND created_at > $2`, pluginID, since, tenantID).
 		Scan(&st.ScanFindings, &st.ScanQuarantined)
 	if err != nil {
 		return st, err
 	}
 	return st, s.Pool.QueryRow(ctx, `SELECT
 		count(*) FILTER (WHERE status='succeeded'), count(*) FILTER (WHERE status='failed')
-		FROM integration.archive_exports WHERE plugin_id=$1 AND created_at > $2`, pluginID, since).
+		FROM integration.archive_exports WHERE plugin_id=$1 AND ($3::bigint=0 OR tenant_id=$3) AND created_at > $2`, pluginID, since, tenantID).
 		Scan(&st.ExportsSucceeded, &st.ExportsFailed)
 }

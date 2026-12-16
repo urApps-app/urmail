@@ -129,15 +129,15 @@ func (h *PluginRuntimeStatsHandler) load(ctx context.Context, tenantID int64, pl
 			count(*) FILTER (WHERE status = 'failed' AND finished_at >= $2),
 			count(*) FILTER (WHERE status = 'succeeded' AND finished_at >= $2),
 			min(run_at) FILTER (WHERE status = 'queued')
-		FROM integration.plugin_jobs WHERE plugin_id = $1`, pluginID, since).Scan(
+		FROM integration.plugin_jobs WHERE plugin_id = $1 AND tenant_id = $3`, pluginID, since, tenantID).Scan(
 		&out.Jobs.Queued, &out.Jobs.Running, &out.Jobs.Failed, &out.Jobs.Failed24h, &out.Jobs.Succeeded24h, &out.Jobs.OldestQueuedAt,
 	); err != nil {
 		return nil, err
 	}
 
 	rows, err := tx.Query(ctx, `SELECT id, export_name, attempt, max_attempts, coalesce(last_error_code, ''), finished_at
-		FROM integration.plugin_jobs WHERE plugin_id = $1 AND status = 'failed'
-		ORDER BY coalesce(finished_at, updated_at) DESC, id DESC LIMIT $2`, pluginID, recentFailureLimit)
+		FROM integration.plugin_jobs WHERE plugin_id = $1 AND tenant_id = $3 AND status = 'failed'
+		ORDER BY coalesce(finished_at, updated_at) DESC, id DESC LIMIT $2`, pluginID, recentFailureLimit, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -162,8 +162,8 @@ func (h *PluginRuntimeStatsHandler) load(ctx context.Context, tenantID int64, pl
 			max(occurred_at),
 			max(occurred_at) FILTER (WHERE outcome <> 'ok')
 		FROM integration.plugin_broker_activity
-		WHERE (plugin_id = $1 OR target_plugin_id = $1) AND occurred_at >= $2
-		GROUP BY 1, 2 ORDER BY 1, 2`, pluginID, since)
+		WHERE (plugin_id = $1 OR target_plugin_id = $1) AND tenant_id = $3 AND occurred_at >= $2
+		GROUP BY 1, 2 ORDER BY 1, 2`, pluginID, since, tenantID)
 	if err != nil {
 		return nil, err
 	}

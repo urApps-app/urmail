@@ -397,6 +397,20 @@ func checkCallerTokenScopes(callerScopes []string, meta PluginCallOpMeta) *Plugi
 
 // checkDelegated 复核核心发起调用：应用对该邮箱已启用 + 成员已授予所需 delegated scope。
 // 返回已确认授予的 scope。
+// delegatedMinPolicy maps a delegated scope to the member content-policy
+// minimum the op actually needs: mail reads require full_body, sends require
+// allow_send, everything else stays notify_only. Using the weakest level for
+// every op let app calls read full bodies under a notify_only consent.
+func delegatedMinPolicy(scope string) string {
+	switch {
+	case strings.HasPrefix(scope, "mail:send"):
+		return ContentPolicyAllowSend
+	case strings.HasPrefix(scope, "mail:read"):
+		return ContentPolicyFullBody
+	}
+	return ContentPolicyNotifyOnly
+}
+
 func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes, approvedAny []string) ([]string, *PluginCallError) {
 	access := h.callAccess()
 	if access == nil {
@@ -440,6 +454,22 @@ func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIden
 		}
 		granted = append(granted, matched)
 	}
+	// 委托调用补齐内容策略下限校验（链接撤销 / 成员授权撤销已由
+	// HasDelegatedScopes 的授权行复核覆盖）。按授予 scope 取最严下限，
+	// 对链接的有效 content_policy 复核一次；Store 未配置时保持既有行为。
+	if h.deps.Store != nil && len(granted) > 0 {
+		if link, linkErr := h.deps.Store.GetActiveMailboxLink(ctx, ident.PluginID, mailboxID); linkErr == nil && link.ID > 0 {
+			min := ContentPolicyNotifyOnly
+			for _, s := range granted {
+				if mp := delegatedMinPolicy(s); contentPolicyRank(mp) > contentPolicyRank(min) {
+					min = mp
+				}
+			}
+			if prob := h.contentPolicyProblem(ctx, ident.PluginID, link.ContentPolicy, min); prob != nil {
+				return nil, pluginCallErrorFromProblem(*prob)
+			}
+		}
+	}
 	return granted, nil
 }
 
@@ -447,7 +477,7 @@ func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIden
 // 并额外复核应用对该邮箱启用（IsEnabled）。content_policy 取最低档（集合 / 工作台数据不含邮件正文）。
 func (h *pluginHostHandler) checkAppInitiated(ctx context.Context, ident PluginIdentity, mailboxID int64, memberScopes, approvedAny []string) (string, *PluginCallError) {
 	for _, s := range memberScopes {
-		if p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, ContentPolicyNotifyOnly); p != nil {
+		if p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, delegatedMinPolicy(s)); p != nil {
 			return "", pluginCallErrorFromProblem(*p)
 		}
 	}
@@ -455,7 +485,7 @@ func (h *pluginHostHandler) checkAppInitiated(ctx context.Context, ident PluginI
 	if len(approvedAny) > 0 {
 		var firstProb *problem.Problem
 		for _, s := range approvedAny {
-			p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, ContentPolicyNotifyOnly)
+			p := h.authorizeMailboxScope(ctx, ident, mailboxID, s, delegatedMinPolicy(s))
 			if p == nil {
 				matchedAny = s
 				break

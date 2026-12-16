@@ -125,6 +125,19 @@ func (m *memoryStore) GetIdentity(_ context.Context, tenantID, providerID int64,
 	return &cp, nil
 }
 
+func (m *memoryStore) ListIdentities(_ context.Context, tenantID, providerID int64) ([]Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Identity
+	for _, it := range m.identities {
+		_ = tenantID
+		if it.ProviderID == providerID {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
 func (m *memoryStore) RecordLDAPSyncRun(_ context.Context, tenantID int64, run LDAPSyncRun) (*LDAPSyncRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -98,12 +98,19 @@ func NormalizeDomain(input string) (string, error) {
 	// and VerifyDnsLength enforce label count/length and hyphen rules.
 	// Empty labels are checked explicitly up front: "a..b" must fail even
 	// though the mapping stage would otherwise leave the empty label.
-	if s == "" || strings.HasPrefix(s, ".") || strings.Contains(s, "..") {
+	// TrimSuffix above removes at most one dot; a remaining leading or
+	// trailing dot (or a doubled dot) still means an empty label.
+	if s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
 		return "", fmt.Errorf("%w: %q: empty label", ErrInvalidDomainIDNA, input)
 	}
 	ascii, err := domainBoundaryProfile.ToASCII(s)
 	if err != nil {
 		return "", fmt.Errorf("%w: %q: %w", ErrInvalidDomainIDNA, input, err)
+	}
+	// The mapping stage rewrites alternate Unicode separators (U+3002 and
+	// friends) to '.', so empty labels can only be detected after mapping.
+	if ascii == "" || strings.HasPrefix(ascii, ".") || strings.HasSuffix(ascii, ".") || strings.Contains(ascii, "..") {
+		return "", fmt.Errorf("%w: %q: empty label after IDNA mapping", ErrInvalidDomainIDNA, input)
 	}
 	// Stability round-trip: decode the A-label back to a U-label and
 	// re-encode. This rejects hand-forged "xn--" labels whose punycode is

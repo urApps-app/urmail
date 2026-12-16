@@ -79,6 +79,7 @@ func (h *ScanHandler) Handle(ctx context.Context, t Task) error {
 	}
 
 	verdicts := map[string]plugingo.AttachmentVerdict{}
+	fromCache := map[string]bool{}
 	var request []plugingo.HookAttachment
 	budget := int64(maxScanPayloadContent)
 	for _, a := range atts {
@@ -87,6 +88,7 @@ func (h *ScanHandler) Handle(ctx context.Context, t Task) error {
 		}
 		if v, ok := h.cached(ctx, t, a.SHA256); ok {
 			verdicts[a.SHA256] = v
+			fromCache[a.SHA256] = true
 			continue
 		}
 		if _, dup := verdicts[a.SHA256]; dup || slices.ContainsFunc(request, func(r plugingo.HookAttachment) bool { return r.SHA256 == a.SHA256 }) {
@@ -133,9 +135,15 @@ func (h *ScanHandler) Handle(ctx context.Context, t Task) error {
 		}
 		switch v.Verdict {
 		case plugingo.ScanVerdictClean:
-			h.remember(ctx, t, v)
+			// 缓存命中不再续期：只有来自本次 provider 调用的新裁决才回写
+			// 缓存，否则一个旧裁决可以借「命中即续期」永久保鲜。
+			if !fromCache[a.SHA256] {
+				h.remember(ctx, t, v)
+			}
 		case plugingo.ScanVerdictSuspicious, plugingo.ScanVerdictInfected:
-			h.remember(ctx, t, v)
+			if !fromCache[a.SHA256] {
+				h.remember(ctx, t, v)
+			}
 			quarantine = true
 			h.finding(ctx, t, msg, a, v, "quarantined")
 		default:

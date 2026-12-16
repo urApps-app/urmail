@@ -271,6 +271,11 @@ func (r *runCtx) finishPull(ctx context.Context, pr pullResult) error {
 	} else if l.statsBool("confirm_missing") || l.statsBool("force_full") {
 		patch["confirm_missing"], patch["force_full"] = nil, nil
 	}
+	// confirm_mass_delete 是一次性确认：本次运行（拉取 + 推送）结束即消费，
+	// 下一次批量删除必须重新确认，避免一个旧确认永久关闭删除熔断。
+	if l.statsBool("confirm_mass_delete") {
+		patch["confirm_mass_delete"] = nil
+	}
 	if pr.retryFull {
 		patch["force_full"] = true // 条目首次写失败：再做一次全量对账重试（二次失败即隔离，不再重试）
 	}

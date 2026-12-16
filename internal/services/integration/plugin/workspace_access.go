@@ -276,6 +276,34 @@ func (s *PGWorkspaceAccessStore) RevokeGrant(ctx context.Context, tenantID, mail
 	return err
 }
 
+// HasActiveAccountLink reports whether the mailbox holds an unrevoked
+// plugin_account_links row for pluginID, so queued work for an account-linking
+// app stops the moment the member disconnects the link.
+func (s *PGWorkspaceAccessStore) HasActiveAccountLink(ctx context.Context, tenantID, mailboxID int64, pluginID string) (bool, error) {
+	if s == nil || s.pool == nil {
+		return false, ErrNilStore
+	}
+	if tenantID <= 0 {
+		return false, ErrInvalidTenantID
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	if mailboxID <= 0 || pluginID == "" {
+		return false, nil
+	}
+	var exists bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM integration.plugin_account_links
+		    WHERE tenant_id = $1 AND mailbox_id = $2 AND plugin_id = $3
+		      AND revoked_at IS NULL)`,
+		tenantID, mailboxID, pluginID,
+	).Scan(&exists)
+	if err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // HasDelegatedScopes reports whether the mailbox holds an active, unrevoked grant
 // for pluginID containing all requiredScopes.
 func (s *PGWorkspaceAccessStore) HasDelegatedScopes(ctx context.Context, tenantID, mailboxID int64, pluginID string, requiredScopes []string) (bool, error) {
@@ -286,9 +314,6 @@ func (s *PGWorkspaceAccessStore) HasDelegatedScopes(ctx context.Context, tenantI
 		return false, ErrInvalidTenantID
 	}
 	cleanReq := normalizeScopeSlice(requiredScopes)
-	if len(cleanReq) == 0 {
-		return true, nil
-	}
 	pluginID = strings.TrimSpace(pluginID)
 	if mailboxID <= 0 || pluginID == "" {
 		return false, nil

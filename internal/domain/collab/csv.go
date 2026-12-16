@@ -124,11 +124,41 @@ func guardCSVCell(value string) string {
 	if value == "" {
 		return ""
 	}
-	switch value[0] {
-	case '=', '+', '-', '@', '\t', '\r':
+	// Leading whitespace or control bytes must not hide a formula starter.
+	i := 0
+	for i < len(value) && isCSVFiller(value[i]) {
+		i++
+	}
+	if i < len(value) && isCSVFormulaRune(value[i]) {
 		return "'" + value
 	}
+	// A locale list delimiter such as ';' must not let a later spreadsheet
+	// segment start with a formula character either.
+	for ; i < len(value); i++ {
+		if value[i] != ';' {
+			continue
+		}
+		j := i + 1
+		for j < len(value) && isCSVFiller(value[j]) {
+			j++
+		}
+		if j < len(value) && isCSVFormulaRune(value[j]) {
+			return value[:j] + "'" + value[j:]
+		}
+	}
 	return value
+}
+
+func isCSVFiller(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f' || c == 0x7f
+}
+
+func isCSVFormulaRune(c byte) bool {
+	switch c {
+	case '=', '+', '-', '@', '\t', '\r':
+		return true
+	}
+	return false
 }
 
 func unguardCSVCell(value string) string {

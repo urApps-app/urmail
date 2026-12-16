@@ -155,6 +155,10 @@ func (e *Engine) Pause(ctx context.Context, owner synctypes.Owner, id int64, byA
 		if l.State == StatePaused {
 			return nil
 		}
+		// 成员暂停不得覆盖管理员暂停/挂起（ADMIN_PAUSE），否则管理员停用会被静默清除。
+		if !byAdmin && l.StateReason == ReasonAdminPause {
+			return ErrInvalidState
+		}
 		_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET sync_state='paused', state_reason=$2 WHERE id=$1`, id, reason)
 		return err
 	})
@@ -179,6 +183,11 @@ func (e *Engine) resume(ctx context.Context, owner synctypes.Owner, id int64, au
 		return err
 	}
 	if cur.State != StatePaused && cur.State != StateSuspended && cur.State != StateNeedsAttention {
+		return ErrInvalidState
+	}
+	// ADMIN_PAUSE 是管理员持有的状态：成员侧 Resume 不得解除，只有管理员/运维
+	// 路径（byAdmin）或授权层自动恢复（resumableReasons 不含管理员原因）能清除它。
+	if !auto && cur.StateReason == ReasonAdminPause {
 		return ErrInvalidState
 	}
 	if cur.State == StateSuspended || cur.State == StateNeedsAttention {
@@ -273,6 +282,11 @@ func (e *Engine) resumeSuspended(ctx context.Context) {
 // DisableWritable 解除回写：链路回到只读镜像。未同步的本地修改存入冲突区；撤销该链路全部出站项。
 func (e *Engine) DisableWritable(ctx context.Context, owner synctypes.Owner, id int64) error {
 	l, err := e.external(ctx, owner, id, func(tx pgx.Tx, l *Link) error {
+		// 事务内复核锁定行状态：paused/suspended（含管理员 ADMIN_PAUSE）时拒绝
+		// 改写 sync_state，避免成员 PATCH direction 清掉管理员停用。
+		if l.State == StatePaused || l.State == StateSuspended {
+			return ErrInvalidState
+		}
 		if _, err := orphanEdits(ctx, tx, l); err != nil {
 			return err
 		}
@@ -375,7 +389,12 @@ func (e *Engine) EnableWritable(ctx context.Context, owner synctypes.Owner, id i
 	default:
 		cursorKind = l.CursorKind
 	}
-	nl, err := e.external(ctx, owner, id, func(tx pgx.Tx, _ *Link) error {
+	nl, err := e.external(ctx, owner, id, func(tx pgx.Tx, locked *Link) error {
+		// 事务内复核：锁定行处于 paused/suspended（含 ADMIN_PAUSE）时拒绝开启回写，
+		// 防止绕过或覆盖管理员停用，也消除与并发 AdminSuspend 的竞态。
+		if locked.State == StatePaused || locked.State == StateSuspended {
+			return ErrInvalidState
+		}
 		_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET direction=$2, conflict_policy=$3, delete_policy=$4, writable_consent=$5, writable_enabled_at=now(),
 			sync_state='initial_sync', state_reason='', capabilities=$6::jsonb, cursor_kind=$7, remote_cursor='', cursor_epoch=cursor_epoch+1,
 			hold_deletes=false, failure_count=0, backoff_until=NULL, next_sync_at=now(),

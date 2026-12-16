@@ -13,6 +13,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
@@ -224,6 +225,10 @@ func (h *MailboxPluginsHandler) GetPluginI18n(c *gin.Context) {
 			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
 			return
 		}
+		if sess, isSess := middleware.GetMailboxSession(c); isSess && !h.mailboxI18nPluginVisible(ctx, sess, rec.ID) {
+			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+			return
+		}
 	}
 
 	pkg, err := reader.GetPackage(ctx, rec.ID, rec.Version)
@@ -255,6 +260,31 @@ func (h *MailboxPluginsHandler) GetPluginI18n(c *gin.Context) {
 
 	c.Header("Cache-Control", "public, max-age=300")
 	c.Data(http.StatusOK, "application/json; charset=utf-8", rawJSON)
+}
+
+// mailboxI18nPluginVisible mirrors the ListActive authorization for a single
+// plugin: the mailbox's domain allowlist and the visibility policy (domain,
+// department, group audience) must both admit it before package content is
+// served to a mailbox session.
+func (h *MailboxPluginsHandler) mailboxI18nPluginVisible(ctx context.Context, sess mailbox.Session, pluginID string) bool {
+	store := h.discoveryStore()
+	if store == nil {
+		return false
+	}
+	domainID, deptIDs, groupIDs, err := resolveMailboxOrgContextFromResolver(ctx, store, sess.TenantID, sess.MailboxID, sess.Address)
+	if err != nil {
+		return false
+	}
+	allowed, allowErr := store.IsPluginAllowedForDomain(ctx, pluginID, domainID)
+	if allowErr != nil || !allowed {
+		return false
+	}
+	access := h.accessStore()
+	if access == nil {
+		return false
+	}
+	policy, polErr := access.GetVisibilityPolicy(ctx, pluginID)
+	return polErr == nil && plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs)
 }
 
 func lookupPluginI18nFile(files map[string][]byte, locale string) ([]byte, bool) {

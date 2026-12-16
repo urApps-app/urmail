@@ -49,15 +49,68 @@ type mailboxBridgeRequest struct {
 	ExpectedVersion     string       `json:"expected_version,omitempty"`
 }
 
+// bridgeFailureAuditLimiter bounds how many unauthenticated bridge rejection
+// audit rows one client address can cause per window. Without it, a flood of
+// unsigned requests turns every request into a database insert.
+var bridgeFailureAuditLimiter = newLoginLimiter()
+
+const bridgeFailureAuditBudget = 20
+
+// StartMailboxSessionPruner prunes expired mailbox sessions (clearing their
+// sealed IMAP credentials first) and operation tickets on a fixed interval,
+// independently of the Roundcube bridge: credentials must not survive their
+// session just because the bridge is disabled.
+func StartMailboxSessionPruner(ctx context.Context, pool *db.Pool) {
+	if pool == nil || pool.Pool == nil {
+		return
+	}
+	go func() {
+		prune := func() {
+			pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+			tx, err := pool.PlatformTx(pctx)
+			if err != nil {
+				return
+			}
+			q := db.Queries(tx)
+			_, _ = q.PlatformClearExpiredMailboxIMAPSecrets(pctx)
+			_ = q.PlatformPruneMailboxSessions(pctx)
+			_ = q.PlatformPruneMailboxTickets(pctx)
+			_ = tx.Rollback(pctx)
+		}
+		prune()
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				prune()
+			}
+		}
+	}()
+}
+
 // Bridge verifies the service proof before resolving a mailbox principal.
 func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	var tid, mid int64
 	var input mailboxBridgeRequest
 	rejectionAudited := false
+	signatureVerified := false
 	defer func() {
 		if h.Pool == nil || c.Writer.Status() < 400 || rejectionAudited {
 			return
+		}
+		if !signatureVerified {
+			// Unauthenticated failures share a bounded per-address budget so
+			// pre-signature rejections cannot amplify into unbounded audit
+			// writes.
+			key := "bridge-audit|" + c.ClientIP()
+			if !bridgeFailureAuditLimiter.allowN(key, bridgeFailureAuditBudget) {
+				return
+			}
+			bridgeFailureAuditLimiter.fail(key)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -85,6 +138,7 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 		authError(c, 401, "UNAUTHORIZED")
 		return
 	}
+	signatureVerified = true
 	if json.Unmarshal(body, &input) != nil {
 		authError(c, 400, "INVALID_PARAMS")
 		return
@@ -269,6 +323,16 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 			}
 			if versionErr != nil || mailbox.SieveMode != "managed" || len(input.ExpectedVersion) != 64 || input.ExpectedVersion != sieve.Digest(mailbox.SieveScript.String) {
 				authError(c, 409, "SIEVE_VERSION_CONFLICT")
+				return
+			}
+			previousRules, _ := sieve.Decode(mailbox.SieveScript.String)
+			verified, verr := forwardingTargetsAllVerified(c.Request.Context(), h.Pool, tx, tid, mid, *input.Rules, previousRules.Forwarding)
+			if verr != nil {
+				authError(c, 503, "DB_ERROR")
+				return
+			}
+			if !verified {
+				authError(c, 400, "FORWARDING_TARGET_UNVERIFIED")
 				return
 			}
 			script, compileErr := sieve.Compile(*input.Rules)

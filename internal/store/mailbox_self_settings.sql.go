@@ -646,6 +646,25 @@ func (q *Queries) PlatformMailboxSenderIdentityAllowed(ctx context.Context, arg 
 	return result.RowsAffected(), nil
 }
 
+const platformRevokeAllMailboxAppPasswords = `-- name: PlatformRevokeAllMailboxAppPasswords :execrows
+UPDATE mailbox_app_passwords
+SET revoked_at = now()
+WHERE tenant_id = $1::bigint AND mailbox_id = $2::bigint AND revoked_at IS NULL
+`
+
+type PlatformRevokeAllMailboxAppPasswordsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) PlatformRevokeAllMailboxAppPasswords(ctx context.Context, arg PlatformRevokeAllMailboxAppPasswordsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, platformRevokeAllMailboxAppPasswords, arg.TenantID, arg.MailboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const platformRevokeMailboxAppPassword = `-- name: PlatformRevokeMailboxAppPassword :execrows
 UPDATE mailbox_app_passwords
 SET revoked_at = now()

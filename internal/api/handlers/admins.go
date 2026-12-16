@@ -147,7 +147,7 @@ func (h *AdminsHandler) requireStepUp(c *gin.Context) bool {
 	if verifier == nil {
 		verifier = NewLocalStepUpVerifier()
 	}
-	if _, err := verifier(WithStepUpUserID(c.Request.Context(), userID), c.Request, tok); err != nil {
+	if _, err := verifier(WithStepUpSessionID(WithStepUpUserID(c.Request.Context(), userID), currentPanelSessionID(c)), c.Request, tok); err != nil {
 		authError(c, http.StatusForbidden, "STEP_UP_INVALID")
 		return false
 	}
@@ -234,6 +234,49 @@ func (h *AdminsHandler) List(c *gin.Context) {
 	}
 	p := parsePageParams(c, 20)
 	presetFilter := strings.TrimSpace(c.Query("role_preset"))
+	// A selected-scope admin sees only the domains it manages and only the
+	// administrators whose bound mailbox lives on one of them.
+	allowedDomains := map[int64]bool{}
+	scopeLimited := false
+	if access := middleware.GetAdminAccess(c); access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		scopeLimited = true
+		for _, id := range access.AllowedDomainIDs {
+			allowedDomains[id] = true
+		}
+		if len(domains) > 0 {
+			scoped := make([]AdminDomainOption, 0, len(domains))
+			for _, d := range domains {
+				if allowedDomains[d.ID] {
+					scoped = append(scoped, d)
+				}
+			}
+			domains = scoped
+		}
+	}
+	mailboxDomains := map[int64]int64{}
+	if scopeLimited && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		ids := make([]int64, 0, len(admins))
+		for _, a := range admins {
+			if a.MailboxID > 0 {
+				ids = append(ids, a.MailboxID)
+			}
+		}
+		if len(ids) > 0 {
+			rows, err := h.PlatformPool.Query(platformScoped(c.Request.Context()),
+				`SELECT id, domain_id FROM public.mailboxes WHERE id = ANY($1)`, ids)
+			if err != nil {
+				authError(c, http.StatusInternalServerError, "DB_ERROR")
+				return
+			}
+			for rows.Next() {
+				var id, domainID int64
+				if err := rows.Scan(&id, &domainID); err == nil {
+					mailboxDomains[id] = domainID
+				}
+			}
+			rows.Close()
+		}
+	}
 	filtered := make([]AdminRecord, 0, len(admins))
 	for _, a := range admins {
 		if p.Status != "" && p.Status != "all" && a.Status != p.Status {
@@ -247,6 +290,9 @@ func (h *AdminsHandler) List(c *gin.Context) {
 				!strings.Contains(strings.ToLower(a.DisplayName), p.Query) {
 				continue
 			}
+		}
+		if scopeLimited && a.MailboxID > 0 && !allowedDomains[mailboxDomains[a.MailboxID]] {
+			continue
 		}
 		filtered = append(filtered, a)
 	}
@@ -795,6 +841,19 @@ func (h *AdminsHandler) callerMayModifyTargetAdmin(c *gin.Context, targetID int6
 		if !domainScopeSubset(access, a.DomainScope, a.AllowedDomainIDs) {
 			authError(c, http.StatusForbidden, "FORBIDDEN")
 			return false
+		}
+		// The target's profile may sit within the caller's scope while its
+		// linked mailbox lives on a domain outside it. ResetPassword/ResetMFA
+		// rotate exactly that mailbox credential, so its domain gates the
+		// action too.
+		if a.MailboxID > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil && access.DomainScope == rbac.DomainScopeSelected {
+			var mailboxDomain int64
+			err := h.PlatformPool.QueryRow(platformScoped(c.Request.Context()),
+				`SELECT domain_id FROM public.mailboxes WHERE id = $1`, a.MailboxID).Scan(&mailboxDomain)
+			if err == nil && !domainAllowed(c, mailboxDomain) {
+				authError(c, http.StatusForbidden, "FORBIDDEN")
+				return false
+			}
 		}
 		return true
 	}

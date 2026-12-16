@@ -5,6 +5,7 @@ package caddy
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -555,6 +556,13 @@ func writeAccessLog(b *strings.Builder, logsDir, siteKey string) {
 	//   - path form: /_plugin/<id>/webhook/<secret>[/...] -> secret becomes ***
 	//   - query form: access_token / token / code / state values become ***
 	fmt.Fprintf(b, "\t\t\trequest>uri regexp %s %s\n", accessLogURIRedactPattern, accessLogURIRedactReplacement)
+	// Credential-bearing headers must never reach the access log: the JSON
+	// encoder includes request/resp header maps, so drop the session cookie,
+	// bearer/basic auth and Set-Cookie fields outright.
+	fmt.Fprintf(b, "\t\t\trequest>headers>Cookie delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>Authorization delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>Proxy-Authorization delete\n")
+	fmt.Fprintf(b, "\t\t\tresp_headers>Set-Cookie delete\n")
 	fmt.Fprintf(b, "\t\t}\n")
 	fmt.Fprintf(b, "\t}\n")
 }
@@ -1023,7 +1031,24 @@ func writeReverseProxyBlock(
 	fmt.Fprintf(b, "%s}\n", indent)
 }
 
+// staticIndexFileRE is the safe single-token filename allowlist for the
+// file_server index directive: Caddyfile injection via whitespace, braces or
+// newlines inside static_index_files values must be impossible.
+var staticIndexFileRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// safeStaticIndexFiles drops any entry that is not a plain filename.
+func safeStaticIndexFiles(indexFiles []string) []string {
+	out := make([]string, 0, len(indexFiles))
+	for _, f := range indexFiles {
+		if staticIndexFileRE.MatchString(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func writeStaticBlock(b *strings.Builder, indent string, rootDir string, spaFallback bool, browse bool, indexFiles []string) {
+	indexFiles = safeStaticIndexFiles(indexFiles)
 	fmt.Fprintf(b, "%sroot * %s\n", indent, rootDir)
 	if spaFallback {
 		fmt.Fprintf(b, "%stry_files {path} /index.html\n", indent)

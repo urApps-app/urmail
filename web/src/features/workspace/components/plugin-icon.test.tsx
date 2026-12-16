@@ -30,6 +30,40 @@ describe("isSafePluginIconUrl", () => {
   });
 });
 
+describe("isSafePluginIconUrl percent-encoded traversal (F-aa5c57d00f)", () => {
+  it("rejects encoded dot segments even though the raw string has no '..'", () => {
+    expect(
+      isSafePluginIconUrl("/_ext/plugins/%2e%2e/%2e%2e/admin/settings"),
+    ).toBe(false);
+    // The WHATWG URL parser normalizes %2e segments itself; what matters
+    // is the path the browser will ACTUALLY request: escapes that resolve
+    // outside /_ext/plugins/ must fail closed…
+    expect(isSafePluginIconUrl("/_ext/plugins/%2e%2e/icon.svg")).toBe(false);
+    expect(
+      isSafePluginIconUrl("/_ext/plugins/%2e%2e/%2e%2e/admin/settings"),
+    ).toBe(false);
+    // …while a %2e%2e that normalizes to a path still inside the plugin
+    // asset root resolves to exactly that same-origin path.
+    expect(
+      isSafePluginIconUrl("/_ext/plugins/sample-app/1.0.0/%2e%2e/secret.svg"),
+    ).toBe(true);
+  });
+
+  it("rejects malformed percent-encodings", () => {
+    expect(
+      isSafePluginIconUrl("/_ext/plugins/sample-app/1.0.0/assets/icon%.svg"),
+    ).toBe(false);
+  });
+
+  it("still accepts legitimate percent-encoded asset names", () => {
+    expect(
+      isSafePluginIconUrl(
+        "/_ext/plugins/sample-app/1.0.0/assets/icon%20name.svg",
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("PluginIcon", () => {
   it("renders an <img> when iconUrl is a safe /_ext/plugins/ path", () => {
     const url =

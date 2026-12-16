@@ -184,6 +184,9 @@ type Principal struct {
 type AccessChecker interface {
 	IsEnabled(ctx context.Context, kind, id string, tenantID, mailboxID int64) (bool, error)
 	HasDelegatedScopes(ctx context.Context, tenantID, mailboxID int64, pluginID string, requiredScopes []string) (bool, error)
+	// HasActiveAccountLink 报告（租户, 邮箱, 应用）是否仍存在未撤销的账号链接；
+	// 账号链接型应用的已排队任务在成员断开链接后必须拒绝执行。
+	HasActiveAccountLink(ctx context.Context, tenantID, mailboxID int64, pluginID string) (bool, error)
 }
 
 // PluginSource 读取应用记录（plugin.PGStore 实现）。
@@ -450,6 +453,16 @@ func AuthorizeJob(ctx context.Context, plugins PluginSource, access AccessChecke
 	}
 	if j.MailboxID <= 0 {
 		return DecisionAllow, "", nil
+	}
+	// 账号链接撤销后，已排队任务同样不得执行（撤销即时生效）。
+	if rec.Manifest.SupportsAccountLinking() {
+		linked, err := access.HasActiveAccountLink(ctx, j.TenantID, j.MailboxID, j.PluginID)
+		if err != nil {
+			return DecisionDefer, "", err
+		}
+		if !linked {
+			return DecisionDeny, CodeAccessDenied, nil
+		}
 	}
 	enabled, err := access.IsEnabled(ctx, plugin.AppPlugin, j.PluginID, j.TenantID, j.MailboxID)
 	if err != nil {

@@ -95,6 +95,17 @@ func (a *fakeAccess) HasDelegatedScopes(_ context.Context, _ int64, mailbox int6
 	return a.scopes[accessKey(id, mailbox)], nil
 }
 
+// HasActiveAccountLink mirrors the grant model in tests: a granted app has an
+// active account link; a revoked one does not.
+func (a *fakeAccess) HasActiveAccountLink(_ context.Context, _ int64, mailbox int64, id string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err != nil {
+		return false, a.err
+	}
+	return a.enabled[accessKey(id, mailbox)], nil
+}
+
 // v5Record 构造一个已批准、运行中的 v5 应用记录。
 func v5Record(id string, mutate func(*plugin.PluginRecord)) plugin.PluginRecord {
 	rec := plugin.PluginRecord{

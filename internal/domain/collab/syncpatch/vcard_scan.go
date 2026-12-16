@@ -53,6 +53,14 @@ func parseVCard(raw []byte) (*vcard, error) {
 		d.eol = "\n"
 	}
 	i := 0
+	// cur 累积当前逻辑行的展开文本，避免逐条折行字符串拼接的平方级拷贝。
+	var cur []byte
+	flushCur := func() {
+		if n := len(d.lines); n > 0 {
+			d.lines[n-1].text = string(cur)
+		}
+	}
+	phys := 0
 	for i < len(raw) {
 		next, lineEnd := len(raw), len(raw)
 		if j := bytes.IndexByte(raw[i:], '\n'); j >= 0 {
@@ -66,17 +74,24 @@ func parseVCard(raw []byte) (*vcard, error) {
 		if bytes.IndexByte(content, '\r') >= 0 {
 			return nil, errBadVCard
 		}
+		phys++
+		if phys > maxPhysLines {
+			return nil, errBadVCard
+		}
 		if n := len(d.lines); n > 0 && len(content) > 0 && (content[0] == ' ' || content[0] == '\t') && !d.lines[n-1].blank {
-			d.lines[n-1].text += string(content[1:])
+			cur = append(cur, content[1:]...)
 			d.lines[n-1].end = next
 		} else {
+			flushCur()
 			d.lines = append(d.lines, icsLine{start: i, end: next, blank: len(content) == 0, text: string(content)})
+			cur = append(cur[:0], content...)
 		}
 		if len(d.lines) > maxDocLines {
 			return nil, errBadVCard
 		}
 		i = next
 	}
+	flushCur()
 	c := &vcard{d: d, begin: -1, end: -1}
 	for idx := range d.lines {
 		l := &d.lines[idx]

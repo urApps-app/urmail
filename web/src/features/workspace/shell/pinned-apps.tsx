@@ -108,6 +108,13 @@ function resolveAppIconFromToken(
 ): { key: string; Icon: LucideIcon } | undefined {
   const token = normalizeIconToken(raw);
   if (!token) return undefined;
+  // Own properties only: inherited Object.prototype keys such as
+  // "constructor" or "tostring" would resolve to non-icon members and
+  // crash the shell when the plugin icon token is attacker-chosen.
+  // (F-5def0cae6d)
+  if (!Object.prototype.hasOwnProperty.call(APP_ICON_MAP, token)) {
+    return undefined;
+  }
   return APP_ICON_MAP[token];
 }
 

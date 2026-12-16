@@ -111,9 +111,10 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				}
 				if matches {
 					if upgradedHash, hErr := domainMail.HashPasswordContext(ctx, password); hErr == nil {
+						oldHash := hash
 						hash = upgradedHash
 						if h.PlatformPool != nil {
-							_ = h.upgradeMailboxPasswordHash(ctx, tenantID, mailboxID, upgradedHash)
+							_ = h.upgradeMailboxPasswordHash(ctx, tenantID, mailboxID, oldHash, upgradedHash)
 						}
 					}
 				}
@@ -836,8 +837,8 @@ func recordPlatformAudit(ctx context.Context, pool *db.Pool, c *gin.Context, ten
 	}
 }
 
-func (h *UnifiedAuthHandler) upgradeMailboxPasswordHash(ctx context.Context, tenantID, mailboxID int64, newHash string) error {
-	if h == nil || h.PlatformPool == nil || mailboxID <= 0 || !strings.HasPrefix(newHash, "{SHA512-CRYPT}") {
+func (h *UnifiedAuthHandler) upgradeMailboxPasswordHash(ctx context.Context, tenantID, mailboxID int64, expectedOldHash, newHash string) error {
+	if h == nil || h.PlatformPool == nil || mailboxID <= 0 || expectedOldHash == "" || !strings.HasPrefix(newHash, "{SHA512-CRYPT}") {
 		return nil
 	}
 	if tenantID <= 0 {
@@ -848,11 +849,20 @@ func (h *UnifiedAuthHandler) upgradeMailboxPasswordHash(ctx context.Context, ten
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx,
-		`UPDATE public.mailboxes SET password_hash = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3`,
-		newHash, mailboxID, tenantID,
-	); err != nil {
+	// The upgrade is conditional on the hash that was just verified: a
+	// concurrent password change must never be overwritten by the stale
+	// legacy upgrade.
+	tag, err := tx.Exec(ctx,
+		`UPDATE public.mailboxes SET password_hash = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3 AND password_hash = $4`,
+		newHash, mailboxID, tenantID, expectedOldHash,
+	)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// Another request changed the credential in the meantime: skip the
+		// upgrade instead of proceeding with the stale hash.
+		return nil
 	}
 	return tx.Commit(ctx)
 }
@@ -1027,6 +1037,15 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 	}
 	if tag.RowsAffected() == 0 {
 		authError(c, http.StatusConflict, "MAILBOX_ALREADY_BOUND")
+		return
+	}
+	// Binding (or mirroring) MFA changes the mailbox credential posture:
+	// existing mailbox sessions minted without this proof are revoked.
+	if _, err := tx.Exec(ctx,
+		`UPDATE mailbox_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE tenant_id = $1 AND mailbox_id = $2 AND revoked_at IS NULL`,
+		callerTenantID, mailboxID,
+	); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
 	// Mailbox MFA is authoritative: when the mailbox already has it enabled, the

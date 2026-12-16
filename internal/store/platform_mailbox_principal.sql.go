@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const platformClearExpiredMailboxIMAPSecrets = `-- name: PlatformClearExpiredMailboxIMAPSecrets :execrows
+UPDATE mailbox_sessions SET imap_secret=''
+WHERE imap_secret<>'' AND (expires_at<now() OR revoked_at IS NOT NULL)
+`
+
+// Sealed IMAP credentials must not outlive their session: clear them the
+// moment the session expires or is revoked (the pruner runs even when the
+// Roundcube bridge is disabled).
+func (q *Queries) PlatformClearExpiredMailboxIMAPSecrets(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, platformClearExpiredMailboxIMAPSecrets)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const platformConsumeMailboxTicket = `-- name: PlatformConsumeMailboxTicket :one
 UPDATE mailbox_operation_tickets ticket SET consumed_at=now()
 FROM mailbox_sessions s JOIN mailboxes m ON m.tenant_id=s.tenant_id AND m.id=s.mailbox_id

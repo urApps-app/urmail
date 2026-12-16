@@ -88,6 +88,9 @@ func (h *WorkspacePlatformHandler) readWidget(c *gin.Context) {
 			authError(c, 503, "APP_ACCESS_UNAVAILABLE")
 			return
 		}
+		if !allowUIProviderCall(c, sess.MailboxID, rec.ID, "widget:"+c.Param("widget")) {
+			return
+		}
 		res, err := h.Provider.Call(ctx, rec.ID, plugingo.ProviderRequest{Contract: plugingo.ProviderWidget, ID: c.Param("widget"), Operation: "read", MailboxID: sess.MailboxID})
 		var data plugingo.WidgetData
 		if err != nil || !res.OK || len(res.Data) > 64<<10 || json.Unmarshal(res.Data, &data) != nil || data.Title == "" || len(data.Items) > 100 {

@@ -77,6 +77,15 @@ func Audit(writer AuditWriter, logger *zap.Logger) gin.HandlerFunc {
 		if raw, ok := c.Get(contextTransaction); ok && raw != nil {
 			return
 		}
+		// A committed RequirePlatformTx transaction already wrote the audit
+		// row inside the business transaction (mirroring AuditPlatform).
+		// Writing a second, tenant-attributed row here would duplicate it.
+		if committed, ok := c.Get(contextPlatformAuditCommitted); ok && committed == true && c.Writer.Status() < 400 {
+			if state := auditState(c); state != nil {
+				state.recorded = true
+			}
+			return
+		}
 		finishIndependentAudit(c)
 	}
 }

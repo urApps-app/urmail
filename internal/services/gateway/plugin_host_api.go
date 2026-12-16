@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
@@ -1037,6 +1038,17 @@ func (h *pluginHostHandler) getMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, msg)
 }
 
+// hasDeleteAction reports whether any requested message action performs a
+// (permanent) delete, which requires the dedicated mail:delete scope.
+func hasDeleteAction(actions []string) bool {
+	for _, a := range actions {
+		if strings.EqualFold(strings.TrimSpace(a), "delete") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *pluginHostHandler) messageActions(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
 	mailboxID, err := parsePositiveInt64(c.Param("id"))
@@ -1058,6 +1070,10 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		return
 	}
 	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
+		return
+	}
+	// 永久删除需要单独的 mail:delete scope，不能借 mail:write 放行。
+	if hasDeleteAction(req.Actions) && !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:delete", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {
@@ -1088,6 +1104,10 @@ func (h *pluginHostHandler) batchMessageActions(c *gin.Context) {
 		return
 	}
 	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
+		return
+	}
+	// 批量路径同样校验 mail:delete。
+	if hasDeleteAction(req.Actions) && !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:delete", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {
@@ -1419,6 +1439,11 @@ func (h *pluginHostHandler) putKV(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
 		return
 	}
+	// KV 写路径与 workspaceREST 一致：必须持有已批准的 core:kv@1 宿主能力。
+	if !slices.Contains(ident.ApprovedHostCapabilities, contracts.HostCapabilityKV) {
+		problem.Write(c, problem.Forbidden(PluginCallCodeHostCapabilityDenied, "Forbidden", "host capability not approved: "+contracts.HostCapabilityKV))
+		return
+	}
 	if err := h.deps.Store.PutKV(c.Request.Context(), ident.PluginID, key, raw, req.TTLSeconds); err != nil {
 		writePluginStoreError(c, err)
 		return
@@ -1435,6 +1460,11 @@ func (h *pluginHostHandler) deleteKV(c *gin.Context) {
 	}
 	if h.deps.Store == nil {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
+		return
+	}
+	// KV 删除路径同样要求已批准的 core:kv@1 宿主能力。
+	if !slices.Contains(ident.ApprovedHostCapabilities, contracts.HostCapabilityKV) {
+		problem.Write(c, problem.Forbidden(PluginCallCodeHostCapabilityDenied, "Forbidden", "host capability not approved: "+contracts.HostCapabilityKV))
 		return
 	}
 	if err := h.deps.Store.DeleteKV(c.Request.Context(), ident.PluginID, key); err != nil {

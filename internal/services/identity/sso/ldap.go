@@ -69,6 +69,15 @@ func (s *Service) SyncDirectory(ctx context.Context, tenantID, providerID int64)
 		return nil, err
 	}
 
+	// 记录本次目录快照里出现的主体：成功同步结束后，与已绑定身份对账，
+	// 从目录中消失的身份必须停用（deprovisioning gap）。
+	seenSubjects := make(map[string]struct{}, len(users))
+	for _, u := range users {
+		if u.ExternalSubject != "" {
+			seenSubjects[u.ExternalSubject] = struct{}{}
+		}
+	}
+
 	for _, u := range users {
 		if u.ExternalSubject == "" {
 			continue
@@ -149,6 +158,36 @@ func (s *Service) SyncDirectory(ctx context.Context, tenantID, providerID int64)
 		} else {
 			run.UsersUpdated++
 		}
+	}
+
+	// Deprovisioning reconciliation: every previously bound identity of this
+	// provider that the successful listing no longer contains is disabled, so
+	// the next login cannot resolve a user the directory no longer has.
+	bound, err := s.store.ListIdentities(ctx, tenantID, providerID)
+	if err != nil {
+		finished := s.now().UTC()
+		run.Status = "failed"
+		run.Error = err.Error()
+		run.FinishedAt = &finished
+		_, _ = s.store.RecordLDAPSyncRun(ctx, tenantID, run)
+		return nil, err
+	}
+	for _, it := range bound {
+		if _, present := seenSubjects[it.ExternalSubject]; present {
+			continue
+		}
+		if it.UserID <= 0 {
+			continue
+		}
+		if err := s.provisioner.DisableUser(ctx, tenantID, it.UserID); err != nil {
+			finished := s.now().UTC()
+			run.Status = "failed"
+			run.Error = err.Error()
+			run.FinishedAt = &finished
+			_, _ = s.store.RecordLDAPSyncRun(ctx, tenantID, run)
+			return nil, err
+		}
+		run.UsersDisabled++
 	}
 
 	finished := s.now().UTC()

@@ -38,4 +38,44 @@ describe("draftFromMessage", () => {
     expect(draft.to).toBe("list@example.test");
     expect(draft.cc).toBe("bob@example.test, cara@example.test");
   });
+
+  it("sanitizes quoted HTML and escapes sender/subject when embedding a reply quote", () => {
+    const evil: MessageDetail = {
+      ...message,
+      subject: `Re: <img src=x onerror=alert(1)> & "quotes"`,
+      from: [{ email: "author@example.test", name: `<b>Evil</b> & "Co"` }],
+      html: `
+        <p>hello</p>
+        <img src="https://attacker.example/track.png">
+        <script>alert(1)</script>
+        <div style="background:url(https://attacker.example/bg.png)">styled</div>
+      `,
+    };
+    const draft = draftFromMessage("reply", evil);
+    expect(draft.html).toBeTruthy();
+    const html = draft.html ?? "";
+    // Remote tracking images and active content are stripped by the mail
+    // sanitizer before the quote reaches the app-origin editor.
+    expect(html).not.toContain("attacker.example");
+    expect(html).not.toContain("<script");
+    // Sender display name is HTML-escaped, not injected as markup.
+    expect(html).not.toContain("<b>Evil</b>");
+    expect(html).toContain("&lt;b&gt;Evil&lt;/b&gt;");
+  });
+
+  it("sanitizes forwarded HTML the same way", () => {
+    const evil: MessageDetail = {
+      ...message,
+      subject: `Fwd: <style>body{background:url(https://attacker.example/x)}</style>`,
+      html: `<img src="https://attacker.example/pixel.gif"><p>fwd</p>`,
+    };
+    const draft = draftFromMessage("forward", evil);
+    const html = draft.html ?? "";
+    // The attacker URL may only survive as inert escaped TEXT (subject),
+    // never as a live style/img payload.
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<style");
+    expect(html).not.toContain('src="https://attacker.example');
+    expect(html).toContain("&lt;style&gt;");
+  });
 });

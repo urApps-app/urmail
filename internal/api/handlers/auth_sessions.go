@@ -52,14 +52,16 @@ func (h *AuthHandler) RevokeSession(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
 		return
 	}
+	revokedID := c.Param("id")
 	deleted, err := h.Store.DeleteUserSession(authScopeContext(c), store.DeleteUserSessionParams{
 		UserID: userID,
-		ID:     c.Param("id"),
+		ID:     revokedID,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
+	revokeStepUpSession(revokedID)
 	if deleted == 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "NOT_FOUND"}})
 		return

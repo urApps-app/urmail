@@ -37,7 +37,9 @@ func TestInvitationICSGoldenRequest(t *testing.T) {
 		"SUMMARY:Standup\r\n" +
 		"LOCATION:Room 5\r\n" +
 		"STATUS:CONFIRMED\r\n" +
-		"ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:ada@example.test\r\n" +
+		// REQUEST invitations always announce NEEDS-ACTION: the organizer
+		// cannot pre-fill an attendee answer.
+		"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:ada@example.test\r\n" +
 		"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.test\r\n" +
 		"ORGANIZER:mailto:organizer@example.test\r\n" +
 		"END:VEVENT\r\n" +

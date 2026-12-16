@@ -94,8 +94,16 @@ export function PluginVersionsPanel({
             ...(plugin.permission_diff?.added_delegated_scopes ?? []),
             ...(plugin.permission_diff?.added_host_capabilities ?? []),
             ...(plugin.permission_diff?.added_allowed_hosts ?? []),
+            ...(plugin.permission_diff?.added_routes ?? []),
             ...(plugin.permission_diff?.added_provider_access ?? []),
             ...(plugin.permission_diff?.elevated_hooks ?? []),
+            // Show every category the backend treats as a permission
+            // expansion, not only the original seven fields. (X-c361d6c451)
+            ...(plugin.permission_diff?.added_published_events ?? []),
+            ...(plugin.permission_diff?.added_provides ?? []),
+            ...(plugin.permission_diff?.added_requires ?? []),
+            ...(plugin.permission_diff?.added_collections ?? []),
+            ...(plugin.permission_diff?.added_declarative_ops ?? []),
           ].join(", ")}
           action={
             canWritePlugins ? (

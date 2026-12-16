@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -38,6 +39,10 @@ const (
 	maxContractLen     = 128
 	maxFieldPathLen    = 64
 	maxStateValueDepth = 8
+	// scanKeys 物化 JSON Pointer 路径的总字节预算：超长键嵌套在深层数组里
+	// 时，逐步拼接完整路径会产生平方级分配，超出预算后停止增长路径（键
+	// 本身仍继续检查）。
+	maxScanPointerBytes = 1 << 20
 )
 
 // 节点与动作的白名单类型（DSL v1）。
@@ -106,12 +111,13 @@ type validator struct {
 	maxExprs     int
 	maxStringLen int
 
-	nodes, exprs int
-	over         bool
-	ids          map[string]bool
-	state        map[string]bool
-	sources      map[string]sourceInfo
-	forms        map[string]formInfo
+	nodes, exprs   int
+	scanPathBudget int
+	over           bool
+	ids            map[string]bool
+	state          map[string]bool
+	sources        map[string]sourceInfo
+	forms          map[string]formInfo
 }
 
 func (v *validator) add(path, code, format string, args ...any) {
@@ -140,6 +146,7 @@ func (v *validator) document(rootVal any) {
 		v.add("", CodeInvalidProp, "document must be a JSON object")
 		return
 	}
+	v.scanPathBudget = maxScanPointerBytes
 	v.scanKeys(rootVal, "")
 
 	// 版本。
@@ -195,15 +202,26 @@ func (v *validator) scanKeys(val any, path string) {
 	case map[string]any:
 		for _, k := range sortedKeys(x) {
 			if IsForbiddenKey(k) {
-				v.add(path+"/"+esc(k), CodeForbiddenKey, "key %q is not allowed", k)
+				v.add(v.pointerPath(path, esc(k)), CodeForbiddenKey, "key %q is not allowed", k)
 			}
-			v.scanKeys(x[k], path+"/"+esc(k))
+			v.scanKeys(x[k], v.pointerPath(path, esc(k)))
 		}
 	case []any:
-		for i, e := range x {
-			v.scanKeys(e, idx(path, i))
+		for i := range x {
+			v.scanKeys(x[i], v.pointerPath(path, strconv.Itoa(i)))
 		}
 	}
+}
+
+// pointerPath 在字节预算内拼接 JSON Pointer 路径；预算耗尽后沿用父级路径，
+// 保证 scanKeys 的分配量与文档大小线性相关（键检查本身不受影响）。
+func (v *validator) pointerPath(base, seg string) string {
+	if v.scanPathBudget <= 0 {
+		return base
+	}
+	next := base + "/" + seg
+	v.scanPathBudget -= len(next)
+	return next
 }
 
 func (v *validator) declareState(val any, present bool) {
