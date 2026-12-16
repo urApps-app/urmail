@@ -929,6 +929,18 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	callerTenantID, hasCallerTenant := middleware.GetTenantID(c)
+	if !hasCallerTenant || callerTenantID <= 0 {
+		if adminStore := h.effectiveAdminStore(); adminStore != nil {
+			if tid, tidErr := adminStore.PrimaryTenantID(authCtx); tidErr == nil && tid > 0 {
+				callerTenantID = tid
+			}
+		}
+	}
+	if callerTenantID <= 0 {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return
+	}
 	tx, err := h.PlatformPool.PlatformTx(ctx)
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
@@ -942,14 +954,15 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 		canonicalAddress string
 		displayName      string
 		mboxHash         string
+		mailboxUserID    int64
 	)
 	if req.MailboxID > 0 {
 		qErr := tx.QueryRow(ctx,
-			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash
+			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash, COALESCE(user_id, 0)
 			 FROM public.mailboxes
 			 WHERE id = $1 AND status = 'active'`,
 			req.MailboxID,
-		).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash)
+		).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash, &mailboxUserID)
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "NOT_FOUND")
 			return
@@ -958,25 +971,14 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
 		}
-		var otherUserID int64
-		if boundErr := tx.QueryRow(ctx,
-			`SELECT user_id FROM identity.admin_profiles WHERE mailbox_id = $1 AND user_id <> $2 LIMIT 1`,
-			mailboxID, userID,
-		).Scan(&otherUserID); boundErr == nil {
-			authError(c, http.StatusConflict, "MAILBOX_ALREADY_BOUND")
-			return
-		} else if !errors.Is(boundErr, pgx.ErrNoRows) {
-			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-			return
-		}
 	} else {
 		qErr := tx.QueryRow(ctx,
-			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash
+			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash, COALESCE(user_id, 0)
 			 FROM public.mailboxes
-			 WHERE lower(address) = lower($1) AND status = 'active'
+			 WHERE lower(address) = lower($1) AND status = 'active' AND tenant_id = $2
 			 ORDER BY id ASC LIMIT 1`,
-			user.Email,
-		).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash)
+			user.Email, callerTenantID,
+		).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash, &mailboxUserID)
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			// Accounts are mailbox-primary: the mailbox must exist (and carries the
 			// password). It is never fabricated here with a throwaway credential.
@@ -988,11 +990,39 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 		}
 	}
 
-	var recoveryCodesJSON []byte
-	if rcErr := tx.QueryRow(ctx,
-		`SELECT COALESCE(jsonb_agg(code_hash), '[]'::jsonb) FROM public.mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`,
-		userID,
-	).Scan(&recoveryCodesJSON); rcErr != nil || len(recoveryCodesJSON) == 0 {
+	// A mailbox id is caller-controlled: bind only an active mailbox that belongs
+	// to the caller's tenant and carries the caller's own identity (or is already
+	// owned by the caller). Never reassign a mailbox owned by another user.
+	if tenantID != callerTenantID {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return
+	}
+	identityMatch := strings.EqualFold(strings.TrimSpace(canonicalAddress), strings.TrimSpace(user.Email))
+	ownedByCaller := mailboxUserID > 0 && mailboxUserID == userID
+	if !identityMatch && !ownedByCaller {
+		authError(c, http.StatusForbidden, "FORBIDDEN")
+		return
+	}
+	if mailboxUserID > 0 && mailboxUserID != userID {
+		authError(c, http.StatusConflict, "MAILBOX_ALREADY_BOUND")
+		return
+	}
+	var otherUserID int64
+	if boundErr := tx.QueryRow(ctx,
+		`SELECT user_id FROM identity.admin_profiles WHERE mailbox_id = $1 AND user_id <> $2 LIMIT 1`,
+		mailboxID, userID,
+	).Scan(&otherUserID); boundErr == nil {
+		authError(c, http.StatusConflict, "MAILBOX_ALREADY_BOUND")
+		return
+	} else if !errors.Is(boundErr, pgx.ErrNoRows) {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+
+	// Users.mfa_recovery_codes is the JSONB array carried by the administrator
+	// row verified above; there is no separate recovery-code table.
+	recoveryCodesJSON := user.MfaRecoveryCodes
+	if len(recoveryCodesJSON) == 0 {
 		recoveryCodesJSON = []byte("[]")
 	}
 
@@ -1003,17 +1033,23 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if _, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`UPDATE public.mailboxes
 		 SET user_id = $2,
 		     mfa_enabled = CASE WHEN mfa_enabled THEN mfa_enabled ELSE $3 END,
 		     mfa_secret = CASE WHEN mfa_enabled THEN mfa_secret ELSE $4 END,
 		     mfa_recovery_codes = CASE WHEN mfa_enabled THEN mfa_recovery_codes ELSE $5::jsonb END,
 		     updated_at = now()
-		 WHERE id = $1`,
-		mailboxID, userID, user.MfaEnabled, user.MfaSecret, recoveryCodesJSON,
-	); err != nil {
+		 WHERE id = $1 AND tenant_id = $6
+		   AND (user_id IS NULL OR user_id = 0 OR user_id = $2)`,
+		mailboxID, userID, user.MfaEnabled, user.MfaSecret, recoveryCodesJSON, callerTenantID,
+	)
+	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		authError(c, http.StatusConflict, "MAILBOX_ALREADY_BOUND")
 		return
 	}
 	// Mailbox MFA is authoritative: when the mailbox already has it enabled, the

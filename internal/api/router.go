@@ -851,6 +851,7 @@ func New(opts Options) *gin.Engine {
 			// Operator telemetry sits behind monitoring:read permission.
 			metrics := engine.Group("")
 			metrics.Use(middleware.RequireAuth(authStore))
+			metrics.Use(middleware.RequirePlatformAdmin(authStore))
 			metrics.Use(middleware.AttachAdminAccess(adminAccessStore))
 			metrics.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			metrics.Use(middleware.RequirePermission(rbac.PermMonitoringRead))
@@ -861,6 +862,7 @@ func New(opts Options) *gin.Engine {
 			admins := v1.Group("/admins")
 			admins.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
 			admins.Use(middleware.RequireAuth(authStore))
+			admins.Use(middleware.RequirePlatformAdmin(authStore))
 			admins.Use(middleware.AttachAdminAccess(adminAccessStore))
 			admins.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			admins.Use(middleware.RequireCSRF())
@@ -886,24 +888,34 @@ func New(opts Options) *gin.Engine {
 			orgConsoleGroup.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			orgConsoleGroup.Use(middleware.RequireCSRF())
 			orgConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
+			// Platform-wide console plugins, sync, AI and notification policy
+			// management is operator-only. The tenant organization directory
+			// stays on orgConsoleGroup above for tenant administrators.
+			platformConsole := v1.Group("")
+			platformConsole.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
+			platformConsole.Use(middleware.RequireAuth(authStore))
+			platformConsole.Use(middleware.RequirePlatformAdmin(authStore))
+			platformConsole.Use(middleware.AttachAdminAccess(adminAccessStore))
+			platformConsole.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
+			platformConsole.Use(middleware.RequireCSRF())
 			workspacePluginsConsoleHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
-			workspacePluginsConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
-			(&handlers.PluginServiceGrantsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                        // 应用服务主体授权（M1-B）
-			(&handlers.PluginRuntimeStatsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                         // 应用运行状态只读视图（M1-D）
-			(&handlers.PluginCollectionsAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                     // 集合清单 / 配额 / 显式清除（M1-E）
-			(&handlers.PluginPipelineHandler{PlatformPool: opts.PlatformPool, HostURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts)}).RegisterConsoleRoutes(orgConsoleGroup) // 邮件管线（M4）
-			(&handlers.PluginRemoteHandler{Remote: opts.PluginRemote, PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                    // 远程服务（M3）
-			orgConsoleGroup.GET("/workspace/notification-policy",
+			workspacePluginsConsoleHandler.RegisterConsoleRoutes(platformConsole)
+			(&handlers.PluginServiceGrantsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(platformConsole)                                                                                        // 应用服务主体授权（M1-B）
+			(&handlers.PluginRuntimeStatsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(platformConsole)                                                                                         // 应用运行状态只读视图（M1-D）
+			(&handlers.PluginCollectionsAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(platformConsole)                                                                                     // 集合清单 / 配额 / 显式清除（M1-E）
+			(&handlers.PluginPipelineHandler{PlatformPool: opts.PlatformPool, HostURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts)}).RegisterConsoleRoutes(platformConsole) // 邮件管线（M4）
+			(&handlers.PluginRemoteHandler{Remote: opts.PluginRemote, PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(platformConsole)                                                                    // 远程服务（M3）
+			platformConsole.GET("/workspace/notification-policy",
 				middleware.RequirePermission(rbac.PermPluginsRead), workspacePlatformHandler.ListNotificationPolicies)
-			orgConsoleGroup.PUT("/workspace/notification-policy",
+			platformConsole.PUT("/workspace/notification-policy",
 				middleware.RequirePermission(rbac.PermPluginsWrite), workspacePlatformHandler.SetNotificationPolicy)
-			workspaceAIHandler.RegisterAdminRoutes(orgConsoleGroup)
+			workspaceAIHandler.RegisterAdminRoutes(platformConsole)
 			// M5-T2: 同步策略 / 链路列表 / 挂起 / 插件级暂停（超管写 + Step-Up）。
-			handlers.RegisterSyncRoutes(nil, orgConsoleGroup, syncHandler)
+			handlers.RegisterSyncRoutes(nil, platformConsole, syncHandler)
 			// M5-T4: 存量墓碑清理器状态 / 暂停 / 继续 / 中止（超管 + Step-Up）。
-			(&handlers.TrashBackfillAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)
+			(&handlers.TrashBackfillAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(platformConsole)
 			// M5-T2b: 解除链路调度锁（超管 + Step-Up；疑似双发须显式确认）。
-			(&handlers.SyncSchedAdminHandler{PlatformPool: opts.PlatformPool, Sched: calendarHandler.Sched}).RegisterConsoleRoutes(orgConsoleGroup)
+			(&handlers.SyncSchedAdminHandler{PlatformPool: opts.PlatformPool, Sched: calendarHandler.Sched}).RegisterConsoleRoutes(platformConsole)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}
@@ -991,7 +1003,7 @@ func New(opts Options) *gin.Engine {
 		if opts.Audit != nil {
 			systemProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
-		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
+		systemProbes.Use(middleware.RequireAuth(authStore), middleware.RequirePlatformAdmin(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
 		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.IssueCertificate)
 		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UploadCertificate)
 		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.RenewCertificate)
@@ -1031,6 +1043,7 @@ func New(opts Options) *gin.Engine {
 			platformOps.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
 		platformOps.Use(middleware.RequireAuth(authStore))
+		platformOps.Use(middleware.RequirePlatformAdmin(authStore))
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
 		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())

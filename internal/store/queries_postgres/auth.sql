@@ -22,7 +22,17 @@ ORDER BY t.name ASC;
 -- name: CheckPlatformAdmin :one
 -- sqllint:ignore-tenant
 SELECT EXISTS (
-    SELECT 1 FROM platform_admins WHERE user_id = $1
+    SELECT 1
+    FROM users u
+    WHERE u.id = $1
+      AND u.status = 'active'
+      AND (
+          EXISTS (SELECT 1 FROM platform_admins pa WHERE pa.user_id = u.id)
+          OR EXISTS (
+              SELECT 1 FROM identity.admin_profiles ap
+              WHERE ap.user_id = u.id AND ap.is_super_admin = true
+          )
+      )
 ) AS is_admin;
 
 -- name: CreateSession :one

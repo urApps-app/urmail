@@ -538,7 +538,9 @@ func TestClientCredentialsAndRevokeToken(t *testing.T) {
 	)
 
 	tenantID := int64(77)
-	reg, err := svc.RegisterDynamicClient(context.Background(), DynamicClientRegistrationRequest{
+	// client_credentials is reserved for trusted pre-registered internal service
+	// clients; dynamically registered clients cannot request this grant.
+	reg, err := svc.RegisterInternalClient(context.Background(), DynamicClientRegistrationRequest{
 		TenantID:                &tenantID,
 		ClientName:              "CRM Sync Plugin",
 		GrantTypes:              []string{GrantClientCredentials},
@@ -546,7 +548,7 @@ func TestClientCredentialsAndRevokeToken(t *testing.T) {
 		TokenEndpointAuthMethod: TokenAuthMethodClientSecretBasic,
 	})
 	if err != nil {
-		t.Fatalf("RegisterDynamicClient: %v", err)
+		t.Fatalf("RegisterInternalClient: %v", err)
 	}
 	if reg.ClientSecret == "" || !reg.Client.Confidential {
 		t.Fatal("expected confidential client with secret")

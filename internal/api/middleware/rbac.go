@@ -97,7 +97,9 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 		return nil, err
 	}
 
-	// Compatibility fallback for fixtures that seed platform_admins or owner/admin directly.
+	// Compatibility fallback for fixtures that seed platform_admins directly.
+	// platform_admins is a platform-wide authority, so it retains the full
+	// super-admin view. It is intentionally distinct from a tenant role.
 	var isPlatformAdmin bool
 	if paErr := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.platform_admins WHERE user_id = $1)`, userID).Scan(&isPlatformAdmin); paErr == nil && isPlatformAdmin {
 		return &AdminAccess{
@@ -116,16 +118,38 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 		 ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END LIMIT 1`,
 		userID,
 	).Scan(&tenantRole); utrErr == nil {
+		// A tenant owner/admin is a tenant-scoped principal, never a platform
+		// administrator. Keep the tenant console capabilities they had, but do
+		// not hand out platform-only permissions (admins, backup, monitoring,
+		// platform plugins, platform-wide appearance/notifications, archive
+		// exports). Platform routes additionally require platform-admin
+		// membership via RequirePlatformAdmin.
 		return &AdminAccess{
 			UserID:           userID,
-			RolePreset:       rbac.PresetCustom,
+			RolePreset:       rbac.PresetMailAdmin,
 			IsSuperAdmin:     false,
-			Permissions:      rbac.AllPermissions(),
+			Permissions:      tenantRoleFallbackPermissions(),
 			DomainScope:      rbac.DomainScopeAll,
 			AllowedDomainIDs: []int64{},
 		}, nil
 	}
 	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
+}
+
+// tenantRoleFallbackPermissions lists the permissions a user_tenant_roles
+// owner/admin without an identity.admin_profiles row may exercise inside its
+// tenant. Platform-only capabilities stay with verified platform admins.
+func tenantRoleFallbackPermissions() []string {
+	return []string{
+		rbac.PermDomainsRead, rbac.PermDomainsWrite,
+		rbac.PermMailboxesRead, rbac.PermMailboxesWrite,
+		rbac.PermAliasesRead, rbac.PermAliasesWrite,
+		rbac.PermDeliveryRead, rbac.PermDeliveryManage,
+		rbac.PermAuditRead, rbac.PermAuditExport,
+		rbac.PermOpenAPIRead, rbac.PermOpenAPIWrite,
+		rbac.PermNotificationsRead,
+		rbac.PermSystemRead, rbac.PermSystemManage,
+	}
 }
 
 // LoadAdminAccessByMailboxID loads the active admin profile bound to mailboxID.

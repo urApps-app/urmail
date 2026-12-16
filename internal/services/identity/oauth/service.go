@@ -559,6 +559,13 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 	if len(grants) == 0 {
 		grants = []string{GrantAuthorizationCode, GrantRefreshToken}
 	}
+	// client_credentials is reserved for operator-provisioned internal service
+	// clients. Dynamic registration is unauthenticated, so allowing it to
+	// request client_credentials would let an anonymous registrant mint tokens
+	// without a user or admin subject.
+	if dynamicRegistered && slices.Contains(grants, GrantClientCredentials) {
+		return nil, fmt.Errorf("%w: client_credentials is not permitted for dynamically registered clients", ErrUnsupportedGrantType)
+	}
 	for _, g := range grants {
 		if g != GrantAuthorizationCode && g != GrantRefreshToken && g != GrantClientCredentials && g != GrantDeviceCode {
 			return nil, fmt.Errorf("%w: %s", ErrUnsupportedGrantType, g)
@@ -578,6 +585,14 @@ func (s *Service) registerClient(ctx context.Context, req DynamicClientRegistrat
 	}
 
 	scopes := normalizeList(req.Scopes)
+	if dynamicRegistered {
+		// Dynamically registered clients may only request the fixed canonical
+		// member scope allow-list. Wildcards and admin/operator scopes are never
+		// valid for self-registered clients, even when approved.
+		if err := validateDynamicClientScopes(scopes); err != nil {
+			return nil, err
+		}
+	}
 	authMethod := strings.TrimSpace(req.TokenEndpointAuthMethod)
 	if authMethod == "" {
 		if slices.Contains(grants, GrantClientCredentials) {
@@ -799,6 +814,12 @@ func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRe
 	if !slices.Contains(client.GrantTypes, GrantClientCredentials) {
 		return nil, ErrUnsupportedGrantType
 	}
+	// Defense in depth for legacy rows: a dynamically registered client must
+	// never be able to exchange its secret for a client_credentials token,
+	// even if an older registration stored that grant type.
+	if client.DynamicRegistered {
+		return nil, fmt.Errorf("%w: client_credentials is not permitted for dynamically registered clients", ErrUnsupportedGrantType)
+	}
 	if client.ClientSecretHash == "" {
 		return nil, ErrInvalidClient
 	}
@@ -827,7 +848,7 @@ func (s *Service) ClientCredentials(ctx context.Context, req ClientCredentialsRe
 		}
 	}
 
-	scopes, err := validateRequestedScopes(requestedScopes, client.AllowedScopes)
+	scopes, err := validateClientCredentialScopes(requestedScopes, client.AllowedScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -913,6 +934,11 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 			return nil, ErrInvalidScope
 		}
 	}
+	if client.DynamicRegistered {
+		if err := validateDynamicClientScopes(scopes); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := s.store.MarkTokenRotated(ctx, tok.ID, now); err != nil {
 		return nil, err
@@ -956,7 +982,8 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 	if !now.Before(rec.ExpiresAt) {
 		return nil, ErrTokenExpired
 	}
-	if _, err := s.loadActiveClient(ctx, rec.ClientID); err != nil {
+	activeClient, err := s.loadActiveClient(ctx, rec.ClientID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -977,6 +1004,11 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 		domainScope = normalizeAdminDomainScope(subType, snap.IsSuperAdmin, snap.DomainScope)
 		allowedDomainIDs = slices.Clone(snap.AllowedDomainIDs)
 		scopes = filterScopesByAllowedSet(scopes, allowedAdminScopeSet(snap.IsSuperAdmin, snap.Permissions))
+	}
+	if activeClient.DynamicRegistered {
+		if err := validateDynamicClientScopes(scopes); err != nil {
+			return nil, err
+		}
 	}
 
 	return &AccessTokenInfo{
@@ -1166,6 +1198,26 @@ func validateRequestedScopes(requested, allowed []string) ([]string, error) {
 		}
 	}
 	return normalized, nil
+}
+
+// validateClientCredentialScopes enforces that a client_credentials request
+// stays within the pre-registered client's allowed scopes. A client with no
+// configured scope allow-list may only receive the least-privilege plugin
+// host scope; it must not be able to select arbitrary scopes at token time.
+func validateClientCredentialScopes(requested, allowed []string) ([]string, error) {
+	normalized := normalizeList(requested)
+	if len(normalized) == 0 {
+		return nil, fmt.Errorf("%w: at least one scope is required", ErrInvalidScope)
+	}
+	if len(allowed) == 0 {
+		for _, sc := range normalized {
+			if sc != "plugin:host" {
+				return nil, fmt.Errorf("%w: %s", ErrInvalidScope, sc)
+			}
+		}
+		return normalized, nil
+	}
+	return validateRequestedScopes(normalized, allowed)
 }
 
 func isValidRedirectURI(raw string) bool {
@@ -1468,7 +1520,28 @@ func validateUnverifiedClientScopes(scopes []string) error {
 	return nil
 }
 
+// validateDynamicClientScopes restricts self-registered clients to the fixed
+// canonical member OAuth scope allow-list. It excludes wildcards and all
+// admin/operator scopes, and requires at least one explicit scope so an empty
+// registration cannot become an unrestricted allow-list later.
+func validateDynamicClientScopes(scopes []string) error {
+	if len(scopes) == 0 {
+		return fmt.Errorf("%w: at least one scope is required for dynamically registered clients", ErrInvalidScope)
+	}
+	for _, sc := range scopes {
+		if !slices.Contains(defaultSupportedScopes, sc) {
+			return fmt.Errorf("%w: scope %q is not permitted for dynamically registered clients", ErrInvalidScope, sc)
+		}
+	}
+	return nil
+}
+
 func enforceTierAndSubjectScopes(client *ClientRecord, subType string, scopes []string, isSuperAdmin bool, adminPerms []string) error {
+	if client.DynamicRegistered {
+		if err := validateDynamicClientScopes(scopes); err != nil {
+			return err
+		}
+	}
 	tier := client.TrustTier
 	if tier == "" || tier == "standard" {
 		switch {
@@ -1807,6 +1880,11 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, req DeviceAuthor
 	// Check client tier & mailbox admin-scope restriction up front.
 	if client.TrustTier == TrustTierUnverified {
 		if err := validateUnverifiedClientScopes(scopes); err != nil {
+			return nil, err
+		}
+	}
+	if client.DynamicRegistered {
+		if err := validateDynamicClientScopes(scopes); err != nil {
 			return nil, err
 		}
 	}

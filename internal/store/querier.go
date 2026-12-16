@@ -63,7 +63,7 @@ type Querier interface {
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
 	ChangeSupportTicketStatus(ctx context.Context, arg ChangeSupportTicketStatusParams) (Tickets, error)
 	// sqllint:ignore-tenant
-	CheckPlatformAdmin(ctx context.Context, userID int64) (bool, error)
+	CheckPlatformAdmin(ctx context.Context, id int64) (bool, error)
 	ClaimEASSend(ctx context.Context, arg ClaimEASSendParams) (int64, error)
 	ClearExpiredMailboxImportPayloads(ctx context.Context, tenantID int64) error
 	ConfirmDNSPlan(ctx context.Context, arg ConfirmDNSPlanParams) error
