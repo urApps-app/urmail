@@ -142,7 +142,7 @@ UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 
 
 ### 面板形态与 Host Bridge
 
-`panel` 槽位中带 `page` 的操作内联渲染为 `<iframe sandbox="allow-scripts allow-forms">`（不透明源，CSP 与对话框形态相同）。iframe 通过 `postMessage` 与宿主桥通信（频道 `urmail:plugin-ui-bridge`，宿主校验来源窗口与 `origin === "null"`）。除 `getContext` / `getThemeTokens` / `getTranslations` / `resize` / `notify` / `emitAction` / `rpc` 外，契约 2 增量提供：
+`panel` 槽位中带 `page` 的操作内联渲染为 `<iframe sandbox="allow-scripts allow-forms">`（不透明源，CSP 与对话框形态相同）。iframe 通过 `postMessage` 与宿主桥通信（频道 `urmail:plugin-ui-bridge`，宿主校验来源窗口与 `origin === "null"`）。`getContext()` 在契约 2 中增量提供可选字段 `host`（取值 `"web" | "native-ios" | "native-macos" | "native-harmonyos"`，不升契约版本），供页面识别 Web 或原生客户端壳宿主。除 `getContext` / `getThemeTokens` / `getTranslations` / `resize` / `notify` / `emitAction` / `rpc` 外，契约 2 增量提供：
 
 | 方法           | 说明                                                                                                                                          |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

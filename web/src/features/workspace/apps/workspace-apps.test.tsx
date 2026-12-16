@@ -417,6 +417,7 @@ describe("WorkspaceAppFrame", () => {
             granted_scopes: ["mail:read", "ai:summarize"],
             plugin_id: "urmail-ai",
             slot: "workspace.app@1",
+            host: "web",
           },
         },
         "*",

@@ -118,6 +118,13 @@ export type WorkspaceSlotID = UIExtensionPoint;
 
 export type PluginUIContext = Record<string, unknown>;
 
+/** Runtime host environment embedding the isolated plugin UI iframe (UI Contract 2 additive). */
+export type PluginHostKind =
+  | "web"
+  | "native-ios"
+  | "native-macos"
+  | "native-harmonyos";
+
 export interface WorkspaceContext {
   plugin_id: string;
   /**
@@ -126,6 +133,8 @@ export interface WorkspaceContext {
    * extension point itself are in `action_context`.
    */
   slot: WorkspaceSlotID | (string & {});
+  /** Host shell kind (`web`, `native-ios`, `native-macos`, `native-harmonyos`). */
+  host?: PluginHostKind;
   mailbox_email: string;
   locale: string;
   theme_mode: "light" | "dark" | (string & {});

@@ -13,12 +13,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
-const defaultPluginUICSP = "sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+const (
+	defaultPluginUICSP = "sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+
+	// HeaderUrmailPluginOrigin is optionally sent by native Apple/HarmonyOS app shells
+	// fetching /_plugin-ui/* with an OAuth Bearer token via WKURLSchemeHandler / WebSchemeHandler.
+	HeaderUrmailPluginOrigin = "X-Urmail-Plugin-Origin"
+	nativePluginOriginScheme = "urmail-plugin"
+)
 
 // ThemePluginStore supplies installed packages to the authenticated UI proxy.
 type ThemePluginStore interface {
@@ -260,8 +268,70 @@ func buildPluginUICSP(c *gin.Context, pluginID string) string {
 		return defaultPluginUICSP
 	}
 	origin := scheme + "://" + host
+	frameAncestors := "'self'"
+
+	if nativeOrigin, ok := matchNativePluginOrigin(c, host); ok {
+		origin = nativeOrigin
+		frameAncestors = "urmail-host:"
+	}
+
 	escapedID := url.PathEscape(pluginID)
-	return "sandbox allow-scripts allow-forms; default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-src 'none'; child-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+	return "sandbox allow-scripts allow-forms; default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-src 'none'; child-src 'none'; frame-ancestors " + frameAncestors + "; object-src 'none'; base-uri 'none'; form-action 'none'"
+}
+
+// matchNativePluginOrigin validates X-Urmail-Plugin-Origin for native shells (M0-D1 §4.1).
+// It succeeds ONLY when ALL three conditions hold simultaneously:
+//  1. auth_source == oauth
+//  2. scheme strictly equals "urmail-plugin" with no userinfo/path/query/fragment/CSP specials
+//  3. normalized host strictly equals normalized request host (brand-host aware)
+func matchNativePluginOrigin(c *gin.Context, reqHost string) (string, bool) {
+	if !middleware.IsOAuthAuth(c) {
+		return "", false
+	}
+	raw := strings.TrimSpace(c.Request.Header.Get(HeaderUrmailPluginOrigin))
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n\v\f;,\"'") {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u == nil {
+		return "", false
+	}
+	if u.Scheme != nativePluginOriginScheme || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", false
+	}
+	hdrHost := normalizePluginOriginHost(u.Host)
+	if hdrHost == "" {
+		return "", false
+	}
+	targetHost := normalizePluginOriginHost(reqHost)
+	if fwdHost := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")); fwdHost != "" {
+		if first, _, _ := strings.Cut(fwdHost, ","); strings.TrimSpace(first) != "" {
+			if normFwd := normalizePluginOriginHost(first); normFwd != "" && normFwd == hdrHost {
+				targetHost = normFwd
+			}
+		}
+	}
+	if hdrHost != targetHost {
+		return "", false
+	}
+	return nativePluginOriginScheme + "://" + hdrHost, true
+}
+
+func normalizePluginOriginHost(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	if h == "" || strings.ContainsAny(h, " \t\r\n\v\f;,\"'/\\") {
+		return ""
+	}
+	h = strings.TrimSuffix(h, ".")
+	if strings.HasSuffix(h, ":443") {
+		h = strings.TrimSuffix(h, ":443")
+	} else if strings.HasSuffix(h, ":80") {
+		h = strings.TrimSuffix(h, ":80")
+	}
+	return strings.TrimSuffix(h, ".")
 }
 
 func isPluginUIStaticSubresource(respContentType, subPath string) bool {

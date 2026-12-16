@@ -193,3 +193,119 @@ type stubProxyAppAccess struct{ *stubWorkspaceAccessStore }
 func (*stubProxyAppAccess) IsEnabled(context.Context, string, string, int64, int64) (bool, error) {
 	return true, nil
 }
+
+func TestProxyPluginUINativePluginOriginCSP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	pStore := &stubThemePluginStore{
+		stubMailboxPluginDiscoveryStore: stubMailboxPluginDiscoveryStore{
+			stubPluginResolver: stubPluginResolver{
+				plugins: map[string]plugin.PluginRecord{
+					"ui-demo":  {ID: "ui-demo", Enabled: true, Status: plugin.StatusRunning},
+					"disabled": {ID: "disabled", Enabled: false, Status: plugin.StatusStopped},
+				},
+			},
+		},
+	}
+
+	h := &PluginRuntimeBootstrapHandler{
+		PluginStore:       pStore,
+		AccessStore:       &stubProxyAppAccess{newStubWorkspaceAccessStore()},
+		PluginHostBaseURL: "http://plugin-host.invalid",
+		HTTPClient: &http.Client{
+			Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				hdr := make(http.Header)
+				hdr.Set("Content-Type", "text/html; charset=utf-8")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     hdr,
+					Body:       io.NopCloser(strings.NewReader("<!doctype html><h1>Native Plugin</h1>")),
+				}, nil
+			}),
+		},
+	}
+
+	makeRouter := func(authSource string) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(middleware.ContextMailboxSession, mailbox.Session{TenantID: 1, MailboxID: 10, Address: "user@example.test"})
+			if authSource != "" {
+				c.Set(middleware.ContextAuthSource, authSource)
+			}
+			c.Next()
+		})
+		r.GET("/_plugin-ui/:plugin_id/*path", h.ProxyPluginUI)
+		return r
+	}
+
+	wantHTTPSCSP := "sandbox allow-scripts allow-forms; default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'none'; child-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+	wantNativeCSP := "sandbox allow-scripts allow-forms; default-src 'none'; script-src urmail-plugin://mail.example.test/_plugin-ui/ui-demo/ urmail-plugin://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src urmail-plugin://mail.example.test/_plugin-ui/ui-demo/ urmail-plugin://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src urmail-plugin://mail.example.test/_plugin-ui/ui-demo/ data:; font-src urmail-plugin://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'none'; child-src 'none'; frame-ancestors urmail-host:; object-src 'none'; base-uri 'none'; form-action 'none'"
+
+	t.Run("rewrites CSP for OAuth request with matching urmail-plugin origin", func(t *testing.T) {
+		r := makeRouter(middleware.AuthSourceOAuth)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/index.html", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set(HeaderUrmailPluginOrigin, "urmail-plugin://mail.example.test")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("Content-Security-Policy"); got != wantNativeCSP {
+			t.Fatalf("CSP = %q, want %q", got, wantNativeCSP)
+		}
+		if got := w.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Fatalf("Cache-Control = %q, want private, no-store", got)
+		}
+		if got := w.Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Fatalf("Referrer-Policy = %q, want no-referrer", got)
+		}
+		if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+		}
+	})
+
+	t.Run("ignores header when auth_source is cookie session (non-oauth)", func(t *testing.T) {
+		r := makeRouter("session")
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/index.html", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set(HeaderUrmailPluginOrigin, "urmail-plugin://mail.example.test")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if got := w.Header().Get("Content-Security-Policy"); got != wantHTTPSCSP {
+			t.Fatalf("non-oauth CSP = %q, want %q", got, wantHTTPSCSP)
+		}
+	})
+
+	t.Run("ignores header on host mismatch, bad scheme, or CSP injection attempt", func(t *testing.T) {
+		r := makeRouter(middleware.AuthSourceOAuth)
+		badHeaders := []string{
+			"urmail-plugin://evil.example.test",
+			"https://mail.example.test",
+			"javascript://mail.example.test",
+			"urmail-plugin://mail.example.test/extra",
+			"urmail-plugin://mail.example.test;script-src *",
+		}
+		for _, hdr := range badHeaders {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/index.html", nil)
+			req.Header.Set("X-Forwarded-Proto", "https")
+			req.Header.Set(HeaderUrmailPluginOrigin, hdr)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if got := w.Header().Get("Content-Security-Policy"); got != wantHTTPSCSP {
+				t.Fatalf("header %q should fall back to default CSP, got %q", hdr, got)
+			}
+		}
+	})
+
+	t.Run("disabled plugin returns JSON 403 without 301 redirect", func(t *testing.T) {
+		r := makeRouter(middleware.AuthSourceOAuth)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://mail.example.test/_plugin-ui/disabled/index.html", nil)
+		req.Header.Set(HeaderUrmailPluginOrigin, "urmail-plugin://mail.example.test")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || w.Header().Get("Location") != "" {
+			t.Fatalf("disabled plugin: expected JSON 403 without redirect, got %d loc=%q body=%s", w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+	})
+}

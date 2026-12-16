@@ -778,6 +778,7 @@ export function WorkspaceAppFrame({
                 }),
                 plugin_id: current.pluginId,
                 slot: BRIDGE_APP_SLOT,
+                host: "web",
               },
             });
             return;

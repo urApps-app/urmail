@@ -1204,5 +1204,17 @@
             "context": [],
             "description": "Inline app panels on the workspace home page."
         }
-    ]
+    ],
+    "bridgeContext": {
+        "since": 2,
+        "fields": [
+            {
+                "name": "host",
+                "optional": true,
+                "since": 2,
+                "values": ["web", "native-ios", "native-macos", "native-harmonyos"],
+                "description": "Host shell environment embedding the plugin UI iframe (web browser or native Apple/HarmonyOS client shell)."
+            }
+        ]
+    }
 }
