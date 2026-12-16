@@ -1327,6 +1327,8 @@
   "error.INVALID_MAILBOX_IDENTITY": "Mailbox address, domain, and directory identity do not match",
   "error.INVALID_CONTACT_EMAIL": "Invalid privacy contact email address.",
   "error.INVALID_PARAMS": "Invalid request parameters.",
+  "error.MAILBOX_PASSWORD_INVALID": "The mailbox password is incorrect.",
+  "error.MAILBOX_PASSWORD_REQUIRED": "A mailbox password is required.",
   "error.PRIVACY_POLICY_TOO_LARGE": "Custom privacy policy exceeds the 64 KiB size limit.",
   "error.INVALID_PASSWORD": "Password does not meet security requirements",
   "error.INVALID_PATH": "Invalid resource path.",

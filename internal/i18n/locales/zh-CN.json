@@ -1327,6 +1327,8 @@
   "error.INVALID_MAILBOX_IDENTITY": "邮箱地址、域名和目录名不一致",
   "error.INVALID_CONTACT_EMAIL": "隐私联系邮箱格式无效。",
   "error.INVALID_PARAMS": "请求参数无效。",
+  "error.MAILBOX_PASSWORD_INVALID": "邮箱密码不正确。",
+  "error.MAILBOX_PASSWORD_REQUIRED": "需要提供邮箱密码。",
   "error.PRIVACY_POLICY_TOO_LARGE": "自定义隐私政策内容超出长度限制（最大 64 KiB）。",
   "error.INVALID_PASSWORD": "密码不符合安全要求",
   "error.INVALID_PATH": "无效的资源路径。",
