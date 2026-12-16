@@ -138,6 +138,13 @@ export interface WebmailOAuthAuthorizeResult {
   expires_at: string;
 }
 
+const ALLOWED_OAUTH_REDIRECT_PROTOCOLS = new Set([
+  "https:",
+  "http:",
+  "cn.urmail.client:",
+  "urmail:",
+]);
+
 function buildRedirectUrl(
   redirectUri: string,
   params: Record<string, string>,
@@ -145,7 +152,7 @@ function buildRedirectUrl(
   if (!redirectUri) return null;
   try {
     const url = new URL(redirectUri);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (!ALLOWED_OAUTH_REDIRECT_PROTOCOLS.has(url.protocol)) return null;
     for (const [k, v] of Object.entries(params)) {
       if (v) url.searchParams.set(k, v);
     }

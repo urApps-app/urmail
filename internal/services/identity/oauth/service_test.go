@@ -1041,3 +1041,137 @@ func TestDeviceFlowAndDeviceTokenRevocation(t *testing.T) {
 		t.Fatalf("expected ErrExpiredToken, got %v", err)
 	}
 }
+
+func TestRFC8252LoopbackAndReverseDomainRedirectURI(t *testing.T) {
+	store := newFakeStore()
+	now := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	svc, err := NewService(store, "test-pepper", WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	// Unit matrix for redirectURIMatches.
+	matchCases := []struct {
+		name       string
+		registered string
+		requested  string
+		want       bool
+	}{
+		{"ipv4_loopback_dynamic_port", "http://127.0.0.1/callback", "http://127.0.0.1:53121/callback", true},
+		{"ipv6_loopback_dynamic_port", "http://[::1]/callback", "http://[::1]:53121/callback", true},
+		{"ipv4_loopback_exact", "http://127.0.0.1/callback", "http://127.0.0.1/callback", true},
+		{"localhost_rejected_vs_ipv4", "http://127.0.0.1/callback", "http://localhost:53121/callback", false},
+		{"localhost_dynamic_port_rejected", "http://localhost/callback", "http://localhost:53121/callback", false},
+		{"loopback_path_mismatch", "http://127.0.0.1/callback", "http://127.0.0.1:53121/other", false},
+		{"loopback_query_mismatch", "http://127.0.0.1/callback", "http://127.0.0.1:53121/callback?x=1", false},
+		{"loopback_https_not_dynamic", "https://127.0.0.1/callback", "https://127.0.0.1:53121/callback", false},
+		{"loopback_scheme_downgrade_or_upgrade", "http://127.0.0.1/callback", "https://127.0.0.1:53121/callback", false},
+		{"loopback_fragment_rejected", "http://127.0.0.1/callback", "http://127.0.0.1:53121/callback#frag", false},
+		{"loopback_invalid_port_zero", "http://127.0.0.1/callback", "http://127.0.0.1:0/callback", false},
+		{"loopback_invalid_port_overflow", "http://127.0.0.1/callback", "http://127.0.0.1:70000/callback", false},
+		{"non_loopback_port_rejected", "https://app.example.com/cb", "https://app.example.com:8443/cb", false},
+		{"non_loopback_exact", "https://app.example.com/cb", "https://app.example.com/cb", true},
+		{"reverse_domain_exact", "cn.urmail.client:/oauth/callback", "cn.urmail.client:/oauth/callback", true},
+		{"reverse_domain_mismatch", "cn.urmail.client:/oauth/callback", "cn.urmail.client:/other", false},
+		{"legacy_urmail_scheme_exact", "urmail://oauth/callback", "urmail://oauth/callback", true},
+	}
+	for _, tc := range matchCases {
+		if got := redirectURIMatches(tc.registered, tc.requested); got != tc.want {
+			t.Errorf("%s: redirectURIMatches(%q, %q) = %v, want %v", tc.name, tc.registered, tc.requested, got, tc.want)
+		}
+	}
+
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	challenge := s256Challenge(verifier)
+
+	// 1. Official client accepts http://127.0.0.1:53121/callback (ephemeral port) end-to-end.
+	authLoop, err := svc.Authorize(context.Background(), AuthorizeRequest{
+		ClientID:            OfficialPublicClientID,
+		TenantID:            1,
+		SubType:             SubTypeMailbox,
+		MailboxID:           42,
+		AccountProfileID:    100,
+		DeviceID:            "mac-1",
+		RedirectURI:         "http://127.0.0.1:53121/callback",
+		Scopes:              []string{"mail:read"},
+		CodeChallenge:       challenge,
+		CodeChallengeMethod: CodeChallengeMethodS256,
+	})
+	if err != nil {
+		t.Fatalf("Authorize loopback dynamic port: %v", err)
+	}
+	pairLoop, err := svc.ExchangeAuthorizationCode(context.Background(), AuthorizationCodeTokenRequest{
+		ClientID:     OfficialPublicClientID,
+		Code:         authLoop.Code,
+		RedirectURI:  "http://127.0.0.1:53121/callback",
+		CodeVerifier: verifier,
+	})
+	if err != nil || pairLoop.AccessToken == "" {
+		t.Fatalf("ExchangeAuthorizationCode loopback dynamic port: err=%v pair=%+v", err, pairLoop)
+	}
+
+	// 2. Official client accepts http://[::1]:53122/callback end-to-end.
+	authV6, err := svc.Authorize(context.Background(), AuthorizeRequest{
+		ClientID:            OfficialPublicClientID,
+		TenantID:            1,
+		SubType:             SubTypeMailbox,
+		MailboxID:           42,
+		AccountProfileID:    100,
+		RedirectURI:         "http://[::1]:53122/callback",
+		Scopes:              []string{"mail:read"},
+		CodeChallenge:       challenge,
+		CodeChallengeMethod: CodeChallengeMethodS256,
+	})
+	if err != nil {
+		t.Fatalf("Authorize ipv6 loopback: %v", err)
+	}
+	if _, err := svc.ExchangeAuthorizationCode(context.Background(), AuthorizationCodeTokenRequest{
+		ClientID:     OfficialPublicClientID,
+		Code:         authV6.Code,
+		RedirectURI:  "http://[::1]:53122/callback",
+		CodeVerifier: verifier,
+	}); err != nil {
+		t.Fatalf("ExchangeAuthorizationCode ipv6 loopback: %v", err)
+	}
+
+	// 3. Official client rejects http://localhost:53121/callback.
+	if _, err := svc.Authorize(context.Background(), AuthorizeRequest{
+		ClientID:            OfficialPublicClientID,
+		TenantID:            1,
+		SubType:             SubTypeMailbox,
+		MailboxID:           42,
+		AccountProfileID:    100,
+		RedirectURI:         "http://localhost:53121/callback",
+		Scopes:              []string{"mail:read"},
+		CodeChallenge:       challenge,
+		CodeChallengeMethod: CodeChallengeMethodS256,
+	}); !errors.Is(err, ErrInvalidRedirectURI) {
+		t.Fatalf("expected ErrInvalidRedirectURI for localhost, got %v", err)
+	}
+
+	// 4. Official client accepts reverse-domain scheme cn.urmail.client:/oauth/callback and legacy urmail://oauth/callback.
+	for _, uri := range []string{"cn.urmail.client:/oauth/callback", "urmail://oauth/callback"} {
+		authRes, err := svc.Authorize(context.Background(), AuthorizeRequest{
+			ClientID:            OfficialPublicClientID,
+			TenantID:            1,
+			SubType:             SubTypeMailbox,
+			MailboxID:           42,
+			AccountProfileID:    100,
+			RedirectURI:         uri,
+			Scopes:              []string{"mail:read"},
+			CodeChallenge:       challenge,
+			CodeChallengeMethod: CodeChallengeMethodS256,
+		})
+		if err != nil {
+			t.Fatalf("Authorize %q: %v", uri, err)
+		}
+		if _, err := svc.ExchangeAuthorizationCode(context.Background(), AuthorizationCodeTokenRequest{
+			ClientID:     OfficialPublicClientID,
+			Code:         authRes.Code,
+			RedirectURI:  uri,
+			CodeVerifier: verifier,
+		}); err != nil {
+			t.Fatalf("ExchangeAuthorizationCode %q: %v", uri, err)
+		}
+	}
+}

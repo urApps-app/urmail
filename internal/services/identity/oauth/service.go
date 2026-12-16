@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -534,8 +535,10 @@ func OfficialPublicClientRecord(now time.Time) *ClientRecord {
 		ClientID: OfficialPublicClientID,
 		Name:     "urMail Official App",
 		RedirectURIs: []string{
+			"cn.urmail.client:/oauth/callback",
 			"urmail://oauth/callback",
 			"http://127.0.0.1/callback",
+			"http://[::1]/callback",
 		},
 		GrantTypes: []string{
 			GrantAuthorizationCode,
@@ -720,7 +723,7 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*Authori
 	if !slices.Contains(client.GrantTypes, GrantAuthorizationCode) {
 		return nil, ErrUnsupportedGrantType
 	}
-	if req.RedirectURI == "" || !slices.Contains(client.RedirectURIs, req.RedirectURI) {
+	if req.RedirectURI == "" || !anyRedirectURIMatches(client.RedirectURIs, req.RedirectURI) {
 		return nil, ErrInvalidRedirectURI
 	}
 
@@ -809,7 +812,7 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req Authorizati
 	if !now.Before(codeRec.ExpiresAt) {
 		return nil, ErrInvalidGrant
 	}
-	if codeRec.ClientID != client.ClientID || codeRec.RedirectURI != req.RedirectURI {
+	if codeRec.ClientID != client.ClientID || !redirectURIMatches(codeRec.RedirectURI, req.RedirectURI) {
 		return nil, ErrInvalidGrant
 	}
 	if codeRec.CodeChallengeMethod != CodeChallengeMethodS256 || !verifyPKCES256(req.CodeVerifier, codeRec.CodeChallenge) {
@@ -1152,6 +1155,13 @@ func (s *Service) loadActiveClient(ctx context.Context, clientID string) (*Clien
 	if !client.Approved {
 		return nil, ErrClientNotApproved
 	}
+	if client.ClientID == OfficialPublicClientID && client.IsOfficialPublic {
+		canonical := OfficialPublicClientRecord(s.now())
+		merged := *client
+		merged.RedirectURIs = mergeUniqueStrings(client.RedirectURIs, canonical.RedirectURIs)
+		merged.AllowedScopes = mergeUniqueStrings(client.AllowedScopes, canonical.AllowedScopes)
+		return &merged, nil
+	}
 	return client, nil
 }
 
@@ -1297,6 +1307,72 @@ func validateClientCredentialScopes(requested, allowed []string) ([]string, erro
 	return validateRequestedScopes(normalized, allowed)
 }
 
+func mergeUniqueStrings(existing, extras []string) []string {
+	out := make([]string, 0, len(existing)+len(extras))
+	seen := make(map[string]struct{}, len(existing)+len(extras))
+	for _, s := range existing {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	for _, s := range extras {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+// redirectURIMatches validates whether requested matches registered according to
+// OAuth 2.1 exact matching plus RFC 8252 §7.3 dynamic port matching for loopback
+// IP literals (http://127.0.0.1/<path> and http://[::1]/<path>; never "localhost").
+func redirectURIMatches(registered, requested string) bool {
+	if registered == "" || requested == "" {
+		return false
+	}
+	if registered == requested {
+		return true
+	}
+	regU, err := url.Parse(registered)
+	if err != nil || !regU.IsAbs() || regU.Fragment != "" || regU.User != nil || regU.Opaque != "" {
+		return false
+	}
+	if regU.Scheme != "http" || !isLoopbackIPLiteral(regU.Hostname()) {
+		return false
+	}
+	reqU, err := url.Parse(requested)
+	if err != nil || !reqU.IsAbs() || reqU.Fragment != "" || reqU.User != nil || reqU.Opaque != "" {
+		return false
+	}
+	if reqU.Scheme != "http" || reqU.Hostname() != regU.Hostname() {
+		return false
+	}
+	if p := reqU.Port(); p != "" {
+		portNum, err := strconv.Atoi(p)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return false
+		}
+	}
+	return regU.Path == reqU.Path && regU.RawQuery == reqU.RawQuery
+}
+
+func isLoopbackIPLiteral(host string) bool {
+	return host == "127.0.0.1" || host == "::1"
+}
+
+func anyRedirectURIMatches(registered []string, requested string) bool {
+	for _, r := range registered {
+		if redirectURIMatches(r, requested) {
+			return true
+		}
+	}
+	return false
+}
+
 func isValidRedirectURI(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || !u.IsAbs() || u.Fragment != "" {
@@ -1305,7 +1381,7 @@ func isValidRedirectURI(raw string) bool {
 	switch u.Scheme {
 	case "https", "http":
 		return u.Host != ""
-	case "urmail":
+	case "urmail", "cn.urmail.client":
 		return u.Host != "" || u.Path != ""
 	default:
 		return false
