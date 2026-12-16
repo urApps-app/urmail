@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,15 +123,21 @@ type SyncDeltaResponse struct {
 	ServerTime       time.Time          `json:"server_time"`
 }
 
-// SyncBatchOperation represents a single offline mutation in POST /sync/batch.
+// SyncBatchOperation represents a single offline mutation in POST /sync/batch (v1.0 mail or v1.1 multi-collection).
 type SyncBatchOperation struct {
-	OpID            string `json:"op_id"`
-	LinkedAccountID int64  `json:"linked_account_id"`
-	MessageID       string `json:"message_id"`
-	Action          string `json:"action"`
-	TargetFolder    string `json:"target_folder,omitempty"`
-	ExpectedModSeq  int64  `json:"expected_modseq,omitempty"`
-	ClientTS        string `json:"client_ts,omitempty"`
+	OpID              string         `json:"op_id"`
+	Collection        string         `json:"collection,omitempty"`
+	LinkedAccountID   int64          `json:"linked_account_id,omitempty"`
+	MessageID         string         `json:"message_id,omitempty"`
+	ResourceID        string         `json:"resource_id,omitempty"`
+	Action            string         `json:"action"`
+	TargetFolder      string         `json:"target_folder,omitempty"`
+	ExpectedModSeq    int64          `json:"expected_modseq,omitempty"`
+	ExpectedVersion   int64          `json:"expected_version,omitempty"`
+	ExpectedUpdatedAt string         `json:"expected_updated_at,omitempty"`
+	OnConflict        string         `json:"on_conflict,omitempty"`
+	Payload           map[string]any `json:"payload,omitempty"`
+	ClientTS          string         `json:"client_ts,omitempty"`
 }
 
 // SyncBatchRequest is the request payload for POST /sync/batch.
@@ -139,15 +146,42 @@ type SyncBatchRequest struct {
 	Operations       []SyncBatchOperation `json:"operations"`
 }
 
+// BatchServerSnapshot describes the authoritative server state on version conflict.
+type BatchServerSnapshot struct {
+	ID                 string `json:"id"`
+	Version            int64  `json:"version,omitempty"`
+	UpdatedAt          string `json:"updated_at,omitempty"`
+	UpdatedByMailboxID int64  `json:"updated_by_mailbox_id,omitempty"`
+}
+
+// BatchConflictCopy describes the conflict copy created atomically under on_conflict="keep_both".
+type BatchConflictCopy struct {
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+}
+
+// BatchConfirmHint instructs a native client to complete M5 scheduling confirmation online via sync-preview.
+type BatchConfirmHint struct {
+	PreviewEndpoint string `json:"preview_endpoint"`
+	TotalRecipients int    `json:"total_recipients"`
+}
+
 // SyncBatchOperationResult reports the server-authoritative outcome of one operation.
 type SyncBatchOperationResult struct {
-	OpID         string   `json:"op_id"`
-	Status       string   `json:"status"`
-	ServerModSeq int64    `json:"server_modseq,omitempty"`
-	ServerFolder string   `json:"server_folder,omitempty"`
-	ServerFlags  []string `json:"server_flags,omitempty"`
-	ErrorCode    string   `json:"error_code,omitempty"`
-	Detail       string   `json:"detail,omitempty"`
+	OpID         string               `json:"op_id"`
+	Collection   string               `json:"collection,omitempty"`
+	Status       string               `json:"status"`
+	Code         string               `json:"code,omitempty"`
+	ID           string               `json:"id,omitempty"`
+	Version      int64                `json:"version,omitempty"`
+	ServerModSeq int64                `json:"server_modseq,omitempty"`
+	ServerFolder string               `json:"server_folder,omitempty"`
+	ServerFlags  []string             `json:"server_flags,omitempty"`
+	Server       *BatchServerSnapshot `json:"server,omitempty"`
+	ConflictCopy *BatchConflictCopy   `json:"conflict_copy,omitempty"`
+	Confirm      *BatchConfirmHint    `json:"confirm,omitempty"`
+	ErrorCode    string               `json:"error_code,omitempty"`
+	Detail       string               `json:"detail,omitempty"`
 }
 
 // BatchResult is returned by ClientSyncBackend.ApplyBatch.
@@ -240,6 +274,12 @@ type ClientDeviceManager interface {
 type BatchIdempotencyStore interface {
 	GetBatch(ctx context.Context, tenantID, profileID int64, rawKey string) (int, []byte, bool)
 	PutBatch(ctx context.Context, tenantID, profileID int64, rawKey string, opIDs []string, status int, body []byte)
+}
+
+// BatchIdempotencyOpLookup is optionally implemented by IdempotencyBackend to deduplicate
+// individual op_ids across retries that present a new Idempotency-Key after partial failure.
+type BatchIdempotencyOpLookup interface {
+	LookupBatchOpResults(ctx context.Context, tenantID, profileID int64, opIDs []string) map[string]SyncBatchOperationResult
 }
 
 // ClientEvent represents a real-time SSE event pushed to a subscribed client.
@@ -544,21 +584,100 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_BATCH", "Bad Request", "operations must contain between 1 and 200 items"))
 		return
 	}
-	for _, op := range req.Operations {
-		if strings.TrimSpace(op.OpID) == "" || op.LinkedAccountID <= 0 || strings.TrimSpace(op.MessageID) == "" || !isValidBatchAction(op.Action) {
-			problem.Write(c, problem.BadRequest("INVALID_OPERATION", "Bad Request", "invalid batch operation fields"))
+	seenOpIDs := make(map[string]struct{}, len(req.Operations))
+	allOpIDs := make([]string, 0, len(req.Operations))
+	for i := range req.Operations {
+		op := &req.Operations[i]
+		op.OpID = strings.TrimSpace(op.OpID)
+		op.Collection = strings.ToLower(strings.TrimSpace(op.Collection))
+		if op.Collection == "" {
+			op.Collection = "mail"
+		}
+		op.Action = strings.ToLower(strings.TrimSpace(op.Action))
+		if op.OpID == "" {
+			problem.Write(c, problem.BadRequest("INVALID_OPERATION", "Bad Request", "op_id is required"))
+			return
+		}
+		if _, dup := seenOpIDs[op.OpID]; dup {
+			problem.Write(c, problem.BadRequest("DUPLICATE_OP_ID", "Bad Request", "duplicate op_id in batch"))
+			return
+		}
+		seenOpIDs[op.OpID] = struct{}{}
+		allOpIDs = append(allOpIDs, op.OpID)
+
+		if op.Action == "purge" {
+			problem.Write(c, problem.BadRequest("PURGE_NOT_ALLOWED_IN_BATCH", "Bad Request", "permanent trash purge is not allowed in sync/batch"))
+			return
+		}
+		if errMsg := validateBatchOperation(*op); errMsg != "" {
+			problem.Write(c, problem.BadRequest("INVALID_OPERATION", "Bad Request", errMsg))
 			return
 		}
 	}
 
-	res, err := h.syncBackend.ApplyBatch(c.Request.Context(), p.AccountProfileID, req.Operations)
-	if err != nil {
-		problem.Write(c, problem.InternalError("SYNC_BATCH_FAILED", "Internal Server Error", err.Error()))
-		return
+	// Per-op_id deduplication across prior batches (handles retries with a new Idempotency-Key).
+	var priorOpResults map[string]SyncBatchOperationResult
+	if opLookup, ok := h.idempotency.(BatchIdempotencyOpLookup); ok {
+		priorOpResults = opLookup.LookupBatchOpResults(c.Request.Context(), effectiveTenantID(p), p.AccountProfileID, allOpIDs)
+	}
+
+	// Partition operations into cached-by-op_id, scope-forbidden, and executable.
+	finalResults := make([]SyncBatchOperationResult, len(req.Operations))
+	execOps := make([]SyncBatchOperation, 0, len(req.Operations))
+	execIndexes := make([]int, 0, len(req.Operations))
+	appliedCount := 0
+
+	for i, op := range req.Operations {
+		if prev, hit := priorOpResults[op.OpID]; hit {
+			finalResults[i] = prev
+			if prev.Status == "applied" {
+				appliedCount++
+			}
+			continue
+		}
+		if reqScope := requiredBatchScope(op.Collection, op.Action); reqScope != "" && len(p.Scopes) > 0 && !slices.Contains(p.Scopes, reqScope) {
+			finalResults[i] = SyncBatchOperationResult{
+				OpID:       op.OpID,
+				Collection: op.Collection,
+				Status:     "forbidden",
+				Code:       "INSUFFICIENT_SCOPE",
+				ErrorCode:  "INSUFFICIENT_SCOPE",
+				Detail:     "missing required scope " + reqScope,
+			}
+			continue
+		}
+		execOps = append(execOps, op)
+		execIndexes = append(execIndexes, i)
+	}
+
+	var res BatchResult
+	if len(execOps) > 0 {
+		var err error
+		res, err = h.syncBackend.ApplyBatch(c.Request.Context(), p.AccountProfileID, execOps)
+		if err != nil {
+			problem.Write(c, problem.InternalError("SYNC_BATCH_FAILED", "Internal Server Error", err.Error()))
+			return
+		}
+		byOpID := make(map[string]SyncBatchOperationResult, len(res.Results))
+		for _, r := range res.Results {
+			byOpID[r.OpID] = r
+		}
+		for idxPos, origIdx := range execIndexes {
+			op := execOps[idxPos]
+			r, found := byOpID[op.OpID]
+			if !found && idxPos < len(res.Results) {
+				r = res.Results[idxPos]
+			}
+			finalResults[origIdx] = r
+			if r.Status == "applied" {
+				appliedCount++
+			}
+		}
 	}
 
 	var nextCursorToken string
 	if res.NextCursor.AccountProfileID > 0 {
+		var err error
 		nextCursorToken, err = h.cursorCodec.Encode(res.NextCursor)
 		if err != nil {
 			problem.Write(c, problem.InternalError("CURSOR_ENCODE_FAILED", "Internal Server Error", err.Error()))
@@ -566,14 +685,10 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 		}
 	}
 
-	results := res.Results
-	if results == nil {
-		results = []SyncBatchOperationResult{}
-	}
 	resp := SyncBatchResponse{
 		AccountProfileID: p.AccountProfileID,
-		Applied:          res.Applied,
-		Results:          results,
+		Applied:          appliedCount,
+		Results:          finalResults,
 		NextCursor:       nextCursorToken,
 	}
 	body, err := json.Marshal(resp)
@@ -887,12 +1002,99 @@ func requireClientProfilePrincipal(c *gin.Context) (principal.Principal, bool) {
 	return p, true
 }
 
-func isValidBatchAction(action string) bool {
-	switch action {
-	case "mark_read", "mark_unread", "flag", "unflag", "move", "delete", "archive":
-		return true
+func isValidBatchActionForCollection(collection, action string) bool {
+	switch collection {
+	case "mail":
+		switch action {
+		case "mark_read", "mark_unread", "flag", "unflag", "move", "archive", "delete", "label_add", "label_remove", "snooze":
+			return true
+		}
+	case "tasks":
+		switch action {
+		case "create", "update", "delete", "move_board":
+			return true
+		}
+	case "notes":
+		switch action {
+		case "create", "update", "delete", "restore_revision":
+			return true
+		}
+	case "contacts":
+		switch action {
+		case "create", "update", "delete":
+			return true
+		}
+	case "calendar":
+		switch action {
+		case "create", "update", "delete", "rsvp":
+			return true
+		}
+	case "notifications":
+		if action == "mark_read" {
+			return true
+		}
+	}
+	return false
+}
+
+func validateBatchOperation(op SyncBatchOperation) string {
+	if !isValidBatchActionForCollection(op.Collection, op.Action) {
+		return fmt.Sprintf("unsupported action %q for collection %q", op.Action, op.Collection)
+	}
+	if op.OnConflict != "" && op.OnConflict != "keep_both" && op.OnConflict != "server_wins" {
+		return "on_conflict must be keep_both or server_wins"
+	}
+	switch op.Collection {
+	case "mail":
+		if op.LinkedAccountID <= 0 {
+			return "linked_account_id is required for mail operations"
+		}
+		if strings.TrimSpace(op.MessageID) == "" && strings.TrimSpace(op.ResourceID) == "" {
+			return "message_id or resource_id is required for mail operations"
+		}
+	case "tasks", "notes", "contacts", "calendar":
+		if op.Action != "create" && strings.TrimSpace(op.ResourceID) == "" {
+			return "resource_id is required for non-create operations"
+		}
+	case "notifications":
+		if strings.TrimSpace(op.ResourceID) == "" {
+			return "resource_id is required for notification operations"
+		}
+	}
+	return ""
+}
+
+func requiredBatchScope(collection, action string) string {
+	switch collection {
+	case "mail":
+		if action == "delete" {
+			return "mail:delete"
+		}
+		return "mail:write"
+	case "tasks":
+		if action == "delete" {
+			return "tasks:delete"
+		}
+		return "tasks:write"
+	case "notes":
+		if action == "delete" {
+			return "notes:delete"
+		}
+		return "notes:write"
+	case "contacts":
+		if action == "delete" {
+			return "contacts:delete"
+		}
+		return "contacts:write"
+	case "calendar":
+		if action == "delete" {
+			return "calendar:delete"
+		}
+		return "calendar:write"
+	case "notifications":
+		return "workspace:write"
 	default:
-		return false
+		return ""
 	}
 }
 

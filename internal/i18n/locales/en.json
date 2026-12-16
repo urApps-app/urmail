@@ -1724,6 +1724,7 @@
   "nav.plugins_installed": "Installed apps",
   "nav.system": "System & Operations",
   "nav.webmail": "Workspace",
+  "notes.conflict_copy_suffix": "(Conflict Copy)",
   "notification.ai_budget_exhausted": "An AI call, token or cost budget is exhausted for this billing period. Review plan limits and usage.",
   "notification.ai_requires_review": "An AI result or usage is uncertain. Operator reconciliation is required; reserved budget remains held.",
   "notification.archive_approval_approved": "Archive approval {{approval_id}} in investigation {{case_id}} was approved. Current grants and source versions still apply.",

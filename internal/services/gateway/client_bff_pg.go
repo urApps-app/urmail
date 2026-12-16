@@ -546,6 +546,75 @@ func (s *PGClientBatchIdempotencyStore) PutBatch(ctx context.Context, tenantID, 
 	_ = tx.Commit(ctx)
 }
 
+// LookupBatchOpResults inspects non-expired idempotency entries in PG for any op_id that
+// was already committed under a previous Idempotency-Key (single-operation deduplication).
+func (s *PGClientBatchIdempotencyStore) LookupBatchOpResults(ctx context.Context, tenantID, profileID int64, opIDs []string) map[string]SyncBatchOperationResult {
+	out := make(map[string]SyncBatchOperationResult)
+	if s == nil || s.pool == nil || tenantID <= 0 || profileID <= 0 || len(opIDs) == 0 {
+		return out
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return out
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT response
+		FROM mailbox.client_batch_idempotency
+		WHERE tenant_id = $1
+		  AND account_profile_id = $2
+		  AND expires_at > now()
+		  AND op_ids && $3::text[]
+		ORDER BY created_at DESC
+		LIMIT 50
+	`, tenantID, profileID, opIDs)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+
+	wanted := make(map[string]struct{}, len(opIDs))
+	for _, id := range opIDs {
+		wanted[id] = struct{}{}
+	}
+	for rows.Next() {
+		var raw []byte
+		if scanErr := rows.Scan(&raw); scanErr != nil {
+			continue
+		}
+		var prevResp SyncBatchResponse
+		if uErr := json.Unmarshal(raw, &prevResp); uErr != nil {
+			continue
+		}
+		for _, r := range prevResp.Results {
+			if _, ok := wanted[r.OpID]; !ok {
+				continue
+			}
+			if _, seen := out[r.OpID]; seen {
+				continue
+			}
+			if isTerminalIdempotentOpStatus(r.Status) {
+				out[r.OpID] = r
+			}
+		}
+	}
+	_ = tx.Commit(ctx)
+	return out
+}
+
+func isTerminalIdempotentOpStatus(status string) bool {
+	switch status {
+	case "applied", "conflict":
+		return true
+	default:
+		return false
+	}
+}
+
 // Get implements IdempotencyBackend for compatibility with scopedKey format "client_bff:batch:<profileID>:<key>".
 func (s *PGClientBatchIdempotencyStore) Get(ctx context.Context, scopedKey string) (int, []byte, bool) {
 	tenantID := int64(1)
@@ -584,9 +653,11 @@ func parseBatchScopedKey(scopedKey string) (int64, string) {
 
 // PGClientSyncBackend is the production PostgreSQL-backed ClientSyncBackend.
 type PGClientSyncBackend struct {
-	pool      *pgxpool.Pool
-	mailDelta MailDeltaSource
-	logger    *zap.Logger
+	pool       *pgxpool.Pool
+	mailDelta  MailDeltaSource
+	mailBatch  MailBatchExecutor
+	batchStore BatchWorkspaceStore
+	logger     *zap.Logger
 }
 
 // Delta serves /api/client/v1/sync/delta for both v1.0 (mail-only) and v1.1 (full workspace).
@@ -594,21 +665,9 @@ func (b *PGClientSyncBackend) Delta(ctx context.Context, query DeltaQuery) (Delt
 	return b.deltaMultiCollection(ctx, query)
 }
 
-// ApplyBatch executes offline mutations for profileID (expanded in M0-B3).
-func (b *PGClientSyncBackend) ApplyBatch(_ context.Context, profileID int64, ops []SyncBatchOperation) (BatchResult, error) {
-	now := time.Now().UTC()
-	results := make([]SyncBatchOperationResult, 0, len(ops))
-	for _, op := range ops {
-		results = append(results, SyncBatchOperationResult{
-			OpID:      op.OpID,
-			Status:    "not_found",
-			ErrorCode: "OPERATION_UNSUPPORTED",
-		})
-	}
-	return BatchResult{
-		Results:    results,
-		NextCursor: mailsync.NewCompositeCursor(profileID, now),
-	}, nil
+// ApplyBatch executes offline mutations for profileID (v1.1 multi-collection + M5 guards).
+func (b *PGClientSyncBackend) ApplyBatch(ctx context.Context, profileID int64, ops []SyncBatchOperation) (BatchResult, error) {
+	return b.applyBatchMultiCollection(ctx, profileID, ops)
 }
 
 func (b *PGClientSyncBackend) listLinkedAccounts(ctx context.Context, profileID int64) ([]AccountSyncState, error) {

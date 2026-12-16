@@ -1724,6 +1724,7 @@
   "nav.plugins_installed": "已安装应用",
   "nav.system": "系统与运维",
   "nav.webmail": "工作台",
+  "notes.conflict_copy_suffix": "（冲突副本）",
   "notification.ai_budget_exhausted": "本账期 AI 调用、token 或成本预算已用尽，请检查套餐配置与用量。",
   "notification.ai_requires_review": "AI 调用的结果或用量尚不确定，请平台核对；系统不会自动释放已预占预算。",
   "notification.archive_approval_approved": "调查 {{case_id}} 的归档审批 {{approval_id}} 已批准；执行时仍会核验当前授权和来源版本。",
