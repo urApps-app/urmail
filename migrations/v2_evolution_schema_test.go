@@ -189,6 +189,34 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 				"DROP COLUMN IF EXISTS trashed",
 			},
 		},
+		{
+			name:     "0285_push_deliveries",
+			upFile:   "0285_push_deliveries.up.sql",
+			downFile: "0285_push_deliveries.down.sql",
+			upContains: []string{
+				"integration.push_deliveries",
+				"FORCE ROW LEVEL SECURITY",
+				"push_deliveries_tenant_isolation",
+			},
+			downContains: []string{
+				"DROP POLICY IF EXISTS push_deliveries_tenant_isolation ON integration.push_deliveries",
+				"DROP TABLE IF EXISTS integration.push_deliveries",
+			},
+		},
+		{
+			name:     "0286_push_relay_settings",
+			upFile:   "0286_push_relay_settings.up.sql",
+			downFile: "0286_push_relay_settings.down.sql",
+			upContains: []string{
+				"push.relay_enabled",
+				"push.content_mode",
+				"idx_oauth_device_codes_user_code_expires",
+			},
+			downContains: []string{
+				"DROP INDEX IF EXISTS identity.idx_oauth_device_codes_user_code_expires",
+				"push.relay_enabled",
+			},
+		},
 	}
 
 	for _, tc := range cases {

@@ -1437,6 +1437,18 @@ type IntegrationPlugins struct {
 	CatalogSourceID            pgtype.Int8 `json:"catalog_source_id"`
 }
 
+type IntegrationPushDeliveries struct {
+	ID            int64  `json:"id"`
+	TenantID      int64  `json:"tenant_id"`
+	DeviceRef     int64  `json:"device_ref"`
+	Kind          string `json:"kind"`
+	Status        string `json:"status"`
+	Attempts      int32  `json:"attempts"`
+	LastErrorCode string `json:"last_error_code"`
+	CreatedAt     int64  `json:"created_at"`
+	SentAt        int64  `json:"sent_at"`
+}
+
 type IntegrationThemeOptions struct {
 	ID                    int64       `json:"id"`
 	Scope                 string      `json:"scope"`

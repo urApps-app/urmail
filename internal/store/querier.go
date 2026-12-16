@@ -247,6 +247,8 @@ type Querier interface {
 	// already reached.
 	IncrementMailboxDailySent(ctx context.Context, arg IncrementMailboxDailySentParams) (int32, error)
 	InsertCaddySiteRoute(ctx context.Context, arg InsertCaddySiteRouteParams) (CaddySiteRoutes, error)
+	// M0-C1: Push delivery audit & device failure tracking (zero content/token in push_deliveries).
+	InsertPushDelivery(ctx context.Context, arg InsertPushDeliveryParams) (IntegrationPushDeliveries, error)
 	ListActiveClientDevicesByProfile(ctx context.Context, arg ListActiveClientDevicesByProfileParams) ([]ListActiveClientDevicesByProfileRow, error)
 	ListAliasesByTenant(ctx context.Context, tenantID int64) ([]ListAliasesByTenantRow, error)
 	// id is the pagination tiebreaker: created_at alone is not stable because
@@ -276,6 +278,7 @@ type Querier interface {
 	ListOnboardingTasksByDomain(ctx context.Context, arg ListOnboardingTasksByDomainParams) ([]OnboardingTasks, error)
 	ListOnboardingTasksByTenant(ctx context.Context, tenantID int64) ([]OnboardingTasks, error)
 	ListPlatformDNSCredentials(ctx context.Context, tenantID int64) ([]ListPlatformDNSCredentialsRow, error)
+	ListPushableClientDevicesByProfile(ctx context.Context, arg ListPushableClientDevicesByProfileParams) ([]ListPushableClientDevicesByProfileRow, error)
 	ListRecalls(ctx context.Context, tenantID int64) ([]RecallRequests, error)
 	ListSessionsForUser(ctx context.Context, userID int64) ([]ListSessionsForUserRow, error)
 	// sqllint:ignore-tenant
@@ -783,8 +786,11 @@ type Querier interface {
 	PublicBrandByHost(ctx context.Context, hostname string) (PublicBrandByHostRow, error)
 	PublicBrandBySlug(ctx context.Context, slug string) (PublicBrandBySlugRow, error)
 	PublishDomainTransportSecurity(ctx context.Context, arg PublishDomainTransportSecurityParams) (DomainTransportSecurity, error)
+	PurgeExpiredPushDeliveries(ctx context.Context) (int64, error)
 	PutClientBatchIdempotency(ctx context.Context, arg PutClientBatchIdempotencyParams) error
 	RecallMessageCopies(ctx context.Context, arg RecallMessageCopiesParams) ([]RecallMessageCopiesRow, error)
+	RecordClientDevicePushFailure(ctx context.Context, arg RecordClientDevicePushFailureParams) (RecordClientDevicePushFailureRow, error)
+	RecordClientDevicePushSuccess(ctx context.Context, arg RecordClientDevicePushSuccessParams) error
 	// A conflict returns zero rows so the collector can recognize a safe replay.
 	// Compatibility writes hash the typed canonical payload; unknown tenant IDs
 	// remain NULL. The managed collector uses its physical source-event identity.
