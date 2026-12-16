@@ -86,8 +86,11 @@ func mirrorMailboxMFAToBoundAdmins(ctx context.Context, tx pgx.Tx, mailboxID int
 		    SET mfa_enabled = $2,
 		        mfa_secret = $3,
 		        mfa_recovery_codes = $4::jsonb
-		   FROM identity.admin_profiles ap
-		  WHERE ap.user_id = u.id AND ap.mailbox_id = $1`,
+		  WHERE u.id IN (
+		      SELECT ap.user_id FROM identity.admin_profiles ap WHERE ap.mailbox_id = $1
+		      UNION
+		      SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
+		  )`,
 		mailboxID, enabled, secret, codes)
 	return err
 }

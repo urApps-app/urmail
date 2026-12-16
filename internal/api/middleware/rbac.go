@@ -25,6 +25,10 @@ type AdminAccess struct {
 	Permissions      []string `json:"permissions"`
 	DomainScope      string   `json:"domain_scope"`
 	AllowedDomainIDs []int64  `json:"allowed_domain_ids"`
+	// TenantFallback is true when access was synthesized from a legacy
+	// user_tenant_roles row rather than an identity.admin_profiles or
+	// platform_admins grant.
+	TenantFallback bool `json:"-"`
 }
 
 // AdminAccessStore loads single-platform RBAC and primary workspace metadata.
@@ -131,6 +135,7 @@ func (s *PGAdminAccessStore) LoadAdminAccess(ctx context.Context, userID int64) 
 			Permissions:      tenantRoleFallbackPermissions(),
 			DomainScope:      rbac.DomainScopeAll,
 			AllowedDomainIDs: []int64{},
+			TenantFallback:   true,
 		}, nil
 	}
 	return nil, nil //nolint:nilnil // contract: nil,nil means non-admin
@@ -300,6 +305,26 @@ func RequirePermission(perms ...string) gin.HandlerFunc {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 			"error": gin.H{"code": "FORBIDDEN_PERMISSION", "message": "error.FORBIDDEN_PERMISSION"},
 		})
+	}
+}
+
+// RequireAdminProfile allows the request only when the caller holds an
+// identity.admin_profiles (or platform_admins) grant and rejects legacy
+// user_tenant_roles-only fallback principals. Must run after AttachAdminAccess.
+func RequireAdminProfile() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !CanonicalHostAllowed(c) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "FORBIDDEN"}})
+			return
+		}
+		access := GetAdminAccess(c)
+		if access == nil || access.TenantFallback {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": gin.H{"code": "FORBIDDEN", "message": "error.FORBIDDEN_PERMISSION"},
+			})
+			return
+		}
+		c.Next()
 	}
 }
 

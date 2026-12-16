@@ -294,13 +294,12 @@ type AdminBindingChecker interface {
 
 // adminBoundMailbox reports whether the mailbox is admin-bound; store
 // implementations without the capability report false (legacy behavior).
-func adminBoundMailbox(ctx context.Context, st Store, tenantID, mailboxID int64) bool {
+func adminBoundMailbox(ctx context.Context, st Store, tenantID, mailboxID int64) (bool, error) {
 	ac, ok := st.(AdminBindingChecker)
 	if !ok {
-		return false
+		return false, nil
 	}
-	bound, err := ac.MailboxHasAdminBinding(ctx, tenantID, mailboxID)
-	return err == nil && bound
+	return ac.MailboxHasAdminBinding(ctx, tenantID, mailboxID)
 }
 
 // DNSVerifier checks whether a domain's verification token is published in DNS.
@@ -1229,9 +1228,15 @@ func (s *Service) SyncDirectory(ctx context.Context, p principal.Principal, in S
 		}
 
 		// 管理员绑定的邮箱不得被目录同步停用（不可被低权限操作降级登录路径）。
-		if desiredStatus == MailboxStatusDisabled && cur.Status != MailboxStatusDisabled && adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID) {
-			res.SkippedAdminBound++
-			continue
+		if desiredStatus == MailboxStatusDisabled && cur.Status != MailboxStatusDisabled {
+			bound, err := adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID)
+			if err != nil {
+				return SyncDirectoryResult{}, err
+			}
+			if bound {
+				res.SkippedAdminBound++
+				continue
+			}
 		}
 		if cur.DisplayName == displayName && cur.QuotaBytes == entry.QuotaBytes && cur.Status == desiredStatus {
 			res.Unchanged++
@@ -1255,7 +1260,11 @@ func (s *Service) SyncDirectory(ctx context.Context, p principal.Principal, in S
 			if _, ok := seen[localPart]; ok || cur.Status == MailboxStatusDisabled {
 				continue
 			}
-			if adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID) {
+			bound, err := adminBoundMailbox(ctx, s.store, in.TenantID, cur.ID)
+			if err != nil {
+				return SyncDirectoryResult{}, err
+			}
+			if bound {
 				res.SkippedAdminBound++
 				continue
 			}

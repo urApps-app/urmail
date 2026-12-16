@@ -1867,6 +1867,7 @@ export function listMailboxAppPasswords() {
 
 export function createMailboxAppPassword(body: {
   name: string;
+  current_password: string;
   scopes?: string;
 }) {
   return mailboxRequest<{

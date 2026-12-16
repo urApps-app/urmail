@@ -216,8 +216,11 @@ func mirrorMailboxPasswordToAdmins(ctx context.Context, pool *db.Pool, mailboxID
 	if _, err = tx.Exec(ctx,
 		`UPDATE public.users u
 		 SET password_hash = $2, password_changed_at = now()
-		 FROM identity.admin_profiles ap
-		 WHERE ap.mailbox_id = $1 AND ap.user_id = u.id`,
+		 WHERE u.id IN (
+		     SELECT ap.user_id FROM identity.admin_profiles ap WHERE ap.mailbox_id = $1
+		     UNION
+		     SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
+		 )`,
 		mailboxID, hash); err != nil {
 		return err
 	}
@@ -244,6 +247,9 @@ func boundAdminsForMailbox(ctx context.Context, pool *db.Pool, mailboxID int64) 
 		SELECT user_id, is_super_admin, permissions, domain_scope
 		FROM identity.admin_profiles
 		WHERE mailbox_id = $1
+		   OR user_id IN (
+		       SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
+		   )
 		ORDER BY user_id ASC`, mailboxID)
 	if err != nil {
 		return nil, err

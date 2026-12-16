@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
@@ -390,5 +392,53 @@ func TestSetupBootstrapCreatesOneLinkedMailboxAccount(t *testing.T) {
 	}
 	if err = pool.QueryRow(ctx, "SELECT mailbox_id FROM identity.admin_profiles WHERE user_id=$1", res.UserID).Scan(&linked); err != nil || linked != res.MailboxID {
 		t.Fatalf("admin_profiles.mailbox_id=%d want %d err=%v", linked, res.MailboxID, err)
+	}
+}
+
+func TestMailboxUserIDOwnershipIncludedInBoundAdminsAndMirroring(t *testing.T) {
+	f := newMailboxPrimaryFixture(t)
+	ctx := t.Context()
+
+	// Create an admin linked ONLY through mailboxes.user_id (admin_profiles.mailbox_id IS NULL).
+	userID, mailboxID, _ := f.admin(t, "useridonly", true, false)
+	if _, err := f.pool.Exec(ctx, "UPDATE mailboxes SET user_id = $2 WHERE id = $1", mailboxID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE identity.admin_profiles SET is_super_admin = true WHERE user_id = $1", userID); err != nil {
+		t.Fatal(err)
+	}
+
+	// boundAdminsForMailbox must find the super_admin via mailboxes.user_id so
+	// lower-privileged mailbox managers cannot reset/take over the super_admin.
+	bound, err := boundAdminsForMailbox(ctx, f.pool, mailboxID)
+	if err != nil {
+		t.Fatalf("boundAdminsForMailbox: %v", err)
+	}
+	if len(bound) != 1 || bound[0].UserID != userID || !bound[0].IsSuperAdmin {
+		t.Fatalf("boundAdminsForMailbox returned %+v, want user_id=%d super_admin=true", bound, userID)
+	}
+
+	// mirrorMailboxPasswordToAdmins must mirror password changes to user_id owners too.
+	const replacement = "userid-mirrored-password-4"
+	if err := mirrorMailboxPasswordToAdmins(ctx, f.pool, mailboxID, replacement); err != nil {
+		t.Fatalf("mirrorMailboxPasswordToAdmins: %v", err)
+	}
+	if !panelpassword.Verify(replacement, f.usersHash(t, userID)) {
+		t.Fatal("mirrorMailboxPasswordToAdmins did not update users.password_hash for mailboxes.user_id owner")
+	}
+
+	// mirrorMailboxMFAToBoundAdmins must mirror MFA state to user_id owners too.
+	if err := runMailboxPlatformTx(ctx, f.pool, func(tx pgx.Tx) error {
+		return mirrorMailboxMFAToBoundAdmins(ctx, tx, mailboxID, true, pgtype.Text{String: "enc:v1:userid-mfa", Valid: true}, []byte(`["hash1"]`))
+	}); err != nil {
+		t.Fatalf("mirrorMailboxMFAToBoundAdmins: %v", err)
+	}
+	var mfaEnabled bool
+	var mfaSecret string
+	if err := f.pool.QueryRow(ctx, "SELECT mfa_enabled, COALESCE(mfa_secret, '') FROM users WHERE id = $1", userID).Scan(&mfaEnabled, &mfaSecret); err != nil {
+		t.Fatal(err)
+	}
+	if !mfaEnabled || mfaSecret != "enc:v1:userid-mfa" {
+		t.Fatalf("mirrorMailboxMFAToBoundAdmins did not mirror MFA to mailboxes.user_id owner: enabled=%v secret=%q", mfaEnabled, mfaSecret)
 	}
 }

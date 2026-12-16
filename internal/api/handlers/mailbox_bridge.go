@@ -71,11 +71,18 @@ func StartMailboxSessionPruner(ctx context.Context, pool *db.Pool) {
 			if err != nil {
 				return
 			}
+			defer func() { _ = tx.Rollback(pctx) }()
 			q := db.Queries(tx)
-			_, _ = q.PlatformClearExpiredMailboxIMAPSecrets(pctx)
-			_ = q.PlatformPruneMailboxSessions(pctx)
-			_ = q.PlatformPruneMailboxTickets(pctx)
-			_ = tx.Rollback(pctx)
+			if _, err := q.PlatformClearExpiredMailboxIMAPSecrets(pctx); err != nil {
+				return
+			}
+			if err := q.PlatformPruneMailboxSessions(pctx); err != nil {
+				return
+			}
+			if err := q.PlatformPruneMailboxTickets(pctx); err != nil {
+				return
+			}
+			_ = tx.Commit(pctx)
 		}
 		prune()
 		ticker := time.NewTicker(5 * time.Minute)

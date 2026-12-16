@@ -696,6 +696,31 @@ export function WorkspaceAppFrame({
         });
       };
 
+      // openComposer / openCompose with a body saves a server-side draft:
+      // apply the same user-activation and rate-limit gates as data.write so a
+      // gestureless plugin iframe cannot script unlimited draft creation and
+      // storage use. (F-631f86a045)
+      const assertOpenComposerBodyAllowed = (payload: unknown) => {
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          return;
+        }
+        const body = (payload as { body?: unknown }).body;
+        if (typeof body !== "string" || !body.trim()) {
+          return;
+        }
+        if (!rateLimiterRef.current.take("write")) {
+          throw new BridgeError("RATE_LIMITED", "Too many bridge requests");
+        }
+        if (
+          !hasFrameUserActivation(iframeRef.current, focusGestureAtRef.current)
+        ) {
+          throw new BridgeError(
+            "USER_ACTIVATION_REQUIRED",
+            "openComposer with a draft body requires a recent user gesture",
+          );
+        }
+      };
+
       try {
         switch (method) {
           case "rpc": {
@@ -836,32 +861,8 @@ export function WorkspaceAppFrame({
           case "openMessage":
           case "openComposer":
           case "navigate": {
-            // openComposer with a body saves a server-side draft: apply the
-            // same user-activation and rate-limit gates as data.write so a
-            // gestureless plugin iframe cannot script unlimited draft
-            // creation and storage use. (F-631f86a045)
-            if (
-              method === "openComposer" &&
-              typeof params.body === "string" &&
-              params.body.trim()
-            ) {
-              if (!rateLimiterRef.current.take("write")) {
-                throw new BridgeError(
-                  "RATE_LIMITED",
-                  "Too many bridge requests",
-                );
-              }
-              if (
-                !hasFrameUserActivation(
-                  iframeRef.current,
-                  focusGestureAtRef.current,
-                )
-              ) {
-                throw new BridgeError(
-                  "USER_ACTIVATION_REQUIRED",
-                  "openComposer with a draft body requires a recent user gesture",
-                );
-              }
+            if (method === "openComposer") {
+              assertOpenComposerBodyAllowed(params);
             }
             await current.onAction?.(method, params);
             replyToIssuer({ result: { ok: true } });
@@ -884,6 +885,12 @@ export function WorkspaceAppFrame({
                 throw new Error("Invalid authorization URL");
               setOAuthLink({ pluginId: current.pluginId, url });
             } else {
+              if (
+                actionType === "openComposer" ||
+                actionType === "openCompose"
+              ) {
+                assertOpenComposerBodyAllowed(params.payload);
+              }
               await current.onAction?.(actionType, params.payload);
             }
             replyToIssuer({ result: { ok: true } });
@@ -1009,6 +1016,11 @@ export function WorkspaceAppFrame({
             // Record the flow's state as pending in this browser so the
             // workspace callback handler only completes flows that were
             // actually initiated here (single-use). (F-1544a40977)
+            recordPluginOAuthPendingState(pluginId, oauthLink.url);
+            setOAuthLink(null);
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1) return;
             recordPluginOAuthPendingState(pluginId, oauthLink.url);
             setOAuthLink(null);
           }}

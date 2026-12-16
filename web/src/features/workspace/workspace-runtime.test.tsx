@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
+import { recordPluginOAuthPendingState } from "./apps/plugin-oauth-callback-state";
 import { WorkspaceShell, useWorkspaceTheme } from "./workspace-shell";
 
 const authState = {
@@ -121,6 +122,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.getElementById("urmail-theme-tokens")?.remove();
@@ -137,9 +139,9 @@ describe("WorkspaceRuntimeProvider (permanent shell)", () => {
     const oauthEntry =
       "/workspace/mail?plugin_oauth_id=ext-mail&code=abc&state=xyz";
     const recordPendingState = () =>
-      window.sessionStorage.setItem(
-        "urmail.plugin_oauth.pending.ext-mail",
-        "xyz",
+      recordPluginOAuthPendingState(
+        "ext-mail",
+        new URL("https://accounts.example/authorize?state=xyz"),
       );
 
     it("is completed with the default shell and the URL is cleaned up", async () => {

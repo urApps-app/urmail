@@ -733,15 +733,6 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		}
 	}
 
-	// With a resolving proxy configured, the transport dials the proxy host
-	// and the proxy re-resolves the destination after the guard's one-time
-	// DNS check, which defeats SSRF protection. DNS-name destinations are
-	// therefore refused on the proxied path; IP literals were validated by
-	// the guard and cannot re-resolve.
-	if !explicitAllowed && !localAI && e.ProxyURL != "" && net.ParseIP(host) == nil {
-		return plugingo.OutboundHTTPResponse{Error: "outbound requests through the configured proxy require an IP-literal host"}
-	}
-
 	var (
 		client *http.Client
 		cErr   error

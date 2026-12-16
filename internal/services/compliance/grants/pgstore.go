@@ -110,31 +110,37 @@ func (s *PGStore) ListGrants(ctx context.Context, tenantID int64, limit int) ([]
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT id, tenant_id, target_mailbox_id, granted_to_user_id, approved_by_user_id,
-		        reason, expires_at, revoked_at, created_at
-		 FROM compliance.mailbox_read_grants
-		 WHERE tenant_id = $1
-		 ORDER BY created_at DESC, id DESC
-		 LIMIT $2`,
-		tenantID, limit,
-	)
+	out := make([]Grant, 0, limit)
+	err := s.withTenantTx(ctx, tenantID, 0, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT id, tenant_id, target_mailbox_id, granted_to_user_id, approved_by_user_id,
+			        reason, expires_at, revoked_at, created_at
+			 FROM compliance.mailbox_read_grants
+			 WHERE tenant_id = $1
+			 ORDER BY created_at DESC, id DESC
+			 LIMIT $2`,
+			tenantID, limit,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var g Grant
+			if err := rows.Scan(
+				&g.ID, &g.TenantID, &g.TargetMailboxID, &g.GrantedToUserID, &g.ApprovedByUserID,
+				&g.Reason, &g.ExpiresAt, &g.RevokedAt, &g.CreatedAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, g)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := make([]Grant, 0, limit)
-	for rows.Next() {
-		var g Grant
-		if err := rows.Scan(
-			&g.ID, &g.TenantID, &g.TargetMailboxID, &g.GrantedToUserID, &g.ApprovedByUserID,
-			&g.Reason, &g.ExpiresAt, &g.RevokedAt, &g.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // FindActiveGrant returns the latest non-revoked, non-expired grant for

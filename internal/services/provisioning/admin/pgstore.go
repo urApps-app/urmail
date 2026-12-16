@@ -328,8 +328,12 @@ func (s *PGStore) MailboxHasAdminBinding(ctx context.Context, tenantID, mailboxI
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS (
-				SELECT 1 FROM identity.admin_profiles
-				 WHERE tenant_id = $1 AND mailbox_id = $2
+				SELECT 1
+				  FROM public.mailboxes m
+				  JOIN identity.admin_profiles ap
+				    ON ap.mailbox_id = m.id
+				    OR (m.user_id > 0 AND ap.user_id = m.user_id)
+				 WHERE m.tenant_id = $1 AND m.id = $2
 			)`, tenantID, mailboxID,
 		).Scan(&exists)
 	})

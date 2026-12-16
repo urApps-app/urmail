@@ -1292,7 +1292,7 @@ func (h *PluginMailInternalHandler) CreateAppPassword(c *gin.Context) {
 			Name:         "plugin-" + pluginID,
 			Prefix:       prefix,
 			PasswordHash: hash,
-			Scopes:       "imap,smtp",
+			Scopes:       "mail",
 			ExpiresAt:    0,
 		})
 		return txErr

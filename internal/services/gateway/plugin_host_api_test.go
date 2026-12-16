@@ -863,3 +863,39 @@ func TestCallCapabilitySanitizesResponseHeaders(t *testing.T) {
 		t.Fatalf("expected Content-Disposition=attachment, got %q", got)
 	}
 }
+
+func TestPluginKVRequiresHostCapability(t *testing.T) {
+	store := newStubPluginHostStore(PluginSelfConfig{})
+	_ = store.PutKV(context.Background(), "no-kv-plug", "k1", []byte("v1"), nil)
+
+	r := newTestPluginHostRouter(PluginHostDeps{
+		Authenticator: &stubPluginAuth{
+			tokens: map[string]PluginIdentity{
+				"tok-nokv": {
+					PluginID:                 "no-kv-plug",
+					ApprovedScopes:           []string{"plugin:self:read"},
+					ApprovedHostCapabilities: nil,
+				},
+			},
+		},
+		Store: store,
+	})
+
+	valB64 := base64.StdEncoding.EncodeToString([]byte("v2"))
+	cases := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/kv", nil},
+		{http.MethodGet, "/kv/k1", nil},
+		{http.MethodPut, "/kv/k1", map[string]any{"value_b64": valB64}},
+		{http.MethodDelete, "/kv/k1", nil},
+	}
+	for _, tc := range cases {
+		w := doPluginReq(r, tc.method, tc.path, "tok-nokv", tc.body)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), PluginCallCodeHostCapabilityDenied) {
+			t.Fatalf("%s %s without core:kv@1: got %d %s, want 403 %s", tc.method, tc.path, w.Code, w.Body.String(), PluginCallCodeHostCapabilityDenied)
+		}
+	}
+}

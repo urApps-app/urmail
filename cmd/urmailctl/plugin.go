@@ -667,19 +667,31 @@ func evaluateUrplugCompatibility(pkg *urplugPackage) (contracts.CompatibilityRep
 	return contracts.EvaluatePlugin(contracts.RunningCoreContracts(), compatIn), nil
 }
 
+func resolvePluginDatabaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL_PLATFORM")); v != "" {
+		return v
+	}
+	if cfg, err := config.Load(); err == nil {
+		if v := strings.TrimSpace(cfg.DatabaseURLPlatform); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(cfg.DatabaseURL); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL"))
+}
+
 func resolvePluginCLIStore(ctx context.Context, override pluginCLIStore) (pluginCLIStore, func(), error) {
 	if override != nil {
 		return override, func() {}, nil
 	}
-	dbURL := strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL"))
+	dbURL := resolvePluginDatabaseURL()
 	if dbURL == "" {
-		cfg, err := config.Load()
-		if err == nil {
-			dbURL = strings.TrimSpace(cfg.DatabaseURL)
-		}
-	}
-	if dbURL == "" {
-		return nil, func() {}, errors.New("URMAIL_DATABASE_URL is required for plugin database operations")
+		return nil, func() {}, errors.New("URMAIL_DATABASE_URL_PLATFORM or URMAIL_DATABASE_URL is required for plugin database operations")
 	}
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {

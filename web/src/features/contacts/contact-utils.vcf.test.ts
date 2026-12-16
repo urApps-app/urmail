@@ -26,12 +26,14 @@ describe("contactsToVcf vCard injection hardening", () => {
         birthday: "2000-01-01\rX-evil:1",
       } as unknown as PeopleContact,
     ]);
-    // The injected lines may only survive as ESCAPED text (\\r\\n), never
-    // as raw line breaks that would start new vCard properties.
+    // RFC 2426 §2.4.2: CR / CRLF / LF are normalized and escaped as literal
+    // \n text, never surviving as raw line breaks or non-standard \r escapes.
     expect(vcf).not.toContain("\r\nURL:");
     expect(vcf).not.toContain("\r\nTEL;TYPE=VOICE");
     expect(vcf).not.toContain("\rX-evil:1");
-    expect(vcf).toContain("\\r\\nURL:https://evil.example");
+    expect(vcf).not.toContain("\\r");
+    expect(vcf).toContain("a@x.test\\nURL:https://evil.example");
+    expect(vcf).toContain("2000-01-01\\nX-evil:1");
   });
 
   it("keeps plain values untouched", () => {

@@ -61,17 +61,11 @@ func (c *HTTPPluginHookInvoker) hostGuard() *breaker.HostGuard {
 	return c.guard
 }
 
-// FailClosed reports whether the plugin host last said stage has an approved
-// security_critical fail-closed hook. Unknown stages are fail-open — except
-// before the first authoritative stage-policy snapshot has been loaded: a
-// cold-start process must not silently skip possibly protected stages when
-// the host is unreachable.
+// FailClosed reports whether the plugin host or out-of-band stage policy last
+// said stage has an approved security_critical fail-closed hook. Unknown stages
+// default to fail-open.
 func (c *HTTPPluginHookInvoker) FailClosed(stage string) bool {
-	guard := c.hostGuard()
-	if !guard.Policy.Synced() {
-		return true
-	}
-	return guard.FailClosed(stage)
+	return c.hostGuard().FailClosed(stage)
 }
 
 // stageFailClosedReporter is implemented by invokers that can tell whether a

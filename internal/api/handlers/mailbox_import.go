@@ -145,7 +145,9 @@ func (h *MailboxImports) acquireSlot(c *gin.Context, sess mailbox.Session) bool 
 	case h.slots <- struct{}{}:
 		return true
 	default:
-		h.releaseSlot(sess)
+		h.perMailboxMu.Lock()
+		delete(h.perMailbox, sess.MailboxID)
+		h.perMailboxMu.Unlock()
 		authError(c, 429, "MAIL_IMPORT_BUSY")
 		return false
 	}

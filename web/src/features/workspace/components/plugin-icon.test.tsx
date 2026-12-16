@@ -109,4 +109,13 @@ describe("PluginIcon", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("svg")).not.toBeNull();
   });
+
+  it("falls back to Puzzle for Object.prototype property names without crashing", () => {
+    for (const protoName of ["constructor", "__proto__", "toString"]) {
+      const { container, unmount } = render(<PluginIcon name={protoName} />);
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector("svg")).not.toBeNull();
+      unmount();
+    }
+  });
 });

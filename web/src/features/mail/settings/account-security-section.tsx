@@ -80,6 +80,7 @@ export function AccountSecuritySection({
     [],
   );
   const [appName, setAppName] = useState("");
+  const [appCurrentPassword, setAppCurrentPassword] = useState("");
   const [newAppSecret, setNewAppSecret] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState(false);
   const [appError, setAppError] = useState<string | null>(null);
@@ -710,15 +711,17 @@ export function AccountSecuritySection({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!appName.trim()) return;
+            if (!appName.trim() || !appCurrentPassword) return;
             try {
               setAppBusy(true);
               setAppError(null);
               const res = await createMailboxAppPassword({
                 name: appName.trim(),
+                current_password: appCurrentPassword,
               });
               setNewAppSecret(res.secret);
               setAppName("");
+              setAppCurrentPassword("");
               await loadSecurityExtras();
             } catch (err: unknown) {
               setAppError(err instanceof Error ? err.message : String(err));
@@ -726,7 +729,7 @@ export function AccountSecuritySection({
               setAppBusy(false);
             }
           }}
-          className="flex gap-2"
+          className="flex flex-col gap-2 sm:flex-row"
         >
           <Input
             data-testid="input-app-password-name"
@@ -737,13 +740,31 @@ export function AccountSecuritySection({
               "settings.security.app_pw_name_ph",
               "Device name (e.g. Mac Mail)",
             )}
+            required
+            className={cn(wsInputSm, "flex-1")}
+          />
+          <Input
+            data-testid="input-app-password-current-password"
+            type="password"
+            autoComplete="current-password"
+            value={appCurrentPassword}
+            onChange={(e) => setAppCurrentPassword(e.target.value)}
+            placeholder={t(
+              "settings.security.current_password",
+              "Current Password",
+            )}
+            aria-label={t(
+              "settings.security.current_password",
+              "Current Password",
+            )}
+            required
             className={cn(wsInputSm, "flex-1")}
           />
           <Button
             data-testid="btn-create-app-password"
             type="submit"
             size="sm"
-            disabled={appBusy || !appName.trim()}
+            disabled={appBusy || !appName.trim() || !appCurrentPassword}
             className={wsBtnPrimarySm}
           >
             <Plus className="h-3.5 w-3.5" />

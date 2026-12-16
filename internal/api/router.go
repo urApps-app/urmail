@@ -861,10 +861,11 @@ func New(opts Options) *gin.Engine {
 			// Operator telemetry sits behind monitoring:read permission.
 			metrics := engine.Group("")
 			metrics.Use(middleware.RequireAuth(authStore))
-			metrics.Use(middleware.RequirePlatformAdmin(authStore))
 			metrics.Use(middleware.AttachAdminAccess(adminAccessStore))
+			metrics.Use(middleware.RequireAdminProfile())
 			metrics.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			metrics.Use(middleware.RequirePermission(rbac.PermMonitoringRead))
+			metrics.Use(handlers.RequireAllDomainsScope())
 			metrics.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 			// Multi-admin management & granular RBAC routes.
@@ -872,8 +873,8 @@ func New(opts Options) *gin.Engine {
 			admins := v1.Group("/admins")
 			admins.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
 			admins.Use(middleware.RequireAuth(authStore))
-			admins.Use(middleware.RequirePlatformAdmin(authStore))
 			admins.Use(middleware.AttachAdminAccess(adminAccessStore))
+			admins.Use(middleware.RequireAdminProfile())
 			admins.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			admins.Use(middleware.RequireCSRF())
 			{
@@ -904,8 +905,9 @@ func New(opts Options) *gin.Engine {
 			platformConsole := v1.Group("")
 			platformConsole.Use(middleware.AuditPlatform(opts.Audit, opts.Logger))
 			platformConsole.Use(middleware.RequireAuth(authStore))
-			platformConsole.Use(middleware.RequirePlatformAdmin(authStore))
 			platformConsole.Use(middleware.AttachAdminAccess(adminAccessStore))
+			platformConsole.Use(middleware.RequireAdminProfile())
+			platformConsole.Use(handlers.RequireAllDomainsScope())
 			platformConsole.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 			platformConsole.Use(middleware.RequireCSRF())
 			workspacePluginsConsoleHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
@@ -1013,7 +1015,7 @@ func New(opts Options) *gin.Engine {
 		if opts.Audit != nil {
 			systemProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
-		systemProbes.Use(middleware.RequireAuth(authStore), middleware.RequirePlatformAdmin(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
+		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
 		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.IssueCertificate)
 		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UploadCertificate)
 		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.RenewCertificate)
@@ -1053,8 +1055,9 @@ func New(opts Options) *gin.Engine {
 			platformOps.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
 		platformOps.Use(middleware.RequireAuth(authStore))
-		platformOps.Use(middleware.RequirePlatformAdmin(authStore))
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
+		platformOps.Use(middleware.RequireAdminProfile())
+		platformOps.Use(handlers.RequireAllDomainsScope())
 		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())
 

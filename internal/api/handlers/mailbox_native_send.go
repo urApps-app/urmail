@@ -52,7 +52,56 @@ const maxSendAttachmentBytes = 5 << 20
 const maxSendTotalAttachmentBytes = 10 << 20
 const maxSendAttachments = 10
 
-// SendMessage submits mail via local SMTP AUTH using the vaulted password.
+type masterFallbackSubmitter struct {
+	base         mailbox.Submitter
+	master       mailbox.MasterSubmitter
+	masterUser   string
+	masterSecret string
+}
+
+func (s masterFallbackSubmitter) Send(ctx context.Context, address, password string, msg mailbox.Outgoing) (mailbox.Submission, error) {
+	if s.base != nil && password != "" {
+		sub, err := s.base.Send(ctx, address, password, msg)
+		if err == nil || errors.Is(err, mailbox.ErrSubmitUncertain) || s.master == nil {
+			return sub, err
+		}
+		// Fall back to Dovecot master-user SMTP submission when password AUTH
+		// is rejected (e.g. MFA-enabled mailbox after migration 0274 removed
+		// loopback MFA bypass).
+		return s.master.SendAsMaster(ctx, address, s.masterUser, s.masterSecret, msg)
+	}
+	if s.master != nil {
+		return s.master.SendAsMaster(ctx, address, s.masterUser, s.masterSecret, msg)
+	}
+	if s.base != nil {
+		return s.base.Send(ctx, address, password, msg)
+	}
+	return mailbox.Submission{}, mailbox.ErrSubmitFailed
+}
+
+func (h *MailboxNativeHandler) submitterWithMasterFallback() (mailbox.Submitter, bool) {
+	if h == nil || h.Submitter == nil {
+		return nil, false
+	}
+	masterSub, ok := h.Submitter.(mailbox.MasterSubmitter)
+	if !ok {
+		return h.Submitter, false
+	}
+	masterUser, masterSecret, ok := h.resolveMasterCredentials()
+	if !ok {
+		return h.Submitter, false
+	}
+	return masterFallbackSubmitter{
+		base:         h.Submitter,
+		master:       masterSub,
+		masterUser:   masterUser,
+		masterSecret: masterSecret,
+	}, true
+}
+
+// SendMessage submits mail via local SMTP AUTH using the vaulted password,
+// falling back to Dovecot master-user submission for MFA-enabled or
+// passwordless webmail sessions when master credentials are configured.
 func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	if !h.requireEnabled(c) {
 		return
@@ -61,7 +110,8 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
 	}
-	if h.Submitter == nil || h.Vault == nil || h.Secrets == nil {
+	submitter, hasMasterSub := h.submitterWithMasterFallback()
+	if h.Submitter == nil || h.Secrets == nil || (h.Vault == nil && !hasMasterSub) {
 		authError(c, 503, "WEBMAIL_DISABLED")
 		return
 	}
@@ -126,8 +176,9 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return
 		}
 	}
-	password, ok := h.vaultPassword(c)
-	if !ok {
+	password, hasPassword := recoverSessionPassword(c, h.Vault, h.Secrets)
+	if !hasPassword && !hasMasterSub {
+		authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
 		return
 	}
 	ref := mailboxsend.DraftRef{}
@@ -168,8 +219,9 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	out = mailbox.FreezeOutgoing(out)
 	out.Raw = []byte(mailbox.BuildMIME(out.From, out))
 	service := h.sendReceiptService()
+	service.Submitter = submitter
 	service.ValidateDraft = func(ctx context.Context, ref mailboxsend.DraftRef) error {
-		client, e := h.Dialer.Dial(ctx, session.Address, password)
+		client, e := h.dialIMAPSession(ctx, session, password)
 		if e != nil {
 			return e
 		}
@@ -221,10 +273,10 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		return
 	}
 	// Side effects after SMTP never use helpers which write an HTTP error.
-	if row.Status == "accepted" && h.Dialer != nil {
+	if row.Status == "accepted" && (h.Dialer != nil || h.resolveMasterDialer(session.Address) != nil) {
 		copyCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 90*time.Second)
 		if claim, e := service.ClaimOwner(copyCtx, row.TenantID, row.MailboxID, row.ID); e == nil {
-			if client, e := h.Dialer.Dial(copyCtx, session.Address, password); e == nil {
+			if client, e := h.dialIMAPSession(copyCtx, session, password); e == nil {
 				_ = service.Repair(copyCtx, claim, client, h.copySessionAuthority(session))
 				_ = client.Close()
 			} else {

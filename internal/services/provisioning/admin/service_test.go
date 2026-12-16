@@ -719,3 +719,131 @@ func TestCreateDomainTokenAndNormalization(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput for invalid domain, got %v", err)
 	}
 }
+
+type adminBindingMemStore struct {
+	*memStore
+	bound map[int64]bool
+	err   error
+}
+
+func (s *adminBindingMemStore) MailboxHasAdminBinding(_ context.Context, _ int64, mailboxID int64) (bool, error) {
+	if s.err != nil {
+		return false, s.err
+	}
+	return s.bound[mailboxID], nil
+}
+
+func TestSyncDirectoryAdminBoundMailboxProtection(t *testing.T) {
+	ctx := context.Background()
+	ms := newMemStore()
+	st := &adminBindingMemStore{
+		memStore: ms,
+		bound:    make(map[int64]bool),
+	}
+	svc, err := New(st, WithDNSVerifier(stubDNSVerifier{ok: true}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	plat := platformPrincipal(ScopeTenantsWrite)
+	ten, err := svc.CreateTenant(ctx, plat, CreateTenantInput{BrandID: 1, Name: "Corp", Slug: "corp-admin-bind", QuotaBytes: 10000})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	tp := tenantPrincipal(ten.ID, ScopeDomainsWrite, ScopeMailboxesWrite, ScopeDirectorySync)
+	dom, err := svc.CreateDomain(ctx, tp, CreateDomainInput{TenantID: ten.ID, FQDN: "adminbind.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+	if _, err := svc.VerifyDomain(ctx, tp, VerifyDomainInput{TenantID: ten.ID, DomainID: dom.ID, ETag: dom.ETag}); err != nil {
+		t.Fatalf("VerifyDomain: %v", err)
+	}
+
+	if _, err := svc.SyncDirectory(ctx, tp, SyncDirectoryInput{
+		TenantID: ten.ID,
+		DomainID: dom.ID,
+		Entries: []DirectoryEntry{
+			{LocalPart: "boss", DisplayName: "Boss", QuotaBytes: 1024, Active: true},
+			{LocalPart: "staff", DisplayName: "Staff", QuotaBytes: 1024, Active: true},
+		},
+	}); err != nil {
+		t.Fatalf("initial SyncDirectory: %v", err)
+	}
+
+	mbs, err := ms.ListMailboxes(ctx, ten.ID, 0, 10)
+	if err != nil || len(mbs) != 2 {
+		t.Fatalf("ListMailboxes: got (%d, %v)", len(mbs), err)
+	}
+	var bossID int64
+	for _, m := range mbs {
+		if m.LocalPart == "boss" {
+			bossID = m.ID
+		}
+	}
+	if bossID == 0 {
+		t.Fatal("boss mailbox not found")
+	}
+	st.bound[bossID] = true
+
+	// Explicit Active:false skips admin-bound mailbox.
+	res, err := svc.SyncDirectory(ctx, tp, SyncDirectoryInput{
+		TenantID: ten.ID,
+		DomainID: dom.ID,
+		Entries: []DirectoryEntry{
+			{LocalPart: "boss", DisplayName: "Boss", QuotaBytes: 1024, Active: false},
+			{LocalPart: "staff", DisplayName: "Staff", QuotaBytes: 1024, Active: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SyncDirectory explicit disable: %v", err)
+	}
+	if res.SkippedAdminBound != 1 || res.Updated != 0 {
+		t.Fatalf("unexpected result for admin-bound explicit disable: %+v", res)
+	}
+
+	// DisableMissing skips admin-bound mailbox while disabling non-admin mailbox.
+	res, err = svc.SyncDirectory(ctx, tp, SyncDirectoryInput{
+		TenantID:       ten.ID,
+		DomainID:       dom.ID,
+		DisableMissing: true,
+		Entries:        []DirectoryEntry{},
+	})
+	if err != nil {
+		t.Fatalf("SyncDirectory disable missing: %v", err)
+	}
+	if res.SkippedAdminBound != 1 || res.Disabled != 1 {
+		t.Fatalf("unexpected result for DisableMissing: %+v", res)
+	}
+
+	// DB error in MailboxHasAdminBinding must fail closed on explicit Active:false.
+	dbErr := errors.New("db unavailable")
+	st.err = dbErr
+	if _, err := svc.SyncDirectory(ctx, tp, SyncDirectoryInput{
+		TenantID: ten.ID,
+		DomainID: dom.ID,
+		Entries: []DirectoryEntry{
+			{LocalPart: "boss", DisplayName: "Boss", QuotaBytes: 1024, Active: false},
+		},
+	}); !errors.Is(err, dbErr) {
+		t.Fatalf("SyncDirectory explicit disable on DB error = %v, want %v", err, dbErr)
+	}
+
+	// DB error in MailboxHasAdminBinding must also fail closed on DisableMissing.
+	if _, err := svc.SyncDirectory(ctx, tp, SyncDirectoryInput{
+		TenantID:       ten.ID,
+		DomainID:       dom.ID,
+		DisableMissing: true,
+		Entries:        []DirectoryEntry{},
+	}); !errors.Is(err, dbErr) {
+		t.Fatalf("SyncDirectory DisableMissing on DB error = %v, want %v", err, dbErr)
+	}
+
+	// Verify boss mailbox is still active after failed checks.
+	boss, err := ms.GetMailbox(ctx, ten.ID, bossID)
+	if err != nil {
+		t.Fatalf("GetMailbox(boss): %v", err)
+	}
+	if boss.Status != MailboxStatusActive {
+		t.Fatalf("boss status = %q, want %q", boss.Status, MailboxStatusActive)
+	}
+}

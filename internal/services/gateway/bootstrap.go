@@ -1473,14 +1473,25 @@ func (c *pgSuppressionChecker) IsSuppressed(ctx context.Context, tenantID int64,
 	if email == "" {
 		return false, errors.New("suppression check requires a recipient address")
 	}
+	tx, err := c.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return false, err
+	}
 	var suppressed bool
-	err := c.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`SELECT EXISTS (
 			SELECT 1 FROM marketing_suppressions
 			 WHERE tenant_id = $1 AND email = $2
 		)`, tenantID, email,
 	).Scan(&suppressed)
 	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
 	return suppressed, nil

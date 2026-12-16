@@ -47,6 +47,11 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { SsoSection } from "@/features/openplatform/sso-section";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
+import { stepUpHeaders } from "@/features/plugins/api";
 import { AdminEditorDrawer } from "./admin-editor-drawer";
 import { AdminSecurityDialogs } from "./admin-security-dialogs";
 
@@ -124,6 +129,7 @@ export function AdminsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
   const canAdmins =
     hasPermission("admins:read") || hasPermission("admins:manage");
   const canManage = hasPermission("admins:manage");
@@ -272,32 +278,42 @@ export function AdminsPage() {
       status?: string;
     }) => {
       if (payload.editingId) {
-        return request(`/api/v1/admins/${payload.editingId}`, {
-          method: "PATCH",
-          body: {
-            display_name: payload.display_name,
-            status: payload.status,
-            role_preset: payload.role_preset,
-            is_super_admin: payload.is_super_admin,
-            permissions: payload.permissions,
-            domain_scope: payload.domain_scope,
-            allowed_domain_ids: payload.allowed_domain_ids,
-          },
-        });
+        return withStepUp(
+          (stepUpToken) =>
+            request(`/api/v1/admins/${payload.editingId}`, {
+              method: "PATCH",
+              ...stepUpHeaders(stepUpToken),
+              body: {
+                display_name: payload.display_name,
+                status: payload.status,
+                role_preset: payload.role_preset,
+                is_super_admin: payload.is_super_admin,
+                permissions: payload.permissions,
+                domain_scope: payload.domain_scope,
+                allowed_domain_ids: payload.allowed_domain_ids,
+              },
+            }),
+          { proactive: true },
+        );
       }
-      return request("/api/v1/admins", {
-        method: "POST",
-        body: {
-          email: payload.email,
-          display_name: payload.display_name,
-          password: payload.password,
-          role_preset: payload.role_preset,
-          is_super_admin: payload.is_super_admin,
-          permissions: payload.permissions,
-          domain_scope: payload.domain_scope,
-          allowed_domain_ids: payload.allowed_domain_ids,
-        },
-      });
+      return withStepUp(
+        (stepUpToken) =>
+          request("/api/v1/admins", {
+            method: "POST",
+            ...stepUpHeaders(stepUpToken),
+            body: {
+              email: payload.email,
+              display_name: payload.display_name,
+              password: payload.password,
+              role_preset: payload.role_preset,
+              is_super_admin: payload.is_super_admin,
+              permissions: payload.permissions,
+              domain_scope: payload.domain_scope,
+              allowed_domain_ids: payload.allowed_domain_ids,
+            },
+          }),
+        { proactive: true },
+      );
     },
     onSuccess: () => {
       setEditorOpen(false);
@@ -305,7 +321,10 @@ export function AdminsPage() {
       toast.success(t("page.settings.saved", { defaultValue: "已保存" }));
       invalidateAll();
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (err) => {
+      if (isStepUpCancelled(err)) return;
+      toast.error(errorMessage(err));
+    },
   });
 
   const actionMutation = useMutation({
@@ -314,10 +333,15 @@ export function AdminsPage() {
       method?: "POST" | "DELETE";
       body?: unknown;
     }) =>
-      request(args.url, {
-        method: args.method ?? "POST",
-        body: args.body,
-      }),
+      withStepUp(
+        (stepUpToken) =>
+          request(args.url, {
+            method: args.method ?? "POST",
+            ...stepUpHeaders(stepUpToken),
+            body: args.body,
+          }),
+        { proactive: true },
+      ),
     onSuccess: () => {
       setPasswordTarget(null);
       setResetMfaTarget(null);
@@ -326,7 +350,10 @@ export function AdminsPage() {
       toast.success(t("page.settings.saved", { defaultValue: "操作成功" }));
       invalidateAll();
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (err) => {
+      if (isStepUpCancelled(err)) return;
+      toast.error(errorMessage(err));
+    },
   });
 
   const columns: ColumnDef<AdminRecord, unknown>[] = [
@@ -666,7 +693,10 @@ export function AdminsPage() {
             domains={domains}
             saving={saveMutation.isPending}
             onSave={(payload) =>
-              saveMutation.mutateAsync(payload).then(() => undefined)
+              saveMutation.mutateAsync(payload).then(
+                () => undefined,
+                () => undefined,
+              )
             }
           />
 
@@ -679,28 +709,40 @@ export function AdminsPage() {
                   url: `/api/v1/admins/${id}/password`,
                   body: { password },
                 })
-                .then(() => undefined)
+                .then(
+                  () => undefined,
+                  () => undefined,
+                )
             }
             resetMfaTarget={resetMfaTarget}
             onCloseResetMfa={() => setResetMfaTarget(null)}
             onResetMfa={(id) =>
               actionMutation
                 .mutateAsync({ url: `/api/v1/admins/${id}/reset-mfa` })
-                .then(() => undefined)
+                .then(
+                  () => undefined,
+                  () => undefined,
+                )
             }
             revokeTarget={revokeTarget}
             onCloseRevoke={() => setRevokeTarget(null)}
             onRevokeSessions={(id) =>
               actionMutation
                 .mutateAsync({ url: `/api/v1/admins/${id}/revoke-sessions` })
-                .then(() => undefined)
+                .then(
+                  () => undefined,
+                  () => undefined,
+                )
             }
             deleteTarget={deleteTarget}
             onCloseDelete={() => setDeleteTarget(null)}
             onDeleteAdmin={(id) =>
               actionMutation
                 .mutateAsync({ url: `/api/v1/admins/${id}`, method: "DELETE" })
-                .then(() => undefined)
+                .then(
+                  () => undefined,
+                  () => undefined,
+                )
             }
             busy={actionMutation.isPending}
           />
@@ -712,6 +754,8 @@ export function AdminsPage() {
           <SsoSection />
         </div>
       )}
+
+      {stepUpDialog}
     </div>
   );
 }

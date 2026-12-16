@@ -157,11 +157,18 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 	admin := f.mkUser("p0-admin@p0-authz-a.test")
 	f.exec("INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'admin')", admin, tenantA)
 
-	// A tenant administrator with a real RBAC profile that happens to hold every
-	// permission still must not be treated as a platform administrator.
-	fullProfile := f.mkUser("p0-full-profile@p0-authz-a.test")
-	f.exec("INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner')", fullProfile, tenantA)
-	f.exec("INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,'custom',false,$2,'all')", fullProfile, rbac.AllPermissions())
+	// A domain-scoped RBAC admin (domain_scope='selected') must still be denied
+	// platform-wide console operations even if granted broad permissions.
+	selectedScopeAdmin := f.mkUser("p0-selected-scope@p0-authz-a.test")
+	f.exec("INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner')", selectedScopeAdmin, tenantA)
+	f.exec("INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,'custom',false,$2,'selected')", selectedScopeAdmin, rbac.AllPermissions())
+	f.exec("INSERT INTO identity.admin_domain_scopes(user_id,domain_id) VALUES($1,$2)", selectedScopeAdmin, domainA)
+
+	// A legitimate non-super-admin RBAC ops_admin (domain_scope='all') must be
+	// able to reach its RBAC-permitted console endpoints without being locked
+	// out, while still being denied routes outside its permissions (e.g. admins).
+	opsAdmin := f.mkUser("p0-ops-admin@p0-authz-a.test")
+	f.exec("INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,'ops_admin',false,$2,'all')", opsAdmin, rbac.PresetPermissions(rbac.PresetOpsAdmin))
 
 	target := f.mkUser("p0-target@p0-authz-a.test")
 	f.exec("INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,'custom',false,ARRAY['domains:read'],'all')", target)
@@ -191,11 +198,12 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 	f.exec("INSERT INTO identity.admin_profiles(user_id,mailbox_id,role_preset,is_super_admin,permissions,domain_scope) VALUES($1,$2,'custom',false,$3,'all')", platformAdmin, platformMailbox, rbac.AllPermissions())
 
 	for token, uid := range map[string]int64{
-		"owner-token":         owner,
-		"admin-token":         admin,
-		"full-profile-token":  fullProfile,
-		"platform-token":      platformAdmin,
-		"super-profile-token": superProfile,
+		"owner-token":          owner,
+		"admin-token":          admin,
+		"selected-scope-token": selectedScopeAdmin,
+		"ops-admin-token":      opsAdmin,
+		"platform-token":       platformAdmin,
+		"super-profile-token":  superProfile,
 	} {
 		f.createSession(token, uid, tenantA)
 	}
@@ -249,7 +257,6 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 	for _, tc := range []struct{ role, token string }{
 		{"owner-fallback", "owner-token"},
 		{"admin-fallback", "admin-token"},
-		{"tenant-full-profile", "full-profile-token"},
 	} {
 		for _, route := range denied {
 			code, _, body := f.call(route.method, route.path, tc.token, route.body)
@@ -267,6 +274,24 @@ func TestPlatformOpsAndAdminManagementRequirePlatformAdminPG(t *testing.T) {
 				t.Fatalf("%s GET %s: got %d want 200 body=%s", tc.role, path, code, body)
 			}
 		}
+	}
+
+	// Domain-scoped RBAC admins must be denied platform-wide console routes.
+	for _, path := range []string{"/api/v1/system/settings", "/api/v1/system/backup/offsite", "/api/v1/console/appearance/settings", "/metrics"} {
+		if code, _, body := f.call(http.MethodGet, path, "selected-scope-token", ""); code != http.StatusForbidden {
+			t.Fatalf("selected-scope GET %s: got %d want 403 body=%s", path, code, body)
+		}
+	}
+
+	// Non-super-admin RBAC ops_admin with domain_scope='all' must reach its
+	// RBAC-permitted console endpoints and remain blocked from admins:manage.
+	for _, path := range []string{"/api/v1/system/settings", "/api/v1/system/backup/offsite", "/metrics"} {
+		if code, _, body := f.call(http.MethodGet, path, "ops-admin-token", ""); code != http.StatusOK {
+			t.Fatalf("ops-admin GET %s: got %d want 200 body=%s", path, code, body)
+		}
+	}
+	if code, _, body := f.call(http.MethodPost, "/api/v1/admins", "ops-admin-token", `{}`); code != http.StatusForbidden {
+		t.Fatalf("ops-admin POST /api/v1/admins: got %d want 403 body=%s", code, body)
 	}
 
 	if got := f.str("SELECT COALESCE(display_name,'') FROM users WHERE id=$1", target); got != "" {

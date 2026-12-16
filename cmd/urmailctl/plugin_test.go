@@ -720,3 +720,39 @@ func TestPluginCLI_LocalDeclarativeAppIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvePluginDatabaseURL(t *testing.T) {
+	t.Run("prefers platform env over app env", func(t *testing.T) {
+		t.Setenv("URMAIL_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
+		t.Setenv("URMAIL_DATABASE_URL", "postgres://urmail_app@db/urmail")
+		t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "postgres://urmail_platform@db/urmail")
+		if got := resolvePluginDatabaseURL(); got != "postgres://urmail_platform@db/urmail" {
+			t.Fatalf("resolvePluginDatabaseURL() = %q, want platform URL", got)
+		}
+	})
+
+	t.Run("falls back to app env when platform unset", func(t *testing.T) {
+		t.Setenv("URMAIL_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
+		t.Setenv("URMAIL_DATABASE_URL", "postgres://urmail_app@db/urmail")
+		t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "")
+		if got := resolvePluginDatabaseURL(); got != "postgres://urmail_app@db/urmail" {
+			t.Fatalf("resolvePluginDatabaseURL() = %q, want app URL fallback", got)
+		}
+	})
+
+	t.Run("prefers platform URL from config env file", func(t *testing.T) {
+		envFile := filepath.Join(t.TempDir(), ".env")
+		content := "URMAIL_DATABASE_URL=postgres://app-file@db/urmail\nURMAIL_DATABASE_URL_PLATFORM=postgres://platform-file@db/urmail\nURMAIL_QUOTE_HMAC_KEY=test-key\nURMAIL_POLICY_ENABLED=true\n"
+		if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+			t.Fatalf("write env file: %v", err)
+		}
+		t.Setenv("URMAIL_ENV_FILE", envFile)
+		t.Setenv("URMAIL_DATABASE_URL", "")
+		t.Setenv("URMAIL_DATABASE_URL_PLATFORM", "")
+		_ = os.Unsetenv("URMAIL_DATABASE_URL")
+		_ = os.Unsetenv("URMAIL_DATABASE_URL_PLATFORM")
+		if got := resolvePluginDatabaseURL(); got != "postgres://platform-file@db/urmail" {
+			t.Fatalf("resolvePluginDatabaseURL() = %q, want platform URL from config", got)
+		}
+	})
+}

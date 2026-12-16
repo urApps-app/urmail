@@ -559,11 +559,16 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox
 	if h.Dialer != nil {
 		if password, ok := recoverSessionPassword(c, h.Vault, h.Secrets); ok {
 			client, err := h.Dialer.Dial(c.Request.Context(), session.Address, password)
-			if err != nil {
+			if err == nil {
+				return client, session, true
+			}
+			// After migration 0274 removed Dovecot's loopback MFA bypass, main-password
+			// IMAP AUTH is rejected for MFA-enabled mailboxes; fall back to Dovecot
+			// master-user auth when configured for this authenticated webmail session.
+			if masterDialer == nil {
 				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 				return nil, mailbox.Session{}, false
 			}
-			return client, session, true
 		}
 	}
 	if masterDialer != nil {
@@ -588,15 +593,37 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (mailbox.Client, mailbox
 	return nil, mailbox.Session{}, false
 }
 
-func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterIMAPDialer {
-	if h.MasterDialer != nil {
-		return h.MasterDialer
+// dialIMAPSession opens an IMAP client for an already-authenticated mailbox
+// session without writing an HTTP response. It tries the vaulted session
+// password first and falls back to Dovecot master-user authentication when the
+// password is missing or rejected (e.g. MFA-enabled mailbox after migration 0274).
+func (h *MailboxNativeHandler) dialIMAPSession(ctx context.Context, session mailbox.Session, password string) (mailbox.Client, error) {
+	masterDialer := h.resolveMasterDialer(session.Address)
+	var dialErr error
+	if h.Dialer != nil && password != "" {
+		client, err := h.Dialer.Dial(ctx, session.Address, password)
+		if err == nil {
+			return client, nil
+		}
+		dialErr = err
 	}
-	nd, ok := h.Dialer.(mailbox.NetDialer)
-	if !ok || strings.TrimSpace(nd.Addr) == "" {
-		return nil
+	if masterDialer != nil {
+		p := principal.Principal{
+			TenantID:  session.TenantID,
+			MailboxID: session.MailboxID,
+			SubType:   principal.SubTypeMailbox,
+			AuthType:  principal.AuthTypeSession,
+		}
+		return masterDialer.DialForPrincipal(ctx, p, session.Address)
 	}
-	masterSecret := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET"))
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	return nil, errors.New("imap dialer unavailable")
+}
+
+func (h *MailboxNativeHandler) resolveMasterCredentials() (masterUser, masterSecret string, ok bool) {
+	masterSecret = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET"))
 	if masterSecret == "" && h.Secrets != nil {
 		if deriver, ok := h.Secrets.(interface{ DeriveKey(string) []byte }); ok {
 			if derived := deriver.DeriveKey("urmail-dovecot-master-user-v1"); len(derived) > 0 {
@@ -605,11 +632,26 @@ func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterI
 		}
 	}
 	if masterSecret == "" {
-		return nil
+		return "", "", false
 	}
-	masterUser := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
+	masterUser = strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
 	if masterUser == "" {
 		masterUser = "urmail-master"
+	}
+	return masterUser, masterSecret, true
+}
+
+func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterIMAPDialer {
+	if h.MasterDialer != nil {
+		return h.MasterDialer
+	}
+	nd, ok := h.Dialer.(mailbox.NetDialer)
+	if !ok || strings.TrimSpace(nd.Addr) == "" {
+		return nil
+	}
+	masterUser, masterSecret, ok := h.resolveMasterCredentials()
+	if !ok {
+		return nil
 	}
 	return mailbox.MasterUserDialer{
 		Addr:                  nd.Addr,

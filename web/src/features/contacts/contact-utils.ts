@@ -152,10 +152,10 @@ function escapeVCardValue(val: string): string {
   return (
     val
       .replace(/\\/g, "\\\\")
-      // A bare CR is a line break too: without escaping it, a stored value
-      // can inject additional vCard lines/properties into the exported file.
+      // RFC 2426 §2.4.2: normalize CR / CRLF to LF before escaping newlines as
+      // \n so neither bare CR nor CRLF can inject new vCard lines/properties.
       // (F-db595e09c9)
-      .replace(/\r/g, "\\r")
+      .replace(/\r\n?/g, "\n")
       .replace(/\n/g, "\\n")
       .replace(/;/g, "\\;")
       .replace(/,/g, "\\,")

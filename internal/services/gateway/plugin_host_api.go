@@ -1382,6 +1382,10 @@ func (h *pluginHostHandler) listKV(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
 		return
 	}
+	if !slices.Contains(ident.ApprovedHostCapabilities, contracts.HostCapabilityKV) {
+		problem.Write(c, problem.Forbidden(PluginCallCodeHostCapabilityDenied, "Forbidden", "host capability not approved: "+contracts.HostCapabilityKV))
+		return
+	}
 	entries, err := h.deps.Store.ListKV(c.Request.Context(), ident.PluginID, strings.TrimSpace(c.Query("prefix")))
 	if err != nil {
 		writePluginStoreError(c, err)
@@ -1399,6 +1403,10 @@ func (h *pluginHostHandler) getKV(c *gin.Context) {
 	}
 	if h.deps.Store == nil {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
+		return
+	}
+	if !slices.Contains(ident.ApprovedHostCapabilities, contracts.HostCapabilityKV) {
+		problem.Write(c, problem.Forbidden(PluginCallCodeHostCapabilityDenied, "Forbidden", "host capability not approved: "+contracts.HostCapabilityKV))
 		return
 	}
 	entry, err := h.deps.Store.GetKV(c.Request.Context(), ident.PluginID, key)

@@ -44,6 +44,39 @@ vi.mock("@/features/openplatform/sso-section", () => ({
   SsoSection: () => <div data-testid="sso-section">Mocked SsoSection</div>,
 }));
 
+vi.mock("@/features/openplatform/step-up-dialog", () => ({
+  StepUpDialog: ({
+    open,
+    onOpenChange,
+    onVerified,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onVerified: (token: string) => void;
+  }) =>
+    open ? (
+      <div data-testid="step-up-dialog">
+        <button
+          type="button"
+          data-testid="step-up-verify-btn"
+          onClick={() => {
+            onOpenChange(false);
+            onVerified("step-up-token-123");
+          }}
+        >
+          Verify Step-Up
+        </button>
+        <button
+          type="button"
+          data-testid="step-up-cancel-btn"
+          onClick={() => onOpenChange(false)}
+        >
+          Cancel Step-Up
+        </button>
+      </div>
+    ) : null,
+}));
+
 vi.mock("@/lib/api/client", () => ({
   request: mocks.request,
 }));
@@ -256,5 +289,86 @@ describe("AdminsPage", () => {
     expect(ssoOnlyTab.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("sso-section")).toBeTruthy();
     expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it("prompts for step-up verification and sends X-UrMail-Step-Up on admin mutations", async () => {
+    renderAdmins();
+
+    await waitFor(() => {
+      expect(screen.getByText("ops@example.test")).toBeTruthy();
+    });
+
+    const actionMenuButtons = screen.getAllByRole("button", { name: "操作" });
+    fireEvent.keyDown(actionMenuButtons[1], { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("menuitem", { name: "action.delete" }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "action.delete" }));
+
+    // Confirm the delete dialog -> should open step-up before issuing DELETE.
+    const deleteButtons = await screen.findAllByRole("button", {
+      name: "action.delete",
+    });
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("step-up-dialog")).toBeTruthy();
+    });
+    expect(
+      mocks.request.mock.calls.some(
+        ([url, opts]) =>
+          url === "/api/v1/admins/2" &&
+          (opts as { method?: string } | undefined)?.method === "DELETE",
+      ),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByTestId("step-up-verify-btn"));
+
+    await waitFor(() => {
+      expect(mocks.request).toHaveBeenCalledWith(
+        "/api/v1/admins/2",
+        expect.objectContaining({
+          method: "DELETE",
+          headers: { "X-UrMail-Step-Up": "step-up-token-123" },
+        }),
+      );
+    });
+  });
+
+  it("aborts admin mutation without calling API when step-up is cancelled", async () => {
+    renderAdmins();
+
+    await waitFor(() => {
+      expect(screen.getByText("ops@example.test")).toBeTruthy();
+    });
+
+    const actionMenuButtons = screen.getAllByRole("button", { name: "操作" });
+    fireEvent.keyDown(actionMenuButtons[1], { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "吊销会话" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "吊销会话" }));
+
+    const confirmButtons = await screen.findAllByRole("button", {
+      name: "吊销会话",
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("step-up-dialog")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("step-up-cancel-btn"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+    });
+    expect(
+      mocks.request.mock.calls.some(
+        ([url]) => url === "/api/v1/admins/2/revoke-sessions",
+      ),
+    ).toBe(false);
   });
 });

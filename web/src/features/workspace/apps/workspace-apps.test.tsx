@@ -15,6 +15,11 @@ import {
   WorkspaceAppFrame,
 } from "./workspace-app-frame";
 import {
+  consumePluginOAuthPendingState,
+  PLUGIN_OAUTH_PENDING_TTL_MS,
+  recordPluginOAuthPendingState,
+} from "./plugin-oauth-callback-state";
+import {
   isSettingsOnlyWorkspaceApp,
   WorkspaceAppsPage,
   type WorkspaceAppItem,
@@ -1000,5 +1005,120 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("workspace-builtin-pin-calendar")).toBeNull();
     expect(document.activeElement).toBe(secondTrigger);
+  });
+
+  it("gates emitAction openComposer and openCompose draft saves behind a user gesture", async () => {
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/index.html" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    for (const actionType of ["openComposer", "openCompose"] as const) {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: fakeContentWindow,
+          data: {
+            channel: "urmail:plugin-ui-bridge",
+            id: `req-emit-${actionType}`,
+            method: "emitAction",
+            params: {
+              type: actionType,
+              payload: { body: "scripted draft via emitAction" },
+            },
+          },
+        }),
+      );
+
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: `req-emit-${actionType}`,
+            error: expect.objectContaining({
+              code: "USER_ACTIVATION_REQUIRED",
+            }),
+          }),
+          "*",
+        );
+      });
+    }
+    expect(mocks.mailboxRequest).not.toHaveBeenCalled();
+  });
+
+  it("persists OAuth pending state in localStorage with 15m TTL, single-use consumption, and middle-click support", async () => {
+    window.localStorage.clear();
+    const t0 = 1_700_000_000_000;
+    const url = new URL("https://accounts.example/oauth?state=tok-1");
+    recordPluginOAuthPendingState("ext-mail", url, t0);
+
+    // Expired entry for another plugin should be pruned on read/write.
+    recordPluginOAuthPendingState(
+      "old-plugin",
+      new URL("https://accounts.example/oauth?state=stale"),
+      t0 - PLUGIN_OAUTH_PENDING_TTL_MS - 1000,
+    );
+    expect(
+      consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 1000),
+    ).toBe(true);
+    // Single-use: second consume fails.
+    expect(
+      consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 2000),
+    ).toBe(false);
+    // Expired entry was pruned.
+    expect(
+      window.localStorage.getItem("urmail.plugin_oauth.pending.old-plugin"),
+    ).toBeNull();
+
+    // Expired entry cannot be consumed.
+    recordPluginOAuthPendingState("ext-mail", url, t0);
+    expect(
+      consumePluginOAuthPendingState(
+        "ext-mail",
+        "tok-1",
+        t0 + PLUGIN_OAUTH_PENDING_TTL_MS + 1,
+      ),
+    ).toBe(false);
+
+    // Middle-click (onAuxClick button=1) on the rendered OAuth link records state.
+    render(<WorkspaceAppFrame pluginId="ext-mail" entry="ui/index.html" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-ext-mail",
+    ) as HTMLIFrameElement;
+    const fakeContentWindow = {
+      postMessage: vi.fn(),
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "null",
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-oauth",
+          method: "emitAction",
+          params: {
+            type: "oauth.authorize",
+            payload: { url: "https://accounts.example/oauth?state=mid-1" },
+          },
+        },
+      }),
+    );
+
+    const link = await screen.findByRole("link");
+    fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(consumePluginOAuthPendingState("ext-mail", "mid-1")).toBe(true);
+    window.localStorage.clear();
   });
 });

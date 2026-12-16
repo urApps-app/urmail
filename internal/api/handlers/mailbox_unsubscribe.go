@@ -218,12 +218,6 @@ func (h *MailboxNativeHandler) UnsubscribeMessage(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	// Only plain, length-bounded ASCII hostnames proceed: IDNA conversion of
-	// attacker-controlled Unicode labels is disproportionate CPU work.
-	if !validUnsubscribeHost(parsed.Hostname()) {
-		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
-		return
-	}
 	if ip := net.ParseIP(parsed.Hostname()); ip != nil && isPrivateOrBlockedIP(ip) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return

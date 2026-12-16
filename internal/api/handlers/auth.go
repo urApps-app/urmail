@@ -850,21 +850,13 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		mboxAddr = validMailboxSession.Address
 	case adminAccess != nil && adminAccess.MailboxID > 0:
 		mailboxID = adminAccess.MailboxID
-	case h.Mailbox != nil && h.Mailbox.Auth != nil:
-		if tID, mID, canonical, hash, lErr := h.Mailbox.Auth.Lookup(ctx, user.Email); lErr == nil && mID > 0 {
-			mailboxID = mID
-			mboxTenantID = tID
-			mboxAddr = canonical
-			mboxHash = hash
-		}
 	case h.PlatformPool != nil && h.PlatformPool.Pool != nil:
-		_ = h.PlatformPool.QueryRow(ctx,
-			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash, mfa_enabled
-			 FROM public.mailboxes
-			 WHERE lower(address) = lower($1) AND status = 'active'
-			 ORDER BY id ASC LIMIT 1`,
-			user.Email,
-		).Scan(&mailboxID, &mboxTenantID, &mboxAddr, &mboxDisplayName, &mboxHash, &mboxMFAEnabled)
+		if linked, found, lErr := resolveLinkedMailbox(ctx, h.PlatformPool, user.ID, user.Email); lErr == nil && found {
+			mailboxID = linked.ID
+			mboxTenantID = linked.TenantID
+			mboxAddr = linked.Address
+			mboxHash = linked.PasswordHash
+		}
 	}
 
 	if mailboxID > 0 {

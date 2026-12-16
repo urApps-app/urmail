@@ -153,6 +153,27 @@ func TestSecurityHardeningP1MigrationsPresentAndValid(t *testing.T) {
 				"DROP POLICY IF EXISTS group_members_tenant ON identity.group_members",
 			},
 		},
+		{
+			name:     "0282_dovecot_plugin_scopes_and_rls_fixes",
+			upFile:   "0282_dovecot_plugin_scopes_and_rls_fixes.up.sql",
+			downFile: "0282_dovecot_plugin_scopes_and_rls_fixes.down.sql",
+			upContains: []string{
+				"UPDATE public.mailbox_app_passwords",
+				"SET scopes = 'mail'",
+				"CREATE POLICY oauth_clients_tenant_select ON identity.oauth_clients",
+				"kv.key LIKE 'quota:%'",
+				"kv.key LIKE 'secret:user_cfg:%'",
+				"ON CONFLICT (plugin_id, key, reason) DO UPDATE",
+			},
+			upNotContains: []string{
+				"NULLIF(current_setting('urmail.tenant_id', true), '') IS NULL",
+			},
+			downContains: []string{
+				"CREATE POLICY oauth_clients_tenant_select ON identity.oauth_clients",
+				"CREATE OR REPLACE FUNCTION integration.urmail_backfill_plugin_kv_tenant",
+				"CREATE OR REPLACE FUNCTION integration.urmail_purge_ai_platform_config_promotion",
+			},
+		},
 	}
 
 	for _, tc := range cases {

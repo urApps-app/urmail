@@ -145,6 +145,11 @@ export function PluginIcon({
   }
 
   const normalized = typeof name === "string" ? name.trim().toLowerCase() : "";
-  const IconComponent = PLUGIN_ICON_MAP[normalized] ?? Puzzle;
+  const IconComponent = Object.prototype.hasOwnProperty.call(
+    PLUGIN_ICON_MAP,
+    normalized,
+  )
+    ? PLUGIN_ICON_MAP[normalized]
+    : Puzzle;
   return <IconComponent className={className} aria-hidden={ariaHidden} />;
 }
