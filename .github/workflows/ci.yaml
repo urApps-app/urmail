@@ -170,7 +170,10 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Test
-        run: go test -race -coverprofile=coverage.out $(cat /tmp/go-packages.txt)
+        # The race-instrumented WASM host package took 564s in run
+        # 50080030665 and hit Go's implicit 600s limit in run 50089050606.
+        # Match the per-package budget used by the PostgreSQL jobs.
+        run: go test -race -timeout 20m -coverprofile=coverage.out $(cat /tmp/go-packages.txt)
 
       - name: Message catalogue consistency
         run: go run ./cmd/i18ncheck
