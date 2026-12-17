@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"sync"
@@ -213,11 +214,11 @@ func (c *HTTPPluginHookInvoker) InvokeHook(ctx context.Context, stage string, re
 // has an approved security_critical fail-closed hook, in which case the send is
 // refused with 503 COMPOSE_HOOK_REJECTED so nothing slips past the missing check.
 func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session mailbox.Session, out *mailbox.Outgoing) bool {
-	return runComposeCheck(c, h.HookInvoker, session, out, true)
+	return runComposeCheck(c, h.HookInvoker, session, c.ClientIP(), out, true)
 }
 
-func runComposeCheck(c *gin.Context, inv PluginHookInvoker, session mailbox.Session, out *mailbox.Outgoing, apply bool) bool {
-	status, reason := CheckCompose(c.Request.Context(), inv, session, c.ClientIP(), out, apply)
+func runComposeCheck(c *gin.Context, inv PluginHookInvoker, session mailbox.Session, clientIP string, out *mailbox.Outgoing, apply bool) bool {
+	status, reason := CheckCompose(c.Request.Context(), inv, session, clientIP, out, apply)
 	if status == 0 {
 		return true
 	}
@@ -236,7 +237,12 @@ func CheckCompose(ctx context.Context, inv PluginHookInvoker, session mailbox.Se
 		return 0, ""
 	}
 
-	domain := domainFromEmail(out.From)
+	// Sender profiles format the From header as a display name and address.
+	// Match domain-scoped hooks against the mailbox, never the trailing ">".
+	domain := ""
+	if sender, err := mail.ParseAddress(out.From); err == nil {
+		domain = domainFromEmail(sender.Address)
+	}
 	if domain == "" {
 		domain = domainFromEmail(session.Address)
 	}

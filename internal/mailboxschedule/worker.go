@@ -34,7 +34,6 @@ type Store interface {
 	PlatformAuthorizeScheduledCopy(context.Context, store.PlatformAuthorizeScheduledCopyParams) (int64, error)
 	PlatformClaimScheduledSentCopy(context.Context) (store.MailboxScheduledSends, error)
 
-	PlatformFreezeScheduledSend(context.Context, store.PlatformFreezeScheduledSendParams) (store.MailboxScheduledSends, error)
 	PlatformHoldUnauthorizedScheduledCopies(context.Context) (int64, error)
 	PlatformHoldExpiredScheduledCopies(context.Context) (int64, error)
 	PlatformRecoverStaleMailboxScheduledSends(context.Context) (int64, error)
@@ -296,12 +295,6 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		if e != nil {
 			return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
 		}
-		if _, e = w.opts.Store.PlatformFreezeScheduledSend(ctx, store.PlatformFreezeScheduledSendParams{ID: row.ID, ClaimToken: row.ClaimToken, RawSecret: sealed}); e != nil {
-			if errors.Is(e, pgx.ErrNoRows) {
-				return nil
-			}
-			return e
-		}
 		row.SentRawSecret = sealed
 	}
 	// Recheck after the potentially slow IMAP and policy calls.
@@ -310,9 +303,10 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	} else if !ok {
 		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
 	}
-	// This durable CAS is the cancellation boundary. No SMTP call is allowed
-	// unless this exact claim still owns a live preparing row.
-	if _, err = w.opts.Store.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: row.ClaimToken}); err != nil {
+	// Freeze the bytes and claim the SMTP boundary in one CAS. A crash or
+	// temporary authorization failure before this point must leave a first
+	// submission eligible for the latest compose policy on the next attempt.
+	if _, err = w.opts.Store.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: row.ClaimToken, RawSecret: row.SentRawSecret}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

@@ -2,20 +2,123 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/mailbox"
+	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
+
+type queuePolicy struct {
+	calls   int
+	reject  bool
+	onCheck func()
+}
+
+func (h *queuePolicy) InvokeHook(_ context.Context, stage string, req plugingo.HookRequest) (plugingo.HookPipelineResponse, error) {
+	if stage != composeBeforeSendStage || req.Domain != "delivery.test" || req.ClientAddr != "" {
+		return plugingo.HookPipelineResponse{}, nil
+	}
+	h.calls++
+	if h.onCheck != nil {
+		h.onCheck()
+	}
+	if h.reject {
+		return plugingo.HookPipelineResponse{Action: "reject"}, nil
+	}
+	return plugingo.HookPipelineResponse{AddHeaders: [][2]string{{"X-Compose-Check", fmt.Sprint(h.calls)}}}, nil
+}
+
+type queueIMAP struct {
+	*draftJournalIMAP
+	sent       []byte
+	copies     int
+	attachment []byte
+}
+
+// Reopen the actual appended bytes after the request is gone.
+func (f *queueIMAP) GetMessage(ctx context.Context, folder string, uid uint32) (*mailbox.Message, error) {
+	raw, _, err := f.GetRawMessage(ctx, folder, uid)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	from, err := msg.Header.AddressList("From")
+	if err != nil {
+		return nil, err
+	}
+	to, err := msg.Header.AddressList("To")
+	if err != nil {
+		return nil, err
+	}
+	result := &mailbox.Message{
+		MessageSummary: mailbox.MessageSummary{UID: uid, Subject: msg.Header.Get("Subject"), From: []mailbox.Address{{Email: from[0].Address, Name: from[0].Name}}},
+		To:             []mailbox.Address{{Email: to[0].Address}},
+	}
+	if bcc, err := msg.Header.AddressList("Bcc"); err == nil && len(bcc) > 0 {
+		result.Bcc = []mailbox.Address{{Email: bcc[0].Address}}
+	}
+	body := msg.Body
+	if ct, params, _ := mime.ParseMediaType(msg.Header.Get("Content-Type")); ct == "multipart/mixed" {
+		parts := multipart.NewReader(body, params["boundary"])
+		text, err := parts.NextPart()
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(text)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(data)
+		file, err := parts.NextPart()
+		if err != nil {
+			return nil, err
+		}
+		f.attachment, err = io.ReadAll(base64.NewDecoder(base64.StdEncoding, file))
+		if err != nil {
+			return nil, err
+		}
+		result.Attachments = []mailbox.AttachmentMeta{{PartID: "2", Filename: file.FileName(), ContentType: file.Header.Get("Content-Type")}}
+	}
+	text, err := io.ReadAll(body)
+	result.Text = strings.TrimSpace(string(text))
+	return result, err
+}
+
+func (f *queueIMAP) GetAttachment(_ context.Context, _ string, _ uint32, _ string) (string, string, []byte, error) {
+	return "", "", f.attachment, nil
+}
+
+func (f *queueIMAP) FindSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, bool, error) {
+	return mailbox.DraftSaveResult{}, bytes.Equal(raw, f.sent), nil
+}
+
+func (f *queueIMAP) SaveSentCopy(_ context.Context, raw []byte) (mailbox.DraftSaveResult, error) {
+	f.copies++
+	f.sent = bytes.Clone(raw)
+	return mailbox.DraftSaveResult{}, errors.New("APPEND response lost")
+}
 
 func TestDelegatedScheduleDraftUploadAndUndoPG(t *testing.T) {
 	ctx := t.Context()
@@ -64,13 +167,15 @@ func TestDelegatedScheduleDraftUploadAndUndoPG(t *testing.T) {
 	if ok, err := DelegatedMailAllowed(ctx, p, "telegram", link, mb); err != nil || !ok {
 		t.Fatalf("access=%v err=%v", ok, err)
 	}
-	imap := &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{message: &mailbox.Message{MessageSummary: mailbox.MessageSummary{UID: 101}}}, raw: map[uint32][]byte{}, next: 100}
-	h := &PluginMailInternalHandler{PlatformPool: p, Secrets: box, Dialer: draftJournalDialer{client: imap}}
+	imap := &queueIMAP{draftJournalIMAP: &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{}, raw: map[uint32][]byte{}, next: 100}}
+	policy := &queuePolicy{}
+	key := "fixture-delegated-0001"
+	h := &PluginMailInternalHandler{QueueEnabled: true, HookInvoker: policy, SelfSettings: &fakeSelfSettings{settings: MailboxSettings{DisplayName: "Alice"}}, PlatformPool: p, Secrets: box, Dialer: draftJournalDialer{client: imap}}
 	r := gin.New()
 	r.POST("/:id", h.SendQueue)
 	request := func(action, extra string, status int) map[string]any {
 		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, "POST", fmt.Sprintf("/%d", mb), strings.NewReader(fmt.Sprintf(`{"action":%q,"link_id":%d,"key":"fixture-delegated-0001"%s}`, action, link, extra)))
+		req := httptest.NewRequestWithContext(ctx, "POST", fmt.Sprintf("/%d", mb), strings.NewReader(fmt.Sprintf(`{"action":%q,"link_id":%d,"key":%q%s}`, action, link, key, extra)))
 		req.Header.Set("X-Plugin-ID", "telegram")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -84,6 +189,13 @@ func TestDelegatedScheduleDraftUploadAndUndoPG(t *testing.T) {
 		return result
 	}
 	part := `,"part":{"filename":"proof.txt","content_type":"text/plain","content_base64":"aGVsbG8="}`
+	h.QueueEnabled = false
+	request("stage", part, 503)
+	request("submit", `,"to":["alice@example.test"]`, 503)
+	if imap.appends != 0 {
+		t.Fatal("unavailable worker accepted new mail")
+	}
+	h.QueueEnabled = true
 	staged := request("stage", part, 200)
 	payload := fmt.Sprintf(`,"to":["Alice <alice@example.test>"],"subject":"test","body":"body","parts":[[%q]]`, staged["part_id"])
 	before := time.Now()
@@ -101,9 +213,114 @@ func TestDelegatedScheduleDraftUploadAndUndoPG(t *testing.T) {
 	if request("query", "", 200)["id"] != row["id"] || len(request("list", "", 200)["items"].([]any)) != 1 {
 		t.Fatal("missing persisted delivery")
 	}
+	h.QueueEnabled = false
+	if request("query", "", 200)["status"] != "pending" {
+		t.Fatal("disabled replica disturbed live mail")
+	}
 	if request("cancel", "", 200)["cancelled"] != true {
 		t.Fatal("undo was not confirmed")
 	} //nolint:misspell // Protocol key.
-	exec("UPDATE integration.plugin_account_links SET revoked_at=now() WHERE id=$1", link)
+	h.QueueEnabled = true
+	smtp := &fakeSubmitter{}
+	worker := mailboxschedule.Options{
+		Pool: p, Secrets: box, Dialer: h.Dialer, Submitter: smtp, DelegatedAllowed: DelegatedMailAllowed,
+		BeforeSend: func(ctx context.Context, owner mailbox.Session, msg *mailbox.Outgoing) (bool, bool) {
+			status, _ := CheckCompose(ctx, policy, owner, "", msg, true)
+			return status == 0, status >= 500
+		},
+	}
+	// Restart the worker for each step. No browser timer or request context survives.
+	step := func(wantErr error) {
+		t.Helper()
+		worked, err := mailboxschedule.NewWorker(worker).Step(ctx)
+		if !worked || !errors.Is(err, wantErr) {
+			t.Fatalf("step worked=%v err=%v want=%v", worked, err, wantErr)
+		}
+	}
+	due := func() {
+		t.Helper()
+		exec("UPDATE mailbox_scheduled_sends SET next_attempt_at=now()-interval '1 second' WHERE mailbox_id=$1", mb)
+	}
+	due()
+	if worked, err := mailboxschedule.NewWorker(worker).Step(ctx); worked || err != nil || smtp.calls != 0 {
+		t.Fatal("undone draft was delivered", err)
+	}
+	const message = `,"to":["recipient@example.test"],"subject":"test","body":"body"`
+	key = "fixture-delegated-0002"
+	policy.reject = true
+	request("submit", message, 400)
+	request("query", "", 404)
+	if imap.raw[102] == nil || smtp.calls != 0 {
+		t.Fatal("preflight must retain the draft without delivery")
+	}
+	policy.reject = false
+	policy.calls = 0
+	request("submit", message, 200)
+	if policy.calls != 1 || imap.appends != 2 {
+		t.Fatal("retry did not reuse the original draft and repeat preflight")
+	}
+	due()
+	checks := 0
+	worker.DelegatedAllowed = func(c context.Context, p *db.Pool, id string, link, mb int64) (bool, error) {
+		checks++
+		if checks == 2 {
+			return false, errors.New("authorization temporarily unavailable before SMTP")
+		}
+		return DelegatedMailAllowed(c, p, id, link, mb)
+	}
+	step(nil)
+	if smtp.calls != 0 || policy.calls != 2 || id("SELECT count(*) FROM mailbox_scheduled_sends WHERE status='pending' AND sent_raw_secret=''") != 1 {
+		t.Fatal("preparation failure froze the old policy")
+	}
+	policy.reject = true
+	due()
+	step(nil)
+	failed := request("query", "", 200)
+	if failed["status"] != "failed" || failed["last_error"] != "COMPOSE_HOOK_REJECTED" || policy.calls != 3 || imap.raw[102] == nil || smtp.calls != 0 || id("SELECT count(*) FROM workspace.notifications WHERE type_id='mail.schedule_failed' AND mailbox_id=$1", mb) != 1 {
+		t.Fatalf("changed policy did not stop first delivery and notify: %+v calls=%d", failed, policy.calls)
+	}
+	worker.DelegatedAllowed = DelegatedMailAllowed
+	key = "fixture-delegated-0003"
+	policy.calls = 0
+	policy.reject = false
+	staged = request("stage", part, 200)
+	request("submit", message+fmt.Sprintf(`,"bcc":["secret@delivery.test"],"parts":[[%q]]`, staged["part_id"]), 200)
+	due()
+	smtp.err = mailbox.ErrSubmitFailed
+	step(nil)
+	if smtp.calls != 1 || policy.calls != 2 || request("query", "", 200)["status"] != "pending" {
+		t.Fatal("known rejection failed to retain retry")
+	}
+	smtp.err = nil
+	due()
+	step(mailbox.ErrSentCopyPending)
+	if smtp.calls != 2 || policy.calls != 2 || bytes.Count(smtp.last.Raw, []byte("X-Compose-Check:")) != 1 || !bytes.Contains(smtp.last.Raw, []byte("X-Compose-Check: 2")) || imap.copies != 1 || imap.raw[103] == nil {
+		t.Fatal("unexpected retry MIME or draft cleanup")
+	}
+	if len(smtp.last.Bcc) != 1 || smtp.last.Bcc[0] != "secret@delivery.test" || bytes.Contains(smtp.last.Raw, []byte("secret@delivery.test")) || !bytes.Contains(smtp.last.Raw, []byte("aGVsbG8=")) || smtp.last.Text != "body" {
+		t.Fatal("retry lost a draft attachment, body, or Bcc envelope boundary")
+	}
+	due()
+	step(nil)
+	if request("query", "", 200)["sent_copy_state"] != "complete" || imap.copies != 1 || smtp.calls != 2 || imap.raw[103] != nil {
+		t.Fatal("lost copy acknowledgment repeated SMTP or APPEND")
+	}
+	key = "fixture-delegated-0004"
+	request("submit", message, 200)
+	smtp.err = mailbox.ErrSubmitUncertain
+	due()
+	step(nil)
+	due()
+	if worked, err := mailboxschedule.NewWorker(worker).Step(ctx); worked || err != nil || smtp.calls != 3 || imap.raw[104] == nil || request("query", "", 200)["status"] != "uncertain" {
+		t.Fatal("uncertain SMTP retried or removed draft", err)
+	}
+	key = "fixture-delegated-0005"
+	request("submit", message, 200)
+	policy.onCheck = func() { exec("UPDATE integration.plugin_account_links SET revoked_at=now() WHERE id=$1", link) }
+	due()
+	step(nil)
+	if id("SELECT count(*) FROM mailbox_scheduled_sends WHERE last_error='MAILBOX_AUTHORIZATION_DENIED' AND status='failed'") != 1 || imap.raw[105] == nil || smtp.calls != 3 {
+		t.Fatal("binding revoked while policy ran did not fence SMTP")
+	}
 	request("query", "", 403)
 }

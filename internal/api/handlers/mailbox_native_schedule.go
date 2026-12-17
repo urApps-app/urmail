@@ -158,7 +158,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		return
 	}
 	identity.Apply(&outgoing)
-	if !runComposeCheck(c, h.HookInvoker, session, &outgoing, false) {
+	if !runComposeCheck(c, h.HookInvoker, session, c.ClientIP(), &outgoing, false) {
 		return
 	}
 	h.persistSchedule(c, session, client, folder, req, sendAt, sealed, key, digest, func(row store.MailboxScheduledSends) { h.returnScheduleReplay(c, row, digest) })

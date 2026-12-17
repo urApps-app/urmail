@@ -452,7 +452,6 @@ type Querier interface {
 	PlatformFinishMailboxScheduledSend(ctx context.Context, arg PlatformFinishMailboxScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformFinishReviewedRecall(ctx context.Context, arg PlatformFinishReviewedRecallParams) (PlatformFinishReviewedRecallRow, error)
 	PlatformFinishSendReceipt(ctx context.Context, arg PlatformFinishSendReceiptParams) (MailboxSendReceipts, error)
-	PlatformFreezeScheduledSend(ctx context.Context, arg PlatformFreezeScheduledSendParams) (MailboxScheduledSends, error)
 	PlatformGetACMESettings(ctx context.Context, tenantID int64) (AcmeSettings, error)
 	PlatformGetAddressbookByName(ctx context.Context, arg PlatformGetAddressbookByNameParams) (MailboxAddressbooks, error)
 	PlatformGetBrandHostChallenge(ctx context.Context, hostname string) (BrandHostChallenges, error)

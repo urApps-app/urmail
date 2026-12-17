@@ -56,8 +56,11 @@ func (q *Queries) PlatformAcknowledgeUncertainScheduledSend(ctx context.Context,
 }
 
 const platformBeginMailboxScheduledSendSubmission = `-- name: PlatformBeginMailboxScheduledSendSubmission :one
-UPDATE mailbox_scheduled_sends s SET status='submitting',updated_at=now()
-WHERE s.id=$1 AND s.claim_token=$2
+UPDATE mailbox_scheduled_sends s
+SET status='submitting',sent_raw_secret=$1,sent_raw=NULL,updated_at=now()
+WHERE NOT urmail_restore_quarantine_active()
+ AND s.id=$2 AND s.claim_token=$3
+ AND $1::text<>'' AND (s.sent_raw_secret='' OR s.sent_raw_secret=$1)
  AND s.status='preparing' AND s.lease_until>now()
  AND EXISTS(SELECT 1 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id
   JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
@@ -67,12 +70,13 @@ RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_a
 `
 
 type PlatformBeginMailboxScheduledSendSubmissionParams struct {
-	ID         int64 `json:"id"`
-	ClaimToken int64 `json:"claim_token"`
+	RawSecret  string `json:"raw_secret"`
+	ID         int64  `json:"id"`
+	ClaimToken int64  `json:"claim_token"`
 }
 
 func (q *Queries) PlatformBeginMailboxScheduledSendSubmission(ctx context.Context, arg PlatformBeginMailboxScheduledSendSubmissionParams) (MailboxScheduledSends, error) {
-	row := q.db.QueryRow(ctx, platformBeginMailboxScheduledSendSubmission, arg.ID, arg.ClaimToken)
+	row := q.db.QueryRow(ctx, platformBeginMailboxScheduledSendSubmission, arg.RawSecret, arg.ID, arg.ClaimToken)
 	var i MailboxScheduledSends
 	err := row.Scan(
 		&i.ID,

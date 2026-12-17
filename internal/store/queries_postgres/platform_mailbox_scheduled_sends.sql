@@ -85,8 +85,11 @@ WHERE m.tenant_id=sqlc.arg(tenant_id) AND m.id=sqlc.arg(mailbox_id)
  AND m.status='active' AND t.status='active' AND d.status='active';
 
 -- name: PlatformBeginMailboxScheduledSendSubmission :one
-UPDATE mailbox_scheduled_sends s SET status='submitting',updated_at=now()
-WHERE s.id=sqlc.arg(id) AND s.claim_token=sqlc.arg(claim_token)
+UPDATE mailbox_scheduled_sends s
+SET status='submitting',sent_raw_secret=sqlc.arg(raw_secret),sent_raw=NULL,updated_at=now()
+WHERE NOT urmail_restore_quarantine_active()
+ AND s.id=sqlc.arg(id) AND s.claim_token=sqlc.arg(claim_token)
+ AND sqlc.arg(raw_secret)::text<>'' AND (s.sent_raw_secret='' OR s.sent_raw_secret=sqlc.arg(raw_secret))
  AND s.status='preparing' AND s.lease_until>now()
  AND EXISTS(SELECT 1 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id
   JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id

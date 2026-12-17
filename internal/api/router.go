@@ -982,6 +982,7 @@ func New(opts Options) *gin.Engine {
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 
 		pluginMailInternal := &handlers.PluginMailInternalHandler{
+			QueueEnabled:   mailboxNative.Enabled && !opts.DevMode && !opts.Quarantined && !opts.WorkersHeld && opts.Secrets != nil,
 			HookInvoker:    composeHookInvoker,
 			PlatformPool:   opts.PlatformPool,
 			Dialer:         mailboxNative.Dialer,

@@ -23,16 +23,14 @@ test("console restores the same session after a temporary failure", async ({
   );
   await page.goto("/login");
   await page.evaluate(() => localStorage.setItem("urmail.locale", "en"));
-  await page
-    .context()
-    .addCookies([
-      {
-        name: "urmail_admin_sid",
-        value: "local-fixture",
-        httpOnly: true,
-        url: new URL("/", page.url()).href,
-      },
-    ]);
+  await page.context().addCookies([
+    {
+      name: "urmail_admin_sid",
+      value: "local-fixture",
+      httpOnly: true,
+      url: new URL("/", page.url()).href,
+    },
+  ]);
   let unavailable = true;
   await page.route("**/api/v1/**", async (route) => {
     const { pathname } = new URL(route.request().url());

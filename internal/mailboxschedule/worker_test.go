@@ -57,6 +57,7 @@ func (f *fakeStore) PlatformBeginMailboxScheduledSendSubmission(_ context.Contex
 	if f.row.Status != "preparing" || p.ClaimToken != f.row.ClaimToken {
 		return store.MailboxScheduledSends{}, pgx.ErrNoRows
 	}
+	f.row.SentRawSecret = p.RawSecret
 	f.row.Status = "submitting"
 	return f.row, nil
 }
@@ -348,10 +349,6 @@ func TestWorkerRechecksSavedAliasGrantBeforeSubmission(t *testing.T) {
 	}
 }
 
-func (f *fakeStore) PlatformFreezeScheduledSend(_ context.Context, p store.PlatformFreezeScheduledSendParams) (store.MailboxScheduledSends, error) {
-	f.row.SentRawSecret = p.RawSecret
-	return f.row, nil
-}
 func (f *fakeStore) PlatformHoldExpiredScheduledCopies(context.Context) (int64, error) { return 0, nil }
 
 func (f *fakeStore) PlatformHoldUnauthorizedScheduledCopies(context.Context) (int64, error) {

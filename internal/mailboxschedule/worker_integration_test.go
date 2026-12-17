@@ -64,7 +64,7 @@ func TestScheduleDatabaseCancellationAndClaimFence(t *testing.T) {
 	if err != nil || canceled.Status != canceledStatus {
 		t.Fatalf("canceled=%+v err=%v", canceled, err)
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: claim.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: row.ID, ClaimToken: claim.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("canceled owner could submit", err)
 	}
 	row = createDueSchedule(t, q, tenant, mailbox, 2)
@@ -72,7 +72,7 @@ func TestScheduleDatabaseCancellationAndClaimFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: claim.ClaimToken}); err != nil {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: row.ID, ClaimToken: claim.ClaimToken}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = q.PlatformCancelMailboxScheduledSend(ctx, store.PlatformCancelMailboxScheduledSendParams{TenantID: tenant, MailboxID: mailbox, ID: row.ID}); !errors.Is(err, pgx.ErrNoRows) {
@@ -123,10 +123,10 @@ func TestScheduleDatabasePreparationRecoveryFencesOldWorker(t *testing.T) {
 	if newer.ClaimToken <= old.ClaimToken {
 		t.Fatal("claim not fenced")
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: old.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: row.ID, ClaimToken: old.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("old owner may submit", err)
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: newer.ClaimToken}); err != nil {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: row.ID, ClaimToken: newer.ClaimToken}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -264,7 +264,7 @@ func TestScheduleAcceptedCopyDurabilityAndOwnerFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: claim.ID, ClaimToken: claim.ClaimToken}); err != nil {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: claim.ID, ClaimToken: claim.ClaimToken}); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte("Message-ID: <durable-copy@fixture>\r\nFrom: team@example.test\r\n\r\naccepted payload\r\n")

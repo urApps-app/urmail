@@ -135,7 +135,7 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	if w := request(http.MethodDelete, path, "", nil); w.Code != http.StatusOK {
 		t.Fatalf("cancel preparing %d %s", w.Code, w.Body.String())
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: id, ClaimToken: claim.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: id, ClaimToken: claim.ClaimToken}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("canceled claim submitted", err)
 	}
 	if w := request(http.MethodDelete, path, "", nil); w.Code != http.StatusOK {
@@ -179,7 +179,7 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: claim.ID, ClaimToken: claim.ClaimToken}); err != nil {
+	if _, err = q.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{RawSecret: "enc:fixture-mime", ID: claim.ID, ClaimToken: claim.ClaimToken}); err != nil {
 		t.Fatal(err)
 	}
 	if w = request(http.MethodDelete, "/api/v1/mailbox/scheduled-sends/"+strconv.FormatInt(claim.ID, 10), "", nil); w.Code != http.StatusConflict {

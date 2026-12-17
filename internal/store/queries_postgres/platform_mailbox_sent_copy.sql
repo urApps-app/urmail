@@ -44,10 +44,6 @@ WHERE NOT urmail_restore_quarantine_active() AND tenant_id=sqlc.arg(tenant_id) A
 UPDATE mailbox_scheduled_sends SET sent_copy_state='held',smtp_secret='',lease_until=NULL,claim_token=claim_token+1,last_error='SENT_COPY_PENDING',updated_at=now()
 WHERE NOT urmail_restore_quarantine_active() AND status='sent' AND sent_copy_state IN('pending','unknown') AND copy_pending_since<=now()-interval '7 days' AND (lease_until IS NULL OR lease_until<now());
 
--- name: PlatformFreezeScheduledSend :one
-UPDATE mailbox_scheduled_sends SET sent_raw_secret=sqlc.arg(raw_secret),sent_raw=NULL,updated_at=now()
-WHERE NOT urmail_restore_quarantine_active() AND id=sqlc.arg(id) AND claim_token=sqlc.arg(claim_token) AND status='preparing' AND lease_until>now() RETURNING *;
-
 -- name: PlatformHoldUnauthorizedScheduledCopies :execrows
 UPDATE mailbox_scheduled_sends r SET sent_copy_state='held',smtp_secret='',lease_until=NULL,claim_token=claim_token+1,last_error='SENT_COPY_REAUTH_REQUIRED',updated_at=now()
 WHERE NOT urmail_restore_quarantine_active() AND r.status='sent' AND r.sent_copy_state IN('pending','unknown')

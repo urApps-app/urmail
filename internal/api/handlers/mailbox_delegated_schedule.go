@@ -170,7 +170,8 @@ func (h *PluginMailInternalHandler) enqueueDelegated(c *gin.Context, pluginID st
 		}
 	}
 	identity.Apply(&out)
-	if !runComposeCheck(c, h.HookInvoker, owner, &out, false) {
+	// The internal caller's address belongs to the gateway, not the author.
+	if !runComposeCheck(c, h.HookInvoker, owner, "", &out, false) {
 		return
 	}
 	sealed, err := mailboxschedule.SealCredential(h.Secrets, password, identity)

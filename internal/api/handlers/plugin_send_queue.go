@@ -54,6 +54,12 @@ func (h *PluginMailInternalHandler) SendQueue(c *gin.Context) {
 			h.clearUploads(c, pluginID, mb, req)
 		}
 	case "stage", "submit":
+		// Only accept delivery responsibility where a scheduler can run.
+		// A disabled replica must not modify another instance's queue.
+		if !h.QueueEnabled {
+			authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+			return
+		}
 		if !h.allowSchedule(c, pluginID, req.LinkID, mb) {
 			return
 		}

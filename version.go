@@ -1,3 +1,4 @@
+// Package urmail exposes the semantic version embedded in the core binaries.
 package urmail
 
 import (

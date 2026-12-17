@@ -258,50 +258,6 @@ func (q *Queries) PlatformDeferScheduledSentCopy(ctx context.Context, arg Platfo
 	return err
 }
 
-const platformFreezeScheduledSend = `-- name: PlatformFreezeScheduledSend :one
-UPDATE mailbox_scheduled_sends SET sent_raw_secret=$1,sent_raw=NULL,updated_at=now()
-WHERE NOT urmail_restore_quarantine_active() AND id=$2 AND claim_token=$3 AND status='preparing' AND lease_until>now() RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
-`
-
-type PlatformFreezeScheduledSendParams struct {
-	RawSecret  string `json:"raw_secret"`
-	ID         int64  `json:"id"`
-	ClaimToken int64  `json:"claim_token"`
-}
-
-func (q *Queries) PlatformFreezeScheduledSend(ctx context.Context, arg PlatformFreezeScheduledSendParams) (MailboxScheduledSends, error) {
-	row := q.db.QueryRow(ctx, platformFreezeScheduledSend, arg.RawSecret, arg.ID, arg.ClaimToken)
-	var i MailboxScheduledSends
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.MailboxID,
-		&i.DraftFolder,
-		&i.DraftUid,
-		&i.SendAt,
-		&i.Status,
-		&i.Attempts,
-		&i.LastError,
-		&i.SmtpSecret,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DraftUidvalidity,
-		&i.IdempotencyKey,
-		&i.RequestHash,
-		&i.ClaimToken,
-		&i.LeaseUntil,
-		&i.NextAttemptAt,
-		&i.SentAt,
-		&i.SentRaw,
-		&i.SentCopyState,
-		&i.SentRawSecret,
-		&i.CopyPendingSince,
-		&i.CopyAttempts,
-		&i.SmtpPasswordVersion,
-	)
-	return i, err
-}
-
 const platformGetLegacyScheduledCopy = `-- name: PlatformGetLegacyScheduledCopy :one
 SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends WHERE sent_raw IS NOT NULL ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
 `
