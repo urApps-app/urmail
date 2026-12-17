@@ -1,3 +1,4 @@
+import { StrictMode, useState } from "react";
 import {
   render,
   screen,
@@ -502,6 +503,125 @@ describe("compose focus management (REVIEW-UIUX-016)", () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
   });
+
+  function ConditionalDock() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button data-testid="actual-launcher" onClick={() => setOpen(true)}>
+          Write
+        </button>
+        <button data-testid="other-control">Other</button>
+        {open && (
+          <WebmailComposeDock
+            isOpen
+            undoDelaySeconds={0}
+            onClose={() => setOpen(false)}
+            onMinimizeToTray={() => setOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  async function launchConditional() {
+    render(
+      <StrictMode>
+        <ConditionalDock />
+      </StrictMode>,
+    );
+    const trigger = screen.getByTestId("actual-launcher");
+    trigger.focus();
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("compose-to-input"),
+      ),
+    );
+    return trigger;
+  }
+
+  it.each(["escape", "close"])(
+    "returns focus on %s when the workbench unmounts the dock",
+    async (method) => {
+      const trigger = await launchConditional();
+      const subject = screen.getByTestId("compose-subject-input");
+      fireEvent.change(subject, { target: { value: "Draft" } });
+      if (method === "escape") fireEvent.keyDown(subject, { key: "Escape" });
+      else fireEvent.click(screen.getByTestId("compose-close-button"));
+      await waitFor(() =>
+        expect(screen.queryByTestId("webmail-compose-dock")).toBeNull(),
+      );
+      await waitFor(() =>
+        expect(document.activeElement === trigger).toBe(true),
+      );
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      expect(sendMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["route", "other", "dialog", "minimize", "send"])(
+    "does not reclaim focus on %s",
+    async (mode) => {
+      const trigger = await launchConditional();
+      const other = screen.getByTestId("other-control");
+      const previous = window.location.href;
+      const restore = vi.spyOn(trigger, "focus");
+      try {
+        if (mode === "send") {
+          const input = screen.getByTestId("compose-to-input");
+          fireEvent.change(input, { target: { value: "friend@example.test" } });
+          fireEvent.keyDown(input, { key: "Enter" });
+          fireEvent.click(screen.getByTestId("compose-send-button"));
+          await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+        } else if (mode === "minimize") {
+          fireEvent.click(
+            screen.getByRole("button", { name: "webmail_next.minimize" }),
+          );
+        } else {
+          let finish!: () => void;
+          vi.mocked(saveDraft).mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finish = () =>
+                  resolve({
+                    saved: true,
+                    uid: 991,
+                    uid_validity: 1,
+                    folder: "Drafts",
+                    name_enc: "Drafts",
+                  });
+              }),
+          );
+          fireEvent.change(screen.getByTestId("compose-subject-input"), {
+            target: { value: "Draft" },
+          });
+          fireEvent.click(screen.getByTestId("compose-close-button"));
+          await waitFor(() => expect(finish).toBeDefined());
+          if (mode === "route")
+            window.history.replaceState(null, "", "?other-route");
+          if (mode === "other") other.focus();
+          if (mode === "dialog") other.setAttribute("aria-modal", "true");
+          await act(async () => {
+            finish();
+          });
+        }
+        await waitFor(() =>
+          expect(screen.queryByTestId("webmail-compose-dock")).toBeNull(),
+        );
+        await act(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        });
+        expect(restore).not.toHaveBeenCalled();
+        if (mode === "other") expect(document.activeElement).toBe(other);
+      } finally {
+        restore.mockRestore();
+        window.history.replaceState(null, "", previous);
+      }
+    },
+  );
 
   it("moves focus into the To field when the dock opens", async () => {
     const { waitFor } = await import("@testing-library/react");

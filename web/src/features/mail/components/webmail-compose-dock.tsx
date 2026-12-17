@@ -71,6 +71,19 @@ import {
 } from "../popout-window";
 import { defaultComposeFrom } from "../identity";
 
+type ComposeOrigin = { element: HTMLElement; href: string };
+
+function restoreComposeFocus(origin: ComposeOrigin | null) {
+  if (
+    !origin?.element.isConnected ||
+    origin.href !== window.location.href ||
+    document.activeElement !== document.body ||
+    document.querySelector('[aria-modal="true"], [data-compose-dock="true"]')
+  )
+    return;
+  origin.element.focus({ preventScroll: true });
+}
+
 function formatLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -443,6 +456,31 @@ export function WebmailComposeDock({
       insertTextRef.current = null;
     };
   }, [insertTextRef]);
+  const origin = useRef<ComposeOrigin | null>(null);
+  const dismissed = useRef(false);
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      // Some hosts keep a closed dock mounted.
+      restoreComposeFocus(origin.current);
+      origin.current = null;
+      return;
+    }
+    if (presentation !== "dock") return;
+    const element = document.activeElement;
+    if (element instanceof HTMLElement && element !== document.body) {
+      origin.current = { element, href: window.location.href };
+    }
+    dismissed.current = false;
+    return () => {
+      // The workbench unmounts on close. Only a successful explicit
+      // dismissal may restore focus, never a send, minimize or route exit.
+      if (!dismissed.current) return;
+      const previous = origin.current;
+      origin.current = null;
+      queueMicrotask(() => restoreComposeFocus(previous));
+    };
+  }, [isOpen, presentation]);
+
   const handleClose = useRef<() => void>(() => {});
   handleClose.current = () => {
     if (
@@ -455,14 +493,17 @@ export function WebmailComposeDock({
       saveErrorCode === "DRAFT_CHANGED"
     )
       return;
-    const save = flushPending();
-    if (!save) {
+    const dismiss = () => {
+      if (!mounted.current) return;
+      dismissed.current = true;
       onClose();
-      return;
-    }
-    void save.then((saved) => {
-      if (saved) onClose();
-    });
+    };
+    const save = flushPending();
+    if (!save) dismiss();
+    else
+      void save.then((saved) => {
+        if (saved) dismiss();
+      });
   };
   const sendAction = useRef<() => void>(() => {});
   const seenSend = useRef(sendNonce);
@@ -523,33 +564,6 @@ export function WebmailComposeDock({
     seenMinimize.current = minimizeNonce;
     setIsMinimized(true);
   }, [minimizeNonce, isOpen]);
-
-  const openerRef = useRef<HTMLElement | null>(null);
-  const openerRecordedRef = useRef(false);
-  useLayoutEffect(() => {
-    if (isOpen) {
-      if (!openerRecordedRef.current) {
-        const opener = document.activeElement;
-        openerRef.current =
-          opener instanceof HTMLElement && opener !== document.body
-            ? opener
-            : null;
-        openerRecordedRef.current = true;
-      }
-      return;
-    }
-    if (!openerRecordedRef.current) return;
-    openerRecordedRef.current = false;
-    const opener = openerRef.current;
-    openerRef.current = null;
-    if (opener && document.contains(opener)) {
-      opener.focus();
-      return;
-    }
-    document
-      .querySelector<HTMLElement>('[data-testid="webmail-compose-button"]')
-      ?.focus();
-  }, [isOpen]);
 
   const popoverOpenRef = useRef(false);
   popoverOpenRef.current = scheduleOpen || snippetsOpen;
