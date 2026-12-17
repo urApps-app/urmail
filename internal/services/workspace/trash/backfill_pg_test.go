@@ -84,6 +84,7 @@ func TestBackfillStampsAcrossTheCutoff(t *testing.T) {
 
 	evNew := e.legacyEvent(e.boxA, e.calA, "new", c.Now().Add(-3*24*time.Hour))
 	evEdgeIn := e.legacyEvent(e.boxA, e.calA, "edge-in", cutoff.Add(time.Second))
+	evEdgeAt := e.legacyEvent(e.boxA, e.calA, "edge-at", cutoff)
 	evEdgeOut := e.legacyEvent(e.boxA, e.calA, "edge-out", cutoff.Add(-time.Second))
 	evOld := e.legacyEvent(e.boxA, e.calA, "old", c.Now().Add(-120*24*time.Hour))
 	ctNew := e.legacyContact(e.boxA, e.bookA, "new", c.Now().Add(-10*24*time.Hour))
@@ -105,7 +106,7 @@ func TestBackfillStampsAcrossTheCutoff(t *testing.T) {
 	stamped := e.event(e.boxB, e.calB, "stamped")
 	e.softDeleteEvent(stamped)
 
-	ids := []int64{evNew, evEdgeIn, evEdgeOut, evOld, mirrorNew, mirrorOld, stamped}
+	ids := []int64{evNew, evEdgeIn, evEdgeAt, evEdgeOut, evOld, mirrorNew, mirrorOld, stamped}
 	before := map[int64]rowState{}
 	for _, id := range ids {
 		before[id] = e.rowOf("mailbox_events", id)
@@ -126,6 +127,10 @@ func TestBackfillStampsAcrossTheCutoff(t *testing.T) {
 		if r.trashedBy != "legacy" || r.purge == nil || !r.purge.Equal(r.deleted.Add(30*24*time.Hour)) {
 			t.Fatalf("event %d should be a visible legacy tombstone: %+v", id, r)
 		}
+	}
+	// The stamp includes the cutoff, but visibility excludes purge_after == now.
+	if r := e.rowOf("mailbox_events", evEdgeAt); r.trashedBy != "legacy" || r.purge == nil || !r.purge.Equal(c.Now()) {
+		t.Fatalf("the exact cutoff must receive a legacy stamp expiring at t0: %+v", r)
 	}
 	for _, id := range []int64{evEdgeOut, evOld, mirrorOld} {
 		r := e.rowOf("mailbox_events", id)
@@ -155,18 +160,33 @@ func TestBackfillStampsAcrossTheCutoff(t *testing.T) {
 	if e.count(`SELECT count(*) FROM mailbox_changes`) != changes || e.count(`SELECT count(*) FROM workspace.sync_outbox`) != outbox {
 		t.Fatal("stamping must not write mailbox_changes or enqueue outbox rows")
 	}
-	if st.Counts.StampedVisible != 4 || st.Counts.StampedExpired != 4 {
-		t.Fatalf("counts = %+v, want 4 visible / 4 hidden", st.Counts)
+	if st.Counts.StampedVisible != 5 || st.Counts.StampedExpired != 4 {
+		t.Fatalf("counts = %+v, want 5 legacy / 4 legacy_expired stamps", st.Counts)
 	}
 
-	// 回收站里：可见的存量墓碑出现，更早的不可见。
-	page, err := e.svc().List(e.ctx, e.ownerA(), trash.KindEvent, "", 50)
-	if err != nil || len(page.Items) != 3 {
+	// Check visibility against the same instant used to stamp the tombstones.
+	svc := e.svc()
+	svc.Now = c.Now
+	page, err := svc.List(e.ctx, e.ownerA(), trash.KindEvent, "", 50)
+	if err != nil || len(page.Items) != 3 || page.Items[2].ID != evEdgeIn || page.Items[2].DaysLeft != 1 {
 		t.Fatalf("A's event trash = %+v err=%v, want the 3 legacy tombstones", page.Items, err)
 	}
-	cpage, err := e.svc().List(e.ctx, e.ownerA(), trash.KindContact, "", 50)
+	cpage, err := svc.List(e.ctx, e.ownerA(), trash.KindContact, "", 50)
 	if err != nil || len(cpage.Items) != 1 {
 		t.Fatalf("A's contact trash = %+v err=%v", cpage.Items, err)
+	}
+	matches, err := svc.ListSearch(e.ctx, e.ownerA(), trash.KindEvent, "", "edge-", 50)
+	if err != nil || len(matches.Items) != 1 || matches.Items[0].ID != evEdgeIn {
+		t.Fatalf("before expiry: matches = %+v err=%v, want only edge-in", matches.Items, err)
+	}
+	c.Advance(time.Second)
+	page, err = svc.List(e.ctx, e.ownerA(), trash.KindEvent, "", 50)
+	if err != nil || len(page.Items) != 2 || page.Items[0].ID != mirrorNew || page.Items[1].ID != evNew {
+		t.Fatalf("A's event trash at edge-in expiry = %+v err=%v, want only the two newer events", page.Items, err)
+	}
+	matches, err = svc.ListSearch(e.ctx, e.ownerA(), trash.KindEvent, "", "edge-", 50)
+	if err != nil || len(matches.Items) != 0 {
+		t.Fatalf("at expiry: matches = %+v err=%v, want neither boundary event", matches.Items, err)
 	}
 	if e.auditCount("trash.backfill.started") != 1 {
 		t.Fatal("start must be audited exactly once")

@@ -77,7 +77,7 @@ func specFor(k Kind) (kindSpec, error) {
 
 // visible 是回收站对成员可见的行条件：已删除、已打标、未到期、不是不可见的存量墓碑。
 func visibleWhere(alias string) string {
-	return fmt.Sprintf(`%[1]s.deleted_at IS NOT NULL AND %[1]s.purge_after IS NOT NULL AND %[1]s.purge_after > now() AND %[1]s.trashed_by <> 'legacy_expired'`, alias)
+	return fmt.Sprintf(`%[1]s.deleted_at IS NOT NULL AND %[1]s.purge_after IS NOT NULL AND %[1]s.purge_after > COALESCE($7::timestamptz, now()) AND %[1]s.trashed_by <> 'legacy_expired'`, alias)
 }
 
 // List 返回当前邮箱的回收站条目（最近删除的在前），按 (deleted_at, id) 键集分页。
@@ -145,12 +145,18 @@ func (s *Service) ListSearch(ctx context.Context, owner Owner, kind Kind, cursor
 	if !after.IsZero() {
 		afterArg = after
 	}
-	rows, err := tx.Query(ctx, query, owner.TenantID, owner.MailboxID, afterArg, afterID, limit+1, q)
+	// Keep PostgreSQL transaction time for expiry unless a test supplies a
+	// clock. Sample that clock only once for both visibility and DaysLeft.
+	now := s.now()
+	var asOf any
+	if s.Now != nil {
+		asOf = now
+	}
+	rows, err := tx.Query(ctx, query, owner.TenantID, owner.MailboxID, afterArg, afterID, limit+1, q, asOf)
 	if err != nil {
 		return ListPage{}, err
 	}
 	defer rows.Close()
-	now := s.now()
 	page := ListPage{Items: []Item{}}
 	var lastDeleted time.Time
 	var lastID int64
