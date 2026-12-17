@@ -17,6 +17,8 @@ REQUIRED_JOBS = {
     # reports its own check name (scripts/ci-integration-shards.py).
     "Integration (handlers)", "Integration (data)",
     "Integration (platform)", "Integration (core)",
+    "Integration (onboarding)", "Integration (sync)",
+    "Integration (apps)", "Integration (host)",
     "Native webmail (Postfix and Dovecot)", "Embedded frontend",
     "Shell", "Development stack and browser", "Security dependencies",
     # Phase 2 (compose form): the deb "Package smoke" and three deb

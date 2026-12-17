@@ -31,7 +31,9 @@ def comparison(status="ahead", base=SHA, merge=SHA):
 
 
 SHARD_JOBS = ("Integration (handlers)", "Integration (data)",
-              "Integration (platform)", "Integration (core)")
+              "Integration (platform)", "Integration (core)",
+              "Integration (onboarding)", "Integration (sync)",
+              "Integration (apps)", "Integration (host)")
 RETIRED_INTEGRATION = "Integration (PostgreSQL)"
 RETIRED_DEB_INSTALL = (
     "Linux installation (ubuntu-22.04, amd64)",
@@ -50,10 +52,21 @@ EXPECTED_REQUIRED = {
 class IntegrationShardJobTests(unittest.TestCase):
     """Regression: the gate must track the sharded Integration job names.
 
-    ci.yaml reports Integration (handlers|data|platform|core); the retired
+    ci.yaml reports one check per database shard. The retired
     "Integration (PostgreSQL)" name must never satisfy the gate (Package run
     44094796574 failed exactly that way on a 16/16 green CI run).
     """
+
+    def test_matrix_matches_package_assignment_and_gate(self):
+        script = Path(__file__).with_name("ci-integration-shards.py")
+        shards_spec = importlib.util.spec_from_file_location("shards", script)
+        shards = importlib.util.module_from_spec(shards_spec)
+        shards_spec.loader.exec_module(shards)
+        workflow = (script.parents[1] / ".github/workflows/ci.yaml").read_text()
+        matrix = workflow.split("        shard:\n", 1)[1].split("    services:", 1)[0]
+        names = [line.strip()[2:] for line in matrix.splitlines() if line.strip().startswith("- ")]
+        self.assertCountEqual(names, shards.all_shards())
+        self.assertCountEqual([f"Integration ({name})" for name in names], SHARD_JOBS)
 
     def test_required_jobs_match_sharded_ci(self):
         self.assertEqual(gate.REQUIRED_JOBS, EXPECTED_REQUIRED)

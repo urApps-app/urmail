@@ -25,7 +25,7 @@ env:
 # Job coverage:
 #   Go             tidy, build, vet, sqlc drift, unit tests with coverage,
 #                  golangci-lint, message catalogue check
-#   Integration    the same Go suite against PostgreSQL, split into four
+#   Integration    the same Go suite against PostgreSQL, split into eight
 #                  disjoint shards (scripts/ci-integration-shards.py) that
 #                  run in parallel with one database each
 #   Frontend       typecheck, lint, vitest, native webmail privacy e2e
@@ -235,9 +235,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
-    # The core shard measured 24m04s on run 45483768583 and was cancelled by
-    # the 25 minute job timeout before it finished; 40 minutes covers the
-    # cold-cache case without weakening any test.
+    # Bound elapsed time per independent database. Keep WASM compilation,
+    # workspace sync and application services off the catch-all runner.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -247,6 +246,9 @@ jobs:
           - data
           - platform
           - onboarding
+          - sync
+          - apps
+          - host
           - core
     services:
       postgres:
