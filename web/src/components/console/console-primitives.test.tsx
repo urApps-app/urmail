@@ -518,6 +518,44 @@ describe("Console Primitives", () => {
       );
     }
 
+    it("returns shortcut focus on dismissal but leaves navigation focus alone", async () => {
+      const qc = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/console"]}>
+            <button>Origin</button>
+            <PaletteHarness />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const origin = screen.getByText("Origin");
+      origin.focus();
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      const input = await screen.findByRole("combobox");
+      await waitFor(() => expect(document.activeElement).toBe(input));
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      await waitFor(() => expect(document.activeElement).toBe(origin));
+
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      const route = await screen.findByRole("option", { name: /域名管理/ });
+      const focus = vi.spyOn(origin, "focus");
+      fireEvent.click(route);
+      await waitFor(() => {
+        expect(screen.getByTestId("current-location").textContent).toBe(
+          "/console/domains",
+        );
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      // Radix dispatches close autofocus on the next task after unmount.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(focus).not.toHaveBeenCalled();
+      focus.mockRestore();
+    });
+
     it("opens with Cmd+K / Ctrl+K, navigates to route, and performs debounced asset search", async () => {
       mockRequest.mockResolvedValue({
         domains: [{ id: 7, fqdn: "acme.example", status: "active" }],

@@ -457,6 +457,19 @@ describe("ConsoleLayout", () => {
     expect(screen.queryByRole("link", { name: "运行正常" })).toBeNull();
     expect(screen.getByRole("button", { name: "快捷跳转" })).toBeTruthy();
   });
+  it("restores the command trigger after Escape or closing without a selection", async () => {
+    renderConsole("/console");
+    const trigger = screen.getByRole("button", { name: "快捷跳转" });
+    for (const method of ["escape", "close"]) {
+      fireEvent.click(trigger);
+      const input = await screen.findByRole("combobox");
+      await waitFor(() => expect(document.activeElement).toBe(input));
+      if (method === "escape") fireEvent.keyDown(input, { key: "Escape" });
+      else fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    }
+  });
+
   it("keeps a known quarantine visible even without overview data", () => {
     statusState.quarantined = true;
     renderConsole("/console");

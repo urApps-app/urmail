@@ -277,7 +277,11 @@ export function ConsoleTopbar({
           type="button"
           variant="outline"
           size="sm"
-          onClick={onOpenCommand}
+          onClick={(event) => {
+            // Pointer clicks do not consistently focus buttons in WebKit.
+            event.currentTarget.focus({ preventScroll: true });
+            onOpenCommand();
+          }}
           aria-label={commandLabel}
           aria-keyshortcuts="Control+k Meta+k"
           className="h-8 gap-2 px-2.5 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground border-[var(--console-border-strong,var(--input))] bg-[var(--console-surface,var(--card))] shrink-0 whitespace-nowrap console-press"

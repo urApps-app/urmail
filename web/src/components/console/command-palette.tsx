@@ -2,13 +2,14 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
   type KeyboardEvent,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -70,6 +71,17 @@ export function CommandPalette({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const listboxId = useId();
+  const { key: locationKey } = useLocation();
+  const returnFocus = useRef<HTMLElement | null>(null);
+
+  // A route change or shell unmount hands focus to the destination.
+  useLayoutEffect(
+    () => () => {
+      returnFocus.current = null;
+    },
+    [locationKey],
+  );
+
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -155,6 +167,7 @@ export function CommandPalette({
 
   const go = useCallback(
     (href: string, external?: boolean) => {
+      returnFocus.current = null;
       onOpenChange(false);
       if (external) {
         window.location.assign(href);
@@ -197,7 +210,28 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPortal>
         <DialogOverlay />
-        <DialogPrimitive.Content className="fixed inset-x-4 sm:inset-x-0 sm:mx-auto top-[14vh] sm:top-[18vh] z-50 grid w-auto sm:w-full max-w-lg p-0 gap-0 overflow-hidden rounded-lg border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--popover))] text-foreground shadow-[var(--console-shadow-popover,var(--elev-menu))] console-modal-in focus:outline-none">
+        <DialogPrimitive.Content
+          onOpenAutoFocus={() => {
+            // Radix focuses the first input after this callback.
+            const active = document.activeElement;
+            returnFocus.current =
+              active instanceof HTMLElement && active !== document.body
+                ? active
+                : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const origin = returnFocus.current;
+            returnFocus.current = null;
+            if (
+              origin?.isConnected &&
+              document.activeElement === document.body
+            ) {
+              origin.focus({ preventScroll: true });
+            }
+          }}
+          className="fixed inset-x-4 sm:inset-x-0 sm:mx-auto top-[14vh] sm:top-[18vh] z-50 grid w-auto sm:w-full max-w-lg p-0 gap-0 overflow-hidden rounded-lg border border-[var(--console-border-strong,var(--border))] bg-[var(--console-surface,var(--popover))] text-foreground shadow-[var(--console-shadow-popover,var(--elev-menu))] console-modal-in focus:outline-none"
+        >
           <DialogHeader className="sr-only">
             <DialogTitle>
               {t("console.command.title", { defaultValue: "快捷命令与搜索" })}
@@ -224,7 +258,6 @@ export function CommandPalette({
                 defaultValue: "输入页面名称、域名或邮箱地址...",
               })}
               className="border-0 shadow-none focus-visible:ring-0 px-0 h-8 text-sm bg-transparent"
-              autoFocus
             />
             <DialogClose asChild>
               <button
