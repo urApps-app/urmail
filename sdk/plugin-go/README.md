@@ -97,3 +97,17 @@ URMAIL_EXTENSION_DEV_MODE=1 urmailctl plugin install --allow-unsigned /tmp/my-pl
 ## 远程服务验签（`remotesig`）
 
 实现 `remote.service@1` 的 HTTPS 服务用 [`remotesig`](remotesig) 验证核心的 Ed25519 出站签名（`Verifier` / `VerifyRequest`，重放窗口 ≤60 秒，含 nonce 缓存），测试向量见 `remotesig/testdata/remote_signature_vectors.json`。请求 / 回调类型见 [`remote.go`](remote.go)，完整协议见 [`DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md)「远程 Provider 与 MCP 插件工具」一章。
+
+### KV paging and conditional publication
+
+Core 2.12 supports `KVListPage(prefix, cursor, limit)` on `core:kv@1`.
+Start with an empty cursor and pass the returned opaque cursor unchanged.
+Only a successful empty next cursor means completion. Scans use literal
+prefixes and key order, not a snapshot. Repeat complete sweeps to pick up
+concurrent inserts before the cursor. Legacy `KVList` calls remain bounded.
+
+For non-secret keys, use `KVConditionalPut` with `IfDigest` from
+`KVDigest(previousValue, found)` and optionally a deletion marker as
+`GuardKey`. Check the transport error, response error and OK bit. On
+`KV_CONFLICT`, reload before attempting a new publication. Older hosts
+reject this operation without changing the target key.

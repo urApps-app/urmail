@@ -234,3 +234,21 @@ func RandomBytes(n uint64) []byte {
 	offs := hostRandomBytes(n)
 	return readAndFreeBytes(offs)
 }
+
+// KVListPage reads one page scoped to the plugin and literal prefix.
+func KVListPage(prefix, cursor string, limit int) (KVListResponse, error) {
+	page, err := KVList(KVListRequest{Paged: true, Prefix: prefix, Cursor: cursor, Limit: limit})
+	if err != nil {
+		return KVListResponse{}, err
+	}
+	if err := CheckKVPage(page, cursor); err != nil {
+		return KVListResponse{}, err
+	}
+	return page, nil
+}
+
+// KVConditionalPut publishes a value only when its version still matches.
+// The host returns Error="KV_CONFLICT" for a failed precondition.
+func KVConditionalPut(req KVConditionalPutRequest) (KVPutResponse, error) {
+	return callHostJSON[KVConditionalPutRequest, KVPutResponse](hostKVPut, req)
+}

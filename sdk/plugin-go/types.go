@@ -143,14 +143,19 @@ type KVDeleteResponse struct {
 
 // KVListRequest is passed as JSON to the kv_list host function.
 type KVListRequest struct {
+	// Paged requires a host that supports stable cursor pagination.
+	Paged  bool   `json:"paged,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
 	Prefix string `json:"prefix,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }
 
 // KVListResponse is returned as JSON from the kv_list host function.
 type KVListResponse struct {
-	Keys  []string `json:"keys,omitempty"`
-	Error string   `json:"error,omitempty"`
+	Paged      bool     `json:"paged,omitempty"`
+	NextCursor string   `json:"next_cursor,omitempty"`
+	Keys       []string `json:"keys,omitempty"`
+	Error      string   `json:"error,omitempty"`
 }
 
 // LogRequest is passed as JSON to the log host function.
