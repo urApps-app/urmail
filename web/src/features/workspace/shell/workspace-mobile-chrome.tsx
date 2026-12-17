@@ -1,15 +1,11 @@
-import {
-  useEffect,
-  useRef,
-  type Dispatch,
-  type ReactNode,
-  type RefObject,
-  type SetStateAction,
-} from "react";
-import { Link, NavLink } from "react-router-dom";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import {
-  Blocks,
+  Bell,
+  Trash2,
+  X,
   HelpCircle,
   LogOut,
   Mail,
@@ -44,8 +40,7 @@ export function WorkspaceMobileChrome({
   userDisplayName,
   onSignOut,
   notificationBell,
-  menuAnchor,
-  onMenuAnchorChange,
+  mainRef,
   colorModeLocked,
   onThemeMode,
 }: {
@@ -64,92 +59,113 @@ export function WorkspaceMobileChrome({
   userDisplayName: string;
   onSignOut: () => void;
   notificationBell: ReactNode;
-  menuAnchor: MobileMenuAnchor;
-  onMenuAnchorChange: Dispatch<SetStateAction<MobileMenuAnchor>>;
+  mainRef: RefObject<HTMLElement | null>;
   colorModeLocked: boolean;
   onThemeMode: (mode: ThemeMode) => void;
 }) {
-  const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
   const mobileHeaderMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const currentPath = useRef(pathname);
+  currentPath.current = pathname;
+  const restoreFocus = useRef(true);
+  const anchor = location.state?.workspaceMobileMenu;
+  const menuAnchor: MobileMenuAnchor =
+    anchor === "more" || anchor === "header" ? anchor : null;
   const menuOpen = menuAnchor !== null;
-  const isMobileMoreActive =
-    pathname.startsWith("/workspace/contacts") ||
-    pathname.startsWith("/workspace/directory") ||
-    pathname.startsWith("/workspace/apps") ||
-    pathname.startsWith("/workspace/trash") ||
-    pathname.startsWith("/workspace/notifications") ||
-    pathname.startsWith("/workspace/settings");
-
+  const direct = navItems.slice(0, 5);
+  const overflow: NavItem[] = [
+    ...navItems.slice(direct.length),
+    {
+      id: "notifications",
+      to: "/workspace/notifications",
+      labelKey: "workspace.notifications.title",
+      icon: Bell,
+    },
+    {
+      id: "trash",
+      to: "/workspace/trash",
+      labelKey: "workspace.trash.title",
+      icon: Trash2,
+    },
+    {
+      id: "settings",
+      to: "/workspace/settings",
+      labelKey: "workspace.nav.settings",
+      icon: Settings,
+    },
+  ];
+  const active = overflow.find((item) => isNavItemActive(item, pathname));
+  // The sheet is a same-page history entry. Back dismisses it; a destination replaces it.
+  const openMenu = (next: MobileMenuAnchor) => {
+    restoreFocus.current = true;
+    navigate(
+      { pathname, search: location.search, hash: location.hash },
+      {
+        state: { ...location.state, workspaceMobileMenu: next },
+        preventScrollReset: true,
+      },
+    );
+  };
+  const closeMenu = () => navigate(-1);
   useEffect(() => {
-    if (!menuAnchor) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        !mobileMenuRef.current?.contains(target) &&
-        !mobileMenuBtnRef.current?.contains(target) &&
-        !mobileHeaderMenuBtnRef.current?.contains(target)
-      ) {
-        onMenuAnchorChange(null);
-      }
+    if (!menuOpen || typeof window.matchMedia !== "function") return;
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) navigate(-1);
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        const prevAnchor = menuAnchor;
-        onMenuAnchorChange(null);
-        if (prevAnchor === "header") {
-          mobileHeaderMenuBtnRef.current?.focus();
-        } else {
-          mobileMenuBtnRef.current?.focus();
-        }
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [menuAnchor, onMenuAnchorChange]);
+    desktop.addEventListener?.("change", closeOnDesktop);
+    return () => desktop.removeEventListener?.("change", closeOnDesktop);
+  }, [menuOpen, navigate]);
 
   return (
     <>
       <MobileHeader
         brandName={brandName}
         logoUrl={logoUrl}
-        menuOpen={menuOpen}
+        menuOpen={menuAnchor === "header"}
         menuButtonRef={mobileHeaderMenuBtnRef}
-        onToggleMenu={() =>
-          onMenuAnchorChange((prev) => (prev === "header" ? null : "header"))
-        }
+        onToggleMenu={() => openMenu("header")}
         notificationBell={notificationBell}
       />
       {children}
       <MobileBottomBar
-        navItems={navItems}
+        navItems={direct}
         pathname={pathname}
         unreadMailCount={unreadMailCount}
         openTasksCount={openTasksCount}
         hasOverdueTasks={hasOverdueTasks}
-        menuOpen={menuOpen}
-        moreActive={isMobileMoreActive}
+        menuOpen={menuAnchor === "more"}
+        moreActive={!!active}
         menuButtonRef={mobileMenuBtnRef}
-        onToggleMore={() =>
-          onMenuAnchorChange((prev) => (prev === "more" ? null : "more"))
-        }
+        onToggleMore={() => openMenu("more")}
       />
       {menuOpen && (
         <MobileSheet
-          menuRef={mobileMenuRef}
           menuAnchor={menuAnchor}
-          navItems={navItems}
+          navItems={overflow}
+          activeId={active?.id}
+          onRestoreFocus={() => {
+            if (currentPath.current !== pathname) {
+              mainRef.current?.focus({ preventScroll: true });
+              return;
+            }
+            if (restoreFocus.current)
+              (menuAnchor === "header"
+                ? mobileHeaderMenuBtnRef
+                : mobileMenuBtnRef
+              ).current?.focus({ preventScroll: true });
+          }}
           isAdmin={isAdmin}
           pinnedApps={pinnedApps}
           userEmail={userEmail}
           userDisplayName={userDisplayName}
-          onClose={() => onMenuAnchorChange(null)}
-          onOpenCommandPalette={onOpenCommandPalette}
+          onClose={closeMenu}
+          onOpenCommandPalette={() => {
+            restoreFocus.current = false;
+            onOpenCommandPalette();
+          }}
           onSignOut={onSignOut}
           colorModeLocked={colorModeLocked}
           onThemeMode={onThemeMode}
@@ -252,27 +268,26 @@ export function MobileBottomBar({
       aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
       className="md:hidden relative shrink-0 border-t border-[var(--um-border)] bg-[var(--um-sidebar)] flex items-center justify-around px-1 pt-1 min-h-[var(--ws-mobile-bottom-height)] pb-[env(safe-area-inset-bottom)] select-none z-40"
     >
-      {navItems.slice(0, 5).map((item) => {
+      {navItems.map((item) => {
         const Icon = item.icon;
         const label = t(item.labelKey);
         const isItemActive = isNavItemActive(item, pathname);
         const showMailBadge = item.id === "mail" && unreadMailCount > 0;
         const showTasksBadge = item.id === "tasks" && openTasksCount > 0;
         return (
-          <NavLink
+          <Link
             key={item.id}
             to={item.to}
             {...workspacePrefetchHandlers(item.to)}
             data-testid={`workspace-mobile-nav-${item.id}`}
             aria-label={label}
-            className={() =>
-              [
-                "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-1 py-1 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                isItemActive
-                  ? vellumNavItemActive
-                  : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
-              ].join(" ")
-            }
+            aria-current={isItemActive ? "page" : undefined}
+            className={[
+              "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-1 py-1 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+              isItemActive
+                ? vellumNavItemActive
+                : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
+            ].join(" ")}
           >
             <Icon className="h-4 w-4 shrink-0" />
             <span className="truncate max-w-full">{label}</span>
@@ -297,7 +312,7 @@ export function MobileBottomBar({
                 {formatBadgeCount(openTasksCount)}
               </span>
             )}
-          </NavLink>
+          </Link>
         );
       })}
 
@@ -309,7 +324,8 @@ export function MobileBottomBar({
           onClick={onToggleMore}
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
-          aria-label={t("workspace.nav.account_menu")}
+          aria-label={t("workspace.nav.more")}
+          aria-current={moreActive ? "page" : undefined}
           className={[
             "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-[var(--um-radius-md)] px-2 py-1 text-[10.5px] leading-tight transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
             moreActive
@@ -326,7 +342,8 @@ export function MobileBottomBar({
 }
 
 export function MobileSheet({
-  menuRef,
+  activeId,
+  onRestoreFocus,
   menuAnchor,
   navItems,
   isAdmin,
@@ -339,7 +356,8 @@ export function MobileSheet({
   colorModeLocked,
   onThemeMode,
 }: {
-  menuRef: RefObject<HTMLDivElement | null>;
+  activeId?: string;
+  onRestoreFocus: () => void;
   menuAnchor: MobileMenuAnchor;
   navItems: NavItem[];
   isAdmin: boolean;
@@ -353,186 +371,181 @@ export function MobileSheet({
   onThemeMode: (mode: ThemeMode) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const overflowItems = navItems.slice(5);
+  const title = t(
+    menuAnchor === "more" ? "workspace.nav.more" : "workspace.nav.account_menu",
+  );
   return (
-    <>
-      <div
-        data-testid="workspace-mobile-sheet-backdrop"
-        aria-hidden="true"
-        onClick={onClose}
-        className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-200 motion-reduce:animate-none"
-      />
-      <div
-        ref={menuRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("workspace.nav.account_menu")}
-        data-testid="workspace-mobile-menu"
-        data-anchor={menuAnchor}
-        className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--ws-elev-modal)] max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))] ws-sheet-up"
-      >
-        <div
-          className="mx-auto mt-2.5 mb-1.5 h-1 w-9 rounded-full bg-[var(--um-border-strong)]"
-          aria-hidden="true"
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay
+          data-testid="workspace-mobile-sheet-backdrop"
+          onClick={onClose}
+          className="md:hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-200 motion-reduce:animate-none"
         />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            onRestoreFocus();
+          }}
+          onPointerDownOutside={(event) => event.preventDefault()}
+          data-testid="workspace-mobile-menu"
+          data-anchor={menuAnchor}
+          className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--ws-elev-modal)] max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))] ws-sheet-up"
+        >
+          <div
+            className="mx-auto mt-2.5 mb-1.5 h-1 w-9 rounded-full bg-[var(--um-border-strong)]"
+            aria-hidden="true"
+          />
 
-        <div className="space-y-3 px-4 pt-1 pb-2">
-          <div className="flex items-center justify-between gap-3 rounded-[var(--um-radius-lg)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
-                {userInitials(userEmail, userDisplayName)}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold leading-tight text-[var(--um-ink-emphasis)]">
-                  {userDisplayName ||
-                    userEmail ||
-                    t("workspace.nav.account_menu")}
+          <div className="flex items-center justify-between px-4">
+            <Dialog.Title className="text-sm font-medium text-[var(--um-ink)]">
+              {title}
+            </Dialog.Title>
+            <Dialog.Close
+              aria-label={t("action.close")}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-md text-[var(--um-ink-secondary)] focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          <div className="space-y-3 px-4 pt-1 pb-2">
+            <div className="flex items-center justify-between gap-3 rounded-[var(--um-radius-lg)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
+                  {userInitials(userEmail, userDisplayName)}
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold leading-tight text-[var(--um-ink-emphasis)]">
+                    {userDisplayName ||
+                      userEmail ||
+                      t("workspace.nav.account_menu")}
+                  </div>
+                  {userDisplayName &&
+                    userEmail &&
+                    userDisplayName !== userEmail && (
+                      <div className="truncate text-xs leading-tight text-[var(--um-ink-muted)]">
+                        {userEmail}
+                      </div>
+                    )}
                 </div>
-                {userDisplayName &&
-                  userEmail &&
-                  userDisplayName !== userEmail && (
-                    <div className="truncate text-xs leading-tight text-[var(--um-ink-muted)]">
-                      {userEmail}
-                    </div>
-                  )}
               </div>
+              <button
+                type="button"
+                data-testid="workspace-mobile-sign-out"
+                onClick={() => {
+                  onClose();
+                  void onSignOut();
+                }}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--um-radius-md)] px-2.5 text-xs font-medium text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("workspace.nav.sign_out")}</span>
+              </button>
             </div>
+
             <button
               type="button"
-              data-testid="workspace-mobile-sign-out"
+              data-testid="workspace-mobile-command-trigger"
               onClick={() => {
                 onClose();
-                void onSignOut();
+                onOpenCommandPalette();
               }}
-              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--um-radius-md)] px-2.5 text-xs font-medium text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              className="flex min-h-11 w-full items-center gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-[13px] text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t("workspace.nav.sign_out")}</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            data-testid="workspace-mobile-command-trigger"
-            onClick={() => {
-              onClose();
-              onOpenCommandPalette();
-            }}
-            className="flex min-h-11 w-full items-center gap-2 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-[13px] text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-          >
-            <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {t("workspace.command.open", {
-                defaultValue: "Quick search",
-              })}
-            </span>
-          </button>
-
-          <div
-            data-testid="workspace-mobile-nav-grid"
-            className="grid grid-cols-2 gap-2"
-          >
-            {overflowItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.id}
-                  to={item.to}
-                  {...workspacePrefetchHandlers(item.to)}
-                  onClick={onClose}
-                  className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-                >
-                  <Icon
-                    className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{t(item.labelKey)}</span>
-                </Link>
-              );
-            })}
-            {navItems.some((item) => item.id === "apps") &&
-              !overflowItems.some((item) => item.id === "apps") && (
-                <Link
-                  to="/workspace/apps"
-                  {...workspacePrefetchHandlers("/workspace/apps")}
-                  onClick={onClose}
-                  className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-                >
-                  <Blocks
-                    className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{t("workspace.nav.apps")}</span>
-                </Link>
-              )}
-            <Link
-              to="/workspace/settings"
-              {...workspacePrefetchHandlers("/workspace/settings")}
-              onClick={onClose}
-              className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-            >
-              <Settings
-                className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
-                aria-hidden="true"
-              />
-              <span className="truncate">{t("workspace.nav.settings")}</span>
-            </Link>
-            {isAdmin && (
-              <ShellConsoleLink variant="sheet" onBeforeNavigate={onClose} />
-            )}
-            <Link
-              to="/guides/clients"
-              data-testid="workspace-mobile-help"
-              onClick={onClose}
-              className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-            >
-              <HelpCircle
-                className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
-                aria-hidden="true"
-              />
-              <span className="truncate">{t("workspace.nav.help")}</span>
-            </Link>
-          </div>
-
-          {pinnedApps.length > 0 && (
-            <div
-              data-testid="workspace-mobile-apps-section"
-              className="space-y-2 pt-2 border-t border-[var(--um-border)]"
-            >
-              <div className="px-0.5 text-[11.5px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
-                {t("workspace.nav.pinned_apps", {
-                  defaultValue: "Pinned Apps",
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {t("workspace.command.open", {
+                  defaultValue: "Quick search",
                 })}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {pinnedApps.map((app) => (
+              </span>
+            </button>
+
+            <div
+              data-testid="workspace-mobile-nav-grid"
+              className="grid grid-cols-2 gap-2"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
                   <Link
-                    key={app.plugin_id}
-                    data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
-                    to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
-                    onClick={onClose}
+                    key={item.id}
+                    to={item.to}
+                    aria-current={activeId === item.id ? "page" : undefined}
+                    {...workspacePrefetchHandlers(item.to)}
+                    replace
                     className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                   >
-                    <PinnedAppIcon
-                      app={app}
+                    <Icon
                       className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
+                      aria-hidden="true"
                     />
-                    <span className="truncate">
-                      {getAppLabel(app, t, i18n)}
-                    </span>
+                    <span className="truncate">{t(item.labelKey)}</span>
                   </Link>
-                ))}
-              </div>
+                );
+              })}
+              {isAdmin && (
+                <ShellConsoleLink variant="sheet" onBeforeNavigate={onClose} />
+              )}
+              <Link
+                to="/guides/clients"
+                data-testid="workspace-mobile-help"
+                replace
+                className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+              >
+                <HelpCircle
+                  className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{t("workspace.nav.help")}</span>
+              </Link>
             </div>
-          )}
 
-          <ShellQuickControls
-            variant="mobile"
-            colorModeLocked={colorModeLocked}
-            onThemeMode={onThemeMode}
-          />
-        </div>
-      </div>
-    </>
+            {pinnedApps.length > 0 && (
+              <div
+                data-testid="workspace-mobile-apps-section"
+                className="space-y-2 pt-2 border-t border-[var(--um-border)]"
+              >
+                <div className="px-0.5 text-[11.5px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
+                  {t("workspace.nav.pinned_apps", {
+                    defaultValue: "Pinned Apps",
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {pinnedApps.map((app) => (
+                    <Link
+                      key={app.plugin_id}
+                      data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
+                      to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                      replace
+                      className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors ws-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                    >
+                      <PinnedAppIcon
+                        app={app}
+                        className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
+                      />
+                      <span className="truncate">
+                        {getAppLabel(app, t, i18n)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <ShellQuickControls
+              variant="mobile"
+              colorModeLocked={colorModeLocked}
+              onThemeMode={onThemeMode}
+            />
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

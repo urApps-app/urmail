@@ -899,3 +899,73 @@ func TestPluginKVRequiresHostCapability(t *testing.T) {
 		}
 	}
 }
+
+type extendedKVStub struct{ *stubPluginHostStore }
+
+func (s *extendedKVStub) KVPage(_ context.Context, id, prefix, after string, limit int) ([]string, string, error) {
+	if id != "a" || prefix != "x_" || limit != 1 {
+		return nil, "", ErrPluginInvalidToken
+	}
+	if after == "" {
+		return []string{"x_a"}, "x_a", nil
+	}
+	if after != "x_a" {
+		return nil, "", ErrPluginInvalidToken
+	}
+	return []string{"x_b"}, "", nil
+}
+func (s *extendedKVStub) KVConditionalPut(_ context.Context, id, key string, value []byte, _ *time.Time, digest, guard string) error {
+	if id != "a" || key != "x_a" || string(value) != "ok" || digest != "absent" || guard != "purge" {
+		return plugin.ErrKVConflict
+	}
+	return nil
+}
+
+func TestGatewayExtendedKV(t *testing.T) {
+	store := &extendedKVStub{newStubPluginHostStore(PluginSelfConfig{PluginID: "a"})}
+	r := newTestPluginHostRouter(PluginHostDeps{Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{
+		"a":  {PluginID: "a", ApprovedHostCapabilities: []string{"core:kv@1"}},
+		"b":  {PluginID: "b", ApprovedHostCapabilities: []string{"core:kv@1"}},
+		"no": {PluginID: "c"},
+	}}, Store: store})
+	const path = "/kv?paged=1&limit=1&prefix=x_"
+	check := func(method, url, token string, body any, want int) string {
+		t.Helper()
+		w := doPluginReq(r, method, url, token, body)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d, want %d: %s", method, url, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	check("GET", path, "no", nil, 403)
+	var page struct {
+		Next  string `json:"next_cursor"`
+		Paged bool
+	}
+	raw := check("GET", path, "a", nil, 200)
+	if json.Unmarshal([]byte(raw), &page) != nil || page.Next == "" || !page.Paged {
+		t.Fatal(raw)
+	}
+	check("GET", path+"&cursor="+page.Next, "b", nil, 400)
+	check("GET", path+"2&cursor="+page.Next, "a", nil, 400)
+	if raw = check("GET", path+"&cursor="+page.Next, "a", nil, 200); !strings.Contains(raw, "x_b") {
+		t.Fatal(raw)
+	}
+	put := map[string]string{"conditional_key": "x_a", "value_b64": "b2s=", "if_digest": "absent", "guard_key": "purge"}
+	check("POST", "/kv-conditional", "no", put, 403)
+	check("POST", "/kv-conditional", "a", put, 200)
+	put["if_digest"] = "stale"
+	check("POST", "/kv-conditional", "a", put, 409)
+	for _, key := range []string{"secret:acct:1", "_bind_secret:2"} {
+		put["conditional_key"] = key
+		check("POST", "/kv-conditional", "a", put, 400)
+	}
+	key := "index:1:INBOX/Receipts"
+	keyPath := "/kv-b64/" + base64.RawURLEncoding.EncodeToString([]byte(key))
+	check("PUT", keyPath, "a", map[string]string{"value_b64": "b2s="}, 200)
+	if !strings.Contains(check("GET", keyPath, "a", nil, 200), key) {
+		t.Fatal("nested key did not round-trip")
+	}
+	check("DELETE", keyPath, "a", nil, 200)
+	check("GET", keyPath, "a", nil, 404)
+}

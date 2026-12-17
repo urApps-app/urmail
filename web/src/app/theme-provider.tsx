@@ -42,6 +42,16 @@ const ThemeContext = createContext<{
   resolvedTheme: ResolvedTheme;
 } | null>(null);
 
+function cancelThemeFrame(rafRef: { current: number | null }): void {
+  if (
+    rafRef.current !== null &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+  }
+}
+
 function applyThemeToDocument(
   dark: boolean,
   suppressTransitions: boolean,
@@ -49,13 +59,7 @@ function applyThemeToDocument(
 ): void {
   const root = document.documentElement;
   if (suppressTransitions) {
-    if (
-      rafRef.current !== null &&
-      typeof window.cancelAnimationFrame === "function"
-    ) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
+    cancelThemeFrame(rafRef);
     root.classList.add("theme-switching");
   }
   root.classList.toggle("dark", dark);
@@ -120,12 +124,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     return () => {
-      if (
-        rafRef.current !== null &&
-        typeof window.cancelAnimationFrame === "function"
-      ) {
-        window.cancelAnimationFrame(rafRef.current);
-      }
+      cancelThemeFrame(rafRef);
       document.documentElement.classList.remove("theme-switching");
     };
   }, []);

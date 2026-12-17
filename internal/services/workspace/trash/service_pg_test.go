@@ -175,7 +175,7 @@ func TestRestoreUIDConflictAndCopy(t *testing.T) {
 		t.Fatalf("conflicting restore = %v, want ErrRestoreConflict", err)
 	}
 	res, err := e.svc().Restore(e.ctx, e.ownerA(), trash.KindEvent, orig, true)
-	if err != nil || res.ID == orig || res.ID == live || !res.CopiedToDefault {
+	if err != nil || res.ID == orig || res.ID == live || !res.Copied || res.CopiedToDefault {
 		t.Fatalf("copy restore = %+v err=%v", res, err)
 	}
 	var uid, summary string
@@ -313,7 +313,7 @@ func TestRestoreContact(t *testing.T) {
 	id2 := e.contact(e.boxA, e.bookA, "Bob")
 	e.softDeleteContact(id2)
 	res, err = e.svc().Restore(e.ctx, e.ownerA(), trash.KindContact, id2, true)
-	if err != nil || res.ID == id2 || !res.CopiedToDefault {
+	if err != nil || res.ID == id2 || !res.Copied || res.CopiedToDefault {
 		t.Fatalf("copy = %+v err=%v", res, err)
 	}
 	if e.count(`SELECT count(*) FROM mailbox_contacts WHERE id=$1 AND deleted_at IS NOT NULL`, id2) != 1 {
@@ -433,5 +433,18 @@ func TestMailboxScopeBlocksForeignRows(t *testing.T) {
 	var n int
 	if err = tx.QueryRow(e.ctx, `SELECT count(*) FROM mailbox_events WHERE id=$1`, theirs).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("RLS leak: n=%d err=%v", n, err)
+	}
+}
+
+func TestRestoreSameUIDInAnotherCalendar(t *testing.T) {
+	e := newEnv(t)
+	orig := e.event(e.boxA, e.calA, "shared-uid")
+	e.softDeleteEvent(orig)
+	var other int64
+	e.scan(&other, `INSERT INTO mailbox_calendars(tenant_id,mailbox_id,name) VALUES($1,$2,'Other') RETURNING id`, e.tenant, e.boxA)
+	e.event(e.boxA, other, "shared-uid")
+	result, err := e.svc().Restore(e.ctx, e.ownerA(), trash.KindEvent, orig, false)
+	if err != nil || result.ID != orig || result.Copied || result.RelocatedToDefault {
+		t.Fatalf("restore %+v: %v", result, err)
 	}
 }

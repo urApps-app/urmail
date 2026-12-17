@@ -14,6 +14,7 @@ import { Kanban, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useToast } from "@/components/ui/toast";
+import { useTaskMembers } from "../scope-field";
 import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
@@ -27,6 +28,7 @@ import {
   wsSkeleton,
 } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
+import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
@@ -42,6 +44,13 @@ import { TaskFilters } from "./task-filters";
 import { TaskList } from "./task-list";
 import type { TaskStatusOption } from "./task-status-select";
 import type { TaskStatus, WorkspaceTask } from "./types";
+
+function taskUnavailable(error: unknown) {
+  return (
+    error instanceof ApiRequestError &&
+    (error.status === 403 || error.status === 404)
+  );
+}
 
 type ViewMode = "list" | "board";
 
@@ -88,9 +97,38 @@ export function TasksPageDefault() {
   const tasksQuery = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => listTasks(),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
-  const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
-  const loading = tasksQuery.isLoading;
+  // Notes and the task list share a cache. Prior visibility does not authorize
+  // a new visit, especially when following a previously shared task link.
+  const verifiedTasks =
+    tasksQuery.isFetchedAfterMount && tasksQuery.isSuccess
+      ? tasksQuery.data
+      : undefined;
+  const directory = useTaskMembers(
+    !!verifiedTasks?.some((task) => task.assignee_mailbox_id),
+  );
+  const tasks = useMemo(() => {
+    const members = new Map(
+      directory.data?.members?.map((member) => [
+        member.mailbox_id,
+        member.email || member.address,
+      ]),
+    );
+    return (verifiedTasks ?? []).map((task) =>
+      task.assignee_mailbox_id
+        ? {
+            ...task,
+            assignee_email:
+              members.get(task.assignee_mailbox_id) ||
+              task.assignee_email ||
+              "#" + task.assignee_mailbox_id,
+          }
+        : task,
+    );
+  }, [directory.data, verifiedTasks]);
+  const loading = !tasksQuery.isFetchedAfterMount;
 
   useEffect(() => {
     if (tasksQuery.isError && tasksQuery.error) {
@@ -186,7 +224,13 @@ export function TasksPageDefault() {
       if (!taskLinkErrorRef.current) setDialogOpen(false);
       return;
     }
-    if (taskIdRaw && !fromSubject && !isNew && tasksQuery.isLoading) return;
+    if (
+      taskIdRaw &&
+      !fromSubject &&
+      !isNew &&
+      (loading || tasksQuery.isFetching)
+    )
+      return;
 
     const key = `${taskIdRaw}|${isNew ? "1" : ""}|${fromSubject}|${fromFolder}|${fromUidRaw}`;
     if (appliedOverlayRef.current === key) return;
@@ -234,8 +278,41 @@ export function TasksPageDefault() {
     searchParams,
     setSearchParams,
     tasks,
-    tasksQuery.isLoading,
+    loading,
+    tasksQuery.isFetching,
   ]);
+
+  useEffect(() => {
+    if (!verifiedTasks && !taskUnavailable(tasksQuery.error)) return;
+    if (
+      deleteTarget &&
+      !verifiedTasks?.some((item) => item.id === deleteTarget.id)
+    )
+      setDeleteTarget(null);
+    if (
+      dialogOpen &&
+      editingTask &&
+      !verifiedTasks?.some((item) => item.id === editingTask.id)
+    )
+      requestClose();
+  }, [
+    verifiedTasks,
+    tasksQuery.error,
+    deleteTarget,
+    dialogOpen,
+    editingTask,
+    requestClose,
+  ]);
+
+  const forgetUnavailableTask = (id: number, error: unknown) => {
+    if (!taskUnavailable(error)) return false;
+    void queryClient.cancelQueries({ queryKey: tasksQueryKey });
+    queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (items) =>
+      items?.filter((item) => item.id !== id),
+    );
+    void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+    return true;
+  };
 
   const openCreateDialog = () => {
     appliedOverlayRef.current = "|1|||";
@@ -270,7 +347,13 @@ export function TasksPageDefault() {
   const retryTaskLink = () => {
     const raw = taskLinkErrorRef.current;
     void tasksQuery.refetch().then((result) => {
-      if (!raw || !/^\d+$/.test(raw)) return;
+      if (
+        !result.isSuccess ||
+        !raw ||
+        raw !== taskLinkErrorRef.current ||
+        !/^\d+$/.test(raw)
+      )
+        return;
       const matched = (result.data ?? []).find(
         (item) => item.id === Number(raw),
       );
@@ -288,9 +371,22 @@ export function TasksPageDefault() {
           description: values.description,
           status: values.status,
           priority: values.priority,
-          due_at: values.due_at || null,
-          assignee_email: values.assignee_email || null,
-          scope_type: values.scope_type,
+          expected_updated_at: editingTask.updated_at,
+          ...(values.dueChanged
+            ? values.due_at
+              ? { due_at: values.due_at }
+              : { clear_due_at: true }
+            : {}),
+          ...(values.assigneeChanged
+            ? values.assignee_mailbox_id
+              ? { assignee_mailbox_id: values.assignee_mailbox_id }
+              : { clear_assignee: true }
+            : {}),
+          ...(editingTask.can_change_scope &&
+          (values.scope_type !== editingTask.scope_type ||
+            values.scope_id !== (editingTask.scope_id ?? undefined))
+            ? { scope_type: values.scope_type, scope_id: values.scope_id }
+            : {}),
         });
         queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
@@ -307,7 +403,8 @@ export function TasksPageDefault() {
           status: values.status,
           priority: values.priority,
           due_at: values.due_at || null,
-          assignee_email: values.assignee_email || null,
+          assignee_mailbox_id: values.assignee_mailbox_id,
+          scope_id: values.scope_id,
           scope_type: values.scope_type,
           source_folder: values.source_folder ?? null,
           source_message_uid: values.source_message_uid ?? null,
@@ -329,7 +426,8 @@ export function TasksPageDefault() {
           status: values.status,
           priority: values.priority,
           due_at: values.due_at || null,
-          assignee_email: values.assignee_email || null,
+          assignee_mailbox_id: values.assignee_mailbox_id,
+          scope_id: values.scope_id,
           scope_type: values.scope_type,
         });
         queryClient.setQueryData<WorkspaceTask[]>(
@@ -344,6 +442,7 @@ export function TasksPageDefault() {
       }
       requestClose();
     } catch (err) {
+      if (editingTask) forgetUnavailableTask(editingTask.id, err);
       toast({
         variant: "destructive",
         title: formatApiError(err),
@@ -376,11 +475,12 @@ export function TasksPageDefault() {
       void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
     } catch (err) {
       if (!isLatest()) return;
-      queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
-        prev.map((item) =>
-          item.id === task.id ? { ...item, status: previous } : item,
-        ),
-      );
+      if (!forgetUnavailableTask(task.id, err))
+        queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
+          prev.map((item) =>
+            item.id === task.id ? { ...item, status: previous } : item,
+          ),
+        );
       toast({
         variant: "destructive",
         title: formatApiError(err),
@@ -448,6 +548,7 @@ export function TasksPageDefault() {
         title: t("workspace.tasks.toast.deleted"),
       });
     } catch (err) {
+      forgetUnavailableTask(target.id, err);
       toast({
         variant: "destructive",
         title: formatApiError(err),
@@ -473,7 +574,11 @@ export function TasksPageDefault() {
       }
       if (assigneeQ) {
         const email = (task.assignee_email ?? "").toLowerCase();
-        if (!email.includes(assigneeQ)) return false;
+        if (
+          email !== assigneeQ &&
+          String(task.assignee_mailbox_id ?? "") !== assigneeQ
+        )
+          return false;
       }
       if (q) {
         const haystack = [

@@ -286,16 +286,16 @@ type SyncDirectoryResult struct {
 	SkippedAdminBound int `json:"skipped_admin_bound,omitempty"`
 }
 
-// AdminBindingChecker is an optional Store capability used to protect
+// BindingChecker is an optional Store capability used to protect
 // administrator-bound mailboxes from directory-sync deprovisioning.
-type AdminBindingChecker interface {
+type BindingChecker interface {
 	MailboxHasAdminBinding(ctx context.Context, tenantID, mailboxID int64) (bool, error)
 }
 
 // adminBoundMailbox reports whether the mailbox is admin-bound; store
 // implementations without the capability report false (legacy behavior).
 func adminBoundMailbox(ctx context.Context, st Store, tenantID, mailboxID int64) (bool, error) {
-	ac, ok := st.(AdminBindingChecker)
+	ac, ok := st.(BindingChecker)
 	if !ok {
 		return false, nil
 	}

@@ -256,7 +256,7 @@ func TestNewServiceAutoWiresStoreResolvers(t *testing.T) {
 }
 
 // storeOnly hides every optional resolver interface while forwarding the
-// required Store contract, modelling a custom/wrapped store that forgot to
+// required Store contract, modeling a custom/wrapped store that forgot to
 // provide live status resolution.
 type storeOnly struct {
 	Store

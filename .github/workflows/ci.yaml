@@ -13,9 +13,9 @@ concurrency:
 
 env:
   GO_VERSION: "1.27.5"
-  NODE_VERSION: "22.11.0"
-  GOPROXY: https://goproxy.cn,direct
-  npm_config_registry: https://registry.npmmirror.com
+  NODE_VERSION: "24.22.3"
+  GOPROXY: https://proxy.golang.org,direct
+  npm_config_registry: https://registry.npmjs.org
 
 # ===========================================================================
 # Job map - read this before changing a job
@@ -213,14 +213,16 @@ jobs:
       - name: Test
         run: npm test -- --run
 
-      - name: Install browser for isolated webmail privacy regression
+      - name: Install browser for isolated UI regressions
         run: npx playwright install --with-deps chromium
 
-      - name: Test native webmail privacy in Chromium
+      - name: Test isolated mail, session and backup flows in Chromium
         env:
           URMAIL_E2E_NATIVE_FIXTURE: "1"
           URMAIL_E2E_BASE_URL: http://127.0.0.1:5187
-        run: npx playwright test e2e/native-webmail.spec.ts --workers=1
+        run: |
+          npx playwright test e2e/native-webmail.spec.ts e2e/webmail-*.spec.ts e2e/platform-backup-offsite.spec.ts --workers=1
+          npx playwright test e2e/ui.spec.ts --grep 'console restores' --workers=1
 
       - name: Build
         run: npm run build

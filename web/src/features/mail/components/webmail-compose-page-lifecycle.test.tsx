@@ -270,7 +270,7 @@ describe("draft page lifecycle (R1 / Q4 zero-loss)", () => {
     pageHide();
     expect(draftFlushCalls(fetcher)).toHaveLength(1);
 
-    act(() => {
+    await act(async () => {
       window.dispatchEvent(new Event("pageshow"));
     });
     fireEvent.change(screen.getByTestId("compose-subject-input"), {
@@ -281,5 +281,8 @@ describe("draft page lifecycle (R1 / Q4 zero-loss)", () => {
     expect(flushes).toHaveLength(2);
     const [, init] = flushes[1]!;
     expect(JSON.parse(String(init.body))).toMatchObject({ subject: "Second" });
+    expect(vi.mocked(saveDraft).mock.calls.at(-1)?.[1]).toBe(
+      (flushes[0]![1].headers as Record<string, string>)["Idempotency-Key"],
+    );
   });
 });

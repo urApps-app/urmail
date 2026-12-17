@@ -864,7 +864,7 @@ html[data-console-surface] [aria-hidden="true"].animate-pulse:not(svg),
     border-radius: 2px 2px 0 0;
     pointer-events: none;
     transition:
-      transform 200ms var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+      left 200ms var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
       width 200ms var(--console-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   }
 

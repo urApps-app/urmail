@@ -237,10 +237,7 @@ export function WorkspaceAIAdminPanel({
             {policies.map((p) => {
               const taskKey = p.task.split("@")[0];
               const options = Array.from(
-                new Set([
-                  ...(p.providers || []),
-                  ...(p.app ? [p.app] : []),
-                ]),
+                new Set([...(p.providers || []), ...(p.app ? [p.app] : [])]),
               );
               const scopeOpen = scopeTask === p.task;
               return (
@@ -257,9 +254,7 @@ export function WorkspaceAIAdminPanel({
                       size="sm"
                       variant={scopeOpen ? "secondary" : "ghost"}
                       className="h-7 px-2 text-xs"
-                      onClick={() =>
-                        setScopeTask(scopeOpen ? null : p.task)
-                      }
+                      onClick={() => setScopeTask(scopeOpen ? null : p.task)}
                     >
                       {t("workspace.ai.admin_scope")}
                     </Button>
@@ -350,7 +345,10 @@ export function WorkspaceAIAdminPanel({
                           disabled={busy || !canWrite}
                           value={budget[k]}
                           onChange={(e) =>
-                            setBudget({ ...budget, [k]: Number(e.target.value) })
+                            setBudget({
+                              ...budget,
+                              [k]: Number(e.target.value),
+                            })
                           }
                         />
                       </label>
@@ -382,7 +380,9 @@ export function WorkspaceAIAdminPanel({
               )}
               {budget && mailbox !== "0" && (
                 <div className="space-y-1">
-                  <p className="font-medium text-xs">{t("workspace.ai.audit")}</p>
+                  <p className="font-medium text-xs">
+                    {t("workspace.ai.audit")}
+                  </p>
                   {!audit.length && (
                     <p className="text-xs text-muted-foreground">
                       {t("workspace.ai.no_usage")}

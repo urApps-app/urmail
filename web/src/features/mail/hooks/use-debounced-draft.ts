@@ -1,5 +1,6 @@
 // web/src/features/mail/hooks/use-debounced-draft.ts
 import { useState, useEffect, useRef, useCallback } from "react";
+import { recipientFields } from "../lib/recipient-address";
 import { ApiRequestError } from "@/lib/api/client";
 import {
   flushDraftOnPageHide,
@@ -7,6 +8,7 @@ import {
   getMailboxAddress,
   saveDraft,
   serializeDraftForKeepalive,
+  type DraftSaveBody,
   type MailboxAISource,
   type OutgoingAttachment,
 } from "@/features/mailbox/mailbox-api";
@@ -139,7 +141,11 @@ function hasDraftContent(draft: DraftPayload | Partial<DraftPayload>): boolean {
   );
 }
 
-function readStoredDraft(key: string | null): DraftPayload | null {
+type DraftAttempt = { key: string; version: number; body: DraftSaveBody };
+type StoredDraft = DraftPayload & {
+  _sync?: { version: number; confirmed: number; pending?: DraftAttempt };
+};
+function readStoredDraft(key: string | null): StoredDraft | null {
   if (!key) return null;
   try {
     const stored = localStorage.getItem(key);
@@ -149,12 +155,13 @@ function readStoredDraft(key: string | null): DraftPayload | null {
   }
 }
 
-function writeStoredDraft(key: string | null, draft: DraftPayload): void {
-  if (!key) return;
+function writeStoredDraft(key: string | null, draft: StoredDraft): boolean {
+  if (!key) return false;
   try {
     localStorage.setItem(key, JSON.stringify(draft));
+    return true;
   } catch {
-    // ignore unavailable storage
+    return false;
   }
 }
 
@@ -187,8 +194,7 @@ export interface UseDebouncedDraftOptions {
    * R3 short-term strategy: an external source account is not a mailbox
    * identity (`source:<plugin>:<source>:<account>:` is not a valid From), so
    * the drafts endpoint rejects it and the composer must not autosave to the
-   * server at all. When disabled the hook only writes the local stash, never
-   * reports a save failure, and reports `localOnly`.
+   * server at all. When disabled the hook writes to the local stash and reports `localOnly`.
    *
    * The callback form lets the hook decide from its own current From — it
    * knows the restored draft before the caller can, so the very first
@@ -200,7 +206,7 @@ export interface UseDebouncedDraftOptions {
 }
 
 type InitialStash = {
-  draft: DraftPayload | null;
+  draft: StoredDraft | null;
   /** Slot that was read, or the slot this composer writes to. */
   key: string | null;
   legacy: boolean;
@@ -224,7 +230,15 @@ function readInitialStash(
   if (!composerId) candidates.push({ key: prefix, legacy: true });
   for (const candidate of candidates) {
     const stored = readStoredDraft(candidate.key);
-    if (stored && hasDraftContent(stored)) {
+    if (
+      stored &&
+      hasDraftContent(stored) &&
+      initialDraft?.uid === stored.uid &&
+      initialDraft?.uid_validity === stored.uid_validity &&
+      (!initialDraft?.folder_enc ||
+        !stored.folder_enc ||
+        initialDraft.folder_enc === stored.folder_enc)
+    ) {
       return { draft: stored, key: candidate.key, legacy: candidate.legacy };
     }
   }
@@ -252,6 +266,23 @@ export function useDebouncedDraft(
     );
   }
   const initialStash = initialStashRef.current;
+  const local = initialStash.draft;
+  const [recovery, setRecovery] = useState<DraftPayload | null>(() => {
+    if (!initialDraft?.uid || !local) return null;
+    const { _sync, ...copy } = local;
+    if (_sync && _sync.version <= _sync.confirmed && !_sync.pending)
+      return null;
+    if (
+      !_sync &&
+      (Object.keys(copy) as (keyof DraftPayload)[]).every(
+        (key) =>
+          JSON.stringify(copy[key]) ===
+          JSON.stringify(initialDraft[key] ?? EMPTY_DRAFT[key]),
+      )
+    )
+      return null;
+    return copy;
+  });
   const storageKeyRef = useRef<string | null>(initialStash.key);
   const legacyKeyRef = useRef<string | null>(
     initialStash.legacy && prefix ? prefix : null,
@@ -281,10 +312,9 @@ export function useDebouncedDraft(
     }
     const stored = initialStash.draft;
     if (stored) {
-      return {
-        ...EMPTY_DRAFT,
-        ...stored,
-      };
+      const copy = { ...EMPTY_DRAFT, ...stored };
+      delete copy._sync;
+      return copy;
     }
     return { ...EMPTY_DRAFT };
   });
@@ -303,10 +333,40 @@ export function useDebouncedDraft(
    * Unsaved edits. Cleared only by a save that covered every edit, so the
    * composer can warn before unload (review F4/Q4 A).
    */
-  const [isDirty, setIsDirty] = useState(restoredFromStash);
+  // Expanding an inline reply transfers content without an IMAP identity.
+  // Closing it must flush the transfer even before the next keystroke.
+  const needsInitialSave =
+    restoredFromStash ||
+    Boolean(
+      initialDraft &&
+      !draft.uid &&
+      (draft.in_reply_to ||
+        draft.subject ||
+        draft.text ||
+        draft.html ||
+        draft.attachments?.length),
+    );
+  const [isDirty, setIsDirty] = useState(needsInitialSave);
   /** Mirror of `isDirty` for callbacks that must not depend on a render. */
-  const dirtyRef = useRef(restoredFromStash);
-  const editVersionRef = useRef(0);
+  const dirtyRef = useRef(needsInitialSave);
+  const editVersionRef = useRef(
+    local?._sync?.version ?? (needsInitialSave ? 1 : 0),
+  );
+  const confirmed = useRef(local?._sync?.confirmed ?? 0);
+  const pending = useRef<DraftAttempt | undefined>(
+    !initialDraft ? local?._sync?.pending : undefined,
+  );
+  const generation = useRef(0);
+
+  const owner = useRef(mailbox);
+  const sameOwner = useCallback(
+    () =>
+      owner.current ===
+      (
+        getExpiredMailboxSession()?.address || getMailboxAddress()
+      )?.toLowerCase(),
+    [],
+  );
   const discarding = useRef(false);
   const inFlight = useRef<Promise<boolean> | null>(null);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -328,8 +388,18 @@ export function useDebouncedDraft(
   /** Move the stash to the slot that matches the current draft identity. */
   const syncStorageKey = useCallback(
     (next: DraftPayload) => {
-      if (!prefix) return;
+      if (!prefix || !sameOwner()) return false;
       const nextKey = draftStorageKey(prefix, next, composerId);
+      const ok = writeStoredDraft(nextKey, {
+        ...next,
+        _sync: {
+          version: editVersionRef.current,
+          confirmed: confirmed.current,
+          pending: pending.current,
+        },
+      });
+
+      if (!ok) return false;
       if (nextKey !== storageKeyRef.current) {
         removeStoredDraft(storageKeyRef.current);
         storageKeyRef.current = nextKey;
@@ -338,12 +408,15 @@ export function useDebouncedDraft(
         removeStoredDraft(legacyKeyRef.current);
         legacyKeyRef.current = null;
       }
+      return true;
     },
-    [composerId, prefix],
+    [composerId, prefix, sameOwner],
   );
 
   const saveToServer = useCallback(
     async (currentDraft: DraftPayload): Promise<boolean> => {
+      if (recovery || !sameOwner()) return false;
+      const epoch = generation.current;
       // Only save if there is content to save
       if (!hasDraftContent(currentDraft)) {
         dirtyRef.current = false;
@@ -352,11 +425,12 @@ export function useDebouncedDraft(
       }
       const editVersion = editVersionRef.current;
 
-      // R3: external source accounts have no server-side draft. The stash
-      // write in `updateDraft` is already durable, so this is a complete save:
-      // no request, no failure state, nothing left pending.
+      // The external stash is the only copy. Never report a failed write as saved.
       if (serverDraftDisabledRef.current) {
-        writeStoredDraft(storageKeyRef.current, currentDraft);
+        const ok = syncStorageKey(currentDraft);
+        setLastSaveFailed(!ok);
+        setSaveErrorCode(ok ? null : "DRAFT_STORAGE_FAILURE");
+        if (!ok) return false;
         if (editVersionRef.current === editVersion) {
           dirtyRef.current = false;
           setIsDirty(false);
@@ -371,26 +445,37 @@ export function useDebouncedDraft(
       setLastSaveFailed(false);
       setSaveErrorCode(null);
       try {
-        // 1. Local durable backup (localStorage, survives refresh+restart)
-        writeStoredDraft(storageKeyRef.current, currentDraft);
-
-        // 2. Server IMAP APPEND
-        const res = await saveDraft({
-          from: currentDraft.from || defaultFrom || undefined,
-          to: currentDraft.to,
-          cc: currentDraft.cc,
-          bcc: currentDraft.bcc,
-          subject: currentDraft.subject,
-          text: currentDraft.text,
-          html: currentDraft.html,
-          attachments: currentDraft.attachments,
-          in_reply_to: currentDraft.in_reply_to,
-          reply_source: currentDraft.reply_source,
-          uid: currentDraft.uid,
-          uid_validity: currentDraft.uid_validity,
-        });
-
+        const fields = recipientFields(currentDraft);
+        if (!fields) {
+          setLastSaveFailed(true);
+          setSaveErrorCode("INVALID_RECIPIENT");
+          return false;
+        }
+        // Replay exactly the request whose APPEND receipt may have been lost.
+        // New edits follow against its replacement UID, never the old one.
+        const attempt = pending.current ?? {
+          key: crypto.randomUUID(),
+          version: editVersion,
+          body: {
+            from: currentDraft.from || defaultFrom || undefined,
+            ...fields,
+            subject: currentDraft.subject,
+            text: currentDraft.text,
+            html: currentDraft.html,
+            attachments: currentDraft.attachments,
+            in_reply_to: currentDraft.in_reply_to,
+            reply_source: currentDraft.reply_source,
+            uid: currentDraft.uid,
+            uid_validity: currentDraft.uid_validity,
+          },
+        };
+        pending.current = attempt;
+        syncStorageKey(currentDraft);
+        const res = await saveDraft(attempt.body, attempt.key);
+        if (epoch !== generation.current || !sameOwner()) return false;
         if (res.saved) {
+          pending.current = undefined;
+          confirmed.current = attempt.version;
           const saved = {
             ...draftRef.current,
             from: draftRef.current.from || defaultFrom || undefined,
@@ -401,10 +486,10 @@ export function useDebouncedDraft(
           draftRef.current = saved;
           setDraftState(saved);
           syncStorageKey(saved);
-          writeStoredDraft(storageKeyRef.current, saved);
+
           // A save that covered every edit clears the dirty flag; edits that
           // landed during the flight keep it set for the next save.
-          if (editVersionRef.current === editVersion) {
+          if (editVersionRef.current === attempt.version) {
             dirtyRef.current = false;
             setIsDirty(false);
           }
@@ -427,7 +512,17 @@ export function useDebouncedDraft(
         setLastSaveFailed(true);
         return false;
       } catch (error) {
+        if (epoch !== generation.current || !sameOwner()) return false;
         if (error instanceof ApiRequestError) {
+          if (
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 408 &&
+            error.status !== 409
+          ) {
+            pending.current = undefined;
+            syncStorageKey(draftRef.current);
+          }
           setSaveErrorCode(error.code);
         }
         // Surface the failure instead of failing silently; the local
@@ -438,14 +533,19 @@ export function useDebouncedDraft(
         setIsSaving(false);
       }
     },
-    [defaultFrom, onDraftSaved, syncStorageKey],
+    [defaultFrom, onDraftSaved, syncStorageKey, recovery, sameOwner],
   );
 
   const saveLatest = useCallback(async (): Promise<boolean> => {
     if (inFlight.current) await inFlight.current;
     if (discarding.current) return false;
     if (inFlight.current) return inFlight.current;
-    const attempt = saveToServer(draftRef.current);
+    const attempt = (async () => {
+      const replay =
+        pending.current && pending.current.version !== editVersionRef.current;
+      if (!(await saveToServer(draftRef.current))) return false;
+      return replay && dirtyRef.current ? saveToServer(draftRef.current) : true;
+    })();
     inFlight.current = attempt;
     try {
       return await attempt;
@@ -461,22 +561,37 @@ export function useDebouncedDraft(
 
   const updateDraft = useCallback(
     (updates: Partial<DraftPayload>) => {
-      if (discarding.current) return;
+      if (discarding.current || recovery || !sameOwner()) return;
       setDiscardError(null);
       const next = { ...draftRef.current, ...updates };
+      const disabled =
+        typeof serverDraftDisabledOption === "function"
+          ? serverDraftDisabledOption(next.from || defaultFrom || undefined)
+          : serverDraftDisabledOption === true;
+      const switching =
+        disabled !== serverDraftDisabledRef.current ||
+        (disabled && (next.uid != null || next.from !== draftRef.current.from));
+      if (switching) {
+        delete next.uid;
+        delete next.uid_validity;
+        delete next.folder_enc;
+        generation.current++;
+        pending.current = undefined;
+        setLastSavedAt(null);
+      }
+      serverDraftDisabledRef.current = disabled;
       draftRef.current = next;
       setDraftState(next);
       editVersionRef.current += 1;
       dirtyRef.current = true;
       setIsDirty(true);
-      syncStorageKey(next);
-      writeStoredDraft(storageKeyRef.current, next);
+      const durable = syncStorageKey(next);
       cancelDebounce();
-      if (serverDraftDisabledRef.current) {
-        // Local-only draft: the stash write above is the whole save, so there
-        // is no server round-trip to debounce (R3).
-        dirtyRef.current = false;
-        setIsDirty(false);
+      setLastSaveFailed(!durable);
+      setSaveErrorCode(durable ? null : "DRAFT_STORAGE_FAILURE");
+      if (disabled) {
+        dirtyRef.current = !durable;
+        setIsDirty(!durable);
         return;
       }
       debounceTimerRef.current = setTimeout(() => {
@@ -484,7 +599,15 @@ export function useDebouncedDraft(
         void saveLatest();
       }, DRAFT_SAVE_DEBOUNCE_MS);
     },
-    [cancelDebounce, saveLatest, syncStorageKey],
+    [
+      cancelDebounce,
+      saveLatest,
+      syncStorageKey,
+      recovery,
+      defaultFrom,
+      serverDraftDisabledOption,
+      sameOwner,
+    ],
   );
 
   const retrySave = useCallback((): Promise<boolean> => {
@@ -511,16 +634,22 @@ export function useDebouncedDraft(
    * Returns true when the request was dispatched.
    */
   const flushOnPageHide = useCallback((): boolean => {
-    if (pageHideFlushedRef.current) return false;
+    if (
+      pageHideFlushedRef.current ||
+      recovery ||
+      !sameOwner() ||
+      pending.current
+    )
+      return false;
     if (serverDraftDisabledRef.current) return false;
     const current = draftRef.current;
     if (!hasDraftContent(current)) return false;
     if (!dirtyRef.current || inFlight.current) return false;
+    const fields = recipientFields(current);
+    if (!fields) return false;
     const serialized = serializeDraftForKeepalive({
       from: current.from || defaultFrom || undefined,
-      to: current.to,
-      cc: current.cc,
-      bcc: current.bcc,
+      ...fields,
       subject: current.subject,
       text: current.text,
       html: current.html,
@@ -535,10 +664,19 @@ export function useDebouncedDraft(
     // Oversized payloads (attachments are base64) cannot ride a keepalive
     // request; the beforeunload prompt and the stash remain the safety net.
     if (!serialized) return false;
-    if (!flushDraftOnPageHide(serialized, crypto.randomUUID())) return false;
+    const key = crypto.randomUUID();
+    pending.current = {
+      key,
+      version: editVersionRef.current,
+      body: JSON.parse(serialized),
+    };
+    if (!syncStorageKey(current) || !flushDraftOnPageHide(serialized, key)) {
+      pending.current = undefined;
+      return false;
+    }
     pageHideFlushedRef.current = true;
     return true;
-  }, [defaultFrom]);
+  }, [defaultFrom, sameOwner, recovery, syncStorageKey]);
 
   // Page lifecycle: a hidden page is still alive, so the ordinary (retryable,
   // error-surfacing) save path runs; `pagehide` is the last chance and falls
@@ -553,6 +691,7 @@ export function useDebouncedDraft(
       flushOnPageHide();
     };
     const onPageShow = () => {
+      if (pageHideFlushedRef.current && pending.current) void flushPending();
       pageHideFlushedRef.current = false;
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -565,16 +704,20 @@ export function useDebouncedDraft(
     };
   }, [active, flushOnPageHide, flushPending]);
 
-  // Popout/send: always persist the latest ref, then save once more so
-  // keystrokes that landed during the first flight are not left local-only.
+  // Flush only unsaved edits, including input that landed during an APPEND.
   const flushLatest = useCallback(async (): Promise<boolean> => {
     cancelDebounce();
-    if (!(await saveLatest())) return false;
-    return saveLatest();
-  }, [cancelDebounce, saveLatest]);
+    if (recovery || !sameOwner()) return false;
+    if (inFlight.current && !(await inFlight.current)) return false;
+    if ((dirtyRef.current || !draftRef.current.uid) && !(await saveLatest()))
+      return false;
+    return !dirtyRef.current || ((await saveLatest()) && !dirtyRef.current);
+  }, [cancelDebounce, saveLatest, recovery, sameOwner]);
 
   const clearDraft = useCallback(() => {
     cancelDebounce();
+    generation.current++;
+    pending.current = undefined;
     removeStoredDraft(storageKeyRef.current);
     removeStoredDraft(legacyKeyRef.current);
     legacyKeyRef.current = null;
@@ -632,6 +775,20 @@ export function useDebouncedDraft(
 
   return {
     draft,
+    recovery,
+    chooseRecovery: (restore: boolean) => {
+      if (!recovery || !sameOwner()) return;
+      if (restore) {
+        pending.current = local?._sync?.pending;
+        draftRef.current = recovery;
+        setDraftState(recovery);
+        dirtyRef.current = true;
+        setIsDirty(true);
+      } else {
+        removeStoredDraft(storageKeyRef.current);
+      }
+      setRecovery(null);
+    },
     updateDraft,
     clearDraft,
     discardDraft,

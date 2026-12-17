@@ -157,6 +157,30 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return
 	}
+	identity.Apply(&outgoing)
+	if !runComposeCheck(c, h.HookInvoker, session, &outgoing, false) {
+		return
+	}
+	h.persistSchedule(c, session, client, folder, req, sendAt, sealed, key, digest, func(row store.MailboxScheduledSends) { h.returnScheduleReplay(c, row, digest) })
+}
+
+func scheduleDraftExists(ctx context.Context, client mailbox.Client, folder string, uid, validity uint32) bool {
+	if source, ok := client.(interface {
+		SourceUIDExists(context.Context, string, uint32, uint32) (bool, error)
+	}); ok {
+		exists, err := source.SourceUIDExists(ctx, folder, uid, validity)
+		return err == nil && exists
+	}
+	_, err := client.GetMessage(ctx, folder, uid)
+	return err == nil
+}
+
+// persistSchedule fences both web and delegated drafts against autosave and
+// concurrent submission. Policy calls and MIME reconstruction run before it.
+func (h *MailboxNativeHandler) persistSchedule(c *gin.Context, session mailbox.Session, client mailbox.Client, folder string, req mailboxScheduleRequest, sendAt time.Time, sealed, key, digest string, reply func(store.MailboxScheduledSends)) {
+	validity := req.DraftUIDValidity
+	keyArg := store.PlatformGetMailboxScheduledSendByKeyParams{TenantID: session.TenantID, MailboxID: session.MailboxID, IdempotencyKey: key}
+	q := db.Queries(h.Pool.Pool)
 	tx, err := h.Pool.Begin(c.Request.Context())
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
@@ -175,7 +199,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 	}
 	if locked.Bool {
 		if replay, e := lockedQ.PlatformGetMailboxScheduledSendByKey(platformCtx(c), keyArg); e == nil {
-			h.returnScheduleReplay(c, replay, digest)
+			reply(replay)
 			return
 		}
 		authError(c, 409, "DRAFT_SEND_LOCKED")
@@ -186,7 +210,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, 409, "DRAFT_CHANGED")
 		return
 	}
-	if _, e := client.GetMessage(c.Request.Context(), folder, req.DraftUID); e != nil {
+	if !scheduleDraftExists(c.Request.Context(), client, folder, req.DraftUID, validity) {
 		authError(c, 409, "DRAFT_CHANGED")
 		return
 	}
@@ -207,7 +231,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
 			// A simultaneous identical request may have committed while we checked IMAP.
 			if row, err = q.PlatformGetMailboxScheduledSendByKey(platformCtx(c), keyArg); err == nil {
-				h.returnScheduleReplay(c, row, digest)
+				reply(row)
 				return
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
@@ -228,7 +252,7 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 	if _, err = q.CreateAuditLog(c.Request.Context(), store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.created", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
 		middleware.RecordAuditFailure(true)
 	}
-	c.JSON(http.StatusOK, scheduledSendJSON(row))
+	reply(row)
 }
 
 func (h *MailboxNativeHandler) returnScheduleReplay(c *gin.Context, row store.MailboxScheduledSends, digest string) {
@@ -258,6 +282,12 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return
 	}
+	view := c.Query("group")
+	id, e := strconv.ParseInt(c.DefaultQuery("id", "0"), 10, 64)
+	if e != nil || id < 0 || (view != "" && view != "active" && view != "history") {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
 	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 32)
 	if limit <= 0 {
 		limit = 50
@@ -280,26 +310,29 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := store.NewCompat(tx).PlatformListMailboxScheduledSendsEnriched(ctx, store.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PageLimit: int32(limit), PageOffset: int32(offset)})
+	rows, err := store.NewCompat(tx).PlatformListMailboxScheduledSendsEnriched(ctx, store.PlatformListMailboxScheduledSendsEnrichedParams{TenantID: session.TenantID, MailboxID: session.MailboxID, ViewGroup: view, ScheduleID: id, PageLimit: int32(limit) + 1, PageOffset: int32(offset)})
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
+	}
+	more := len(rows) > int(limit)
+	if more {
+		rows = rows[:limit]
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
 		item := scheduledSendJSON(scheduledSendFromPG(store.MailboxScheduledSends{
 			ID: row.ID, TenantID: row.TenantID, MailboxID: row.MailboxID, DraftFolder: row.DraftFolder, DraftUid: row.DraftUid,
-			SendAt: row.SendAt, Status: row.Status, Attempts: row.Attempts, LastError: row.LastError, SmtpSecret: row.SmtpSecret,
-			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, DraftUidvalidity: row.DraftUidvalidity, IdempotencyKey: row.IdempotencyKey,
-			RequestHash: row.RequestHash, NextAttemptAt: row.NextAttemptAt, ClaimToken: row.ClaimToken, LeaseUntil: row.LeaseUntil,
-			SentAt: row.SentAt, SentCopyState: row.SentCopyState, SentRaw: row.SentRaw, SentRawSecret: row.SentRawSecret,
-			CopyPendingSince: row.CopyPendingSince, CopyAttempts: row.CopyAttempts, SmtpPasswordVersion: row.SmtpPasswordVersion,
+			SendAt: row.SendAt, Status: row.Status, Attempts: row.Attempts, LastError: row.LastError,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, DraftUidvalidity: row.DraftUidvalidity,
+			NextAttemptAt: row.NextAttemptAt,
+			SentAt:        row.SentAt, SentCopyState: row.SentCopyState,
 		}))
 		item["subject"] = row.Subject
 		item["to_addrs"] = []string{}
 		out = append(out, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"items": out, "limit": limit, "offset": offset})
+	c.JSON(http.StatusOK, gin.H{"items": out, "limit": limit, "offset": offset, "has_more": more})
 }
 
 type rescheduleSendRequest struct {

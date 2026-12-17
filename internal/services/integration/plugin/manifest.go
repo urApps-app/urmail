@@ -735,6 +735,11 @@ func IsValidAllowedHostPattern(pattern string) bool {
 // SupportsAccountLinking reports whether this plugin supports user-level
 // external account linking (bind tokens and account links).
 func (m Manifest) SupportsAccountLinking() bool {
+	// Declarative manifests forbid external linking. Their delegated scopes
+	// authorize local data access, including collection reminder jobs.
+	if m.IsDeclarative() {
+		return false
+	}
 	if m.AccountLinking != nil {
 		return *m.AccountLinking
 	}

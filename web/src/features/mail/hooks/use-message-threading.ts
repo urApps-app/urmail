@@ -119,7 +119,9 @@ export function useMessageThreading(
     const toWebmailItem = (m: MessageSummary, isChild = false): WebmailItem => {
       const senderObj = m.from?.[0];
       const senderName =
-        senderObj?.name || senderObj?.email?.split("@")[0] || unknownSenderLabel;
+        senderObj?.name ||
+        senderObj?.email?.split("@")[0] ||
+        unknownSenderLabel;
       const flags = Array.isArray(m.flags) ? m.flags : [];
       const isUnread = !flags.includes("\\Seen");
       const isStarred = flags.includes("\\Flagged");

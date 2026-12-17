@@ -418,7 +418,7 @@ func (h *BackupOffsiteAdminHandler) TestConnection(c *gin.Context) {
 			host = h
 		}
 		if host != "" {
-			if addrs, lookupErr := net.LookupHost(host); lookupErr == nil {
+			if addrs, lookupErr := net.DefaultResolver.LookupHost(c.Request.Context(), host); lookupErr == nil {
 				for _, addr := range addrs {
 					if ip := net.ParseIP(addr); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsPrivate() || ip.IsUnspecified()) {
 						c.JSON(http.StatusOK, gin.H{"ok": false, "error": "endpoint resolves to a private or loopback address"})

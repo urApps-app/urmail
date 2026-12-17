@@ -683,3 +683,108 @@ describe("NotesPage shared-note preview hardening (F-46846d0e49)", () => {
     expect(img?.getAttribute("src")).toBe("https://attacker.example/pixel.png");
   });
 });
+
+it("guards a dirty draft before creating any empty note", async () => {
+  let notes = [...SAMPLE_NOTES];
+  vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+    async (path, opts) => {
+      if (path.includes("note-spaces")) return { spaces: SAMPLE_SPACES };
+      if (opts?.method === "POST") {
+        const note = { ...notes[0], title: "new", content_md: "", id: 12 };
+        notes = [note, ...notes];
+        return { note };
+      }
+      return { notes };
+    },
+  );
+  renderNotes();
+  const editor = await screen.findByTestId("note-markdown-editor");
+  fireEvent.change(editor, { target: { value: "unsaved draft" } });
+  expect(screen.getByTestId("note-unsaved-dot")).toBeTruthy();
+  fireEvent.click(screen.getByTestId("notes-new-note-btn"));
+  const dialog = await screen.findByRole("dialog");
+  expect(screen.queryByTestId("note-item-12")).toBeNull();
+  fireEvent.click(within(dialog).getByText("action.cancel"));
+  expect((editor as HTMLTextAreaElement).value).toBe("unsaved draft");
+  fireEvent.click(screen.getByTestId("notes-new-note-btn"));
+  fireEvent.click(await screen.findByText("workspace.notes.discard"));
+  await screen.findByTestId("note-item-12");
+  fireEvent.click(screen.getByTestId("note-item-10"));
+  await waitFor(() =>
+    expect(
+      (screen.getByTestId("note-markdown-editor") as HTMLTextAreaElement).value,
+    ).toBe(SAMPLE_NOTES[0].content_md),
+  );
+});
+it("lets the author choose where to insert an upload after typing", async () => {
+  vi.mocked(mailboxApi.mailboxRequest)
+    .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
+    .mockResolvedValueOnce({ notes: SAMPLE_NOTES });
+  let resolve!: (response: unknown) => void;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    ),
+  );
+  renderNotes();
+  const editor = await screen.findByTestId("note-markdown-editor");
+  fireEvent.change(screen.getByTestId("note-image-input"), {
+    target: { files: [new File(["a"], "x.png", { type: "image/png" })] },
+  });
+  fireEvent.change(editor, { target: { value: "after-upload-start" } });
+  expect((editor as HTMLTextAreaElement).value).toContain("after-upload-start");
+  resolve({
+    ok: true,
+    json: async () => ({ attachment: { id: 88 }, markdown: "![x](image.png)" }),
+  });
+  fireEvent.click(await screen.findByText("workspace.notes.append_image"));
+  await waitFor(() =>
+    expect((editor as HTMLTextAreaElement).value).toContain("![x](image.png)"),
+  );
+  expect((editor as HTMLTextAreaElement).value).toContain("after-upload-start");
+});
+import { ApiRequestError } from "@/lib/api/client";
+it("requires explicit approval after duplicate shortcuts hit a conflict", async () => {
+  let reject!: (err: unknown) => void;
+  const bodies: Record<string, unknown>[] = [];
+  const note = SAMPLE_NOTES[0];
+  const remote = { ...note, version: 3, content_md: "other member content" };
+  vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+    async (path, opts) => {
+      if (path.includes("note-spaces")) return { spaces: SAMPLE_SPACES };
+      if (opts?.method === "PATCH") {
+        bodies.push(opts.body as Record<string, unknown>);
+        if (bodies.length === 1)
+          return new Promise((_, r) => {
+            reject = r;
+          });
+        return { note: { ...remote, ...bodies[1], version: 4 } };
+      }
+      if (path.endsWith("/10")) return { note: remote };
+      return { notes: [note] };
+    },
+  );
+  renderNotes();
+  const editor = await screen.findByTestId("note-markdown-editor");
+  fireEvent.change(editor, { target: { value: "my new text" } });
+  fireEvent.keyDown(window, { ctrlKey: true, key: "s" });
+  fireEvent.keyDown(window, { ctrlKey: true, key: "s" });
+  expect(bodies.length).toBe(1);
+  reject(
+    new ApiRequestError(409, {
+      error: { code: "CONFLICT", message: "conflict" },
+    }),
+  );
+  const confirm = await screen.findByText("workspace.notes.keep_edits");
+  fireEvent.keyDown(window, { ctrlKey: true, key: "s" });
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).not.toHaveProperty("linked_task_ids");
+  fireEvent.click(confirm);
+  await waitFor(() => expect(bodies.length).toBe(2));
+  expect(bodies.map((b) => b.expected_version)).toEqual([2, 3]);
+  expect(bodies[1].content_md).toBe("my new text");
+});

@@ -5,6 +5,7 @@ export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type TaskScopeType = "personal" | "department" | "group" | "team";
 
 export interface WorkspaceTask {
+  can_change_scope?: boolean;
   id: number;
   tenant_id?: number;
   creator_mailbox_id?: number;
@@ -50,6 +51,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskFromEmailInput {
+  assignee_mailbox_id?: number;
   title: string;
   description?: string;
   status?: TaskStatus;
@@ -64,6 +66,9 @@ export interface TaskFromEmailInput {
 }
 
 export interface TaskUpdateInput {
+  expected_updated_at?: string;
+  clear_assignee?: boolean;
+  clear_due_at?: boolean;
   title?: string;
   description?: string;
   status?: TaskStatus;

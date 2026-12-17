@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ScopeField, useScopeOptions } from "../scope-field";
 import { NotesAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { UNSAFE_NavigationContext, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, FileText, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -143,6 +151,8 @@ function NotesPageDefault() {
 
   // Create Space dialog
   const [spaceDialogOpen, setSpaceDialogOpen] = useState(false);
+  const [newScopeId, setNewScopeId] = useState<number>();
+  const scopes = useScopeOptions("note-spaces", spaceDialogOpen);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [newSpaceVisibility, setNewSpaceVisibility] =
     useState<NoteSpaceVisibility>("personal");
@@ -160,6 +170,7 @@ function NotesPageDefault() {
   const [deleteCommentTarget, setDeleteCommentTarget] =
     useState<NoteComment | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<
+    | { type: "action"; run: () => void }
     | { type: "note"; note: WorkspaceNote }
     | { type: "space"; spaceId: number }
     | null
@@ -221,6 +232,10 @@ function NotesPageDefault() {
   }, []);
 
   const {
+    conflict,
+    pendingImage,
+    resolveConflict,
+    resolveImage,
     draftTitle,
     setDraftTitle,
     draftContent,
@@ -356,7 +371,9 @@ function NotesPageDefault() {
     const target = pendingSwitch;
     setPendingSwitch(null);
     if (!target) return;
-    if (target.type === "note") {
+    if (target.type === "action") {
+      target.run();
+    } else if (target.type === "note") {
       applySelectNote(target.note);
     } else {
       setSelectedSpaceId(target.spaceId);
@@ -376,14 +393,19 @@ function NotesPageDefault() {
     }
   }, [selectedNoteId, sidePanel, loadRevisions, loadComments]);
 
-  const handleCreateSpace = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateSpace = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (e && isDirty) {
+      setPendingSwitch({ type: "action", run: () => void handleCreateSpace() });
+      return;
+    }
     const name = newSpaceName.trim();
     if (!name) return;
     try {
       const created = await createNoteSpace({
         name,
         visibility: newSpaceVisibility,
+        scope_id: newScopeId,
       });
       queryClient.setQueryData<NoteSpace[]>(spacesQueryKey, (prev = []) => [
         ...prev,
@@ -451,48 +473,59 @@ function NotesPageDefault() {
     }
   };
 
-  const handleCreateNote = useCallback(async () => {
-    if (!selectedSpaceId || creatingNote) return;
-    setCreatingNote(true);
-    try {
-      const created = await createNote({
-        space_id: selectedSpaceId,
-        title: t("workspace.notes.untitled"),
-        content_md: "",
-      });
-      queryClient.setQueryData<WorkspaceNote[]>(
-        workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
-        (prev = []) => [created, ...prev],
-      );
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.recentNotes(mailboxScope),
-      });
-      syncedNoteIdRef.current = created.id;
-      setSelectedNoteId(created.id);
-      syncDraftFromNote(created);
-      setMobileDetailOpen(true);
-      toast({
-        variant: "success",
-        title: t("workspace.notes.toast.note_created"),
-      });
-    } catch (err) {
-      toast({ variant: "destructive", title: formatApiError(err) });
-    } finally {
-      setCreatingNote(false);
-    }
-  }, [
-    selectedSpaceId,
-    creatingNote,
-    t,
-    queryClient,
-    mailboxScope,
-    syncDraftFromNote,
-    toast,
-    formatApiError,
-  ]);
+  const handleCreateNote = useCallback(
+    async (confirmed = false) => {
+      if (isDirty && !confirmed) {
+        setPendingSwitch({
+          type: "action",
+          run: () => void handleCreateNote(true),
+        });
+        return;
+      }
+      if (!selectedSpaceId || creatingNote) return;
+      setCreatingNote(true);
+      try {
+        const created = await createNote({
+          space_id: selectedSpaceId,
+          title: t("workspace.notes.untitled"),
+          content_md: "",
+        });
+        queryClient.setQueryData<WorkspaceNote[]>(
+          workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
+          (prev = []) => [created, ...prev],
+        );
+        void queryClient.invalidateQueries({
+          queryKey: workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: workspaceKeys.recentNotes(mailboxScope),
+        });
+        syncedNoteIdRef.current = created.id;
+        setSelectedNoteId(created.id);
+        syncDraftFromNote(created);
+        setMobileDetailOpen(true);
+        toast({
+          variant: "success",
+          title: t("workspace.notes.toast.note_created"),
+        });
+      } catch (err) {
+        toast({ variant: "destructive", title: formatApiError(err) });
+      } finally {
+        setCreatingNote(false);
+      }
+    },
+    [
+      isDirty,
+      selectedSpaceId,
+      creatingNote,
+      t,
+      queryClient,
+      mailboxScope,
+      syncDraftFromNote,
+      toast,
+      formatApiError,
+    ],
+  );
 
   useEffect(() => {
     if (
@@ -522,15 +555,61 @@ function NotesPageDefault() {
     handleCreateNote,
   ]);
 
+  const { navigator } = useContext(UNSAFE_NavigationContext);
   useEffect(() => {
     if (!isDirty) return;
+    // BrowserRouter exposes a history navigator, but no data-router blocker.
+    const { push, replace, go } = navigator;
+    const guard = (run: () => void) =>
+      setPendingSwitch((prev) => prev ?? { type: "action", run });
+    navigator.push = (...args) => {
+      const [to, state] = args;
+      if (
+        typeof to === "object" &&
+        to.pathname === window.location.pathname &&
+        (state as { workspaceMobileMenu?: string } | null)?.workspaceMobileMenu
+      ) {
+        push.apply(navigator, args);
+        return;
+      }
+      guard(() => push.apply(navigator, args));
+    };
+    navigator.replace = (...args) =>
+      guard(() => replace.apply(navigator, args));
+    const index = window.history.state?.idx;
+    let replay = false,
+      returning = false;
+    const onPop = (event: PopStateEvent) => {
+      if (replay) return;
+      const next = event.state?.idx;
+      if (typeof index !== "number" || typeof next !== "number") return;
+      if (returning && next === index) {
+        event.stopImmediatePropagation();
+        returning = false;
+        return;
+      }
+      if (next === index) return;
+      event.stopImmediatePropagation();
+      returning = true;
+      window.history.go(index - next);
+      guard(() => {
+        replay = true;
+        go.call(navigator, next - index);
+      });
+    };
+    window.addEventListener("popstate", onPop, true);
     const onLeave = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onLeave);
-    return () => window.removeEventListener("beforeunload", onLeave);
-  }, [isDirty]);
+    return () => {
+      navigator.push = push;
+      navigator.replace = replace;
+      window.removeEventListener("popstate", onPop, true);
+      window.removeEventListener("beforeunload", onLeave);
+    };
+  }, [isDirty, navigator]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -602,7 +681,10 @@ function NotesPageDefault() {
         notes,
         activeSpaceId: selectedSpaceId,
         isLoading: loadingNotes,
-        selectNote: (id) => setSelectedNoteId(id),
+        selectNote: (id) => {
+          const note = notes.find((item) => item.id === id);
+          if (note) handleSelectNote(note);
+        },
         refresh: () =>
           void queryClient.invalidateQueries({ queryKey: notesQueryKey }),
       }}
@@ -616,7 +698,9 @@ function NotesPageDefault() {
         setContent: setDraftContent,
         insertText: (snippet) =>
           setDraftContent((prev) => (prev ? `${prev}\n${snippet}` : snippet)),
-        save: handleSaveNote,
+        save: async () => {
+          await handleSaveNote();
+        },
       }}
     >
       <div
@@ -703,6 +787,53 @@ function NotesPageDefault() {
               </div>
             ) : (
               <>
+                {conflict && (
+                  <aside
+                    role="alert"
+                    className="max-h-48 overflow-auto p-3 text-sm"
+                  >
+                    <p>
+                      {t("workspace.notes.toast.save_conflict")} ·{" "}
+                      {conflict.title} (v{conflict.version})
+                    </p>
+                    <pre className="whitespace-pre-wrap break-words">
+                      {conflict.content_md}
+                    </pre>
+                    <p>
+                      {conflict.linked_task_ids
+                        ?.map((id) => "#" + id)
+                        .join(", ")}{" "}
+                      {conflict.linked_message_refs
+                        ?.map((ref) => ref.subject)
+                        .join(", ")}
+                    </p>
+                    <Button
+                      disabled={savingNote}
+                      onClick={() => resolveConflict(false)}
+                    >
+                      {t("workspace.notes.use_remote")}
+                    </Button>
+                    <Button
+                      disabled={savingNote}
+                      onClick={() => resolveConflict(true)}
+                    >
+                      {t("workspace.notes.keep_edits")}
+                    </Button>
+                  </aside>
+                )}
+                {pendingImage && (
+                  <aside role="status" className="flex flex-wrap gap-2 p-2">
+                    <Button
+                      disabled={!textareaRef.current}
+                      onClick={() => resolveImage(false)}
+                    >
+                      {t("workspace.notes.insert_here")}
+                    </Button>
+                    <Button onClick={() => resolveImage(true)}>
+                      {t("workspace.notes.append_image")}
+                    </Button>
+                  </aside>
+                )}
                 <NotesToolbar
                   editorMode={editorMode}
                   sidePanel={sidePanel}
@@ -811,9 +942,10 @@ function NotesPageDefault() {
                 </Label>
                 <Select
                   value={newSpaceVisibility}
-                  onValueChange={(v) =>
-                    setNewSpaceVisibility(v as NoteSpaceVisibility)
-                  }
+                  onValueChange={(v) => {
+                    setNewSpaceVisibility(v as NoteSpaceVisibility);
+                    setNewScopeId(undefined);
+                  }}
                 >
                   <SelectTrigger
                     data-testid="note-space-visibility-select"
@@ -836,6 +968,12 @@ function NotesPageDefault() {
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                <ScopeField
+                  kind={newSpaceVisibility}
+                  options={scopes.data?.scopes}
+                  value={newScopeId}
+                  onChange={setNewScopeId}
+                />
               </div>
 
               <DialogFooter>
@@ -962,19 +1100,46 @@ function NotesPageDefault() {
           onConfirm={() => void handleDeleteComment()}
         />
 
-        {/* Unsaved Changes Confirm */}
-        <ConfirmDialog
+        <Dialog
           open={pendingSwitch !== null}
           onOpenChange={(open) => {
             if (!open) setPendingSwitch(null);
           }}
-          title={t(
-            "page.webmail.close_window_warning",
-            "You have unsaved changes.",
-          )}
-          destructive
-          onConfirm={handleConfirmDiscardSwitch}
-        />
+        >
+          <DialogContent>
+            <DialogTitle>
+              {t(
+                "page.webmail.close_window_warning",
+                "You have unsaved changes.",
+              )}
+            </DialogTitle>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={savingNote}
+                onClick={() => setPendingSwitch(null)}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={savingNote}
+                onClick={handleConfirmDiscardSwitch}
+              >
+                {t("workspace.notes.discard")}
+              </Button>
+              <Button
+                disabled={savingNote || !!conflict}
+                onClick={async () => {
+                  if (await handleSaveNote()) handleConfirmDiscardSwitch();
+                  else setPendingSwitch(null);
+                }}
+              >
+                {t("action.save")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     </NotesAppDataProvider>
   );

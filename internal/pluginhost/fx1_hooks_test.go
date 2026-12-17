@@ -96,7 +96,7 @@ func fx1LoadHookPlugin(t *testing.T, m *HostManager, id string, hook ApprovedHoo
 	wasmBytes := buildTestWasm(t, hookTestPluginSource)
 	sum := sha256.Sum256(wasmBytes)
 	manifest := ManifestV2{
-		SchemaVersion: 4,
+		SchemaVersion: 5,
 		ID:            id,
 		Version:       "1.0.0",
 		Compatibility: &contracts.PluginCompatInput{HostABI: ">=2.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},

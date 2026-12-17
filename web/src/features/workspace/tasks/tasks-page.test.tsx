@@ -14,6 +14,8 @@ import {
 } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import { TasksPage } from "./tasks-page";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { ApiRequestError } from "@/lib/api/client";
 import type { WorkspaceTask } from "./types";
 
 const toastMock = vi.hoisted(() => vi.fn());
@@ -49,6 +51,7 @@ vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
 const SAMPLE_TASKS: WorkspaceTask[] = [
   {
     id: 1,
+    can_change_scope: true,
     title: "Prepare Q4 budget",
     description: "Collect department numbers",
     status: "todo",
@@ -267,6 +270,8 @@ describe("TasksPage", () => {
     let currentTasks: WorkspaceTask[] = [];
     vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
       async (_path, opts) => {
+        if (_path === "/api/v1/mailbox/workspace/tasks/scopes")
+          return { scopes: [], mailbox_id: 18, address: "legal@acme.test" };
         if (opts?.method === "POST") {
           currentTasks = [emailTask, ...currentTasks];
           return { task: emailTask };
@@ -289,6 +294,11 @@ describe("TasksPage", () => {
     expect(
       (screen.getByTestId("task-assignee-input") as HTMLInputElement).value,
     ).toBe("legal@acme.test");
+    await waitFor(() =>
+      expect(
+        document.querySelector('#task-members option[value="legal@acme.test"]'),
+      ).toBeTruthy(),
+    );
     expect(
       screen.getByTestId("task-dialog-source-badge").textContent,
     ).toContain("Contract Renewal");
@@ -304,7 +314,7 @@ describe("TasksPage", () => {
         method: "POST",
         body: expect.objectContaining({
           title: "Contract Renewal",
-          assignee_email: "legal@acme.test",
+          assignee_mailbox_id: 18,
           source_folder: "INBOX",
           source_message_uid: 42,
           source_subject: "Contract Renewal",
@@ -425,6 +435,86 @@ describe("TasksPage", () => {
     });
     expect(screen.getByTestId("tasks-list-view")).toBeTruthy();
     expect(router.state.location.search).not.toContain("task=");
+  });
+
+  it("rechecks a cached task link before revealing its title or editor", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const key = workspaceKeys.tasks("");
+    client.setQueryData(key, SAMPLE_TASKS);
+    let finish!: (v: unknown) => void;
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(async (path) => {
+      if (path.endsWith("/tasks"))
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return {};
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/workspace/tasks?task=1"]}>
+          <TasksPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(screen.queryByTestId("task-row-1")).toBeNull();
+    expect(screen.queryByTestId("task-title-input")).toBeNull();
+    expect(screen.queryByText(SAMPLE_TASKS[0].title)).toBeNull();
+    finish({ tasks: [] });
+    expect(await screen.findByTestId("task-dialog-error")).toBeTruthy();
+    expect(screen.queryByTestId("task-title-input")).toBeNull();
+    expect(client.getQueryData(key)).toEqual([]);
+  });
+
+  it("closes the editor after a list refresh revokes access", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const key = workspaceKeys.tasks("");
+    let visible = true;
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(async () => ({
+      tasks: visible ? SAMPLE_TASKS : [],
+    }));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/workspace/tasks?task=1"]}>
+          <TasksPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("task-title-input")).toBeTruthy();
+    visible = false;
+    await client.invalidateQueries({ queryKey: key });
+    await waitFor(() =>
+      expect(screen.queryByTestId("task-title-input")).toBeNull(),
+    );
+    expect(screen.queryByTestId("task-row-1")).toBeNull();
+  });
+
+  it("evicts a forbidden update before the next list response", async () => {
+    let revoked = false;
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (path, opts) => {
+        if (opts?.method === "PATCH") {
+          revoked = true;
+          throw new ApiRequestError(403, {
+            error: { code: "FORBIDDEN", message: "Denied" },
+          });
+        }
+        if (revoked && path.endsWith("/tasks")) return new Promise(() => {});
+        return { tasks: SAMPLE_TASKS };
+      },
+    );
+    renderTasks(["/workspace/tasks?task=1"]);
+    await screen.findByTestId("task-title-input");
+    fireEvent.click(screen.getByTestId("task-dialog-submit"));
+    await waitFor(() => expect(revoked).toBe(true));
+    await waitFor(() =>
+      expect(screen.queryByTestId("task-title-input")).toBeNull(),
+    );
+    expect(screen.queryByTestId("task-row-1")).toBeNull();
   });
 
   it("shows an in-drawer error for an unknown task and clears the param", async () => {

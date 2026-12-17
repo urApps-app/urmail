@@ -85,3 +85,21 @@ export async function deleteTask(id: number): Promise<void> {
     method: "DELETE",
   });
 }
+
+export async function taskSummary() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const query = new URLSearchParams({
+    summary: "1",
+    today: today.toISOString(),
+    tomorrow: tomorrow.toISOString(),
+  });
+  return mailboxRequest<{
+    tasks: WorkspaceTask[];
+    open_count: number;
+    overdue_count: number;
+    has_overdue: boolean;
+  }>(`${BASE_PATH}?${query}`);
+}

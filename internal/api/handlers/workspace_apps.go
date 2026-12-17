@@ -54,6 +54,8 @@ func (h *WorkspaceAppsHandler) RegisterMailboxRoutes(r gin.IRouter) {
 	tasks := r.Group("", h.requireBuiltinApp("tasks"))
 	notes := r.Group("", h.requireBuiltinApp("notes"))
 	tasks.GET("/workspace/tasks", h.ListTasks)
+	tasks.GET("/workspace/tasks/scopes", h.ListScopes)
+	notes.GET("/workspace/note-spaces/scopes", h.ListScopes)
 	tasks.POST("/workspace/tasks", h.CreateTask)
 	tasks.PATCH("/workspace/tasks/:id", h.UpdateTask)
 	tasks.DELETE("/workspace/tasks/:id", h.DeleteTask)
@@ -162,6 +164,7 @@ type createTaskRequest struct {
 }
 
 type createTaskFromEmailRequest struct {
+	Status            string     `json:"status"`
 	Title             string     `json:"title"`
 	Description       string     `json:"description"`
 	Priority          string     `json:"priority"`
@@ -175,6 +178,9 @@ type createTaskFromEmailRequest struct {
 }
 
 type updateTaskRequest struct {
+	ScopeType         *string    `json:"scope_type"`
+	ScopeID           *int64     `json:"scope_id"`
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
 	Title             *string    `json:"title"`
 	Description       *string    `json:"description"`
 	Status            *string    `json:"status"`
@@ -198,6 +204,21 @@ func (h *WorkspaceAppsHandler) ListTasks(c *gin.Context) {
 		return
 	}
 
+	if c.Query("summary") == "1" {
+		today, e1 := time.Parse(time.RFC3339, c.Query("today"))
+		tomorrow, e2 := time.Parse(time.RFC3339, c.Query("tomorrow"))
+		if e1 != nil || e2 != nil || !today.Before(tomorrow) {
+			authError(c, 400, "INVALID_PARAMS")
+			return
+		}
+		result, err := svc.TaskSummary(c.Request.Context(), sess.TenantID, sess.MailboxID, today, tomorrow)
+		if err != nil {
+			writeWorkspaceError(c, err)
+			return
+		}
+		c.JSON(200, result)
+		return
+	}
 	var filter workspace.TaskFilter
 	filter.Status = strings.TrimSpace(c.Query("status"))
 	filter.ScopeType = strings.TrimSpace(c.Query("scope_type"))
@@ -222,6 +243,9 @@ func (h *WorkspaceAppsHandler) ListTasks(c *gin.Context) {
 	if err != nil {
 		writeWorkspaceError(c, err)
 		return
+	}
+	for i := range tasks {
+		tasks[i].CanChangeScope = tasks[i].CreatorMailboxID == sess.MailboxID
 	}
 	c.JSON(http.StatusOK, gin.H{"tasks": tasks})
 }
@@ -266,6 +290,7 @@ func (h *WorkspaceAppsHandler) CreateTask(c *gin.Context) {
 		"title":      task.Title,
 		"status":     task.Status,
 	})
+	task.CanChangeScope = true
 	c.JSON(http.StatusCreated, gin.H{"task": task})
 }
 
@@ -285,7 +310,7 @@ func (h *WorkspaceAppsHandler) CreateTaskFromEmail(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	task, err := svc.CreateTaskFromEmail(c.Request.Context(), workspace.CreateTaskFromEmailInput{
+	task, err := svc.CreateTaskFromEmail(c.Request.Context(), workspace.CreateTaskFromEmailInput{Status: req.Status,
 		TenantID:          sess.TenantID,
 		CreatorMailboxID:  sess.MailboxID,
 		AssigneeMailboxID: req.AssigneeMailboxID,
@@ -311,6 +336,7 @@ func (h *WorkspaceAppsHandler) CreateTaskFromEmail(c *gin.Context) {
 		"status":        task.Status,
 		"source_folder": req.SourceFolder,
 	})
+	task.CanChangeScope = true
 	c.JSON(http.StatusCreated, gin.H{"task": task})
 }
 
@@ -335,7 +361,7 @@ func (h *WorkspaceAppsHandler) UpdateTask(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	task, err := svc.UpdateTask(c.Request.Context(), sess.TenantID, sess.MailboxID, taskID, workspace.UpdateTaskInput{
+	task, err := svc.UpdateTask(c.Request.Context(), sess.TenantID, sess.MailboxID, taskID, workspace.UpdateTaskInput{ScopeType: req.ScopeType, ScopeID: req.ScopeID, ExpectedUpdatedAt: req.ExpectedUpdatedAt,
 		Title:             req.Title,
 		Description:       req.Description,
 		Status:            req.Status,
@@ -359,6 +385,7 @@ func (h *WorkspaceAppsHandler) UpdateTask(c *gin.Context) {
 			"status":     task.Status,
 		})
 	}
+	task.CanChangeScope = task.CreatorMailboxID == sess.MailboxID
 	c.JSON(http.StatusOK, gin.H{"task": task})
 }
 
@@ -542,6 +569,14 @@ func (h *WorkspaceAppsHandler) ListNotes(c *gin.Context) {
 		}
 		if limit > 20 {
 			limit = 20
+		}
+		if recent, available, err := svc.RecentNotes(c.Request.Context(), sess.TenantID, sess.MailboxID, limit); available {
+			if err != nil {
+				writeWorkspaceError(c, err)
+				return
+			}
+			c.JSON(200, gin.H{"notes": recent})
+			return
 		}
 		spaces, err := svc.ListNoteSpaces(c.Request.Context(), sess.TenantID, sess.MailboxID)
 		if err != nil {
@@ -921,4 +956,23 @@ func (h *WorkspaceAppsHandler) GetAttachment(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", att.Filename))
 	c.Data(http.StatusOK, att.MimeType, att.Data)
+}
+
+// ListScopes returns the selectable sharing targets for tasks and note spaces.
+func (h *WorkspaceAppsHandler) ListScopes(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	svc := h.service()
+	if svc == nil {
+		authError(c, 503, "WORKSPACE_UNAVAILABLE")
+		return
+	}
+	scopes, err := svc.ScopeOptions(c.Request.Context(), sess.TenantID, sess.MailboxID)
+	if err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"scopes": scopes, "mailbox_id": sess.MailboxID, "address": sess.Address})
 }

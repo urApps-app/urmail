@@ -54,7 +54,7 @@ func TestPrivacyPolicyPublicPageDefaultZHAndEN(t *testing.T) {
 	r.GET("/privacy", h.PublicPage)
 
 	t.Run("default Chinese via Accept-Language", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "https://box.urmail.cn/privacy", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/privacy", nil)
 		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -83,7 +83,7 @@ func TestPrivacyPolicyPublicPageDefaultZHAndEN(t *testing.T) {
 	})
 
 	t.Run("English via lang query override", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "https://box.urmail.cn/privacy?lang=en", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/privacy?lang=en", nil)
 		req.Header.Set("Accept-Language", "zh-CN")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -120,7 +120,7 @@ func TestPrivacyPolicyConsoleGetPutAndSanitization(t *testing.T) {
 	r.PUT("/api/v1/system/privacy-policy", h.Put)
 
 	// Invalid email rejected.
-	badReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/privacy-policy", strings.NewReader(`{"contact_email":"not-an-email"}`))
+	badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/system/privacy-policy", strings.NewReader(`{"contact_email":"not-an-email"}`))
 	badW := httptest.NewRecorder()
 	r.ServeHTTP(badW, badReq)
 	if badW.Code != http.StatusBadRequest {
@@ -133,7 +133,7 @@ func TestPrivacyPolicyConsoleGetPutAndSanitization(t *testing.T) {
 		"custom_markdown": "## Custom Policy\n\n<script>alert(1)</script>\n\n- **Encrypted** `tokens`\n- [Safe](https://urmail.cn) and [Evil](javascript:alert(1))\n",
 	}
 	raw, _ := json.Marshal(payload)
-	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/privacy-policy", bytes.NewReader(raw))
+	putReq := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/system/privacy-policy", bytes.NewReader(raw))
 	putW := httptest.NewRecorder()
 	r.ServeHTTP(putW, putReq)
 	if putW.Code != http.StatusOK {
@@ -141,7 +141,7 @@ func TestPrivacyPolicyConsoleGetPutAndSanitization(t *testing.T) {
 	}
 
 	// Verify GET returns stored fields.
-	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/privacy-policy", nil)
+	getReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/system/privacy-policy", nil)
 	getW := httptest.NewRecorder()
 	r.ServeHTTP(getW, getReq)
 	if getW.Code != http.StatusOK {
@@ -156,7 +156,7 @@ func TestPrivacyPolicyConsoleGetPutAndSanitization(t *testing.T) {
 	}
 
 	// Verify public page renders sanitized Markdown without XSS or javascript: URLs.
-	pubReq := httptest.NewRequest(http.MethodGet, "https://box.urmail.cn/privacy?lang=en", nil)
+	pubReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/privacy?lang=en", nil)
 	pubW := httptest.NewRecorder()
 	r.ServeHTTP(pubW, pubReq)
 	if pubW.Code != http.StatusOK {

@@ -58,6 +58,7 @@ func TestAIBudgetUpgradeUsesOriginalEncryptedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	testdb.MigrateTo(t, dsn, 219)
+	testdb.MigrateTo(t, dsn, 287)
 	plugins, err := plugin.NewService(plugin.NewPGStore(pool.Pool), &pgPluginClientBinder{})
 	if err != nil {
 		t.Fatal(err)

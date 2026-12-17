@@ -213,8 +213,27 @@ func (c *HTTPPluginHookInvoker) InvokeHook(ctx context.Context, stage string, re
 // has an approved security_critical fail-closed hook, in which case the send is
 // refused with 503 COMPOSE_HOOK_REJECTED so nothing slips past the missing check.
 func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session mailbox.Session, out *mailbox.Outgoing) bool {
-	if h == nil || h.HookInvoker == nil || out == nil {
+	return runComposeCheck(c, h.HookInvoker, session, out, true)
+}
+
+func runComposeCheck(c *gin.Context, inv PluginHookInvoker, session mailbox.Session, out *mailbox.Outgoing, apply bool) bool {
+	status, reason := CheckCompose(c.Request.Context(), inv, session, c.ClientIP(), out, apply)
+	if status == 0 {
 		return true
+	}
+	body := gin.H{"code": "COMPOSE_HOOK_REJECTED", "message": "error.COMPOSE_HOOK_REJECTED"}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	c.JSON(status, gin.H{"error": body})
+	return false
+}
+
+// CheckCompose is shared by synchronous submissions, scheduling previews and
+// workers. Only the final check can change the bytes about to be frozen.
+func CheckCompose(ctx context.Context, inv PluginHookInvoker, session mailbox.Session, clientIP string, out *mailbox.Outgoing, apply bool) (int, string) {
+	if inv == nil || out == nil {
+		return 0, ""
 	}
 
 	domain := domainFromEmail(out.From)
@@ -248,7 +267,7 @@ func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session
 		Domain:       domain,
 		EnvelopeFrom: out.From,
 		Recipients:   recipients,
-		ClientAddr:   c.ClientIP(),
+		ClientAddr:   clientIP,
 		SASLUser:     session.Address,
 		Headers:      headers,
 		BodySample:   bodySample,
@@ -261,38 +280,24 @@ func (h *MailboxNativeHandler) evaluateComposeBeforeSend(c *gin.Context, session
 		},
 	}
 
-	hookCtx, cancel := context.WithTimeout(c.Request.Context(), 2500*time.Millisecond)
+	hookCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 
-	verdict, err := h.HookInvoker.InvokeHook(hookCtx, composeBeforeSendStage, hookReq)
+	verdict, err := inv.InvokeHook(hookCtx, composeBeforeSendStage, hookReq)
 	if err != nil {
-		if fc, ok := h.HookInvoker.(stageFailClosedReporter); ok && fc.FailClosed(composeBeforeSendStage) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
-				"code":    "COMPOSE_HOOK_REJECTED",
-				"message": "error.COMPOSE_HOOK_REJECTED",
-				"reason":  "plugin host unavailable",
-			}})
-			return false
+		if fc, ok := inv.(stageFailClosedReporter); ok && fc.FailClosed(composeBeforeSendStage) {
+			return http.StatusServiceUnavailable, "plugin host unavailable"
 		}
-		// Fail-open on transport/host error.
-		return true
+		return 0, ""
 	}
-
 	action := strings.ToLower(strings.TrimSpace(verdict.Action))
 	if action == "reject" || action == "defer" {
-		errBody := gin.H{
-			"code":    "COMPOSE_HOOK_REJECTED",
-			"message": "error.COMPOSE_HOOK_REJECTED",
-		}
-		if reason := strings.TrimSpace(verdict.Reason); reason != "" {
-			errBody["reason"] = reason
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": errBody})
-		return false
+		return http.StatusBadRequest, strings.TrimSpace(verdict.Reason)
 	}
-
-	applyComposeHookHeaders(out, verdict.AddHeaders, verdict.SetHeaders)
-	return true
+	if apply {
+		applyComposeHookHeaders(out, verdict.AddHeaders, verdict.SetHeaders)
+	}
+	return 0, ""
 }
 
 func applyComposeHookHeaders(out *mailbox.Outgoing, addHeaders, setHeaders [][2]string) {

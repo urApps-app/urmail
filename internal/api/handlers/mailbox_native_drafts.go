@@ -75,9 +75,13 @@ func (h *MailboxNativeHandler) SaveDraft(c *gin.Context) {
 	if !ok {
 		return
 	}
+	to, cc, bcc, ok := parseRecipientFields(c, req.To, req.Cc, req.Bcc)
+	if !ok {
+		return
+	}
 	result, saved := h.saveDraftJournal(c, client, session, req, mailbox.Outgoing{
 		From: from, InReplyTo: inReplyTo, References: inReplyTo,
-		To: cleanAddrs(req.To), Cc: cleanAddrs(req.Cc), Bcc: cleanAddrs(req.Bcc),
+		To: to, Cc: cc, Bcc: bcc,
 		Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts,
 	})
 	if !saved {

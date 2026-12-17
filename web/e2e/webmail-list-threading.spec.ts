@@ -136,6 +136,7 @@ test.describe("Webmail List & Threading", () => {
     await threadToggle.click();
     await expect(page.getByTestId("mail-row-201")).toHaveCount(0);
 
+    await page.getByTestId("webmail-view-menu-btn").click();
     const sort = page.getByTestId("sort-toggle-button");
     await expect(sort).toHaveValue("date:desc");
     const sortedRequest = page.waitForRequest((req) => {
@@ -148,7 +149,10 @@ test.describe("Webmail List & Threading", () => {
     });
     await sort.selectOption("subject:asc");
     await sortedRequest;
+    if (!(await sort.isVisible()))
+      await page.getByTestId("webmail-view-menu-btn").click();
     await expect(sort).toHaveValue("subject:asc");
+    await page.getByTestId("webmail-view-menu-btn").click();
 
     // 3. Select all and range selection
     const selectAllBtn = page.getByTestId("select-all-button");
@@ -164,15 +168,18 @@ test.describe("Webmail List & Threading", () => {
     ["zh-CN", "发件日期 · 最新在前", "大小 · 从小到大"],
     ["en", "Sent date · Newest first", "Size · Smallest first"],
   ]) {
-    test(`shows the full sort before opening the menu in a 320px ${locale} viewport`, async ({
+    test(`shows the full sort in the view menu in a 320px ${locale} viewport`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 320, height: 800 });
       await setupListFixture(page, locale);
       await page.goto("/workspace/mail");
       await expect(page.getByTestId("mail-row-202")).toBeVisible();
+      await page.getByTestId("webmail-view-menu-btn").click();
       const select = page.getByTestId("sort-toggle-button");
       const checkLabel = async (expected: string) => {
+        if (!(await select.isVisible()))
+          await page.getByTestId("webmail-view-menu-btn").click();
         await expect(select.locator("option:checked")).toHaveText(expected);
         const box = await select.evaluate((element) => {
           const el = element as HTMLSelectElement;
@@ -253,6 +260,7 @@ test.describe("Webmail List & Threading", () => {
     await expect(page.getByTestId("folder-name-header")).toHaveText(
       "所有文件夹",
     );
+    await page.getByTestId("webmail-view-menu-btn").click();
     await page.getByTestId("sort-toggle-button").selectOption("arrival:asc");
     await expect(row).toContainText("arrival:asc");
     expect(requested).toEqual(["date:desc", "arrival:asc"]);
@@ -395,8 +403,8 @@ for (const locale of ["zh-CN", "en"]) {
         json: { messages, total: 37923, uid_validity: 7 },
       });
     });
-    for (const width of [360, 280, 560]) {
-      if (width !== 360)
+    for (const width of [336, 360, 280, 560]) {
+      if (width !== 336)
         await page.evaluate(
           (w) => localStorage.setItem("urmail.webmail.list_width", String(w)),
           width,
@@ -405,7 +413,7 @@ for (const locale of ["zh-CN", "en"]) {
       const pane = page.getByTestId("webmail-message-list-pane");
       const name = page.getByTestId("folder-name-header");
       const count = page.getByTestId("loaded-range");
-      const sort = page.getByTestId("sort-toggle-button");
+      const sort = page.getByTestId("webmail-view-menu-btn");
       await expect(count).toContainText("37923");
       await expect(name).toHaveText(locale === "zh-CN" ? "收件箱" : "Inbox");
       const bounds = await pane.boundingBox();
@@ -587,7 +595,7 @@ test("indexed rows freeze the filtered conversation scope and anchor each member
     requests.filter((url) => /\/messages\/(?:701|702)/.test(url.pathname)),
   ).toEqual([]);
   await expect(page.getByTestId("inbox-unread-badge")).toHaveText("2");
-  await page.getByTestId("list-filter-button").click();
+  await page.getByTestId("btn-open-advanced-search").click();
   await page.getByTestId("search-undated").check();
   await page.getByTestId("btn-submit-advanced-search").click();
   await expect(page.getByTestId("filter-chip-undated")).toBeVisible();

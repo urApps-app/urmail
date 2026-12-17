@@ -28,6 +28,8 @@ async function setupComposeFixture(page: Page, handlers: FixtureHandlers = {}) {
     localStorage.setItem("urmail.webmail_version", "next");
   });
 
+  const folder = "b64.RHJhZnRz";
+  let detail: Record<string, unknown> | undefined;
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -43,11 +45,53 @@ async function setupComposeFixture(page: Page, handlers: FixtureHandlers = {}) {
       payload = {
         folders: [
           { name: "INBOX", name_enc: "INBOX", delimiter: "/", flags: [] },
+          {
+            name: "Drafts",
+            name_enc: folder,
+            delimiter: "/",
+            flags: ["\\Drafts"],
+          },
         ],
       };
-    else if (path.endsWith("/messages")) payload = { messages: [], total: 0 };
-    else if (path.endsWith("/mailbox/drafts")) {
+    else if (path.endsWith(`/${folder}/messages/888`)) {
+      if (!detail) throw new Error("Missing saved draft");
+      payload = detail;
+    } else if (
+      path.endsWith("/messages") ||
+      (path.endsWith("/mailbox/drafts") && route.request().method() === "GET")
+    ) {
+      const messages =
+        detail && (path.includes(folder) || path.endsWith("/mailbox/drafts"))
+          ? [detail]
+          : [];
+      payload = {
+        messages,
+        total: messages.length,
+        uid_validity: 1,
+        limit: 50,
+        offset: 0,
+        name_enc: folder,
+      };
+    } else if (path.endsWith("/mailbox/drafts")) {
       const body = route.request().postDataJSON();
+      const contacts = (items: string[] = []) =>
+        items.map((email) => ({ email }));
+      detail = {
+        uid: 888,
+        uid_validity: 1,
+        folder_enc: folder,
+        subject: body.subject,
+        text: body.text,
+        html: body.html,
+        from: contacts([body.from ?? "reader@example.test"]),
+        to: contacts(body.to),
+        cc: contacts(body.cc),
+        bcc: contacts(body.bcc),
+        date: "2026-10-30T08:00:00Z",
+        flags: ["\\Draft"],
+        size: 100,
+        attachments: [],
+      };
       handlers.onDraftSave?.(body);
       payload = {
         saved: true,
@@ -171,23 +215,27 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
     await editor.click();
     await page.keyboard.type("This draft must survive page reload.");
 
-    // Wait for debounced auto-save (> 2000ms debounce timer)
+    // Wait for the debounced save and its committed UID to reach the stash.
     await expect.poll(() => savedDraftData).not.toBeNull();
 
     // The durable stash is scoped to the authenticated mailbox.
-    const stored = await page.evaluate(() =>
-      localStorage.getItem("urmail.webmail.active_draft:reader@example.test"),
-    );
-    expect(stored).not.toBeNull();
-    const parsed = JSON.parse(stored!);
+    const savedKey =
+      "urmail.webmail.active_draft:reader@example.test:draft:888:1";
+    const stored = () =>
+      page.evaluate((key) => localStorage.getItem(key), savedKey);
+    await expect.poll(stored).not.toBeNull();
+    const parsed = JSON.parse((await stored())!);
+    expect(parsed.uid).toBe(888);
+    expect(parsed.uid_validity).toBe(1);
     expect(parsed.to).toContain("partner@example.test");
     expect(parsed.subject).toBe("Draft Recovery Subject 2026");
 
     // Real browser reload (P0 #1 reproduction trigger)
     await page.reload();
 
-    // Reopen compose dock after reload
-    await page.getByTestId("webmail-compose-button").click();
+    // Confirmed drafts belong to Drafts. A new composer must not inherit them.
+    await page.getByRole("button", { name: "草稿箱", exact: true }).click();
+    await page.getByTestId("mail-row-888").click();
     await expect(page.getByTestId("webmail-compose-dock")).toBeVisible();
 
     // Assert recipient pill is recovered
@@ -205,6 +253,56 @@ test.describe("Webmail Compose & Debounced Drafts", () => {
     await expect(sendBtn).toBeEnabled();
   });
 
+  test("replays an interrupted save with the original key and all recipients after reload", async ({
+    page,
+  }) => {
+    await setupComposeFixture(page);
+    const attempts: { key: string; body: unknown }[] = [];
+    let offline = true;
+    await page.route("**/mailbox/drafts", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      attempts.push({
+        key: route.request().headers()["idempotency-key"],
+        body: route.request().postDataJSON(),
+      });
+      if (offline) return route.abort();
+      return route.fallback();
+    });
+    await page.goto("/workspace/mail");
+    await page.getByTestId("webmail-compose-button").click();
+    await page.getByTestId("compose-to-input").fill("offline@example.test");
+    await page.getByTestId("compose-to-input").press("Enter");
+    await page.getByTestId("compose-subject-input").fill("Interrupted draft");
+    await page
+      .locator(".tiptap.ProseMirror")
+      .fill("Body recovered from this device");
+    await expect(page.getByTestId("draft-save-error-notice")).toBeVisible();
+    expect(attempts[0].key).toBeTruthy();
+    await page.reload();
+    offline = false;
+    await page.getByTestId("webmail-compose-button").click();
+    await expect(page.getByTestId("compose-subject-input")).toHaveValue(
+      "Interrupted draft",
+    );
+    await expect(
+      page.getByTestId("recipient-pill-offline@example.test"),
+    ).toBeVisible();
+    await expect(page.locator(".tiptap.ProseMirror")).toContainText(
+      "Body recovered from this device",
+    );
+    await expect(page.getByTestId("compose-send-button")).toBeEnabled();
+    await expect.poll(() => attempts.length).toBeGreaterThan(1);
+    expect(attempts.at(-1)).toEqual(attempts[0]);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          localStorage.getItem(
+            "urmail.webmail.active_draft:reader@example.test:draft:888:1",
+          ),
+        ),
+      )
+      .not.toBeNull();
+  });
   test("replays direct submission against one saved draft until SMTP accepts", async ({
     page,
   }) => {

@@ -223,12 +223,12 @@ func buildTestWasm(t *testing.T, source string) []byte {
 	return wasmBytes
 }
 
-// withV4Defaults fills in the fields every schema_version 4 manifest must carry
+// withV5Defaults fills in the fields every schema_version 5 manifest must carry
 // (compatibility.core_sdk) plus the three baseline host capabilities the test
 // plugins rely on, so individual tests only spell out what they exercise.
-func withV4Defaults(manifest ManifestV2) ManifestV2 {
+func withV5Defaults(manifest ManifestV2) ManifestV2 {
 	if manifest.SchemaVersion == 0 {
-		manifest.SchemaVersion = 4
+		manifest.SchemaVersion = 5
 	}
 	if manifest.Compatibility == nil {
 		manifest.Compatibility = &contracts.PluginCompatInput{UrmailVersion: ">=1.0.0"}
@@ -237,7 +237,7 @@ func withV4Defaults(manifest ManifestV2) ManifestV2 {
 		manifest.Compatibility = &c
 	}
 	if manifest.Compatibility.CoreSDK == "" {
-		manifest.Compatibility.CoreSDK = "^2.0.0"
+		manifest.Compatibility.CoreSDK = "^3.0.0"
 	}
 	if len(manifest.HostCapabilities) == 0 {
 		manifest.HostCapabilities = []string{"core:api@1", "core:kv@1", "net:http@1"}
@@ -247,7 +247,7 @@ func withV4Defaults(manifest ManifestV2) ManifestV2 {
 
 func buildTestURPlug(t *testing.T, manifest ManifestV2, wasmBytes []byte, staticFiles map[string][]byte) []byte {
 	t.Helper()
-	manifest = withV4Defaults(manifest)
+	manifest = withV5Defaults(manifest)
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatalf("marshal manifest: %v", err)
@@ -690,6 +690,9 @@ func TestHostEnvHTTPKVGetAndList(t *testing.T) {
 		TokenProvider:            StaticTokenProvider{AccessToken: "tok"},
 		GatewayClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/plugin/v1/kv/absent" {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{"code":"NOT_FOUND"}`)), Header: make(http.Header)}, nil
+				}
 				if r.URL.Path == "/api/plugin/v1/kv/secret" {
 					body := `{"key":"secret","value_b64":"` + base64.StdEncoding.EncodeToString([]byte("abc123")) + `"}`
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
@@ -703,6 +706,12 @@ func TestHostEnvHTTPKVGetAndList(t *testing.T) {
 		},
 	}
 
+	if r := env.handleKVGet(t.Context(), []byte(`{"key":"absent"}`)); r.Found || r.Error != "" {
+		t.Fatalf("expected absence: %+v", r)
+	}
+	if r := env.handleKVGet(t.Context(), []byte(`{"key":"missing-route"}`)); r.Found || r.Error == "" {
+		t.Fatalf("ambiguous gateway error: %+v", r)
+	}
 	getResp := env.handleKVGet(context.Background(), []byte(`{"key":"secret"}`))
 	if getResp.Error != "" || !getResp.Found || getResp.ValueB64 != base64.StdEncoding.EncodeToString([]byte("abc123")) {
 		t.Fatalf("unexpected KVGet response: %+v", getResp)

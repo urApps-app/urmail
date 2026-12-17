@@ -21,6 +21,14 @@ export function useSyncAwareApiError(): (err: unknown) => string {
     (err: unknown) => {
       if (isSyncConfirmCancelled(err)) return "";
       let text = apiError(err);
+      if (err instanceof ApiRequestError) {
+        const affected = (err.details as { affected_instances?: unknown })
+          ?.affected_instances;
+        if (Array.isArray(affected) && affected.length)
+          text +=
+            " " +
+            t("people.affected_instances", { dates: affected.join(", ") });
+      }
       const reason = lockReasonFromError(err);
       if (reason) text += " " + t(lockReasonKey(reason));
       if (err instanceof ApiRequestError && err.retryAfterMs) {

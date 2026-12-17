@@ -29,8 +29,10 @@ func TestWBXMLStripNULFromInlineText(t *testing.T) {
 
 func TestSyncPerMailboxQuota(t *testing.T) {
 	key := "unit-test-mailbox"
-	if !acquireSyncPerMailboxSlot(key) || !acquireSyncPerMailboxSlot(key) {
-		t.Fatal("first two acquisitions must succeed")
+	for i := range 2 {
+		if !acquireSyncPerMailboxSlot(key) {
+			t.Fatalf("slot %d must be available", i)
+		}
 	}
 	if acquireSyncPerMailboxSlot(key) {
 		t.Fatal("third concurrent sync for one mailbox must be refused")

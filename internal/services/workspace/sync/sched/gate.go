@@ -41,6 +41,7 @@ func hold(reason string) synctypes.PushPlan { return synctypes.PushPlan{HoldReas
 type outboxState struct {
 	plan       notifyPlan
 	havePlan   bool
+	invalid    bool
 	confirmIDs []int64
 }
 
@@ -60,19 +61,26 @@ func loadOutbox(ctx context.Context, tx pgx.Tx, o synctypes.Owner, linkID, local
 		return st, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT notify_plan FROM workspace.sync_confirmations
-		WHERE tenant_id = $1 AND mailbox_id = $2 AND id = ANY($3) AND notify_plan IS NOT NULL ORDER BY id`, o.TenantID, o.MailboxID, st.confirmIDs)
+		WHERE tenant_id = $1 AND mailbox_id = $2 AND id = ANY($3) AND source_id=$4 AND consumed_at IS NOT NULL ORDER BY id`, o.TenantID, o.MailboxID, st.confirmIDs, linkID)
 	if err != nil {
 		return st, err
 	}
 	defer rows.Close()
 	byAddr := map[string]planRecipient{}
+	seen := 0
 	for rows.Next() {
+		seen++
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
 			return st, err
 		}
+		// Personal splits use consumed markers without a notification payload.
+		if len(raw) == 0 {
+			continue
+		}
 		var p notifyPlan
-		if json.Unmarshal(raw, &p) != nil || p.V == 0 {
+		if json.Unmarshal(raw, &p) != nil || p.V == 0 || p.Withdrawn || p.DispatchStarted || p.Count > 0 && len(p.Recipients) == 0 {
+			st.invalid = true
 			continue
 		}
 		for _, r := range p.Recipients {
@@ -89,6 +97,7 @@ func loadOutbox(ctx context.Context, tx pgx.Tx, o synctypes.Owner, linkID, local
 	if err := rows.Err(); err != nil {
 		return st, err
 	}
+	st.invalid = st.invalid || seen != len(st.confirmIDs)
 	st.plan.Recipients = st.plan.Recipients[:0]
 	for _, r := range byAddr {
 		st.plan.Recipients = append(st.plan.Recipients, r)
@@ -122,6 +131,9 @@ func (g *Gate) PreparePush(ctx context.Context, req synctypes.PushRequest) (sync
 		return synctypes.PushPlan{}, err
 	}
 	confirmIDs := st.confirmIDs
+	if st.invalid {
+		return hold("SCHED_REBASE"), nil
+	}
 	if req.Class == ClassPersonal || req.Class == ClassForeign || !st.havePlan || len(confirmIDs) == 0 {
 		// 没有调度意图（个人事件 / 只改提醒）：不带 Scheduling，模式仅供引擎记录。
 		mode := string(ModeNone)
@@ -293,6 +305,9 @@ func (g *Gate) AfterUpstream(ctx context.Context, req synctypes.AfterRequest) (s
 		counts, cerr := ledgerCounts(ctx, tx, o, ids)
 		return summarize(counts), cerr
 	}
+	if st.invalid {
+		return synctypes.NotifyOutcome{Status: "uncertain"}, nil
+	}
 	hashes := map[[32]byte]bool{}
 	for _, r := range rows {
 		hashes[r.hash] = true
@@ -306,6 +321,17 @@ func (g *Gate) AfterUpstream(ctx context.Context, req synctypes.AfterRequest) (s
 		if len(req.ScheduleStatus) > 0 {
 			outcome, err = s.afterDoubleSend(ctx, tx, o, linkID, ids, hashes, req.ScheduleStatus)
 		} else {
+			// Reserve dispatch under the same ledger locks used by undo. After
+			// commit the client may have reached SMTP, even if no reply arrives.
+			tag, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan=notify_plan||'{"dispatch_started":true}'::jsonb
+			 WHERE tenant_id=$1 AND mailbox_id=$2 AND source_id=$3 AND id=ANY($4)
+			 AND notify_plan IS NOT NULL AND NOT (notify_plan ?| ARRAY['withdrawn','dispatch_started'])`, o.TenantID, o.MailboxID, linkID, ids)
+			if err != nil {
+				return synctypes.NotifyOutcome{}, err
+			}
+			if tag.RowsAffected() == 0 {
+				return synctypes.NotifyOutcome{Status: "uncertain"}, nil
+			}
 			// 提交当前事务（账本行锁），再逐位发送。
 			if err = tx.Commit(ctx); err != nil {
 				return synctypes.NotifyOutcome{}, err
@@ -357,7 +383,7 @@ func ledgerCounts(ctx context.Context, tx pgx.Tx, o synctypes.Owner, ids []int64
 
 // wipePlan 擦除令牌行里暂存的明文收件人与凭据（保留模式 / 摘要等不含地址的信息）。
 func wipePlan(ctx context.Context, tx pgx.Tx, o synctypes.Owner, ids []int64) error {
-	_, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan = notify_plan - 'recipients' - 'cred'
+	_, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan = notify_plan - 'recipients' - 'cred' - 'dispatch_started'
 		WHERE tenant_id = $1 AND mailbox_id = $2 AND id = ANY($3) AND notify_plan IS NOT NULL`, o.TenantID, o.MailboxID, ids)
 	return err
 }
@@ -480,6 +506,10 @@ func (s *Service) sendClient(ctx context.Context, req synctypes.AfterRequest, st
 	_ = rtx.Rollback(context.WithoutCancel(ctx))
 	if gerr != nil {
 		return synctypes.NotifyOutcome{}, gerr
+	}
+	if row.Version != req.Push.LocalVersion {
+		// Never wrap later edits in an older invitation or use its recipient list.
+		return s.finishClient(ctx, req, rows, nil, "failed")
 	}
 	event, _, eerr := appcollab.EventFromRow(row)
 	if eerr != nil {

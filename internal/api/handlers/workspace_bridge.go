@@ -445,9 +445,7 @@ func (l *bridgeLimiter) allow(mailboxID int64, pluginID string, write bool) bool
 		for len(l.windows) >= bridgeLimiterMaxWindows && len(l.order) > 0 {
 			oldest := l.order[0]
 			l.order = l.order[1:]
-			if _, ok := l.windows[oldest]; ok {
-				delete(l.windows, oldest)
-			}
+			delete(l.windows, oldest)
 		}
 		w = &bridgeWindow{start: t}
 		l.windows[key] = w

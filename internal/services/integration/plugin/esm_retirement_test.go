@@ -46,25 +46,6 @@ func TestESMAuthorizationRetirementRoundTripPG(t *testing.T) {
 		AND table_name IN ('plugins','themes') AND column_name IN ('esm_authorized','esm_authorized_publisher','esm_authorized_at','esm_authorized_by','esm_render_mode','theme_type')`).Scan(&oldColumns); err != nil || oldColumns != 0 {
 		t.Fatalf("runtime ESM columns=%d err=%v", oldColumns, err)
 	}
-	assertSchema := func(value any) {
-		t.Helper()
-		raw, err := json.Marshal(value)
-		if err != nil || strings.Contains(string(raw), "esm_authorized") || strings.Contains(string(raw), "legacy_esm_snapshot") {
-			t.Fatalf("management DTO leaked execution metadata: %s %v", raw, err)
-		}
-	}
-	p, err := plugin.NewPGStore(pool.Pool).GetPlugin(ctx, "old-studio")
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertSchema(p)
-	plugins := plugin.NewPGStore(pool.Pool)
-	for _, v := range []string{"1.0.0", "1.1.0"} {
-		if _, err := plugins.SavePackage(ctx, plugin.PackageRecord{PluginID: "current-plugin", Version: v, Digest: v, PackageBytes: []byte(v), Publisher: "old-studio",
-			Manifest: plugin.Manifest{ID: "current-plugin", Version: v, SchemaVersion: 5}}); err != nil {
-			t.Fatalf("save v5 plugin %s: %v", v, err)
-		}
-	}
 	for _, rel := range []string{"plugins", "themes"} {
 		var archived int
 		if err = pool.QueryRow(ctx, "SELECT count(*) FROM integration."+rel+" WHERE legacy_esm_snapshot->>'mode'='esm' AND legacy_esm_snapshot->>'authorized'='true'").Scan(&archived); err != nil || archived < 5 {
@@ -99,6 +80,27 @@ func TestESMAuthorizationRetirementRoundTripPG(t *testing.T) {
 		err = pool.QueryRow(ctx, "SELECT count(*) FROM integration."+rel+" WHERE id IN ('rotated','removed','revoked','switched') AND esm_authorized").Scan(&count)
 		if err != nil || count != 0 {
 			t.Fatalf("%s: inherited or revoked grants reactivated=%d %v", rel, count, err)
+		}
+	}
+	// Current plugin reads include owner_mailbox_id, introduced in 0273.
+	testdb.MigrateTo(t, dsn, 273)
+	assertSchema := func(value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil || strings.Contains(string(raw), "esm_authorized") || strings.Contains(string(raw), "legacy_esm_snapshot") {
+			t.Fatalf("management DTO leaked execution metadata: %s %v", raw, err)
+		}
+	}
+	p, err := plugin.NewPGStore(pool.Pool).GetPlugin(ctx, "old-studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSchema(p)
+	plugins := plugin.NewPGStore(pool.Pool)
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		if _, err := plugins.SavePackage(ctx, plugin.PackageRecord{PluginID: "current-plugin", Version: v, Digest: v, PackageBytes: []byte(v), Publisher: "old-studio",
+			Manifest: plugin.Manifest{ID: "current-plugin", Version: v, SchemaVersion: 5}}); err != nil {
+			t.Fatalf("save v5 plugin %s: %v", v, err)
 		}
 	}
 }

@@ -37,6 +37,7 @@ async function setupReadFixture(
 
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
+    if (url.hostname === "tracker.test") return route.abort();
     const path = url.pathname;
     if (!path.startsWith("/api/")) return route.continue();
 
@@ -202,7 +203,7 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     expect(srcDoc).not.toContain("https://tracker.test/data.swf");
   });
 
-  test("persists manual consent when global remote images setting is disabled in privacy settings", async ({
+  test("preserves manual consent for the open copy only when global remote images are disabled", async ({
     page,
   }) => {
     // Start with global setting enabled
@@ -252,18 +253,39 @@ test.describe("Webmail Safe Reading & Image Neutralization", () => {
     await page.getByTestId("show-images-button").click();
     await expect(page.getByTestId("remote-images-banner")).toBeHidden();
 
-    // Revisit privacy settings and confirm manual consent is not revoked.
+    // The global policy may refresh in an open reading pane. This must not revoke
+    // a separate explicit grant for the currently displayed copy.
+    const settingsReload = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith("/mailbox/settings") &&
+        response.request().method() === "GET",
+    );
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("urmail.webmail.remote-images-preference-changed", {
+          detail: { allowAll: false },
+        }),
+      ),
+    );
+    await settingsReload;
+    await expect(page.getByTestId("remote-images-banner")).toBeHidden();
+    await expect
+      .poll(() => frame.getAttribute("srcDoc"))
+      .toContain("https://tracker.test/allowed.png");
+    // A newly mounted reading session must request consent again.
     await page.goto("/workspace/settings?tab=privacy");
     await expect(page.getByTestId("remote-images-section")).toBeVisible();
     await page.goto("/workspace/mail");
     await page.getByTestId("mail-row-301").click();
 
-    // Manual consent remains intact
-    await expect(page.getByTestId("remote-images-banner")).toBeHidden();
+    await expect(page.getByTestId("remote-images-banner")).toBeVisible();
+    await expect
+      .poll(() => frame.getAttribute("srcDoc"))
+      .not.toContain("https://tracker.test/allowed.png");
   });
 });
 
-test("reading view spans the pane width without a centered paper card", async ({
+test("reading view uses available pane width and caps the reading column on wide screens", async ({
   page,
 }) => {
   await setupReadFixture(page);
@@ -271,33 +293,31 @@ test("reading view spans the pane width without a centered paper card", async ({
   await page.getByTestId("mail-row-301").click();
   await expect(page.getByTestId("mail-html-frame")).toBeVisible();
 
-  // The detail column must not be centered with a max width: its left edge
-  // hugs the pane and the body container is not a boxed card.
-  const widths = await page.evaluate(() => {
-    const pane = document.querySelector<HTMLElement>(
-      "[data-testid='webmail-reading-pane']",
+  for (const width of [1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const pane = page.getByTestId("webmail-reading-pane");
+    const card = page.getByTestId("reading-message-card");
+    const body = page.getByTestId("mail-body-container");
+    const frame = page.getByTestId("mail-html-frame");
+    const [paneRect, cardRect, bodyRect, frameRect] = await Promise.all(
+      [pane, card, body, frame].map((node) => node.boundingBox()),
     );
-    const container = document.querySelector<HTMLElement>(
-      "[data-testid='mail-body-container']",
-    );
-    if (!pane || !container) return null;
-    const paneRect = pane.getBoundingClientRect();
-    const bodyRect = container.getBoundingClientRect();
-    const centered = Boolean(
-      container.closest(".mx-auto") ??
-      container.closest("[class*='max-w-4xl']"),
-    );
-    return {
-      gapLeft: bodyRect.left - paneRect.left,
-      gapRight: paneRect.right - bodyRect.right,
-      centered,
-    };
-  });
-  expect(widths).not.toBeNull();
-  // Body hugs the pane edges (padding only, no centering strip).
-  expect(widths!.centered).toBe(false);
-  expect(widths!.gapLeft).toBeLessThan(60);
-  expect(widths!.gapRight).toBeLessThan(60);
+    const gapLeft = bodyRect!.x - paneRect!.x;
+    const gapRight =
+      paneRect!.x + paneRect!.width - bodyRect!.x - bodyRect!.width;
+    expect(Math.abs(gapLeft - gapRight)).toBeLessThan(2);
+    // The HTML body bucket adds 12px padding on each side.
+    expect(bodyRect!.width - frameRect!.width).toBeCloseTo(24, 0);
+    if (width === 1280) {
+      expect(gapLeft).toBeGreaterThan(0);
+      expect(gapLeft).toBeLessThan(60);
+      expect(gapRight).toBeLessThan(60);
+    } else {
+      // The editorial column caps at 820px, including two 28px gutters.
+      expect(paneRect!.width).toBeGreaterThan(820);
+      expect(cardRect!.width).toBeCloseTo(820 - 56, 0);
+    }
+  }
 });
 
 test("dark-themed HTML mail keeps background and text colors after sanitization", async ({

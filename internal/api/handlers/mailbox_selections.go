@@ -32,7 +32,13 @@ type selectionRef struct {
 	UID      uint32 `json:"uid"`
 }
 
+type selectionScan struct {
+	req                                 selectionScope
+	index, offset, kept, checked, total int
+}
+
 type selectionScope struct {
+	Continue        string         `json:"continue_scan"`
 	ConversationIDs []string       `json:"conversation_ids"`
 	Validity        uint32         `json:"uid_validity"`
 	Revision        int64          `json:"conversation_revision"`
@@ -75,6 +81,7 @@ type selectionPage struct {
 }
 
 type selectionSnapshot struct {
+	scan              *selectionScan
 	emptyTrash        bool
 	owner             mailbox.Session
 	folder            string
@@ -133,12 +140,14 @@ func (h *mailboxSelections) store(snapshot *selectionSnapshot) (string, bool) {
 		owned--
 		uids -= oldest.allocated
 	}
-	if owned >= maxMailboxSelections || count >= maxCachedSelections || uids+snapshot.count > maxSelectionCacheUIDs {
+	snapshot.allocated = max(snapshot.count, snapshot.allocated)
+	if owned >= maxMailboxSelections || count >= maxCachedSelections || uids+snapshot.allocated > maxSelectionCacheUIDs {
 		return "", false
 	}
 	token := uuid.NewString()
-	snapshot.allocated = snapshot.count
-	snapshot.expires = now.Add(selectionLifetime)
+	if snapshot.expires.IsZero() {
+		snapshot.expires = now.Add(selectionLifetime)
+	}
 	h.entries[token] = snapshot
 	return token, true
 }
@@ -170,7 +179,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		return
 	}
 	explicit := req.Refs != nil
-	if explicit && (len(req.Refs) == 0 || req.Folder != "" || req.Query != "" || req.Subfolders) || !explicit && req.Folder == "" && req.Query == "" {
+	if explicit && (len(req.Refs) == 0 || req.Folder != "" || req.Query != "" || req.Subfolders) || !explicit && req.Folder == "" && req.Query == "" && req.Continue == "" {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
@@ -195,6 +204,22 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 	}
 	snapshot := &selectionSnapshot{owner: owner, emptyTrash: req.EmptyTrash}
 	trash := mailbox.ResolveTrashFolder(folders)
+	scanner, canScan := client.(mailbox.AttachmentSelectionReader)
+	if req.Continue != "" {
+		h.mu.Lock()
+		cached := h.entries[req.Continue]
+		if canScan && cached != nil && cached.scan != nil && cached.owner.TokenHash == owner.TokenHash && cached.owner.MailboxID == owner.MailboxID && cached.owner.TenantID == owner.TenantID && time.Now().Before(cached.expires) {
+			delete(h.entries, req.Continue)
+			snapshot = cached
+		}
+		h.mu.Unlock()
+		if snapshot.scan == nil {
+			authError(c, 410, "MAILBOX_SELECTION_EXPIRED")
+			return
+		}
+		h.advanceSelection(c, scanner, snapshot, trash)
+		return
+	}
 	if req.EmptyTrash {
 		target, err := decodeSelectionFolder(req.Folder)
 		if err != nil || target != trash || explicit || req.Query != "" || req.Subfolders || h.flagsOnly {
@@ -244,13 +269,23 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 		} else {
 			names = mailbox.SearchableFolders(folders, req.Subfolders)
 		}
+		if canScan && mailbox.RequiresAttachmentScan(req.Query) {
+			snapshot.scan = &selectionScan{req: req}
+		}
 		matched := 0
 		for _, name := range names {
 			if !selectableFolder(folders, name) {
 				authError(c, 400, "INVALID_PARAMS")
 				return
 			}
-			validity, uids, searchErr := reader.MatchingUIDs(c.Request.Context(), name, req.Query, req.EmptyTrash)
+			var validity uint32
+			var uids []uint32
+			var searchErr error
+			if snapshot.scan != nil {
+				validity, uids, searchErr = scanner.AttachmentCandidates(c.Request.Context(), name, req.Query)
+			} else {
+				validity, uids, searchErr = reader.MatchingUIDs(c.Request.Context(), name, req.Query, req.EmptyTrash)
+			}
 			if errors.Is(searchErr, mailbox.ErrInvalidSearchQuery) {
 				authError(c, 400, "INVALID_SEARCH_QUERY")
 				return
@@ -261,7 +296,7 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 			}
 			matched += len(uids)
 			if matched > maxSelectionUIDs {
-				authError(c, 413, "MAILBOX_MESSAGE_TOO_LARGE")
+				authError(c, 413, "MAILBOX_SELECTION_TOO_LARGE")
 				return
 			}
 			if len(uids) > 0 {
@@ -269,6 +304,65 @@ func (h *mailboxSelections) prepare(c *gin.Context) {
 			}
 		}
 	}
+	if snapshot.scan != nil {
+		for _, group := range snapshot.groups {
+			snapshot.scan.total += len(group.uids)
+		}
+		snapshot.allocated = snapshot.scan.total
+		h.advanceSelection(c, scanner, snapshot, trash)
+		return
+	}
+	h.confirmSelection(c, snapshot, req, trash)
+}
+
+// Compact each group in place. A scan token is single-use and never grants
+// mutation rights, even when a partial result happens to contain every hit.
+func (h *mailboxSelections) advanceSelection(c *gin.Context, reader mailbox.AttachmentSelectionReader, s *selectionSnapshot, trash string) {
+	scan := s.scan
+	deadline := time.Now().Add(3 * time.Second)
+	start := scan.checked
+	for scan.index < len(s.groups) {
+		if !s.expires.IsZero() && !time.Now().Before(s.expires) {
+			authError(c, 410, "MAILBOX_SELECTION_EXPIRED")
+			return
+		}
+		if scan.checked-start >= 5000 || scan.checked > start && !time.Now().Before(deadline) {
+			token, ok := h.store(s)
+			if !ok {
+				authError(c, 429, "RATE_LIMITED")
+				return
+			}
+			c.Header("Cache-Control", "no-store")
+			c.JSON(202, gin.H{"continue_scan": token, "checked": scan.checked, "total": scan.total})
+			return
+		}
+		g := &s.groups[scan.index]
+		end := min(scan.offset+500, len(g.uids))
+		hits, err := reader.AttachmentMatches(c.Request.Context(), g.folder, g.validity, scan.req.Query, g.uids[scan.offset:end])
+		if errors.Is(err, mailbox.ErrSelectionGeneration) {
+			authError(c, 410, "MAILBOX_SELECTION_EXPIRED")
+			return
+		}
+		if err != nil {
+			authError(c, 502, "IMAP_UNAVAILABLE")
+			return
+		}
+		scan.kept += copy(g.uids[scan.kept:], hits)
+		scan.checked += end - scan.offset
+		scan.offset = end
+		if end == len(g.uids) {
+			g.uids = g.uids[:scan.kept]
+			scan.index++
+			scan.kept, scan.offset = 0, 0
+		}
+	}
+	s.scan = nil
+	s.groups = slices.DeleteFunc(s.groups, func(g selectionGroup) bool { return len(g.uids) == 0 })
+	h.confirmSelection(c, s, scan.req, trash)
+}
+
+func (h *mailboxSelections) confirmSelection(c *gin.Context, snapshot *selectionSnapshot, req selectionScope, trash string) {
+	conversations := req.ConversationIDs != nil
 	probeFolder := ""
 	if req.Probe != nil {
 		probeFolder, _ = decodeSelectionFolder(req.Probe.Folder)
@@ -309,7 +403,7 @@ func (h *mailboxSelections) take(c *gin.Context, operation selectionOperation) (
 	defer h.mu.Unlock()
 	token := c.Param("token")
 	s := h.entries[token]
-	if s == nil || s.owner.TenantID != owner.TenantID || s.owner.MailboxID != owner.MailboxID || s.owner.TokenHash != owner.TokenHash || !time.Now().Before(s.expires) {
+	if s == nil || s.scan != nil || s.owner.TenantID != owner.TenantID || s.owner.MailboxID != owner.MailboxID || s.owner.TokenHash != owner.TokenHash || !time.Now().Before(s.expires) {
 		authError(c, 410, "MAILBOX_SELECTION_EXPIRED")
 		return nil, false
 	}

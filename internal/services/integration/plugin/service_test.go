@@ -1129,6 +1129,7 @@ func TestManifestSupportsAccountLinking(t *testing.T) {
 		m    Manifest
 		want bool
 	}{
+		{"declarative local data", Manifest{Runtime: RuntimeDeclarative, DelegatedScopes: []string{"collections:read"}}, false},
 		{"explicit true", Manifest{ID: "custom", AccountLinking: &yes}, true},
 		{"explicit false overrides delegated_scopes", Manifest{ID: "custom", AccountLinking: &no, DelegatedScopes: []string{"mail:read"}}, false},
 		{"nil fallback with delegated_scopes returns true", Manifest{ID: "any-plugin", DelegatedScopes: []string{"mail:read"}}, true},

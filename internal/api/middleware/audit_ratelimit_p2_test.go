@@ -139,7 +139,7 @@ func TestAuditSkipsIndependentRowAfterPlatformTxCommit(t *testing.T) {
 	writer := &countingAuditWriter{}
 	engine := newAuditTestEngine(writer, true)
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform-mutation", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/platform-mutation", nil))
 	if rec.Code != 200 {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -152,7 +152,7 @@ func TestAuditStillWritesWhenPlatformTxNotCommitted(t *testing.T) {
 	writer := &countingAuditWriter{}
 	engine := newAuditTestEngine(writer, false)
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/platform-mutation", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/platform-mutation", nil))
 	if calls := writer.count(); calls != 1 {
 		t.Fatalf("Audit wrote %d rows for a plain mutation, want 1", calls)
 	}

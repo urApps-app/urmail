@@ -38,8 +38,11 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
 });
 
 vi.mock("@/lib/api/use-api-error-message", () => ({
-  useApiErrorMessage: () => (err: unknown) =>
-    `generic:${(err as { code?: string }).code ?? "unknown"}`,
+  useApiErrorMessage: (() => {
+    const report = (err: unknown) =>
+      `generic:${(err as { code?: string }).code ?? "unknown"}`;
+    return () => report;
+  })(),
 }));
 
 vi.mock("react-i18next", () => ({

@@ -11,6 +11,9 @@ import { WebmailComposeDock } from "./webmail-compose-dock";
 import { sourceAccountKey, type SourceAccount } from "../mail-sources";
 import {
   sendMessage,
+  cancelScheduledSend,
+  scheduleSend,
+  listScheduledSends,
   mailboxRequest,
   saveDraft,
   setMailboxSession,
@@ -27,6 +30,9 @@ vi.mock("@/features/mailbox/mailbox-api", async () => {
   return {
     ...actual,
     mailboxRequest: vi.fn().mockResolvedValue({ tasks: [] }),
+    cancelScheduledSend: vi.fn(),
+    scheduleSend: vi.fn(),
+    listScheduledSends: vi.fn(),
     saveDraft: vi
       .fn()
       .mockResolvedValue({ saved: true, uid: 999, uid_validity: 1 }),
@@ -778,7 +784,7 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
       expect(navigated[0]).not.toContain("secret");
       expect(navigated[0]).not.toContain("token");
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(saveDraft).mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(saveDraft).toHaveBeenCalledTimes(1);
 
       view.unmount();
       onClose.mockClear();
@@ -820,4 +826,89 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
     expect(status.textContent).toBe("webmail_next.draft_unsaved");
     expect(status.textContent).not.toContain("draft_external_local_only");
   });
+});
+
+it("restores every copied address and normalizes display names before sending", async () => {
+  const onSendExternal = vi.fn().mockResolvedValue(undefined);
+  const account: SourceAccount = {
+    source: { plugin_id: "example", id: "mail", name: "Mail" },
+    id: "account",
+    email: "sender@external.test",
+  };
+  const addr = sourceAccountKey(account);
+  localStorage.setItem(
+    "urmail.webmail.active_draft:reader@example.test:new",
+    JSON.stringify({
+      subject: "Draft",
+      from: addr,
+      to: ["Alice <alice@example.test>", "bob@example.test"],
+      cc: ['"Doe, Jane" <jane@example.test>'],
+      bcc: ["hidden@example.test"],
+      text: "Body",
+    }),
+  );
+  render(
+    <WebmailComposeDock
+      isOpen
+      onClose={vi.fn()}
+      externalAccounts={[account]}
+      onSendExternal={onSendExternal}
+    />,
+  );
+  expect(screen.getByTestId("compose-cc-input")).toBeTruthy();
+  expect(screen.getByTestId("compose-bcc-input")).toBeTruthy();
+  expect(
+    screen.getByTestId("compose-popout-button").hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.click(screen.getByTestId("compose-send-button"));
+  await waitFor(() =>
+    expect(onSendExternal).toHaveBeenCalledWith(
+      account,
+      expect.objectContaining({
+        to: ["alice@example.test", "bob@example.test"],
+        cc: ["jane@example.test"],
+        bcc: ["hidden@example.test"],
+      }),
+    ),
+  );
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+it("permits closing after a lost undo race without resending", async () => {
+  const onClose = vi.fn();
+  const item = {
+    id: 5,
+    status: "pending",
+    send_at: new Date(Date.now() + 5000).toISOString(),
+    draft_folder: "Drafts",
+    draft_uid: 42,
+    draft_uidvalidity: 7,
+    attempts: 0,
+    created_at: "",
+    updated_at: "",
+  };
+  vi.mocked(scheduleSend).mockResolvedValueOnce(item);
+  vi.mocked(cancelScheduledSend).mockRejectedValueOnce(
+    new Error("submission started"),
+  );
+  vi.mocked(listScheduledSends).mockResolvedValueOnce({
+    items: [{ ...item, status: "uncertain" }],
+  });
+  render(
+    <WebmailComposeDock
+      isOpen
+      onClose={onClose}
+      initialTo={["to@example.test"]}
+      initialSubject="test"
+      serverManagedUndo
+      undoDelaySeconds={5}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("compose-send-button"));
+  fireEvent.click(await screen.findByTestId("undo-send-button"));
+  await screen.findByText("webmail_next.scheduled_status_uncertain");
+  expect(screen.queryByTestId("undo-send-button")).toBeNull();
+  fireEvent.click(screen.getByText("action.close"));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(sendMessage).not.toHaveBeenCalled();
 });

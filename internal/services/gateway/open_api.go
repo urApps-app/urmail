@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -1022,7 +1023,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			c.Status(http.StatusNoContent)
 		})
-		authed.POST("/webhooks/deliveries/:delivery_id/replay", func(c *gin.Context) {
+		replay := func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:write")
 			if !ok {
@@ -1032,12 +1033,48 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if !ok {
 				return
 			}
-			if err := deps.Webhooks.Replay(c.Request.Context(), tenantID, delID); err != nil {
+			var endpoint int64
+			if raw, exists := c.GetQuery("endpoint_id"); exists {
+				var err error
+				if endpoint, err = strconv.ParseInt(raw, 10, 64); err != nil || endpoint <= 0 {
+					problem.Write(c, problem.New(400, "INVALID_PARAMS", "Bad Request", "invalid endpoint"))
+					return
+				}
+			}
+			key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+			if key != "" {
+				key = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%s", tenantID, p.UserID, key))))
+			}
+			var id int64
+			var err error
+			if c.Request.Method == http.MethodGet {
+				id, err = deps.Webhooks.ReplayReceipt(c.Request.Context(), tenantID, delID, endpoint, key)
+				if errors.Is(err, webhook.ErrDeliveryNotFound) {
+					c.Header("Cache-Control", "no-store")
+					problem.Write(c, problem.New(404, "REPLAY_RECEIPT_NOT_FOUND", "Not Found", "no receipt for this replay request"))
+					return
+				}
+			} else {
+				id, err = deps.Webhooks.ReplayOnce(c.Request.Context(), tenantID, delID, endpoint, key)
+			}
+			if id == 0 {
+				if errors.Is(err, webhook.ErrReplayConflict) {
+					problem.Write(c, problem.New(409, "REPLAY_CONFLICT", "Conflict", "replay target changed"))
+					return
+				}
 				writeDomainError(c, err)
 				return
 			}
+			c.Header("Cache-Control", "no-store")
+			if c.Request.Method == http.MethodGet {
+				c.JSON(http.StatusOK, gin.H{"delivery_id": id})
+				return
+			}
+			c.Header("X-UrMail-Delivery-ID", strconv.FormatInt(id, 10))
 			c.Status(http.StatusAccepted)
-		})
+		}
+		authed.POST("/webhooks/deliveries/:delivery_id/replay", replay)
+		authed.GET("/webhooks/deliveries/:delivery_id/replay", replay)
 		authed.GET("/webhooks/:id/deliveries", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:read")
@@ -1060,6 +1097,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"id":              d.ID,
 					"tenant_id":       d.TenantID,
 					"endpoint_id":     d.EndpointID,
+					"replay_of":       d.ReplayOf,
 					"event_id":        d.EventID,
 					"event_type":      d.EventType,
 					"attempt":         d.Attempt,
@@ -3256,7 +3294,8 @@ func allowedMailboxSetForPrincipal(ctx context.Context, adminSvc *admin.Service,
 
 func idempotencyMiddleware(store IdempotencyBackend) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method != http.MethodPost {
+		// Replay has transactional deduplication after current authorization.
+		if c.Request.Method != http.MethodPost || strings.HasSuffix(c.FullPath(), "/webhooks/deliveries/:delivery_id/replay") {
 			c.Next()
 			return
 		}

@@ -2,6 +2,7 @@ package mailbox
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -12,6 +13,51 @@ type SelectionReader interface {
 	MatchingUIDs(ctx context.Context, folder, query string, includeDeleted bool) (uint32, []uint32, error)
 	ExistingUIDs(ctx context.Context, folder string, uids []uint32) ([]uint32, error)
 }
+
+// AttachmentSelectionReader freezes candidates before filtering them across
+// requests. The caller owns the UID slice and keeps partial matches private.
+type AttachmentSelectionReader interface {
+	AttachmentCandidates(ctx context.Context, folder, query string) (uint32, []uint32, error)
+	AttachmentMatches(ctx context.Context, folder string, validity uint32, query string, batch []uint32) ([]uint32, error)
+}
+
+// RequiresAttachmentScan reports whether selection requires MIME metadata.
+func RequiresAttachmentScan(query string) bool {
+	_, attachments, _, _, err := buildSearchPlanWithMeta(query)
+	return err == nil && attachments
+}
+
+func (c *imapConn) AttachmentCandidates(ctx context.Context, folder, query string) (uint32, []uint32, error) {
+	criteria, _, _, _, err := buildSearchPlanWithMeta(query)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err = c.selectFolder(ctx, folder); err != nil {
+		return 0, nil, err
+	}
+	uids, err := c.uidSearch(ctx, visibleSearchCriteria(criteria))
+	return c.selectedUIDValidity, uids, err
+}
+func (c *imapConn) AttachmentMatches(ctx context.Context, folder string, validity uint32, query string, batch []uint32) ([]uint32, error) {
+	if err := c.selectFolder(ctx, folder); err != nil {
+		return nil, err
+	}
+	if validity == 0 || c.selectedUIDValidity != validity {
+		return nil, ErrSelectionGeneration
+	}
+	_, _, filename, undated, err := buildSearchPlanWithMeta(query)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := c.filterAttachmentUIDsWithFilter(ctx, batch, filename)
+	if err == nil && undated && len(matches) > 0 {
+		return c.senderDateOrder(ctx, folder, matches, false, false, true)
+	}
+	return matches, err
+}
+
+// ErrSelectionGeneration signals a changed folder during snapshot preparation.
+var ErrSelectionGeneration = errors.New("selection folder changed")
 
 func (c *imapConn) MatchingUIDs(ctx context.Context, folder, query string, includeDeleted bool) (uint32, []uint32, error) {
 	criteria, attachments, filename, onlyUndated, err := buildSearchPlanWithMeta(query)

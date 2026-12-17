@@ -125,6 +125,7 @@ export interface PeopleEvent {
    * `class` ∈ personal | organizer | attendee | foreign；`lock_reason` 为稳定码，非空表示锁定只读；
    * `link_id` 是覆盖该日历的链路；`writable` 是在不考虑确认流程时成员当前能否编辑这条。
    */
+  notification?: { status: string; mode?: string };
   sync?: {
     class?: string;
     lock_reason?: string;
@@ -153,6 +154,8 @@ export type EventDraft = Pick<
    * 重复事件的编辑范围（仅被可写链路覆盖的日历上由服务端解释）：
    * `thisandfuture` 一次提交「此次及之后」，服务端负责截断旧系列并新建后续系列（此时不得携带 recurrence_overrides）。
    */
+  truncate_from?: string;
+  reset_count?: boolean;
   scope?: "this" | "all" | "thisandfuture";
 };
 const root = "/api/v1/mailbox";
@@ -188,7 +191,7 @@ export const deletePeopleContact = async (contact: PeopleContact) => {
     `${root}/contacts/${contact.id}?version=${contact.version}`,
     { method: "DELETE" },
   );
-  announceSyncApplied(result);
+  announceSyncApplied(result, "contacts");
   return result;
 };
 export const bulkPeopleContacts = (
@@ -374,7 +377,7 @@ export const sendPeopleEventInvitations = (id: number, version: number) =>
     `${root}/calendars/events/${id}/invitations`,
     {
       method: "POST",
-      body: { version },
+      body: { version, confirm: true, method: "request" },
     },
   );
 export const rsvpPeopleEvent = (
@@ -427,6 +430,8 @@ export const deletePeopleEvent = (
   });
 
 export interface MetadataImportInput {
+  calendar_id?: number;
+  group_id?: number;
   kind: "contacts" | "calendar";
   format: "vcf" | "ics" | "csv";
   content: string;
@@ -434,6 +439,7 @@ export interface MetadataImportInput {
   digest?: string;
 }
 export interface MetadataImportResult {
+  stripped_scheduling_fields?: number;
   digest: string;
   valid: number;
   added: number;

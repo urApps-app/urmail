@@ -96,11 +96,11 @@ func (s *Service) policy(ctx context.Context, tx pgx.Tx, tenantID int64) (syncty
 		return s.Policy.Get(ctx, tenantID)
 	}
 	p := defaultPolicy()
-	err := tx.QueryRow(ctx, `SELECT scheduling_edit_enabled, notify_grace_seconds, notify_daily_recipients_mailbox,
+	err := tx.QueryRow(ctx, `SELECT scheduling_edit_enabled,delete_grace_seconds, notify_grace_seconds, notify_daily_recipients_mailbox,
 			notify_daily_recipients_tenant, notify_cold_recipients_daily, notify_burst_recipients_10m,
 			notify_breaker_recipients_1h, notify_batch_max_events
 		FROM workspace.sync_policy WHERE tenant_id = $1`, tenantID).Scan(
-		&p.SchedulingEditEnabled, &p.NotifyGraceSeconds, &p.NotifyDailyRecipientsMailbox,
+		&p.SchedulingEditEnabled, &p.DeleteGraceSeconds, &p.NotifyGraceSeconds, &p.NotifyDailyRecipientsMailbox,
 		&p.NotifyDailyRecipientsTenant, &p.NotifyColdRecipientsDaily, &p.NotifyBurstRecipients10m,
 		&p.NotifyBreakerRecipients1h, &p.NotifyBatchMaxEvents)
 	if errors.Is(err, pgx.ErrNoRows) {

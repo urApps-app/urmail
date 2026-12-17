@@ -282,7 +282,7 @@ function WebmailMessageRowView({
           className={`touch-target shrink-0 p-0.5 rounded transition-opacity ${
             item.isStarred
               ? "ws-mail-pin-active"
-              : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 hover:text-[var(--um-ink)]"
+              : "text-[var(--um-ink-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:text-[var(--um-ink)]"
           }`}
           aria-label={pinLabel}
           title={pinLabel}
@@ -292,10 +292,7 @@ function WebmailMessageRowView({
           />
         </button>
       ) : item.isStarred ? (
-        <span
-          className="shrink-0 p-0.5 ws-mail-pin-active"
-          aria-hidden="true"
-        >
+        <span className="shrink-0 p-0.5 ws-mail-pin-active" aria-hidden="true">
           <Pin className="w-3.5 h-3.5 fill-current" />
         </span>
       ) : null}
@@ -369,10 +366,11 @@ function WebmailMessageRowView({
       {/* Timestamp (fades on desktop pointer hover when quick actions reveal) + overflow trigger. */}
       <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
         <span
+          data-testid={`mail-row-date-${item.uid}`}
           title={dateTitle}
           className={
             hasQuickActions
-              ? "transition-opacity duration-[120ms] md:group-hover:opacity-0 [@media(hover:none)]:opacity-100"
+              ? "transition-opacity duration-[120ms] group-hover:opacity-0 group-has-[[data-quick-actions]:focus-within]:opacity-0 [@media(hover:none)]:opacity-100"
               : undefined
           }
         >
@@ -401,6 +399,7 @@ function WebmailMessageRowView({
       {/* Hover quick actions pill */}
       {hasQuickActions && (
         <span
+          data-quick-actions=""
           data-testid={`mail-row-quick-actions-${item.uid}`}
           className={`ws-mail-glass absolute top-1/2 -translate-y-1/2 z-10 flex h-6 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] px-1 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
             onContextMenu ? "right-6" : "right-0"
@@ -478,6 +477,14 @@ function WebmailMessageRowView({
       data-testid={`mail-row-${item.uid}`}
       data-folder-enc={item.folderEnc}
       data-conversation-id={item.conversationId}
+      role="group"
+      aria-label={[
+        item.isUnread ? t("webmail_next.row_unread") : "",
+        displaySender,
+        item.subject,
+      ]
+        .filter(Boolean)
+        .join(", ")}
       data-density={density}
       data-thread-child={isChild ? "true" : "false"}
       data-selected={isSelected ? "true" : "false"}
@@ -564,25 +571,26 @@ function WebmailMessageRowView({
               {item.isUnread && (
                 <span
                   data-testid={`unread-dot-${item.uid}`}
-                  aria-label={t("webmail_next.row_unread")}
-                  className="w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]"
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] transition-opacity duration-[120ms] group-has-[[data-mail-check]:focus]:opacity-0 ${showCheckboxForce ? "opacity-0" : ""}`}
                 />
               )}
             </div>
-            <div className="relative h-8 w-8 shrink-0 mr-1 flex items-center justify-center">
+            <div className="group/selection relative h-8 w-8 shrink-0 mr-1 flex items-center justify-center">
               <div
                 aria-hidden="true"
                 data-testid={`mail-avatar-${item.uid}`}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] ws-mail-avatar-${avatarIdx} ${
                   showCheckboxForce
                     ? "opacity-0"
-                    : "group-hover:opacity-0 [@media(hover:none)]:opacity-0"
+                    : "group-hover:opacity-0 group-focus-within/selection:opacity-0 [@media(hover:none)]:opacity-0"
                 }`}
               >
                 {initialChar}
               </div>
               <button
                 type="button"
+                data-mail-check=""
                 data-testid={`mail-check-${item.uid}`}
                 aria-pressed={isSelected}
                 aria-label={t("webmail_next.row_check")}
@@ -590,7 +598,7 @@ function WebmailMessageRowView({
                   event.stopPropagation();
                   onToggleCheck(event);
                 }}
-                className={`absolute inset-0 flex items-center justify-center rounded-full border transition-all duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
+                className={`absolute inset-0 flex items-center justify-center rounded-full border transition-all duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 ${
                   isSelected
                     ? "border-[var(--um-ink)] bg-[var(--um-ink)] text-[var(--um-cta-foreground)]"
                     : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink-secondary)] hover:border-[var(--um-ink)]"
@@ -627,14 +635,14 @@ function WebmailMessageRowView({
         </>
       ) : (
         <>
-          <div className="relative h-5 w-[18px] shrink-0 mr-1.5 flex items-center justify-center [@media(hover:none)]:w-[40px]">
+          <div className="group/selection relative h-5 w-[18px] shrink-0 mr-1.5 flex items-center justify-center [@media(hover:none)]:w-[40px]">
             {item.isUnread ? (
               <div
                 data-testid={`unread-dot-${item.uid}`}
-                className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] shrink-0 transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
+                className={`w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)] shrink-0 transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-0 group-focus-within/selection:opacity-0 [@media(hover:none)]:absolute [@media(hover:none)]:left-1 ${
                   showCheckboxForce ? "opacity-0" : ""
                 }`}
-                aria-label={t("webmail_next.row_unread")}
+                aria-hidden="true"
               />
             ) : (
               <div className="h-2 w-2 shrink-0" />
@@ -648,7 +656,7 @@ function WebmailMessageRowView({
                 event.stopPropagation();
                 onToggleCheck(event);
               }}
-              className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] [@media(hover:none)]:after:content-[''] [@media(hover:none)]:after:absolute [@media(hover:none)]:after:left-1/2 [@media(hover:none)]:after:top-1/2 [@media(hover:none)]:after:h-11 [@media(hover:none)]:after:w-11 [@media(hover:none)]:after:-translate-x-1/2 [@media(hover:none)]:after:-translate-y-1/2 ${
+              className={`absolute inset-0 flex items-center justify-center rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] transition-opacity duration-[120ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:left-auto [@media(hover:none)]:w-[18px] [@media(hover:none)]:after:content-[''] [@media(hover:none)]:after:absolute [@media(hover:none)]:after:left-1/2 [@media(hover:none)]:after:top-1/2 [@media(hover:none)]:after:h-11 [@media(hover:none)]:after:w-11 [@media(hover:none)]:after:-translate-x-1/2 [@media(hover:none)]:after:-translate-y-1/2 ${
                 showCheckboxForce ? "opacity-100" : "opacity-0"
               }`}
             >

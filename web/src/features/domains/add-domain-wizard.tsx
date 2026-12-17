@@ -689,7 +689,7 @@ export function AddDomainWizard({
     return () => {
       active = false;
     };
-  }, [open, step, dnsMode]);
+  }, [open, step, dnsMode, normalizedFqdn]);
 
   // Auto-match zone when selecting a platform credential
   useEffect(() => {

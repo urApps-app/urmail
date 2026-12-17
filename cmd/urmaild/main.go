@@ -481,7 +481,14 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	webmailVault := mailbox.NewMemoryVault()
 	go webmailVault.Run(ctx, handlers.StoreMailboxNative{Q: db.Queries(backgroundPool)}.Get)
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() && secretBox != nil {
+		composeHooks := handlers.NewHTTPPluginHookInvoker(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginsecret.Hook(os.Getenv, nil))
+		handlers.StartStagePolicyRefresh(ctx, composeHooks, &handlers.PGStagePolicySource{Pool: backgroundPool})
 		schedWorker := mailboxschedule.NewWorker(mailboxschedule.Options{
+			DelegatedAllowed: handlers.DelegatedMailAllowed,
+			BeforeSend: func(task context.Context, owner mailbox.Session, msg *mailbox.Outgoing) (bool, bool) {
+				status, _ := handlers.CheckCompose(task, composeHooks, owner, "", msg, true)
+				return status == 0, status >= 500
+			},
 			Pool:      backgroundPool,
 			Secrets:   secretBox,
 			Vault:     webmailVault,

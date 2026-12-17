@@ -92,27 +92,19 @@ func (s *Service) expand(ctx context.Context, tx pgx.Tx, sess Session, token str
 			if master.RRule == "" {
 				return nil, errWith(synctypes.CodeSyncScopeUnsupported)
 			}
+			res, serr := SplitSeriesWithCount(master, rid, edited, DeriveUID(token, i), sp.ResetCount)
+			if serr != nil {
+				return nil, serr
+			}
 			if rid.Equal(master.StartsAt.UTC()) {
-				// 从第一个实例起的「此次及以后」就是整个系列。
-				sp.Scope, sp.RecurrenceID = ScopeAll, ""
+				sp.Scope, sp.RecurrenceID, sp.Event = ScopeAll, "", &res.Created
 				out = append(out, unit{spec: sp, src: i})
 				continue
 			}
-			res, serr := SplitSeries(master, rid, edited, DeriveUID(token, i))
-			if serr != nil {
-				return nil, errWith(synctypes.CodeSyncScopeUnsupported)
-			}
-			var warn []string
-			if res.DroppedOverrides > 0 {
-				warn = append(warn, "FUTURE_OVERRIDES_DROPPED")
-			}
-			if res.DroppedExceptions > 0 {
-				warn = append(warn, "FUTURE_EXCEPTIONS_DROPPED")
-			}
 			trunc, created := res.Truncated, res.Created
 			out = append(out,
-				unit{spec: ItemSpec{Op: OpUpdate, EventID: sp.EventID, Version: sp.Version, Scope: ScopeThisAndFuture, RecurrenceID: fmtTime(rid), Event: &trunc}, src: i, warn: warn},
-				unit{spec: ItemSpec{Op: OpCreate, CalendarID: row.CalendarID, Scope: ScopeThisAndFuture, RecurrenceID: fmtTime(rid), Event: &created}, uid: created.UID, src: i, warn: warn},
+				unit{spec: ItemSpec{Op: OpUpdate, EventID: sp.EventID, Version: sp.Version, Scope: ScopeThisAndFuture, RecurrenceID: fmtTime(rid), Event: &trunc}, src: i},
+				unit{spec: ItemSpec{Op: OpCreate, CalendarID: row.CalendarID, Scope: ScopeThisAndFuture, RecurrenceID: fmtTime(rid), Event: &created}, uid: created.UID, src: i},
 			)
 		default:
 			out = append(out, unit{spec: sp, src: i})

@@ -251,8 +251,14 @@ test("P1-1 row context menu opens by mouse and Shift+F10 and moves via submenu",
   await page.getByTestId("mail-row-11").click({ button: "right" });
   await expect(page.getByTestId("webmail-row-context-menu")).toBeVisible();
   // Width per audit: ~220px.
-  const box = await page.getByTestId("webmail-row-context-menu").boundingBox();
-  expect(Math.round(box?.width ?? 0)).toBe(220);
+  await expect
+    .poll(async () =>
+      Math.round(
+        (await page.getByTestId("webmail-row-context-menu").boundingBox())
+          ?.width ?? 0,
+      ),
+    )
+    .toBe(220);
 
   // Esc closes and focus returns to the row.
   await page.keyboard.press("Escape");
@@ -300,7 +306,7 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
     );
     return row?.style.backgroundColor ?? "";
   });
-  expect(highlighted).toContain("var(--um-row-active)");
+  expect(highlighted).toContain("var(--um-nav-active)");
   await page.getByTestId("nav-folder-archive").dispatchEvent("drop", {
     dataTransfer,
   });
@@ -312,7 +318,14 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
     .click();
 
   await expect
-    .poll(() => fixture.moves, { timeout: 5000 })
+    .poll(
+      () =>
+        fixture.moves.map((move) => ({
+          ...move,
+          uids: [...move.uids].sort((a, b) => a - b),
+        })),
+      { timeout: 5000 },
+    )
     .toContainEqual({
       to: "Archive",
       uids: [11, 12, 13],

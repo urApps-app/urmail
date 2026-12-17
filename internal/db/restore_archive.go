@@ -64,7 +64,8 @@ DECLARE
  r record;
  managed_names constant text[] := ARRAY['identity','provisioning','mailbox','messaging','ai','compliance',
    'integration','ops','mailserver','workspace','urmail_app_access_0213_rollback',
-   'urmail_notifications_0214_rollback','urmail_ai_0215_rollback','urmail_plugin_events_0217_rollback'];
+   'urmail_notifications_0214_rollback','urmail_ai_0215_rollback','urmail_plugin_events_0217_rollback',
+   'urmail_theme_0220_rollback','urmail_collections_rollback'];
  other_namespaces oid[];
  other_objects pg_catalog.pg_depend[];
  other_constraints oid[];

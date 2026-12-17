@@ -289,10 +289,7 @@ func (m *memStore) UpdateNote(_ context.Context, note Note, recordRevision bool)
 	if !ok || existing.TenantID != note.TenantID {
 		return nil, ErrNotFound
 	}
-	expectedVersion := note.Version
-	if recordRevision {
-		expectedVersion = note.Version - 1
-	}
+	expectedVersion := note.Version - 1
 	if existing.Version != expectedVersion {
 		return nil, ErrConflict
 	}
@@ -443,8 +440,8 @@ func TestTasksBoardAndEmailToTask(t *testing.T) {
 	st.addActiveMailbox(1, 20)
 	svc := NewService(st)
 
-	// Create personal task
-	assignee := int64(20)
+	// A personal task may only be assigned to its owner.
+	assignee := int64(10)
 	t1, err := svc.CreateTask(ctx, CreateTaskInput{
 		TenantID:          1,
 		CreatorMailboxID:  10,
@@ -547,7 +544,7 @@ func TestNoteRevisionsAndRestore(t *testing.T) {
 		t.Fatalf("expected version 1, got %d", note.Version)
 	}
 
-	// Updating only linked tasks should NOT bump version or record revision
+	// Updating only linked tasks advances the version without creating text revisions
 	note, err = svc.UpdateNote(ctx, 1, 10, note.ID, UpdateNoteInput{
 		LinkedTaskIDs:    []int64{1, 2},
 		SetLinkedTaskIDs: true,
@@ -555,11 +552,15 @@ func TestNoteRevisionsAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateNote links: %v", err)
 	}
-	if note.Version != 1 {
-		t.Fatalf("expected version to stay 1, got %d", note.Version)
+	if note.Version != 2 {
+		t.Fatalf("expected version 2, got %d", note.Version)
 	}
 
-	// Updating content increments version and records revision 2
+	stale := 1
+	if _, err = svc.UpdateNote(ctx, 1, 10, note.ID, UpdateNoteInput{ExpectedVersion: &stale}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale link version: %v", err)
+	}
+	// Updating content increments version and records revision 3
 	v2Content := "Updated v2 content"
 	note, err = svc.UpdateNote(ctx, 1, 10, note.ID, UpdateNoteInput{
 		ContentMD: &v2Content,
@@ -567,8 +568,8 @@ func TestNoteRevisionsAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateNote content: %v", err)
 	}
-	if note.Version != 2 {
-		t.Fatalf("expected version 2, got %d", note.Version)
+	if note.Version != 3 {
+		t.Fatalf("expected version 3, got %d", note.Version)
 	}
 
 	revs, err := svc.ListRevisions(ctx, 1, 10, note.ID)
@@ -579,7 +580,7 @@ func TestNoteRevisionsAndRestore(t *testing.T) {
 		t.Fatalf("expected 2 revisions, got %d", len(revs))
 	}
 
-	// Find revision 1 and restore it -> creates version 3
+	// Find revision 1 and restore it -> creates version 4
 	var rev1ID int64
 	for _, r := range revs {
 		if r.Version == 1 {
@@ -590,7 +591,7 @@ func TestNoteRevisionsAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RestoreRevision: %v", err)
 	}
-	if restored.Version != 3 || restored.ContentMD != "Initial content" || restored.Title != "V1 Title" {
+	if restored.Version != 4 || restored.ContentMD != "Initial content" || restored.Title != "V1 Title" {
 		t.Fatalf("unexpected restored note: %+v", restored)
 	}
 }

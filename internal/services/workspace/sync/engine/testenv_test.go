@@ -242,7 +242,7 @@ func newEnv(t *testing.T, o envOpts) *testEnv {
 	t.Helper()
 	dsn := requireDB(t)
 	ctx := t.Context()
-	testdb.MigrateTo(t, dsn, 270)
+	testdb.MigrateTo(t, dsn, 284)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)

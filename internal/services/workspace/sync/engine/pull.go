@@ -46,7 +46,7 @@ func (r *runCtx) pull(ctx context.Context) (pullResult, error) {
 	l := r.l
 	cursor := l.RemoteCursor
 	// 初次基线 / 待确认的「缺失一次」标记 / 恢复对账：从全量列表开始。
-	if l.State == StateInitialSync || l.statsBool("confirm_missing") || l.statsBool("force_full") {
+	if l.State == StateInitialSync || l.HoldDeletes || l.statsBool("confirm_missing") || l.statsBool("force_full") || len(l.PendingRemoteDeletes) > 0 {
 		cursor = ""
 	}
 	observed := map[string]struct{}{}
@@ -121,7 +121,10 @@ func (r *runCtx) pull(ctx context.Context) (pullResult, error) {
 	} else if sawFull && !fullComplete {
 		r.log("incomplete listing, deletions suppressed")
 	}
-	if len(deletes) > 0 {
+	if len(l.PendingRemoteDeletes) > 0 && (!sawFull || !fullComplete || res.partial || res.missingPending > 0) {
+		return res, nil
+	}
+	if len(deletes) > 0 || len(l.PendingRemoteDeletes) > 0 {
 		if err := r.applyRemoteDeletes(ctx, deletes, sawFull && fullComplete); err != nil {
 			return res, err
 		}
@@ -288,11 +291,14 @@ func (r *runCtx) applyRemoteDeletes(ctx context.Context, keys []string, listingC
 	keys = dedupe(keys)
 	// 只统计「真的会删」的候选：有映射、未处于已删除类状态。
 	live := make([]string, 0, len(keys))
+	var ids []int64
 	for _, k := range keys {
 		var state string
+		var id int64
 		err := r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
 			it, _, err := getItemByKey(ctx, tx, r.l.ID, k, false)
 			if it != nil {
+				id = it.ID
 				state = it.State
 				if it.quarantined() {
 					// 隔离项没有本地行：远端条目消失即清掉隔离记录，不计入批量删除熔断。
@@ -306,7 +312,14 @@ func (r *runCtx) applyRemoteDeletes(ctx context.Context, keys []string, listingC
 			return err
 		}
 		if state != "" && state != ItemDeleted && state != ItemRemoteGone && state != ItemSuppressed {
+			ids = append(ids, id)
 			live = append(live, k)
+		}
+	}
+	if len(r.l.PendingRemoteDeletes) > 0 {
+		applied, err := r.consumeRemoteApproval(ctx, ids)
+		if err != nil || applied {
+			return err
 		}
 	}
 	if len(live) == 0 {
@@ -316,13 +329,14 @@ func (r *runCtx) applyRemoteDeletes(ctx context.Context, keys []string, listingC
 	if err != nil {
 		return err
 	}
-	confirmed := r.l.statsBool("confirm_mass_delete")
 	md := MassDeleteOf(r.pol)
-	if r.l.HoldDeletes && !confirmed {
-		r.counts["held_inbound_deletes"] += len(live)
-		return r.e.setState(ctx, r.l, StateNeedsAttention, ReasonRestoreReconcile)
-	}
-	if !confirmed && md.InboundMassDelete(len(live), mapped, listingComplete) {
+	if r.l.HoldDeletes || len(r.l.PendingRemoteDeletes) > 0 || md.InboundMassDelete(len(live), mapped, listingComplete) {
+		if err := r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET pending_remote_deletes=$2,remote_delete_approval=NULL,remote_delete_observation=remote_delete_observation+1 WHERE id=$1`, r.l.ID, ids)
+			return err
+		}); err != nil {
+			return err
+		}
 		r.counts["held_inbound_deletes"] += len(live)
 		r.e.metrics.BreakerTrip("mass_delete_inbound")
 		r.e.audit.Record(ctx, AuditEvent{TenantID: r.l.TenantID, MailboxID: r.l.MailboxID, Action: "sync.mass_delete.held", TargetType: "sync_link",

@@ -131,6 +131,9 @@ export function ContactsImportDialog({
     try {
       const res = await previewPeopleImport({
         kind: "contacts",
+        ...(targetGroupId !== "none"
+          ? { group_id: Number(targetGroupId) }
+          : {}),
         format,
         content,
         mode,
@@ -160,6 +163,9 @@ export function ContactsImportDialog({
       const res = await commitPeopleImport(
         {
           kind: "contacts",
+          ...(targetGroupId !== "none"
+            ? { group_id: Number(targetGroupId) }
+            : {}),
           format,
           content,
           mode,
@@ -297,7 +303,11 @@ export function ContactsImportDialog({
               </label>
               <Select
                 value={targetGroupId}
-                onValueChange={setTargetGroupId}
+                onValueChange={(id) => {
+                  setTargetGroupId(id);
+                  setPreview(null);
+                  setConfirmed(false);
+                }}
                 disabled={busy}
               >
                 <SelectTrigger

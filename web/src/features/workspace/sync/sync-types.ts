@@ -87,6 +87,7 @@ export interface SyncIssue {
   /** 条目标题：用户内容，必须按文本渲染。 */
   title?: string;
   reason: string;
+  undo_version?: number;
   detected_at: string;
   expires_at?: string;
 }
@@ -173,6 +174,8 @@ export interface SyncNotification {
   recipient_count?: number;
   outbox_id?: number;
   undo_until?: string;
+  undo_version?: number;
+  resource_kind?: "contacts" | "calendar";
   /** 前端合成：删除响应只带撤销入口、没有通知块时为 `undo_only`。 */
   kind?: "undo_only";
 }
@@ -238,6 +241,7 @@ export interface TrashRestoreResult {
   restored: boolean;
   id: number;
   recreated_upstream?: boolean;
+  copied?: boolean;
   copied_to_default?: boolean;
   relocated_to_default?: boolean;
 }

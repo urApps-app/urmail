@@ -83,6 +83,7 @@ export interface WebhookEndpoint {
 }
 
 export interface WebhookDelivery {
+  replay_of?: number;
   id: number;
   tenant_id: number;
   endpoint_id: number;

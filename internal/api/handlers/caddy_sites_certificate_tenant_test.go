@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ func TestValidateCaddySiteCertificateRejectsForeignKey(t *testing.T) {
 		t.Fatalf("own certificate rejected: %v", err)
 	}
 	foreign := int64(7)
-	if err := validateCaddySiteCertificate(ctx, lookup, 2, &foreign); err != pgx.ErrNoRows {
+	if err := validateCaddySiteCertificate(ctx, lookup, 2, &foreign); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("foreign certificate error = %v, want pgx.ErrNoRows", err)
 	}
 	if err := validateCaddySiteCertificate(ctx, lookup, 1, nil); err != nil {

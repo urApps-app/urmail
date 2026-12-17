@@ -337,7 +337,7 @@ func TestEmptySnapshotNeverWipesLocal(t *testing.T) {
 		t.Fatalf("state=%s/%s", st, reason)
 	}
 	// 管理员确认后放行。
-	if err := v.e.ConfirmMassDelete(v.ctx, v.owner, v.linkID); err != nil {
+	if err := confirmTestBatch(t, v, "inbound"); err != nil {
 		t.Fatal(err)
 	}
 	v.settle(4)
@@ -435,7 +435,7 @@ func TestOutboundMassDeleteBreaker(t *testing.T) {
 	if v.outboxCount(OutboxHeld) != 25 {
 		t.Fatalf("held=%d", v.outboxCount(OutboxHeld))
 	}
-	if err := v.e.ConfirmMassDelete(v.ctx, v.owner, v.linkID); err != nil {
+	if err := confirmTestBatch(t, v, "outbound"); err != nil {
 		t.Fatal(err)
 	}
 	v.settle(4)
@@ -804,7 +804,10 @@ func TestPauseResumeDisableWritable(t *testing.T) {
 	if st, reason := v.linkState(); st != StatePaused || reason != ReasonAdminPause {
 		t.Fatalf("%s/%s", st, reason)
 	}
-	if err := v.e.Resume(v.ctx, v.owner, v.linkID); err != nil {
+	if err := v.e.Resume(v.ctx, v.owner, v.linkID); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("member resumed administrator pause: %v", err)
+	}
+	if _, err := v.e.CtlPause(v.ctx, CtlScope{All: true}, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := v.linkState(); st == StatePaused {
@@ -857,5 +860,97 @@ func mustExec(v *testEnv, sql string, args ...any) {
 	v.t.Helper()
 	if _, err := v.pool.Exec(v.ctx, sql, args...); err != nil {
 		v.t.Fatal(err)
+	}
+}
+
+func confirmTestBatch(t *testing.T, v *testEnv, direction string) error {
+	t.Helper()
+	issues, _, err := v.e.Issues(v.ctx, v.owner, "held", v.linkID, "", 1)
+	if err != nil {
+		return err
+	}
+	if len(issues) == 0 {
+		t.Fatal("batch not visible in issues")
+	}
+	id := issues[0].ID
+	p, err := v.e.PreviewDeletes(v.ctx, v.owner, id)
+	if err != nil {
+		return err
+	}
+	if p.Direction != direction || p.Digest == "" || len(p.Items) != p.Count {
+		t.Fatal("invalid batch preview")
+	}
+	return v.e.ConfirmDeletes(v.ctx, v.owner, id, p.Digest, false)
+}
+
+func TestDeleteReviewCannotExpandOrReleaseEdits(t *testing.T) {
+	v := newEnv(t, envOpts{})
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := v.pool.Exec(v.ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO workspace.sync_outbox(tenant_id,mailbox_id,source_id,kind,local_id,op_hint,local_version,status,hold_reason,not_before)
+ SELECT 1,1,$1,'calendar',1000+g,case when g=1 then 'upsert' else 'delete' end,1,'held','RESTORE',now()+interval '10 minutes' FROM generate_series(1,26) g`, v.linkID)
+	issues, _, err := v.e.Issues(v.ctx, v.owner, "held", v.linkID, "", 50)
+	if err != nil || len(issues) != 26 {
+		t.Fatal(err, len(issues))
+	}
+	var id string
+	for _, is := range issues {
+		if is.Reason == "RESTORE" {
+			id = is.ID
+		}
+	}
+	preview := func() DeletePreview {
+		t.Helper()
+		p, err := v.e.PreviewDeletes(v.ctx, v.owner, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := preview()
+	if p.Count != 25 {
+		t.Fatalf("preview has %d deletes", p.Count)
+	}
+	if err := v.e.IssueAction(v.ctx, v.owner, id, "confirm"); err == nil {
+		t.Fatal("legacy action released deletes")
+	}
+	confirm := func() error { return v.e.ConfirmDeletes(v.ctx, v.owner, id, p.Digest, false) }
+	exec(`UPDATE workspace.sync_outbox SET dirty_gen=dirty_gen+1 WHERE local_id=1002`)
+	if confirm() == nil {
+		t.Fatal("stale revision accepted")
+	}
+	p = preview()
+	exec(`INSERT INTO workspace.sync_outbox(tenant_id,mailbox_id,source_id,kind,local_id,op_hint,local_version,status,hold_reason)
+ VALUES(1,1,$1,'calendar',2000,'delete',1,'held','MASS_DELETE')`, v.linkID)
+	if confirm() == nil {
+		t.Fatal("new row accepted")
+	}
+	p = preview()
+	if err := v.e.Pause(v.ctx, v.owner, v.linkID, false); err != nil {
+		t.Fatal(err)
+	}
+	if confirm() == nil {
+		t.Fatal("paused link accepted")
+	}
+	if err := v.e.Resume(v.ctx, v.owner, v.linkID); err != nil {
+		t.Fatal(err)
+	}
+	p = preview()
+	if err := confirm(); err != nil {
+		t.Fatal(err)
+	}
+	if confirm() == nil {
+		t.Fatal("approval replay accepted")
+	}
+	if v.outboxCount(OutboxHeld) != 1 || v.outboxCount(OutboxPending) != 26 {
+		t.Fatal("review released unrelated work")
+	}
+	var n int
+	if err := v.pool.QueryRow(v.ctx, `SELECT count(*) FROM workspace.sync_outbox WHERE approved_delete_gen=dirty_gen AND not_before>now() AND op_hint='delete'`).Scan(&n); err != nil || n != 25 {
+		t.Fatal("changed grace period", n, err)
 	}
 }

@@ -237,31 +237,35 @@ describe("WorkspaceAppsPage", () => {
   });
 
   it("normalizes id/added_to_workspace, omits leading dot without publisher, and shows settings link for plugins with a user settings schema", async () => {
-    mocks.mailboxRequest.mockResolvedValueOnce({
-      apps: [
-        {
-          id: "external-mail",
-          name: "External Mail",
-          description: "IMAP/SMTP external mail sync",
-          version: "1.0.0",
-          added_to_workspace: true,
-          delegated_scopes: ["mail:read"],
-          user_settings_schema: {
-            type: "object",
-            properties: { account: { type: "string" } },
-          },
-        },
-        {
-          plugin_id: "urmail-ai",
-          name: "urMail AI",
-          publisher: "urMail",
-          version: "2.1.0",
-          connected: true,
-          delegated_scopes: ["ai:summarize"],
-          entry: "ui/app.html",
-        },
-      ],
-    });
+    mocks.mailboxRequest.mockImplementation(async (url: string) =>
+      url === "/api/v1/mailbox/workspace/apps"
+        ? {
+            apps: [
+              {
+                id: "external-mail",
+                name: "External Mail",
+                description: "IMAP/SMTP external mail sync",
+                version: "1.0.0",
+                added_to_workspace: true,
+                delegated_scopes: ["mail:read"],
+                user_settings_schema: {
+                  type: "object",
+                  properties: { account: { type: "string" } },
+                },
+              },
+              {
+                plugin_id: "urmail-ai",
+                name: "urMail AI",
+                publisher: "urMail",
+                version: "2.1.0",
+                connected: true,
+                delegated_scopes: ["ai:summarize"],
+                entry: "ui/app.html",
+              },
+            ],
+          }
+        : { apps: [] },
+    );
 
     renderAppsPage();
 
@@ -1065,13 +1069,13 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
       new URL("https://accounts.example/oauth?state=stale"),
       t0 - PLUGIN_OAUTH_PENDING_TTL_MS - 1000,
     );
-    expect(
-      consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 1000),
-    ).toBe(true);
+    expect(consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 1000)).toBe(
+      true,
+    );
     // Single-use: second consume fails.
-    expect(
-      consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 2000),
-    ).toBe(false);
+    expect(consumePluginOAuthPendingState("ext-mail", "tok-1", t0 + 2000)).toBe(
+      false,
+    );
     // Expired entry was pruned.
     expect(
       window.localStorage.getItem("urmail.plugin_oauth.pending.old-plugin"),

@@ -142,7 +142,12 @@ async function localFixture(page: Page, locale: string) {
       body: JSON.stringify(payload),
     });
   });
-  for (const key of ["page.webmail.message_actions"])
+  for (const key of [
+    "page.webmail.message_actions",
+    "page.webmail.view_headers",
+    "page.webmail.download_eml",
+    "webmail_next.print",
+  ])
     expect(catalogue[key], `Missing ${locale} translation ${key}`).toBeTruthy();
   return catalogue;
 }
@@ -181,9 +186,7 @@ for (const locale of ["en", "zh-CN"]) {
       const more = page.getByTestId(
         mobile ? "workspace-mobile-more-btn" : "workspace-nav-settings",
       );
-      const compose = page.getByTestId(
-        mobile ? "mobile-compose-fab" : "webmail-compose-button",
-      );
+      const compose = page.getByTestId("webmail-compose-button");
       const list = page.getByTestId("webmail-message-list");
       const moreBox = await bounded(more, width);
       const composeBox = await bounded(compose, width);
@@ -205,9 +208,16 @@ for (const locale of ["en", "zh-CN"]) {
         await bounded(page.getByTestId("workspace-mobile-menu"), width);
         await bounded(page.getByTestId("workspace-mobile-sign-out"), width);
         await page.getByTestId("workspace-mobile-command-trigger").click();
-        await bounded(page.getByTestId("command-palette-input"), width);
+        await bounded(page.getByTestId("workspace-command-input"), width);
+        await expect(page.getByTestId("workspace-command-input")).toBeFocused();
+        await expect(page.getByTestId("workspace-mobile-menu")).toBeHidden();
         await page.keyboard.press("Escape");
-        await expect(page.getByTestId("command-palette-input")).toBeHidden();
+        await expect(page.getByTestId("workspace-command-input")).toBeHidden();
+        await more.click();
+        await expect(page.getByTestId("workspace-mobile-menu")).toBeVisible();
+        await page.goBack();
+        await expect(page.getByTestId("workspace-mobile-menu")).toBeHidden();
+        await expect(more).toBeFocused();
       }
       await list.getByText("Viewport fixture", { exact: true }).click();
       const readingArea = page.getByTestId("webmail-reading-pane-wrapper");
@@ -215,20 +225,27 @@ for (const locale of ["en", "zh-CN"]) {
       expect(readingBox!.height).toBeGreaterThanOrEqual(
         Math.min(180, height * 0.3),
       );
-      const summary = page
-        .locator("summary")
-        .filter({ hasText: t["page.webmail.message_actions"] });
-      await summary.click();
+      const actions = page.getByRole("button", {
+        name: t["page.webmail.message_actions"],
+        exact: true,
+      });
+      await bounded(actions, width);
+      await actions.click();
       for (const key of [
         "page.webmail.view_headers",
         "page.webmail.download_eml",
-        "page.webmail.print_message",
+        "webmail_next.print",
       ]) {
-        const action = page.getByRole("button", { name: t[key], exact: true });
+        const action = page.getByRole("menuitem", {
+          name: t[key],
+          exact: true,
+        });
+        await expect(action).toBeEnabled();
         await action.scrollIntoViewIfNeeded();
         await bounded(action, width);
       }
-      await summary.click();
+      await page.keyboard.press("Escape");
+      await expect(actions).toBeFocused();
       const frame = page.frameLocator("iframe");
       await expect(
         frame.getByText("FINAL MESSAGE LINE", { exact: true }),
@@ -651,11 +668,12 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/workspace/mail");
   const list = page.getByTestId("webmail-message-list");
-  const rows = list.locator('[data-testid^="mail-row-"]');
+  const rows = list.getByTestId(/^mail-row-\d+$/);
   const pane = page.getByTestId("webmail-reading-pane");
+  await page.getByTestId("webmail-view-menu-btn").click();
   const sort = page.getByTestId("sort-toggle-button");
   const filter = async (folder: string) => {
-    await page.getByTestId("list-filter-button").click();
+    await page.getByTestId("btn-open-advanced-search").click();
     await expect(page.getByTestId("search-select-folder")).toHaveValue(folder);
     await page.getByTestId("search-undated").check();
     await page.getByTestId("btn-submit-advanced-search").click();
@@ -685,6 +703,8 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
     order: "desc",
     query: null,
   });
+  if (!(await sort.isVisible()))
+    await page.getByTestId("webmail-view-menu-btn").click();
   await sort.selectOption("date:asc");
   await expect(rows).toContainText([
     historic.subject,
@@ -697,6 +717,8 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
     order: "asc",
     query: null,
   });
+  if (!(await sort.isVisible()))
+    await page.getByTestId("webmail-view-menu-btn").click();
   await sort.selectOption("arrival:desc");
   await expect(rows).toContainText([
     alert.subject,
@@ -704,6 +726,8 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
     recent.subject,
   ]);
   await expect(rows.first()).toContainText(t["webmail_next.date_missing"]);
+  if (!(await sort.isVisible()))
+    await page.getByTestId("webmail-view-menu-btn").click();
   await sort.selectOption("date:desc");
   await filter(inbox);
   await expect(rows).toHaveCount(1);
@@ -741,7 +765,7 @@ test("sender dates sort ahead of undated imported alerts and filtering stays in 
   await expect(rows).toContainText([historic.subject]);
   expect(globalSearches).toHaveLength(0);
 
-  await page.getByTestId("list-filter-button").click();
+  await page.getByTestId("btn-open-advanced-search").click();
   await page.getByTestId("search-select-folder").selectOption("");
   await page.getByTestId("search-undated").check();
   await page.getByTestId("btn-submit-advanced-search").click();

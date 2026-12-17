@@ -199,7 +199,7 @@ export function WebmailHeader({
             type="button"
             size="icon"
             onClick={onCompose}
-            className="max-md:hidden h-8 w-8 rounded-full bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ws-mail-list-bg)] shrink-0"
+            className="h-9 w-9 md:h-8 md:w-8 rounded-full bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] shadow-[var(--um-shadow-card)] ws-press transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ws-mail-list-bg)] shrink-0"
             aria-label={t("webmail_next.compose")}
             title={t("webmail_next.compose")}
           >

@@ -123,6 +123,9 @@ func (e *Engine) SyncViews(ctx context.Context, owner synctypes.Owner, ids []int
 	for _, l := range links {
 		v := SyncView{Direction: l.Direction, ConflictPolicy: l.ConflictPolicy, DeletePolicy: l.DeletePolicy, State: l.State, StateReason: l.StateReason,
 			Topology: topo[l.ID], LastPullAt: l.LastPullAt, LastPushAt: l.LastPushAt, Counts: counts[l.ID]}
+		if len(l.PendingRemoteDeletes) > 0 && l.RemoteDeleteApproval == "" {
+			v.Counts.Held++
+		}
 		v.Capabilities.CanWrite = l.Capabilities.CanWrite
 		v.Capabilities.Scheduling.Upstream = l.Capabilities.Scheduling.Upstream
 		v.Capabilities.Scheduling.Locked = l.SchedLock != ""
@@ -325,14 +328,15 @@ var ErrTopologyUnsupported = errors.New("link topology is not supported")
 
 // Issue 是「需要处理的同步问题」：失败 / 被保留 / 冲突。
 type Issue struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"`
-	SourceID   int64      `json:"source_id"`
-	LocalID    *int64     `json:"local_id,omitempty"`
-	Title      string     `json:"title,omitempty"`
-	Reason     string     `json:"reason"`
-	DetectedAt time.Time  `json:"detected_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	SourceID    int64      `json:"source_id"`
+	LocalID     *int64     `json:"local_id,omitempty"`
+	Title       string     `json:"title,omitempty"`
+	Reason      string     `json:"reason"`
+	UndoVersion int64      `json:"undo_version,omitempty"`
+	DetectedAt  time.Time  `json:"detected_at"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	// 以下字段只对相应来源的问题出现（A2）：冲突带 Loser / Snapshot；外发通知失败带 LedgerID / NotifyMode。
 	Loser      string         `json:"loser,omitempty"`       // local | remote：败方（冲突）
 	Snapshot   map[string]any `json:"snapshot,omitempty"`    // 败方版本的字段白名单视图（只含当前成员自己邮箱的条目）
@@ -404,15 +408,24 @@ func (e *Engine) Issues(ctx context.Context, owner synctypes.Owner, kind string,
 		}
 		offset = n
 	}
-	q := `SELECT id,kind,source_id,local_id,title,reason,detected_at,expires_at,loser,loser_snapshot,ledger_id,notify_mode FROM (
+	q := `SELECT id,kind,source_id,local_id,title,reason,detected_at,expires_at,loser,loser_snapshot,ledger_id,notify_mode,undo_version FROM (
 		SELECT 'o'||o.id AS id, CASE WHEN o.status='held' THEN 'held' ELSE 'failed' END AS kind, o.source_id, o.local_id, ` + issueTitleSQL("o") + ` AS title,
-			CASE WHEN o.status='held' THEN coalesce(nullif(o.hold_reason,''),'HELD') ELSE coalesce(nullif(o.last_error_code,''),'PUSH_FAILED') END AS reason,
+			CASE WHEN o.status='held' AND o.hold_reason IN ('RESTORE','MASS_DELETE') AND o.op_hint<>'delete' THEN 'RESTORE_EDIT'
+      WHEN o.status='held' AND o.hold_reason='SCHED_REBASE' AND o.op_hint='delete' THEN 'SCHED_REBASE_DELETE'
+			WHEN o.status='held' AND o.hold_reason='USER_REVIEW' AND o.op_hint='upsert' THEN 'USER_REVIEW_EDIT'
+			WHEN o.status='held' THEN coalesce(nullif(o.hold_reason,''),'HELD') ELSE coalesce(nullif(o.last_error_code,''),'PUSH_FAILED') END AS reason,
 			o.last_enqueued_at AS detected_at, NULL::timestamptz AS expires_at, o.tenant_id, o.mailbox_id,
-			''::text AS loser, NULL::jsonb AS loser_snapshot, NULL::bigint AS ledger_id, ''::text AS notify_mode
+			''::text AS loser, NULL::jsonb AS loser_snapshot, NULL::bigint AS ledger_id, ''::text AS notify_mode,
+      CASE WHEN o.status='held' AND o.hold_reason='SCHED_REBASE' AND o.op_hint='delete'
+          AND o.inflight_intent IS NULL AND o.attempts=0 THEN o.dirty_gen ELSE 0 END AS undo_version
 		FROM workspace.sync_outbox o WHERE o.status IN ('held','dead')
 		UNION ALL
-		SELECT 'c'||c.id, 'conflict', c.source_id, c.local_id, ` + issueTitleSQL("c") + `, c.reason, c.detected_at, c.expires_at, c.tenant_id, c.mailbox_id,
-			c.loser, c.loser_snapshot, NULL::bigint, ''::text
+		SELECT 'r'||s.id,'held',s.id,NULL::bigint,s.name,'REMOTE_MASS_DELETE',coalesce(s.last_pull_at,now()),NULL::timestamptz,s.tenant_id,s.mailbox_id,
+ '',NULL::jsonb,NULL::bigint,'',0
+ FROM workspace.dav_sources s WHERE cardinality(s.pending_remote_deletes)>0 AND s.remote_delete_approval IS NULL AND s.revoked_at IS NULL
+ UNION ALL
+ SELECT 'c'||c.id, 'conflict', c.source_id, c.local_id, ` + issueTitleSQL("c") + `, c.reason, c.detected_at, c.expires_at, c.tenant_id, c.mailbox_id,
+			c.loser, c.loser_snapshot, NULL::bigint, ''::text,0
 		FROM workspace.sync_conflicts c WHERE c.resolved_at IS NULL AND c.expires_at > now()
 		UNION ALL
 		-- 外发通知失败 / 不确定（账本行，每位收件人一行；只有哈希，不含地址）：client 模式可「重新发送」。
@@ -420,12 +433,12 @@ func (e *Engine) Issues(ctx context.Context, owner synctypes.Owner, kind string,
 			coalesce((SELECT ev.summary FROM public.mailbox_events ev WHERE ev.id=l.local_id AND ev.tenant_id=l.tenant_id AND ev.mailbox_id=l.mailbox_id), ''),
 			CASE WHEN l.status='uncertain' THEN 'NOTIFY_UNCERTAIN' ELSE 'NOTIFY_FAILED' END,
 			coalesce(l.resolved_at, l.planned_at), NULL::timestamptz, l.tenant_id, l.mailbox_id,
-			''::text, NULL::jsonb, l.id, l.sender_mode
+			''::text, NULL::jsonb, l.id, l.sender_mode,0
 		FROM workspace.sync_notify_ledger l WHERE l.status IN ('failed','uncertain') AND l.planned_at > now() - interval '` + ledgerIssueWindow + `'
 		UNION ALL
 		-- 被隔离的远端条目（无法解析 / 超限 / 单条写失败）：没有本地行，原因码 = lock_reason（UNPARSEABLE / TOO_LARGE / APPLY_FAILED）。
 		SELECT 'q'||i.id, 'failed', i.source_id, NULL::bigint, ''::text, i.lock_reason, coalesce(i.last_synced_at, now()), NULL::timestamptz,
-			i.tenant_id, i.mailbox_id, ''::text, NULL::jsonb, NULL::bigint, ''::text
+			i.tenant_id, i.mailbox_id, ''::text, NULL::jsonb, NULL::bigint, ''::text,0
 		FROM workspace.dav_source_items i WHERE i.resource_id < 0 AND i.item_state = 'readonly_item' AND i.base_model_digest <> '` + dismissedMark + `'
 		  AND EXISTS (SELECT 1 FROM workspace.dav_sources s WHERE s.id = i.source_id AND s.revoked_at IS NULL)
 	) x WHERE tenant_id=$1 AND mailbox_id=$2 AND ($3='' OR kind=$3) AND ($4=0 OR source_id=$4)
@@ -439,7 +452,7 @@ func (e *Engine) Issues(ctx context.Context, owner synctypes.Owner, kind string,
 	for rows.Next() {
 		var is Issue
 		var snap []byte
-		if err := rows.Scan(&is.ID, &is.Kind, &is.SourceID, &is.LocalID, &is.Title, &is.Reason, &is.DetectedAt, &is.ExpiresAt, &is.Loser, &snap, &is.LedgerID, &is.NotifyMode); err != nil {
+		if err := rows.Scan(&is.ID, &is.Kind, &is.SourceID, &is.LocalID, &is.Title, &is.Reason, &is.DetectedAt, &is.ExpiresAt, &is.Loser, &snap, &is.LedgerID, &is.NotifyMode, &is.UndoVersion); err != nil {
 			return nil, "", err
 		}
 		if is.Kind == "conflict" {
@@ -500,43 +513,29 @@ func (e *Engine) ledgerIssueAction(ctx context.Context, owner synctypes.Owner, i
 // MassDeleteReauthThreshold 是批量删除确认要求重新输入账号密码的项数下限（设计 §9.2：确认 >200 项时）。
 const MassDeleteReauthThreshold = 200
 
-// ConfirmNeedsReauth 报告确认某个问题是否必须重新验证密码：被熔断保留的批量删除（MASS_DELETE / RESTORE）
-// 一次确认会放行同一链路的全部保留项，超过 MassDeleteReauthThreshold 项时必须重新输入密码。
-// 非批量删除保留项、不存在的问题返回 false（动作本身会返回对应的错误）。
+// ConfirmNeedsReauth is a preflight only. The locked review checks the actual size again.
 func (e *Engine) ConfirmNeedsReauth(ctx context.Context, owner synctypes.Owner, issueID string) (bool, error) {
-	if len(issueID) < 2 || issueID[0] != 'o' {
+	p, err := e.PreviewDeletes(ctx, owner, issueID)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidState) {
 		return false, nil
 	}
-	n, err := strconv.ParseInt(issueID[1:], 10, 64)
-	if err != nil || n <= 0 {
-		return false, nil
-	}
-	var count int
-	err = e.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM workspace.sync_outbox x
-			WHERE x.source_id=o.source_id AND x.tenant_id=o.tenant_id AND x.mailbox_id=o.mailbox_id AND x.status='held' AND x.hold_reason IN ($4,$5))
-		FROM workspace.sync_outbox o WHERE o.id=$1 AND o.tenant_id=$2 AND o.mailbox_id=$3 AND o.status='held' AND o.hold_reason IN ($4,$5)`,
-		n, owner.TenantID, owner.MailboxID, holdMassDelete, holdRestore).Scan(&count)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return count > MassDeleteReauthThreshold, nil
+	return p.NeedsReauth, err
 }
 
 func (e *Engine) outboxIssueAction(ctx context.Context, owner synctypes.Owner, id int64, action string) error {
-	var linkID, localID int64
+	var linkID, localID, generation int64
 	var status, op, hold, kind string
-	err := e.pool.QueryRow(ctx, `SELECT source_id,local_id,status,op_hint,hold_reason,kind FROM workspace.sync_outbox WHERE id=$1 AND tenant_id=$2 AND mailbox_id=$3`,
-		id, owner.TenantID, owner.MailboxID).Scan(&linkID, &localID, &status, &op, &hold, &kind)
+	err := e.pool.QueryRow(ctx, `SELECT source_id,local_id,status,op_hint,hold_reason,kind,dirty_gen FROM workspace.sync_outbox WHERE id=$1 AND tenant_id=$2 AND mailbox_id=$3`,
+		id, owner.TenantID, owner.MailboxID).Scan(&linkID, &localID, &status, &op, &hold, &kind, &generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if status != OutboxDead && status != OutboxHeld {
+	// A restored scheduling plan must use the generation shown to the user.
+	// Generic issue actions have no receipt and must not consume newer plans.
+	if hold == holdSchedRebase || status != OutboxDead && status != OutboxHeld {
 		return ErrInvalidState
 	}
 	switch action {
@@ -545,30 +544,36 @@ func (e *Engine) outboxIssueAction(ctx context.Context, owner synctypes.Owner, i
 			return ErrInvalidState
 		}
 		return e.pgxTx(ctx, owner, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='pending', attempts=0, next_attempt_at=now(), not_before=now(), last_error_code='',
-				inflight_intent=NULL, idempotency_key=gen_random_uuid() WHERE id=$1 AND status='dead'`, id); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='pending', attempts=0, next_attempt_at=now(), last_error_code='',
+				inflight_intent=NULL, idempotency_key=gen_random_uuid() WHERE id=$1 AND status='dead' AND dirty_gen=$2 AND op_hint=$3`, id, generation, op)
+			if err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state=CASE WHEN op_pending_delete THEN 'pending_delete'
+			if tag.RowsAffected() != 1 {
+				return ErrInvalidState
+			}
+			_, err = tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state=CASE WHEN op_pending_delete THEN 'pending_delete'
 				WHEN remote_etag='' AND base_model_digest='' THEN 'pending_create' ELSE 'pending_update' END, last_error_code=''
 				FROM (SELECT $3::text='delete' AS op_pending_delete) q
 				WHERE source_id=$1 AND resource_id=$2 AND item_state IN ('blocked','readonly_item','held_sched','held_delete')`, linkID, localID, op)
 			return err
 		})
 	case "confirm":
-		if status == OutboxHeld && (hold == holdMassDelete || hold == holdRestore) {
-			return e.ConfirmMassDelete(ctx, owner, linkID)
-		}
 		return ErrInvalidState
 	case "discard", "dismiss":
 		if op == "delete" && status == OutboxHeld {
-			return e.Undo(ctx, owner, id) // 取消被保留的删除 = 恢复本地条目
+			return e.UndoVersion(ctx, owner, id, generation) // 取消被保留的删除 = 恢复本地条目
 		}
 		return e.pgxTx(ctx, owner, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `DELETE FROM workspace.sync_outbox WHERE id=$1`, id); err != nil {
+			// A stale issue dialog must not discard a newer confirmed edit.
+			tag, err := tx.Exec(ctx, `DELETE FROM workspace.sync_outbox WHERE id=$1 AND status=$2 AND dirty_gen=$3 AND hold_reason=$4`, id, status, generation, hold)
+			if err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state='synced', last_error_code=''
+			if tag.RowsAffected() != 1 {
+				return ErrInvalidState
+			}
+			_, err = tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state='synced', last_error_code=''
 				WHERE source_id=$1 AND resource_id=$2 AND item_state IN ('blocked','readonly_item','held_sched','held_delete','pending_update','pending_delete')`, linkID, localID)
 			return err
 		})
@@ -752,16 +757,16 @@ func (e *Engine) AdminPausePlugin(ctx context.Context, tenantID int64, pluginID 
 	if strings.TrimSpace(pluginID) == "" || strings.ContainsAny(pluginID, "/%_") {
 		return 0, ErrInvalidArgument
 	}
-	rows, err := e.pool.Query(ctx, `SELECT id, mailbox_id FROM workspace.dav_sources
-		WHERE tenant_id=$1 AND revoked_at IS NULL AND direction <> 'pull' AND endpoint LIKE $2 AND sync_state NOT IN ('paused','suspended')`, tenantID, "provider://"+pluginID+"/%")
+	rows, err := e.pool.Query(ctx, `SELECT id, mailbox_id, generation FROM workspace.dav_sources
+		WHERE tenant_id=$1 AND revoked_at IS NULL AND direction <> 'pull' AND endpoint LIKE $2 AND sync_state NOT IN ('paused','suspended','needs_attention') ORDER BY id`, tenantID, "provider://"+pluginID+"/%")
 	if err != nil {
 		return 0, err
 	}
-	type target struct{ id, mailbox int64 }
+	type target struct{ id, mailbox, generation int64 }
 	var ts []target
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.id, &t.mailbox); err != nil {
+		if err := rows.Scan(&t.id, &t.mailbox, &t.generation); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -772,13 +777,19 @@ func (e *Engine) AdminPausePlugin(ctx context.Context, tenantID int64, pluginID 
 		return 0, err
 	}
 	n := 0
+	var firstErr error
 	for _, t := range ts {
-		if err := e.Pause(ctx, synctypes.Owner{TenantID: tenantID, MailboxID: t.mailbox}, t.id, true); err != nil {
-			return n, err
+		err := e.pauseSelected(ctx, synctypes.Owner{TenantID: tenantID, MailboxID: t.mailbox}, t.id, true, t.generation)
+		switch {
+		case err == nil:
+			n++
+		case errors.Is(err, ErrInvalidState), errors.Is(err, ErrNotFound):
+			continue
+		case firstErr == nil:
+			firstErr = err
 		}
-		n++
 	}
-	return n, nil
+	return n, firstErr
 }
 
 // policyColumns 是管理员可写的策略列（白名单；类型决定校验）。

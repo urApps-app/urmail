@@ -440,9 +440,13 @@ describe("WebmailCalendarWorkspace", () => {
     expect(titleInput.value).toBe("Draft Title Kept");
   });
 
-  it("retries Save & Send Invitations using PUT with saved version when invitation send fails", async () => {
+  it("retries Save & Send Invitations without another PUT when invitation send fails", async () => {
     mocks.sendPeopleEventInvitations
-      .mockRejectedValueOnce(new Error("smtp down"))
+      .mockRejectedValueOnce(
+        new ApiRequestError(429, {
+          error: { code: "RATE_LIMITED", message: "retry" },
+        }),
+      )
       .mockResolvedValueOnce({ queued: 1, version: 2 });
 
     const view = mount("month");
@@ -469,14 +473,11 @@ describe("WebmailCalendarWorkspace", () => {
 
     fireEvent.click(view.getByText("webmail_next.calendar_save_send"));
 
-    await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(2));
-    expect(mocks.savePeopleEvent.mock.calls[1][1]).toMatchObject({
-      id: 200,
-      version: 1,
-    });
     await waitFor(() =>
-      expect(mocks.sendPeopleEventInvitations).toHaveBeenCalledWith(200, 2),
+      expect(mocks.sendPeopleEventInvitations).toHaveBeenCalledTimes(2),
     );
+    expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1);
+    expect(mocks.sendPeopleEventInvitations).toHaveBeenLastCalledWith(200, 1);
   });
 
   it("displays an error alert inside the Delete Calendar confirmation dialog when deletion fails", async () => {
@@ -660,4 +661,78 @@ describe("WebmailCalendarWorkspace", () => {
     });
     expect(view.queryByTestId("calendar-more-menu")).toBeNull();
   });
+});
+
+it("sends the original occurrence and scope when editing following", async () => {
+  sampleEvents[0].starts_at = makeTodayAt(9, 0, -2);
+  sampleEvents[0].ends_at = makeTodayAt(10, 0, -2);
+  sampleEvents[0].attendees = [];
+  const view = mount("month");
+  fireEvent.click(await view.findByTestId("month-event-101"));
+  fireEvent.click(await view.findByTestId("btn-preview-edit"));
+  fireEvent.click(await view.findByTestId("btn-recurrence-following"));
+  await view.findByTestId("calendar-event-modal");
+  fireEvent.change(view.getByDisplayValue("Daily Standup"), {
+    target: { value: "Future Standup" },
+  });
+  fireEvent.click(view.getByText("action.save"));
+  await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
+  const [draft] = mocks.savePeopleEvent.mock.calls[0];
+  expect(draft.scope).toBe("thisandfuture");
+  expect(draft.recurrence_id).toBeTruthy();
+  expect(draft.starts_at).not.toBe(sampleEvents[0].starts_at);
+});
+it("truncates custom recurrence at the selected occurrence without deleting the series", async () => {
+  sampleEvents[0].starts_at = makeTodayAt(9, 0, -2);
+  sampleEvents[0].ends_at = makeTodayAt(10, 0, -2);
+  sampleEvents[0].rrule = "FREQ=DAILY;COUNT=5;WKST=MO";
+  sampleEvents[0].attendees = [];
+  const view = mount("month");
+  fireEvent.click(await view.findByTestId("month-event-101"));
+  fireEvent.click(await view.findByTestId("btn-preview-delete"));
+  fireEvent.click(await view.findByTestId("btn-recurrence-following"));
+  await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
+  expect(mocks.deletePeopleEvent).not.toHaveBeenCalled();
+  expect(mocks.savePeopleEvent.mock.calls[0][0].truncate_from).toBeTruthy();
+});
+it("stops on page 400 until an explicit retry", async () => {
+  let failed = 0;
+  mocks.peopleEvents.mockImplementation(async (_a, _b, cursor) => {
+    if (!cursor) return { events: [...sampleEvents], next_cursor: 5 };
+    if (++failed <= 4)
+      throw new ApiRequestError(400, {
+        error: { code: "INVALID_PARAMS", message: "invalid" },
+      });
+    return { events: [], next_cursor: 0 };
+  });
+  const view = mount("month");
+  const retry = await view.findByText("action.retry");
+  expect(failed).toBe(1);
+  fireEvent.click(retry);
+  await waitFor(() => expect(failed).toBe(2));
+});
+it("submits one atomic reschedule without resetting COUNT", async () => {
+  sampleEvents[0].starts_at = makeTodayAt(9, 0, -2);
+  sampleEvents[0].ends_at = makeTodayAt(10, 0, -2);
+  sampleEvents[0].attendees = [];
+  const view = mount("month");
+  const chip = await view.findByTestId("month-event-101");
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const key = [
+    tomorrow.getFullYear(),
+    String(tomorrow.getMonth() + 1).padStart(2, "0"),
+    String(tomorrow.getDate()).padStart(2, "0"),
+  ].join("-");
+  const cell = view.getByTestId("month-day-" + key);
+  fireEvent.dragStart(chip);
+  fireEvent.dragOver(cell);
+  fireEvent.drop(cell);
+  fireEvent.click(await view.findByTestId("btn-recurrence-following"));
+  await waitFor(() => expect(mocks.savePeopleEvent).toHaveBeenCalledTimes(1));
+  expect(mocks.savePeopleEvent.mock.calls[0][0]).toMatchObject({
+    scope: "thisandfuture",
+    rrule: "FREQ=DAILY;COUNT=5",
+  });
+  expect(mocks.savePeopleEvent.mock.calls[0][0].reset_count).toBeUndefined();
 });

@@ -86,6 +86,7 @@ type RestoreResult struct {
 	ID                 int64 `json:"id"`
 	Restored           bool  `json:"restored"`
 	RecreatedUpstream  bool  `json:"recreated_upstream"`
+	Copied             bool  `json:"copied,omitempty"`
 	CopiedToDefault    bool  `json:"copied_to_default,omitempty"`
 	RelocatedToDefault bool  `json:"relocated_to_default,omitempty"`
 }

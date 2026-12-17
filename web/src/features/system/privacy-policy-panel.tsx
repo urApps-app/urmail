@@ -30,11 +30,7 @@ const CONSOLE_CARD_CLASS =
 const TEXTAREA_CLASS =
   "min-h-40 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function PrivacyPolicyPanel({
-  canManage,
-}: {
-  canManage: boolean;
-}) {
+export function PrivacyPolicyPanel({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
 

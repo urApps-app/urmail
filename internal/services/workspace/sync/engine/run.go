@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 )
 
@@ -227,7 +229,10 @@ func (r *runCtx) execute(ctx context.Context) (result, code string, err error) {
 		}
 	}
 	pushed := false
-	if l.Writable() && l.State != StateInitialSync && l.State != StateNeedsAttention && l.LastFullScanAt != nil {
+	// Restored links must complete reconciliation before any write can leave
+	// the server, even if a member already reviewed the queued deletions.
+	reconciled := !l.HoldDeletes || (pulledOK && pr.fullListing && !partial && !pr.incomplete && pr.missingPending == 0)
+	if reconciled && l.Writable() && l.State != StateInitialSync && l.State != StateNeedsAttention && l.LastFullScanAt != nil {
 		pushed, perr = r.push(ctx)
 		if perr != nil {
 			if errors.Is(perr, context.DeadlineExceeded) {
@@ -261,6 +266,19 @@ func (r *runCtx) finishPull(ctx context.Context, pr pullResult) error {
 		return err
 	}
 	l.RemoteCursor = cursor
+	if pr.fullListing && pr.missingPending == 0 && l.State != StateNeedsAttention && l.HoldDeletes {
+		// Ordinary restored edits become individually reviewable only after a complete pull.
+		// Scheduling is still evaluated by the notification gate on every push.
+		if err := e.plainTx(ctx, l, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET hold_reason=CASE WHEN cardinality(confirm_ids)>0 THEN 'SCHED_REBASE' ELSE 'USER_REVIEW' END WHERE source_id=$1 AND status='held' AND op_hint='upsert' AND hold_reason IN ('RESTORE','MASS_DELETE') AND inflight_intent IS NULL`, l.ID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET hold_deletes=false WHERE id=$1`, l.ID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	if pr.fullListing {
 		now := e.now()
 		l.LastFullScanAt = &now
@@ -270,11 +288,6 @@ func (r *runCtx) finishPull(ctx context.Context, pr pullResult) error {
 		patch["confirm_missing"] = true
 	} else if l.statsBool("confirm_missing") || l.statsBool("force_full") {
 		patch["confirm_missing"], patch["force_full"] = nil, nil
-	}
-	// confirm_mass_delete 是一次性确认：本次运行（拉取 + 推送）结束即消费，
-	// 下一次批量删除必须重新确认，避免一个旧确认永久关闭删除熔断。
-	if l.statsBool("confirm_mass_delete") {
-		patch["confirm_mass_delete"] = nil
 	}
 	if pr.retryFull {
 		patch["force_full"] = true // 条目首次写失败：再做一次全量对账重试（二次失败即隔离，不再重试）

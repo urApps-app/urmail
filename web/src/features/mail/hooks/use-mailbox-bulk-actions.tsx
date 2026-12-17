@@ -60,10 +60,12 @@ export function useMailboxBulkActions({
     destructive: boolean;
     resolve: (choice: boolean) => void;
   } | null>(null);
+  const progress = useRef<AbortController | null>(null);
   const pending = useRef<((accepted: boolean) => void) | null>(null);
   useEffect(
     () => () => {
       pending.current?.(false);
+      progress.current?.abort();
     },
     [],
   );
@@ -76,13 +78,34 @@ export function useMailboxBulkActions({
     if (running.current) return;
     running.current = true;
     setBusy(true);
+    const controller = new AbortController();
+    progress.current = controller;
+    setStatus(t("webmail_next.scan_preparing"));
     try {
-      const selection = await prepareMailboxSelection(scope);
-      if (!selection.count) setStatus(t("webmail_next.bulk_no_matches"));
+      const selection = await prepareMailboxSelection(scope, {
+        signal: controller.signal,
+        onProgress: (checked, total) =>
+          setStatus(t("webmail_next.scan_progress", { checked, total })),
+      });
+      if (controller.signal.aborted) {
+        setStatus("");
+        return;
+      }
+      setStatus(!selection.count ? t("webmail_next.bulk_no_matches") : "");
       return selection;
-    } catch {
-      setStatus(t("webmail_next.bulk_prepare_error"));
+    } catch (error) {
+      setStatus(
+        controller.signal.aborted
+          ? ""
+          : t(
+              (error as { code?: string })?.code ===
+                "MAILBOX_SELECTION_TOO_LARGE"
+                ? "error.MAILBOX_SELECTION_TOO_LARGE"
+                : "webmail_next.bulk_prepare_error",
+            ),
+      );
     } finally {
+      progress.current = null;
       running.current = false;
       setBusy(false);
     }
@@ -380,6 +403,11 @@ export function useMailboxBulkActions({
           className="flex items-center gap-2 px-3 py-1 text-xs bg-[var(--um-surface-muted)]"
         >
           <span>{status}</span>
+          {busy && progress.current && (
+            <button type="button" onClick={() => progress.current?.abort()}>
+              {t("action.cancel")}
+            </button>
+          )}
           {undo && !busy && (
             <button
               type="button"

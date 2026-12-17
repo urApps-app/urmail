@@ -211,7 +211,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		}
 	}
 	if len(page) == 0 {
-		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset, Truncated: attachmentTruncated}, nil
+		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, NextCursor: next, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset, Truncated: attachmentTruncated}, nil
 	}
 	// Establish the risk before fetching the page: if counting fails, a
 	// successful subsequent page FETCH is required before degrading safely.
@@ -344,6 +344,10 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 
 // GetMessage FETCHes one UID and prefers text/plain + text/html body parts.
 func (c *imapConn) GetMessage(ctx context.Context, folder string, uid uint32) (*Message, error) {
+	return c.getMessage(ctx, folder, uid, nil)
+}
+
+func (c *imapConn) getMessage(ctx context.Context, folder string, uid uint32, parts *[]OutgoingAttachment) (*Message, error) {
 	if uid == 0 {
 		return nil, fmt.Errorf("invalid uid")
 	}
@@ -361,9 +365,28 @@ func (c *imapConn) GetMessage(ctx context.Context, folder string, uid uint32) (*
 	if err != nil {
 		return nil, err
 	}
+	if parts != nil {
+		// A reading preview may salvage malformed address lists. Delivery
+		// must never silently drop a malformed recipient or a repeated header.
+		parsed, e := mail.ReadMessage(bytes.NewReader(rawBody))
+		if e != nil {
+			return nil, e
+		}
+		for _, key := range []string{"To", "Cc", "Bcc"} {
+			fields := parsed.Header[key]
+			if len(fields) > 1 {
+				return nil, fmt.Errorf("duplicate %s header", key)
+			}
+			if len(fields) == 1 && strings.TrimSpace(fields[0]) != "" {
+				if _, e = mail.ParseAddressList(fields[0]); e != nil {
+					return nil, fmt.Errorf("invalid %s header", key)
+				}
+			}
+		}
+	}
 	msg := &Message{MessageSummary: summaries[0], UIDValidity: c.selectedUIDValidity, Attachments: []AttachmentMeta{}}
 	if len(rawBody) > 0 {
-		text, html, atts, parseErr := parseMIMEBodyStrict(rawBody)
+		text, html, atts, parseErr := parseMIMEBodyWithParts(rawBody, parts)
 		if parseErr != nil {
 			return nil, parseErr
 		}

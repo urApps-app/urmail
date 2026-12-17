@@ -149,11 +149,17 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const { data: overviewData, error: overviewError } = useQuery({
+  const {
+    data: overviewData,
+    error: overviewError,
+    isStale: overviewStale,
+    refetch: refreshOverview,
+  } = useQuery({
     queryKey: consoleQueryKeys.overview,
     queryFn: ({ signal }) =>
       request<ConsoleThemeOverview>("/api/v1/console/overview", { signal }),
     staleTime: 60_000,
+    refetchInterval: 45_000,
     retry: false,
   });
 
@@ -177,6 +183,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   const healthStatus: ConsoleHealthStatus = useMemo(() => {
     if (
       publicStatus.quarantined ||
+      publicStatus.failure ||
       overviewData?.platform?.quarantined ||
       overviewData?.platform?.db_ok === false ||
       overviewData?.platform?.agent?.status === "degraded" ||
@@ -186,6 +193,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       return "error";
     }
     if (
+      publicStatus.workersHeld ||
       overviewData?.platform?.workers_held ||
       overviewData?.platform?.agent?.status === "pending" ||
       (overviewData?.health?.certificates?.expiring_30d ?? 0) > 0 ||
@@ -193,8 +201,31 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     ) {
       return "degraded";
     }
+    if (mfaRequiredForConsole) return "mfa";
+    if (
+      overviewError instanceof ApiRequestError &&
+      [401, 403].includes(overviewError.status)
+    )
+      return "restricted";
+    if (
+      !publicStatus.complete ||
+      publicStatus.error ||
+      overviewError ||
+      overviewStale ||
+      overviewData?.platform?.db_ok !== true ||
+      overviewData.platform.agent?.status !== "synced" ||
+      typeof overviewData.platform.quarantined !== "boolean" ||
+      typeof overviewData.platform.workers_held !== "boolean"
+    )
+      return "unknown";
     return "healthy";
-  }, [overviewData, publicStatus.quarantined]);
+  }, [
+    overviewData,
+    publicStatus,
+    overviewError,
+    overviewStale,
+    mfaRequiredForConsole,
+  ]);
 
   const navModel = useMemo(
     () =>
@@ -360,6 +391,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             breadcrumb={activeBreadcrumb}
             entityLabel={entityLabel}
             healthStatus={healthStatus}
+            onRetryHealth={() => {
+              publicStatus.retry();
+              void refreshOverview();
+            }}
             domainScope={domainScope}
             allowedDomainCount={allowedDomainIds.length}
             domains={domains}

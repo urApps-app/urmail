@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { useTranslation } from "react-i18next";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,9 @@ export function TrashPage() {
     await queryClient.invalidateQueries({ queryKey: ["workspace-trash"] });
     // 恢复后的日历 / 通讯录数据需要重新拉取。
     void queryClient.invalidateQueries({ queryKey: ["people-events"] });
+    void queryClient.invalidateQueries({
+      queryKey: workspaceKeys.events(scope),
+    });
     void queryClient.invalidateQueries({ queryKey: ["people-contacts"] });
     void queryClient.invalidateQueries({ queryKey: ["workspace-dav-sources"] });
   };
@@ -110,12 +114,24 @@ export function TrashPage() {
       restoreTrashItem(vars.item.kind, vars.item.id, vars.asCopy),
     onSuccess: async (res, vars) => {
       setRow(rowId(vars.item), undefined);
+      const destination = res.copied_to_default || res.relocated_to_default;
       toast.success(
-        res.recreated_upstream
-          ? t("workspace.trash.restored_upstream")
-          : res.copied_to_default || res.relocated_to_default
-            ? t("workspace.trash.restored_default")
-            : t("workspace.trash.restored"),
+        [
+          res.copied || vars.asCopy
+            ? t(
+                destination
+                  ? "workspace.trash.copied_default"
+                  : "workspace.trash.copied",
+              )
+            : t(
+                destination
+                  ? "workspace.trash.restored_default"
+                  : "workspace.trash.restored",
+              ),
+          res.recreated_upstream ? t("workspace.trash.restored_upstream") : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       await refresh();
     },

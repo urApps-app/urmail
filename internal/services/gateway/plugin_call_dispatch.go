@@ -459,13 +459,13 @@ func (h *pluginHostHandler) checkDelegated(ctx context.Context, ident PluginIden
 	// 对链接的有效 content_policy 复核一次；Store 未配置时保持既有行为。
 	if h.deps.Store != nil && len(granted) > 0 {
 		if link, linkErr := h.deps.Store.GetActiveMailboxLink(ctx, ident.PluginID, mailboxID); linkErr == nil && link.ID > 0 {
-			min := ContentPolicyNotifyOnly
+			requiredPolicy := ContentPolicyNotifyOnly
 			for _, s := range granted {
-				if mp := delegatedMinPolicy(s); contentPolicyRank(mp) > contentPolicyRank(min) {
-					min = mp
+				if mp := delegatedMinPolicy(s); contentPolicyRank(mp) > contentPolicyRank(requiredPolicy) {
+					requiredPolicy = mp
 				}
 			}
-			if prob := h.contentPolicyProblem(ctx, ident.PluginID, link.ContentPolicy, min); prob != nil {
+			if prob := h.contentPolicyProblem(ctx, ident.PluginID, link.ContentPolicy, requiredPolicy); prob != nil {
 				return nil, pluginCallErrorFromProblem(*prob)
 			}
 		}

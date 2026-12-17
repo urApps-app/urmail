@@ -14,6 +14,7 @@ import { initViewportTracking, viewportHeaders } from "./viewport-headers";
 import {
   getMailboxAddress,
   getMailboxToken,
+  getMailboxSessionGeneration,
   notifyMailboxSessionExpired,
   type MailboxSession,
 } from "./mailbox-session";
@@ -222,6 +223,7 @@ export async function mailboxRequest<T>(
   if (options.idempotencyKey)
     headers["Idempotency-Key"] = options.idempotencyKey;
   if (options.headers) Object.assign(headers, options.headers);
+  const requestGeneration = getMailboxSessionGeneration();
   const token = auth ? getMailboxToken() : null;
   if (token) headers.Authorization = `Bearer ${token}`;
   const csrf = getCSRFToken();
@@ -263,7 +265,7 @@ export async function mailboxRequest<T>(
       ) {
         // Single funnel: one dead session = one expiry broadcast, whatever
         // raced. The running UI stays alive; a banner offers re-login.
-        notifyMailboxSessionExpired(token);
+        notifyMailboxSessionExpired(token, requestGeneration);
       }
       const retryAfter = response.headers?.get?.("Retry-After");
       const retryAfterMs =
@@ -403,24 +405,47 @@ export function crossFolderSearch(
 export type MailboxSelectionAction =
   "read" | "unread" | "star" | "unstar" | "move" | "trash" | "expunge";
 
-export function prepareMailboxSelection(scope: {
-  folder?: string;
-  q?: string;
-  include_subfolders?: boolean;
-  empty_trash?: boolean;
-  conversation_ids?: string[];
-  conversation_revision?: number;
-  uid_validity?: number;
-  refs?: MessageRef[];
-  probe?: MessageRef;
-}) {
-  return mailboxRequest<{
-    token: string;
-    count: number;
-    trash_count: number;
-    contains_probe: boolean;
-    conversation_scope?: boolean;
-  }>("/api/v1/mailbox/selections", { method: "POST", body: scope });
+export async function prepareMailboxSelection(
+  scope: {
+    folder?: string;
+    q?: string;
+    include_subfolders?: boolean;
+    empty_trash?: boolean;
+    conversation_ids?: string[];
+    conversation_revision?: number;
+    uid_validity?: number;
+    refs?: MessageRef[];
+    probe?: MessageRef;
+  },
+  options?: {
+    signal?: AbortSignal;
+    onProgress?: (checked: number, total: number) => void;
+  },
+) {
+  type SelectionResponse =
+    | {
+        token: string;
+        count: number;
+        trash_count: number;
+        contains_probe: boolean;
+        conversation_scope?: boolean;
+      }
+    | { continue_scan: string; checked: number; total: number };
+  let body: typeof scope | { continue_scan: string } = scope;
+  for (;;) {
+    const response: SelectionResponse = await mailboxRequest<SelectionResponse>(
+      "/api/v1/mailbox/selections",
+      {
+        method: "POST",
+        body,
+        signal: options?.signal,
+      },
+    );
+    if (!("continue_scan" in response)) return response;
+    options?.onProgress?.(response.checked, response.total);
+    options?.signal?.throwIfAborted();
+    body = { continue_scan: response.continue_scan };
+  }
 }
 
 export function applyMailboxSelection(
@@ -814,13 +839,20 @@ export function scheduleSend(
 
 export function listScheduledSends(
   signal?: AbortSignal,
-  opts: { limit?: number; offset?: number } = {},
+  opts: {
+    limit?: number;
+    offset?: number;
+    group?: "active" | "history";
+    id?: number;
+  } = {},
 ) {
   const params = new URLSearchParams({
     limit: String(opts.limit ?? 50),
     offset: String(opts.offset ?? 0),
   });
-  return mailboxRequest<{ items: ScheduledSendItem[] }>(
+  if (opts.group) params.set("group", opts.group);
+  if (opts.id) params.set("id", String(opts.id));
+  return mailboxRequest<{ items: ScheduledSendItem[]; has_more?: boolean }>(
     `/api/v1/mailbox/scheduled-sends?${params}`,
     { signal },
   );
@@ -859,6 +891,7 @@ export async function fetchAttachmentAsOutgoing(
   uidValidity?: number,
   signal?: AbortSignal,
 ): Promise<OutgoingAttachment> {
+  const requestGeneration = getMailboxSessionGeneration();
   const token = getMailboxToken();
   const headers: Record<string, string> = {
     Accept: "*/*",
@@ -881,7 +914,7 @@ export async function fetchAttachmentAsOutgoing(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired(token);
+      notifyMailboxSessionExpired(token, requestGeneration);
     throw new ApiRequestError(response.status, parsed);
   }
   const buf = await response.arrayBuffer();
@@ -907,6 +940,7 @@ export async function fetchAttachmentBlob(
   partId: string,
   uidValidity?: number,
 ): Promise<Blob> {
+  const requestGeneration = getMailboxSessionGeneration();
   const token = getMailboxToken();
   const headers: Record<string, string> = {
     Accept: "*/*",
@@ -929,7 +963,7 @@ export async function fetchAttachmentBlob(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired(token);
+      notifyMailboxSessionExpired(token, requestGeneration);
     throw new ApiRequestError(response.status, parsed);
   }
   return response.blob();
@@ -1540,6 +1574,7 @@ export async function fetchMessageAsOutgoing(
   uidValidity: number,
   signal?: AbortSignal,
 ): Promise<OutgoingAttachment> {
+  const requestGeneration = getMailboxSessionGeneration();
   const token = getMailboxToken();
   const headers: Record<string, string> = {
     ...viewportHeaders(),
@@ -1566,7 +1601,7 @@ export async function fetchMessageAsOutgoing(
       };
     }
     if (isMailboxAuthError(response.status, parsed.error?.code))
-      notifyMailboxSessionExpired(token);
+      notifyMailboxSessionExpired(token, requestGeneration);
     throw new ApiRequestError(response.status, parsed);
   }
   if (!response.body) throw Error("ORIGINAL_MESSAGE_UNAVAILABLE");

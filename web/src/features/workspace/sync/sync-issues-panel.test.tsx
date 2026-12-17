@@ -112,6 +112,19 @@ function renderPanel() {
 beforeEach(() => {
   h.mailboxRequest.mockReset();
   h.mailboxRequest.mockImplementation(async (path: string) => {
+    if (path.endsWith("/preview"))
+      return {
+        digest: "reviewed",
+        count: 1,
+        source: "Work",
+        source_id: 5,
+        direction: "outbound",
+        collection_id: 9,
+        needs_reauth: true,
+        items: [
+          { id: 9, title: "Reviewed item", local_id: 72, may_notify: false },
+        ],
+      };
     const m = /issues\?kind=(\w+)/.exec(path);
     if (m) return { items: items[m[1] as keyof typeof items] ?? [] };
     return { ok: true };
@@ -183,12 +196,77 @@ describe("SyncIssuesPanel", () => {
     );
   });
 
+  it("confirms the displayed held deletion version and refreshes event and trash caches", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const issue = { ...items.held[0], reason: "SCHED_REBASE_DELETE" };
+    let version = 3;
+    h.mailboxRequest.mockImplementation(async (path: string) => {
+      if (path.includes("issues?kind=held"))
+        return {
+          items: [
+            { ...issue, undo_version: version },
+            { ...issue, id: "o10" },
+            { ...issue, id: "o11", reason: "SCHED_REBASE" },
+          ],
+        };
+      if (path.endsWith("/undo")) return { undone: true };
+      return { items: [] };
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SyncIssuesPanel sources={sources} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /tab_held/ }));
+    await screen.findByTestId("sync-issue-o9");
+    expect(screen.getByTestId("sync-issue-o10").textContent).toContain(
+      "restore_delete_unavailable",
+    );
+    expect(
+      screen.getByTestId("sync-issue-o11").querySelector("button"),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "workspace.sync.issues.restore_delete",
+      }),
+    );
+    expect(
+      h.mailboxRequest.mock.calls.some(([p]) => String(p).includes("/undo")),
+    ).toBe(false);
+    expect(screen.getByRole("dialog").textContent).toContain("Old event");
+    version = 4;
+    await client.invalidateQueries({ queryKey: ["workspace-sync-issues"] });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "workspace.sync.issues.restore_delete_confirm",
+      }),
+    );
+    await waitFor(() =>
+      expect(h.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/workspace/sync/outbox/9/undo",
+        { method: "POST", body: { undo_version: 3 } },
+      ),
+    );
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["people-events"] }),
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workspace-trash"] });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["workspace", "events", "me@example.com"],
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("held deletions require the password dialog before confirming", async () => {
     renderPanel();
     await screen.findByTestId("sync-issue-o12");
     fireEvent.click(screen.getByRole("tab", { name: /tab_held/ }));
     await screen.findByTestId("sync-issue-o9");
     fireEvent.click(screen.getByText("workspace.sync.issues.confirm_delete"));
+    await screen.findByText(/Reviewed item/);
     const pw = document.getElementById(
       "sync-held-password",
     ) as HTMLInputElement;
@@ -204,7 +282,7 @@ describe("SyncIssuesPanel", () => {
         "/api/v1/workspace/sync/issues/o9/confirm",
         expect.objectContaining({
           method: "POST",
-          body: { reauth_password: "hunter2" },
+          body: { digest: "reviewed", reauth_password: "hunter2" },
         }),
       ),
     );
@@ -248,6 +326,14 @@ describe("SyncIssuesPanel", () => {
               reason: "USER_REVIEW",
               detected_at: "2026-12-12T00:00:00Z",
             },
+            {
+              id: "o78",
+              kind: "held",
+              source_id: 2,
+              title: "Edit",
+              reason: "USER_REVIEW_EDIT",
+              detected_at: "2026-12-12T00:00:00Z",
+            },
           ],
         };
       }
@@ -256,6 +342,13 @@ describe("SyncIssuesPanel", () => {
     renderPanel();
     fireEvent.click(screen.getByRole("tab", { name: /tab_held/ }));
     const row = await screen.findByTestId("sync-issue-o77");
+    const edit = await screen.findByTestId("sync-issue-o78");
+    expect(edit.textContent).toContain(
+      "workspace.sync.issues.release_user_review",
+    );
+    expect(edit.textContent).not.toContain(
+      "workspace.sync.issues.keep_upstream",
+    );
     const releaseBtn = Array.from(row.querySelectorAll("button")).find(
       (b) => b.textContent === "workspace.sync.issues.release_user_review",
     );

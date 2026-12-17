@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -21,6 +22,7 @@ type Notification struct {
 	Mode           Mode       `json:"mode"`
 	RecipientCount int        `json:"recipient_count"`
 	OutboxID       int64      `json:"outbox_id,omitempty"`
+	UndoVersion    int64      `json:"undo_version,omitempty"`
 	UndoUntil      *time.Time `json:"undo_until,omitempty"`
 }
 
@@ -39,18 +41,20 @@ type planRecipient struct {
 
 // notifyPlan 是 sync_outbox.notify_plan 的形状（C.5 登记）。
 type notifyPlan struct {
-	V            int             `json:"v"`
-	Mode         string          `json:"mode"`
-	Sender       string          `json:"sender,omitempty"`
-	Scope        string          `json:"scope,omitempty"`
-	Digest       string          `json:"recipients_digest"`
-	Participants []string        `json:"ph"`
-	Significant  bool            `json:"significant"`
-	Count        int             `json:"recipient_count"`
-	Recipients   []planRecipient `json:"recipients,omitempty"`
-	Cred         string          `json:"cred,omitempty"`
-	PartStat     string          `json:"ps,omitempty"`  // REPLY：本人答复（rsvp / 删除 = declined）
-	Rid          string          `json:"rid,omitempty"` // REPLY / 单实例：实例 RECURRENCE-ID
+	V               int             `json:"v"`
+	Withdrawn       bool            `json:"withdrawn,omitempty"`
+	DispatchStarted bool            `json:"dispatch_started,omitempty"`
+	Mode            string          `json:"mode"`
+	Sender          string          `json:"sender,omitempty"`
+	Scope           string          `json:"scope,omitempty"`
+	Digest          string          `json:"recipients_digest"`
+	Participants    []string        `json:"ph"`
+	Significant     bool            `json:"significant"`
+	Count           int             `json:"recipient_count"`
+	Recipients      []planRecipient `json:"recipients,omitempty"`
+	Cred            string          `json:"cred,omitempty"`
+	PartStat        string          `json:"ps,omitempty"`  // REPLY：本人答复（rsvp / 删除 = declined）
+	Rid             string          `json:"rid,omitempty"` // REPLY / 单实例：实例 RECURRENCE-ID
 }
 
 func uidHash(uid string) []byte {
@@ -94,12 +98,36 @@ func (c *Consumed) Record(ctx context.Context, tx pgx.Tx, i int, written store.M
 	// 出站项由捕获触发器在同一次写入里入队；撤销窗口 = not_before。
 	var outboxID int64
 	var notBefore time.Time
-	err := tx.QueryRow(ctx, `SELECT id, not_before FROM workspace.sync_outbox
-		WHERE source_id = $1 AND kind = 'calendar' AND local_id = $2`, e.link.ID, written.ID).Scan(&outboxID, &notBefore)
+	var ids []int64
+	var hold string
+	var inFlight bool
+	err := tx.QueryRow(ctx, `SELECT id, dirty_gen, not_before,confirm_ids,hold_reason,inflight_intent IS NOT NULL FROM workspace.sync_outbox
+		WHERE source_id = $1 AND kind = 'calendar' AND local_id = $2 AND local_version=$3 FOR UPDATE`, e.link.ID, written.ID, written.Version).Scan(&outboxID, &n.UndoVersion, &notBefore, &ids, &hold, &inFlight)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return n, nil
 	}
 	if err != nil {
+		return Notification{}, wrapInternal(err)
+	}
+	// A newly confirmed change may replace a withdrawn plan, but never reuse
+	// its recipients, credentials, original receipt or remote intent.
+	unpublished := false
+	if hold == "SCHED_REBASE" {
+		if inFlight {
+			return Notification{}, errWith(synctypes.CodeSyncItemLocked, "lock_reason", "SCHED_REBASE")
+		}
+		var err error
+		unpublished, err = c.reconfirmHeld(ctx, tx, written, outboxID, e.link.ID, ids, confirm)
+		if err != nil {
+			return Notification{}, err
+		}
+	} else if !slices.Contains(ids, confirm) {
+		// Capture caps the audit list. Never acknowledge an intent that was
+		// truncated off that list: the whole write must roll back.
+		return Notification{}, errWith(synctypes.CodeSyncItemLocked)
+	}
+	// Bind each member of a split to the generation written by this transaction.
+	if _, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan=notify_plan||jsonb_build_object('undo_gen',$2::bigint,'unpublished',$3::bool) WHERE id=$1`, confirm, n.UndoVersion, unpublished); err != nil {
 		return Notification{}, wrapInternal(err)
 	}
 	n.OutboxID = outboxID
@@ -142,7 +170,10 @@ func (c *Consumed) writePlan(ctx context.Context, tx pgx.Tx, i int, extra Record
 	if e.mode == ModeClient { // 只有 urMail 自己发信才需要后台凭据；server / none 模式绝不暂存口令
 		plan.Cred = extra.SealedCredential
 	}
-	enc, _ := json.Marshal(plan) //nolint:gosec // G117: Cred holds an already-sealed ciphertext stored transiently in DB notify_plan.
+	enc, err := json.Marshal(plan) // #nosec G117 -- schedExtra already encrypted the client credential. This plan is transient and never returned or logged.
+	if err != nil {
+		return wrapInternal(err)
+	}
 	if _, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan = $2::jsonb WHERE id = $1`, confirm, string(enc)); err != nil {
 		return wrapInternal(err)
 	}
@@ -160,8 +191,23 @@ func (s *Service) CancelNotifications(ctx context.Context, tx pgx.Tx, owner sync
 	if err != nil {
 		return 0, wrapInternal(err)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan = notify_plan - 'recipients' - 'cred'
+	// A dispatcher reserves delivery before releasing the planned ledger
+	// locks. A failed cancellation rolls back the ledger change as well.
+	var started bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace.sync_confirmations
+	  WHERE tenant_id=$1 AND mailbox_id=$2 AND id=ANY($3) AND notify_plan->>'dispatch_started'='true')`, owner.TenantID, owner.MailboxID, confirmIDs).Scan(&started); err != nil {
+		return 0, wrapInternal(err)
+	}
+	if started {
+		return 0, synctypes.ErrUndoExpired
+	}
+	if _, err = tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan = (notify_plan - 'recipients' - 'cred') || '{"withdrawn":true}'::jsonb
 		WHERE tenant_id = $1 AND mailbox_id = $2 AND id = ANY($3) AND notify_plan IS NOT NULL`, owner.TenantID, owner.MailboxID, confirmIDs); err != nil {
+		return 0, wrapInternal(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='held',hold_reason='SCHED_REBASE'
+	 WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='calendar' AND status='pending' AND confirm_ids && $3::bigint[]`,
+		owner.TenantID, owner.MailboxID, confirmIDs); err != nil {
 		return 0, wrapInternal(err)
 	}
 	if n := int(tag.RowsAffected()); n > 0 {
@@ -195,4 +241,32 @@ func (s *Service) LedgerStatuses(ctx context.Context, tenantID, mailboxID int64,
 		out[st] = n
 	}
 	return out, rows.Err()
+}
+
+// Reconfirmation is part of the same transaction as the member edit. The
+// previous queue entry stays held if the preview is stale or recovery is active.
+func (c *Consumed) reconfirmHeld(ctx context.Context, tx pgx.Tx, written store.MailboxEvents, outboxID, source int64, ids []int64, confirm int64) (bool, error) {
+	old := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return id == confirm })
+	owner := synctypes.Owner{TenantID: c.session.TenantID, MailboxID: c.session.MailboxID}
+	var unpublished bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace.sync_confirmations
+ WHERE tenant_id=$1 AND mailbox_id=$2 AND source_id=$3 AND id=ANY($4) AND event_uid=$5 AND (op='create' OR notify_plan->>'unpublished'='true'))
+ AND NOT EXISTS(SELECT 1 FROM workspace.dav_source_items WHERE source_id=$3 AND resource_id=$6 AND item_state NOT IN ('pending_create','deleted'))`,
+		owner.TenantID, owner.MailboxID, source, old, written.Uid, written.ID).Scan(&unpublished); err != nil {
+		return false, wrapInternal(err)
+	}
+	if _, err := c.svc.CancelNotifications(ctx, tx, owner, old); err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox o SET status='pending',hold_reason='',confirm_ids=ARRAY[$2]::bigint[],attempts=0,next_attempt_at=now(),last_error_code='',idempotency_key=gen_random_uuid()
+ WHERE o.id=$1 AND o.status='held' AND o.hold_reason='SCHED_REBASE' AND o.inflight_intent IS NULL
+ AND EXISTS(SELECT 1 FROM workspace.dav_sources s WHERE s.id=o.source_id AND s.revoked_at IS NULL AND s.direction<>'pull'
+ AND s.sync_state IN ('active','degraded') AND NOT s.hold_deletes)`, outboxID, confirm)
+	if err != nil {
+		return false, wrapInternal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return false, errWith(synctypes.CodeSyncItemLocked)
+	}
+	return unpublished, nil
 }

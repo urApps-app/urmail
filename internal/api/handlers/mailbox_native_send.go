@@ -11,6 +11,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/bushixiucai/urmail/internal/db"
@@ -156,7 +157,10 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	to, cc, bcc := cleanAddrs(req.To), cleanAddrs(req.Cc), cleanAddrs(req.Bcc)
+	to, cc, bcc, ok := parseRecipientFields(c, req.To, req.Cc, req.Bcc)
+	if !ok {
+		return
+	}
 	if len(to)+len(cc)+len(bcc) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || len(req.Attachments) > maxSendAttachments {
 		authError(c, 400, "INVALID_PARAMS")
 		return
@@ -382,6 +386,32 @@ func recordRecentRecipients(ctx context.Context, q recentRecipientRecorder, tena
 			log.Printf("urmail: recent recipient upsert failed tenant=%d mailbox=%d err=%v", tenantID, mailboxID, err)
 		}
 	}
+}
+
+// parseRecipientFields validates the whole envelope before any side effect.
+// A bad chip must never silently shrink the delivery list.
+func parseRecipientFields(c *gin.Context, to, cc, bcc []string) ([]string, []string, []string, bool) {
+	var result [3][]string
+	for i, group := range [][]string{to, cc, bcc} {
+		seen := map[string]bool{}
+		for j, raw := range group {
+			var addr *mail.Address
+			var err error
+			if len(raw) <= 998 && strings.IndexFunc(raw, unicode.IsControl) < 0 {
+				addr, err = mail.ParseAddress(strings.TrimSpace(raw))
+			}
+			if err != nil || addr == nil || len(cleanAddrs([]string{addr.Address})) != 1 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_RECIPIENT", "message": "error.INVALID_RECIPIENT", "params": gin.H{"field": []string{"to", "cc", "bcc"}[i], "index": j + 1}}})
+				return nil, nil, nil, false
+			}
+			value := strings.ToLower(addr.Address)
+			if !seen[value] {
+				result[i] = append(result[i], value)
+				seen[value] = true
+			}
+		}
+	}
+	return result[0], result[1], result[2], true
 }
 
 func cleanAddrs(in []string) []string {

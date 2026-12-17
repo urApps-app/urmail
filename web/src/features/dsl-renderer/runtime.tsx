@@ -392,7 +392,7 @@ export function DslRuntimeProvider({
       }
       return true;
     },
-    [askConfirm, openExternal, reload, resolve, scope, t],
+    [askConfirm, openExternal, refresh, reload, resolve, scope, t],
   );
 
   const runtime = useMemo<DslRuntime>(

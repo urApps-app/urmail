@@ -36,6 +36,12 @@ export function ConsoleTabs<T extends string = string>({
 }: ConsoleTabsProps<T>) {
   const { t } = useTranslation();
   const visible = tabs.filter((tab) => !tab.hidden);
+  const [focus, setFocus] = useState<T | null>(null);
+  const selected = visible.some((tab) => tab.id === value)
+    ? value
+    : visible[0]?.id;
+  const stop = visible.some((tab) => tab.id === focus) ? focus : selected;
+  const layoutKey = JSON.stringify(visible.map((tab) => tab.id));
   const navRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const [indicator, setIndicator] = useState<{
@@ -65,18 +71,32 @@ export function ConsoleTabs<T extends string = string>({
     measureIndicator();
     const navEl = navRef.current;
     if (!navEl) return;
-    const onResize = () => measureIndicator();
+    let mounted = true;
+    const onResize = () => {
+      if (!mounted) return;
+      measureIndicator();
+      const focused = document.activeElement;
+      const tab =
+        focused instanceof HTMLButtonElement && navEl.contains(focused)
+          ? focused
+          : tabRefs.current.get(value);
+      tab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    onResize();
+    void document.fonts?.ready.then(onResize);
     window.addEventListener("resize", onResize);
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(onResize);
       observer.observe(navEl);
+      for (const el of tabRefs.current.values()) if (el) observer.observe(el);
     }
     return () => {
+      mounted = false;
       window.removeEventListener("resize", onResize);
       observer?.disconnect();
     };
-  }, [measureIndicator, visible.length]);
+  }, [measureIndicator, layoutKey, value]);
 
   if (visible.length === 0) return null;
 
@@ -92,19 +112,46 @@ export function ConsoleTabs<T extends string = string>({
         className="relative flex items-center gap-1 -mb-px overflow-x-auto"
         aria-label={ariaLabel ?? t("console.tabs_aria")}
         role="tablist"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget))
+            setFocus(null);
+        }}
       >
-        {visible.map((tab) => {
+        {visible.map((tab, index) => {
           const Icon = tab.icon;
           const active = tab.id === value;
           return (
             <button
               key={tab.id}
               ref={(el) => {
-                tabRefs.current.set(tab.id, el);
+                if (el) tabRefs.current.set(tab.id, el);
+                else tabRefs.current.delete(tab.id);
               }}
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={tab.id === stop ? 0 : -1}
+              onFocus={(event) => {
+                setFocus(tab.id);
+                event.currentTarget.scrollIntoView?.({
+                  inline: "nearest",
+                  block: "nearest",
+                });
+              }}
+              onKeyDown={(event) => {
+                const n = visible.length;
+                const target = (
+                  {
+                    ArrowRight: (index + 1) % n,
+                    ArrowLeft: (index + n - 1) % n,
+                    Home: 0,
+                    End: n - 1,
+                  } as Record<string, number>
+                )[event.key];
+                if (typeof target !== "number") return;
+                event.preventDefault();
+                tabRefs.current.get(visible[target].id)?.focus();
+              }}
               onClick={() => onChange(tab.id)}
               className={cn(
                 "relative inline-flex min-h-11 md:min-h-0 items-center gap-2 px-3 py-2.5 text-sm border-b-2 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t-md console-press",
@@ -146,7 +193,7 @@ export function ConsoleTabs<T extends string = string>({
             aria-hidden="true"
             className="console-tabs-indicator"
             style={{
-              transform: `translateX(${indicator.left}px)`,
+              left: `${indicator.left}px`,
               width: `${indicator.width}px`,
             }}
           />

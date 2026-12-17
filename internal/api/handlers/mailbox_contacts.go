@@ -749,6 +749,7 @@ func (h MailboxContactsHandler) DeleteContact(c *gin.Context) {
 	// 被可写链路覆盖的联系人：返回撤销入口（outbox_id / undo_until，与日程删除同形）。
 	if u, uerr := sched.LookupDeleteUndo(c.Request.Context(), h.Pool, "contacts", p.TenantID, p.MailboxID, id); uerr == nil && u != nil {
 		out["outbox_id"] = u.OutboxID
+		out["undo_version"] = u.UndoVersion
 		if u.UndoUntil != nil {
 			out["undo_until"] = u.UndoUntil
 		}

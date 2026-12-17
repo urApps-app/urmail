@@ -45,7 +45,6 @@ import {
 } from "@/features/mailbox/mailbox-people-api";
 import {
   addDaysLocal,
-  addDaysToDateKey,
   addMonthsLocal,
   type CalendarOccurrence,
   type CalendarViewMode,
@@ -87,7 +86,6 @@ import {
   CalendarRecurrencePrompt,
   type RecurrenceScope,
 } from "./calendar-recurrence-prompt";
-import { parseRRule, serializeRRule } from "./rrule";
 
 interface WebmailCalendarWorkspaceProps {
   onBackToMail: () => void;
@@ -266,10 +264,18 @@ function WebmailCalendarWorkspaceDefault({
         signal,
       }),
     initialPageParam: 0,
-    getNextPageParam: (last) => last.next_cursor || undefined,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    getNextPageParam: (last, _pages, cursor, cursors) =>
+      last.events.length > 0 &&
+      last.next_cursor > cursor &&
+      !cursors.includes(last.next_cursor)
+        ? last.next_cursor
+        : undefined,
   });
 
-  const hasNextPage = eventsQuery.hasNextPage;
+  const hasNextPage = eventsQuery.hasNextPage && !eventsQuery.isError;
   const isFetchingNextPage = eventsQuery.isFetchingNextPage;
   const fetchNextPage = eventsQuery.fetchNextPage;
   useEffect(() => {
@@ -446,14 +452,7 @@ function WebmailCalendarWorkspaceDefault({
       try {
         const ev = occ.event;
         const attendeeEmails = (ev.attendees ?? []).map((a) => a.email);
-        if (
-          scope === "following" &&
-          occ.isRecurring &&
-          ev.sync &&
-          occ.startMs > Date.parse(ev.starts_at)
-        ) {
-          // 可写来源上的日历：一次提交「此次及之后」，由服务端截断旧系列并新建后续系列（只经一次确认）；
-          // 编辑结果不携带 recurrence_overrides。
+        if (scope === "following" && occ.isRecurring) {
           await savePeopleEvent(
             {
               ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
@@ -477,58 +476,6 @@ function WebmailCalendarWorkspaceDefault({
           setNotice(t("webmail_next.calendar_rescheduled"));
           return;
         }
-        if (scope === "following" && occ.isRecurring) {
-          const evStartMs = Date.parse(ev.starts_at);
-          if (occ.startMs > evStartMs) {
-            const parsedRule = parseRRule(ev.rrule ?? "");
-            if (parsedRule.freq && parsedRule.freq !== "CUSTOM") {
-              const prevDayKey = addDaysToDateKey(
-                formatLocalDateKey(new Date(occ.startMs)),
-                -1,
-              );
-              const truncatedRule = serializeRRule({
-                ...parsedRule,
-                endMode: "until",
-                untilDate: prevDayKey,
-              });
-              await savePeopleEvent(
-                {
-                  ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
-                  summary: ev.summary,
-                  description: ev.description ?? "",
-                  location: ev.location ?? "",
-                  starts_at: ev.starts_at,
-                  ends_at: ev.ends_at,
-                  all_day: ev.all_day,
-                  timezone: ev.timezone || "UTC",
-                  status: ev.status || "confirmed",
-                  rrule: truncatedRule,
-                  attendees: attendeeEmails,
-                  ...(ev.reminders ? { reminders: ev.reminders } : {}),
-                },
-                ev,
-              );
-              await savePeopleEvent({
-                ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
-                summary: occ.summary,
-                description: occ.description,
-                location: occ.location,
-                starts_at: new Date(newStartMs).toISOString(),
-                ends_at: new Date(newEndMs).toISOString(),
-                all_day: occ.allDay,
-                timezone: ev.timezone || "UTC",
-                status: occ.status || ev.status || "confirmed",
-                rrule: ev.rrule ?? "",
-                attendees: attendeeEmails,
-                ...(ev.reminders ? { reminders: ev.reminders } : {}),
-              });
-              await refreshEvents();
-              setNotice(t("webmail_next.calendar_rescheduled"));
-              return;
-            }
-          }
-        }
-
         if (scope === "single" && occ.isRecurring) {
           await savePeopleEvent(
             {
@@ -751,7 +698,17 @@ function WebmailCalendarWorkspaceDefault({
       } else {
         setModalTarget({
           mode: "edit",
-          event: action.occ.event,
+          event:
+            scope === "following"
+              ? {
+                  ...action.occ.event,
+                  starts_at: action.occ.startsAt,
+                  ends_at: action.occ.endsAt,
+                }
+              : action.occ.event,
+          ...(scope === "following"
+            ? { followingId: action.occ.recurrenceId || action.occ.startsAt }
+            : {}),
         });
       }
       return;
@@ -762,43 +719,34 @@ function WebmailCalendarWorkspaceDefault({
       setBusy(true);
       setError("");
       try {
+        const rid = action.occ.recurrenceId || action.occ.startsAt;
         if (
           scope === "following" &&
-          action.occ.startMs > Date.parse(action.occ.event.starts_at)
+          Date.parse(rid) !== Date.parse(action.occ.event.starts_at)
         ) {
           const ev = action.occ.event;
-          const parsedRule = parseRRule(ev.rrule ?? "");
-          if (parsedRule.freq && parsedRule.freq !== "CUSTOM") {
-            const prevDayKey = addDaysToDateKey(
-              formatLocalDateKey(new Date(action.occ.startMs)),
-              -1,
-            );
-            const truncatedRule = serializeRRule({
-              ...parsedRule,
-              endMode: "until",
-              untilDate: prevDayKey,
-            });
-            await savePeopleEvent(
-              {
-                ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
-                summary: ev.summary,
-                description: ev.description ?? "",
-                location: ev.location ?? "",
-                starts_at: ev.starts_at,
-                ends_at: ev.ends_at,
-                all_day: ev.all_day,
-                timezone: ev.timezone || "UTC",
-                status: ev.status || "confirmed",
-                rrule: truncatedRule,
-                attendees: (ev.attendees ?? []).map((a) => a.email),
-                ...(ev.reminders ? { reminders: ev.reminders } : {}),
-              },
-              ev,
-            );
-            await refreshEvents();
-            setNotice(t("webmail_next.calendar_deleted"));
-            return;
-          }
+          await savePeopleEvent(
+            {
+              ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+              summary: ev.summary,
+              description: ev.description ?? "",
+              location: ev.location ?? "",
+              starts_at: ev.starts_at,
+              ends_at: ev.ends_at,
+              all_day: ev.all_day,
+              timezone: ev.timezone || "UTC",
+              status: ev.status || "confirmed",
+              rrule: ev.rrule || "",
+              truncate_from: rid,
+              scope: "all",
+              attendees: (ev.attendees ?? []).map((a) => a.email),
+              ...(ev.reminders ? { reminders: ev.reminders } : {}),
+            },
+            ev,
+          );
+          await refreshEvents();
+          setNotice(t("webmail_next.calendar_deleted"));
+          return;
         }
         await deletePeopleEvent(
           action.occ.event,
@@ -1094,6 +1042,11 @@ function WebmailCalendarWorkspaceDefault({
             className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-4 py-1.5 text-xs"
           >
             <div className="min-w-0 flex-1">
+              {eventsQuery.isFetchNextPageError && (
+                <Button type="button" onClick={() => void fetchNextPage()}>
+                  {t("action.retry")}
+                </Button>
+              )}
               {(error || eventsQuery.error || calendarsQuery.error) && (
                 <span role="alert" className="text-[var(--um-danger-text)]">
                   {error || apiError(eventsQuery.error || calendarsQuery.error)}
@@ -1315,6 +1268,11 @@ function WebmailCalendarWorkspaceDefault({
         {/* Recurring Instance Scope Prompt */}
         <CalendarRecurrencePrompt
           open={Boolean(pendingRecurrence)}
+          allowFollowing={
+            !["attendee", "foreign"].includes(
+              pendingRecurrence?.occ.event.sync?.class ?? "",
+            )
+          }
           mode={pendingRecurrence?.kind === "delete" ? "delete" : "edit"}
           summary={pendingRecurrence?.occ.summary ?? ""}
           onSelect={(scope) => void handleRecurrenceChoice(scope)}

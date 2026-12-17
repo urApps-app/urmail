@@ -1,6 +1,7 @@
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,9 +36,11 @@ import {
   actOnSyncIssue,
   keepUpstreamOutbox,
   listSyncIssues,
+  previewSyncDeletes,
   releaseUserReviewOutbox,
   resendNotification,
   syncIssuesKey,
+  undoOutbox,
 } from "./sync-api";
 import { SyncConfirmProvider } from "./sync-confirm-provider";
 import {
@@ -71,6 +75,8 @@ const SNAPSHOT_FIELDS: Array<[string, string]> = [
   ["display_name", "workspace.sync.field.display_name"],
 ];
 
+type HeldDelete = { id: number; version: number; title: string };
+
 type RowIssue = SyncIssue & {
   loser?: "local" | "remote";
   snapshot?: Record<string, unknown>;
@@ -98,6 +104,7 @@ function IssueRow({
   busy,
   onAction,
   onConfirmHeld,
+  onRestoreDelete,
   onUserReview,
   onResend,
 }: {
@@ -106,6 +113,7 @@ function IssueRow({
   busy: boolean;
   onAction: (issue: RowIssue, action: SyncIssueAction) => void;
   onConfirmHeld: (issue: RowIssue) => void;
+  onRestoreDelete: (target: HeldDelete) => void;
   onUserReview: (outboxId: number, mode: "release" | "keep-upstream") => void;
   onResend: (issue: RowIssue) => void;
 }) {
@@ -247,7 +255,46 @@ function IssueRow({
           {issue.kind === "held" &&
             (() => {
               const outboxId = parseOutboxIssueId(issue.id);
-              if (issue.reason === "USER_REVIEW" && outboxId !== null) {
+              if (issue.reason === "SCHED_REBASE_DELETE") {
+                const version = issue.undo_version;
+                if (
+                  !version ||
+                  !Number.isSafeInteger(version) ||
+                  version < 1 ||
+                  !outboxId ||
+                  !Number.isSafeInteger(outboxId)
+                )
+                  return (
+                    <p className="text-xs text-[var(--um-ink-secondary)]">
+                      {t("workspace.sync.issues.restore_delete_unavailable")}
+                    </p>
+                  );
+                return (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className={wsBtnSecondarySm}
+                    disabled={busy}
+                    onClick={() =>
+                      onRestoreDelete({
+                        id: outboxId,
+                        version,
+                        title:
+                          safeText(issue.title, 160) ||
+                          t("workspace.sync.issues.untitled"),
+                      })
+                    }
+                  >
+                    {t("workspace.sync.issues.restore_delete")}
+                  </Button>
+                );
+              }
+              if (
+                (issue.reason === "USER_REVIEW" ||
+                  issue.reason === "USER_REVIEW_EDIT") &&
+                outboxId !== null
+              ) {
                 return (
                   <>
                     <Button
@@ -260,19 +307,30 @@ function IssueRow({
                     >
                       {t("workspace.sync.issues.release_user_review")}
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className={wsBtnSecondarySm}
-                      disabled={busy}
-                      onClick={() => onUserReview(outboxId, "keep-upstream")}
-                    >
-                      {t("workspace.sync.issues.keep_upstream")}
-                    </Button>
+                    {issue.reason === "USER_REVIEW" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className={wsBtnSecondarySm}
+                        disabled={busy}
+                        onClick={() => onUserReview(outboxId, "keep-upstream")}
+                      >
+                        {t("workspace.sync.issues.keep_upstream")}
+                      </Button>
+                    )}
                   </>
                 );
               }
+              if (
+                ![
+                  "MASS_DELETE",
+                  "MASS_DELETE_HOLD",
+                  "REMOTE_MASS_DELETE",
+                  "RESTORE",
+                ].includes(issue.reason ?? "")
+              )
+                return null;
               return (
                 <>
                   <Button
@@ -285,16 +343,18 @@ function IssueRow({
                   >
                     {t("workspace.sync.issues.confirm_delete")}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className={wsBtnSecondarySm}
-                    disabled={busy}
-                    onClick={() => onAction(issue, "dismiss")}
-                  >
-                    {t("workspace.sync.issues.abandon_restore")}
-                  </Button>
+                  {issue.reason !== "REMOTE_MASS_DELETE" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className={wsBtnSecondarySm}
+                      disabled={busy}
+                      onClick={() => onAction(issue, "dismiss")}
+                    >
+                      {t("workspace.sync.issues.abandon_restore")}
+                    </Button>
+                  )}
                 </>
               );
             })()}
@@ -328,10 +388,28 @@ function HeldConfirmDialog({
   busy: boolean;
   error: string | null;
   onCancel: () => void;
-  onConfirm: (password: string) => void;
+  onConfirm: (password: string, digest: string) => void;
 }) {
   const { t } = useTranslation();
   const [password, setPassword] = useState("");
+  const preview = useQuery({
+    queryKey: ["sync-delete-preview", getMailboxAddress(), issue?.id],
+    queryFn: ({ signal }) => previewSyncDeletes(issue!.id, signal),
+    enabled: !!issue,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const batch = preview.data;
+  const ready =
+    !!batch?.digest &&
+    batch.count > 0 &&
+    batch.items.length === batch.count &&
+    batch.source_id === issue?.source_id &&
+    !preview.isFetching &&
+    !preview.isError;
+
   return (
     <Dialog
       open={issue !== null}
@@ -343,7 +421,10 @@ function HeldConfirmDialog({
       }}
     >
       <DialogContent
-        className={cn(wsDialogContent, "ws-modal-in max-w-md")}
+        className={cn(
+          wsDialogContent,
+          "ws-modal-in max-w-md max-h-[90dvh] overflow-y-auto",
+        )}
         data-testid="sync-held-dialog"
       >
         <DialogHeader>
@@ -352,19 +433,59 @@ function HeldConfirmDialog({
             {t("workspace.sync.issues.held_description")}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-1.5">
-          <Label htmlFor="sync-held-password" className="text-[13px]">
-            {t("workspace.sync.issues.held_password")}
-          </Label>
-          <Input
-            id="sync-held-password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            className={wsInput}
-          />
-        </div>
+        {ready && batch ? (
+          <div>
+            <p className="text-sm font-medium">
+              {t(
+                batch.direction === "inbound"
+                  ? "workspace.sync.issues.delete_inbound"
+                  : "workspace.sync.issues.delete_outbound",
+                {
+                  source: batch.source,
+                  sourceId: batch.source_id,
+                  collection: batch.collection_id,
+                  count: batch.count,
+                },
+              )}
+            </p>
+            <ol
+              className="mt-2 max-h-[32dvh] list-decimal overflow-y-auto pl-6 text-sm"
+              tabIndex={0}
+            >
+              {batch.items.map((item) => (
+                <li className="break-words" key={item.id}>
+                  {item.title} #{item.local_id}{" "}
+                  {item.may_notify && (
+                    <strong>{t("workspace.sync.issues.delete_notify")}</strong>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : (
+          <p role="status">
+            {t(
+              preview.isFetching
+                ? "workspace.sync.issues.review_loading"
+                : "workspace.sync.issues.review_stale",
+            )}
+          </p>
+        )}
+        {ready && batch?.needs_reauth && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="sync-held-password" className="text-[13px]">
+              {t("workspace.sync.issues.held_password")}
+            </Label>
+            <Input
+              id="sync-held-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className={wsInput}
+            />
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-xs text-[var(--um-danger-text)]">
             {error}
@@ -387,11 +508,12 @@ function HeldConfirmDialog({
             type="button"
             variant="destructive"
             className={wsBtnDanger}
-            disabled={busy}
+            disabled={busy || !ready || (batch?.needs_reauth && !password)}
             onClick={() => {
+              if (!ready || !batch) return;
               const value = password;
               setPassword("");
-              onConfirm(value);
+              onConfirm(value, batch.digest);
             }}
           >
             {t("workspace.sync.issues.confirm_delete")}
@@ -409,6 +531,7 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
   const scope = (getMailboxAddress() ?? "").toLowerCase();
   const [tab, setTab] = useState<SyncIssueKind>("failed");
   const [heldTarget, setHeldTarget] = useState<RowIssue | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<HeldDelete | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const issues = useQuery({
@@ -441,18 +564,46 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
       issue: RowIssue;
       action: SyncIssueAction;
       password?: string;
+      digest?: string;
     }) =>
       actOnSyncIssue(
         vars.issue.id,
         vars.action,
-        vars.password ? { reauth_password: vars.password } : undefined,
+        vars.digest
+          ? {
+              digest: vars.digest,
+              ...(vars.password ? { reauth_password: vars.password } : {}),
+            }
+          : undefined,
       ),
     onSuccess: () => {
       setError(null);
       setHeldTarget(null);
     },
-    onError: (err) => setError(apiError(err)),
+    onError: (err, vars) => {
+      if (vars.digest) {
+        setHeldTarget(null);
+        setError(t("workspace.sync.issues.review_stale") + " " + apiError(err));
+      } else setError(apiError(err));
+    },
     onSettled: refresh,
+  });
+
+  const restoreDelete = useMutation({
+    mutationFn: ({ id, version }: HeldDelete) => undoOutbox(id, version),
+    onSuccess: () => {
+      setError(null);
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.events(scope),
+      });
+      for (const key of ["people-events", "workspace-trash"])
+        void queryClient.invalidateQueries({ queryKey: [key] });
+    },
+    onError: (err) => setError(apiError(err)),
+    onSettled: () => {
+      setRestoreTarget(null);
+      refresh();
+    },
   });
 
   const userReviewAct = useMutation<
@@ -562,7 +713,12 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
                 key={issue.id}
                 issue={issue}
                 sourceName={names.get(issue.source_id) ?? ""}
-                busy={act.isPending || userReviewAct.isPending}
+                busy={
+                  act.isPending ||
+                  userReviewAct.isPending ||
+                  restoreDelete.isPending
+                }
+                onRestoreDelete={setRestoreTarget}
                 onAction={(row, action) => act.mutate({ issue: row, action })}
                 onConfirmHeld={setHeldTarget}
                 onUserReview={(outboxId, mode) =>
@@ -582,6 +738,21 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
           {error}
         </p>
       )}
+      <ConfirmDialog
+        open={restoreTarget !== null}
+        title={t("workspace.sync.issues.restore_delete")}
+        description={t("workspace.sync.issues.restore_delete_description", {
+          title: restoreTarget?.title ?? "",
+        })}
+        confirmLabel={t("workspace.sync.issues.restore_delete_confirm")}
+        onOpenChange={(open) => {
+          if (!open && !restoreDelete.isPending) setRestoreTarget(null);
+        }}
+        onConfirm={() => {
+          if (restoreTarget && !restoreDelete.isPending)
+            restoreDelete.mutate(restoreTarget);
+        }}
+      />
       <HeldConfirmDialog
         issue={heldTarget}
         busy={act.isPending}
@@ -590,11 +761,12 @@ function SyncIssuesPanelInner({ sources }: { sources: DAVSource[] }) {
           setHeldTarget(null);
           setError(null);
         }}
-        onConfirm={(password) => {
+        onConfirm={(password, digest) => {
           if (heldTarget) {
             act.mutate({
               issue: heldTarget,
               action: "confirm",
+              digest,
               ...(password ? { password } : {}),
             });
           }

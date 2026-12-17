@@ -101,6 +101,15 @@ function useActiveQueryClient(): QueryClient {
  * Reading Pane, Thread Stack, Compose Dock, and Inline Reply (5m staleTime)
  * so AI triggers and panels never flicker on message switches or mounts.
  */
+function transientTasksError(error: unknown) {
+  if (error instanceof Error && error.name === "AbortError") return false;
+  return (
+    !(error instanceof ApiRequestError) ||
+    error.status >= 500 ||
+    error.status === 0 ||
+    error.status === 429
+  );
+}
 export function useWorkspaceAITasks(enabled: boolean) {
   const client = useActiveQueryClient();
   const mailbox = getMailboxAddress();
@@ -110,26 +119,24 @@ export function useWorkspaceAITasks(enabled: boolean) {
     {
       queryKey,
       queryFn: async ({ signal }) => {
-        try {
-          const res = await mailboxRequest<{ tasks?: MailboxAIGrant[] }>(
-            `${WORKSPACE_AI_ROOT}/tasks`,
-            { signal },
-          );
-          return Array.isArray(res?.tasks) ? res.tasks : EMPTY_GRANTS;
-        } catch {
-          return EMPTY_GRANTS;
-        }
+        const res = await mailboxRequest<{ tasks?: MailboxAIGrant[] }>(
+          `${WORKSPACE_AI_ROOT}/tasks`,
+          { signal },
+        );
+        return Array.isArray(res?.tasks) ? res.tasks : EMPTY_GRANTS;
       },
       enabled,
       staleTime: 5 * 60_000,
       gcTime: 10 * 60_000,
-      retry: false,
-      refetchOnWindowFocus: false,
+      retry: (count, error) => count < 1 && transientTasksError(error),
+      refetchOnWindowFocus: (q) =>
+        q.state.status === "error" ? transientTasksError(q.state.error) : true,
     },
     client,
   );
 
-  const tasks = enabled ? (query.data ?? EMPTY_GRANTS) : EMPTY_GRANTS;
+  const tasks =
+    enabled && !query.isError ? (query.data ?? EMPTY_GRANTS) : EMPTY_GRANTS;
 
   const readingTasks = useMemo(
     () =>
@@ -149,6 +156,8 @@ export function useWorkspaceAITasks(enabled: boolean) {
 
   return {
     tasks,
+    canRetry: enabled && query.isError && transientTasksError(query.error),
+    retrying: query.isFetching,
     readingTasks,
     composeTasks,
     hasReadingTasks: readingTasks.length > 0,

@@ -108,7 +108,10 @@ func (h *MailboxNativeHandler) sendMessageSlice(c *gin.Context) {
 	if !ok {
 		return
 	}
-	to, cc, bcc := cleanAddrs(req.To), cleanAddrs(req.Cc), cleanAddrs(req.Bcc)
+	to, cc, bcc, ok := parseRecipientFields(c, req.To, req.Cc, req.Bcc)
+	if !ok {
+		return
+	}
 	if len(to)+len(cc)+len(bcc) == 0 || len(req.Subject) > 998 || !utf8.ValidString(req.Subject) || !validReplyHeader(req.InReplyTo) || len(req.Attachments) > maxSendAttachments {
 		authError(c, 400, "INVALID_PARAMS")
 		return

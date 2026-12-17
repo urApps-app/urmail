@@ -569,3 +569,47 @@ func TestPersonalSplitRejectedForNonPersonalClass(t *testing.T) {
 		t.Fatalf("新系列 = %s/%s", st, code)
 	}
 }
+
+func TestUndoBothSplitMembersOrNeither(t *testing.T) {
+	f := newSplitFx(t)
+	v := f.v
+	gate := &cancelRecorder{}
+	v.e.gate = gate
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := v.pool.Exec(v.ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE workspace.sync_outbox SET not_before=now()+interval '2 minutes' WHERE source_id=$1`, v.linkID)
+	exec(`UPDATE workspace.sync_confirmations SET consumed_at=now(),notify_plan='{"undo_gen":1}' WHERE source_id=$1`, v.linkID)
+	var id int64
+	if err := v.pool.QueryRow(v.ctx, `SELECT id FROM workspace.sync_outbox WHERE source_id=$1 AND local_id=$2`, v.linkID, f.bID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.UndoVersion(v.ctx, v.owner, id, 2); err == nil {
+		t.Fatal("stale receipt accepted")
+	}
+	exec(`UPDATE workspace.sync_outbox SET status='inflight' WHERE local_id=$1`, f.aID)
+	if err := v.e.UndoVersion(v.ctx, v.owner, id, 1); err == nil {
+		t.Fatal("partial rollback accepted")
+	}
+	if v.outboxCount("") != 2 || len(gate.calls) != 0 {
+		t.Fatal("partial rollback")
+	}
+	exec(`UPDATE workspace.sync_outbox SET status='pending' WHERE local_id=$1`, f.aID)
+	if err := v.e.UndoVersion(v.ctx, v.owner, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	if v.outboxCount("") != 0 || len(gate.calls) != 2 {
+		t.Fatal("orphaned outbox or notification")
+	}
+	var n int
+	if err := v.pool.QueryRow(v.ctx, `SELECT count(*) FROM public.mailbox_events WHERE calendar_id=$1`, v.calID).Scan(&n); err != nil || n != 1 {
+		t.Fatal("split not undone", n, err)
+	}
+	v.settle(3)
+	if len(v.remoteItems()) != 1 || len(v.calls("update"))+len(v.calls("create")) != 0 {
+		t.Fatal("undone split reached the upstream")
+	}
+}

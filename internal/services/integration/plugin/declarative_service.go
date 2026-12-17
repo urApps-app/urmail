@@ -282,7 +282,7 @@ func (s *Service) ImportDeclarativeWithOptions(ctx context.Context, raw []byte, 
 	}
 	res := DeclarativeImportResult{Package: pkgRec, Plugin: rec, Staged: rec.stagedVersionOf() != ""}
 	// 已停用的旧应用被新清单整体替换：之前的批准只针对旧内容，必须重新批准。
-	if prev != nil && !res.Staged && prev.ApprovedByOperator {
+	if _, atomic := vs.(*PGStore); !atomic && prev != nil && !res.Staged && prev.ApprovedByOperator {
 		if cs, cerr := s.compat(); cerr == nil {
 			no := false
 			rec, err = cs.SetPluginCompatState(ctx, m.ID, CompatStateUpdate{

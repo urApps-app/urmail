@@ -607,6 +607,9 @@ func (e *HostEnv) gatewayAPICall(ctx context.Context, req plugingo.HostAPICallRe
 // syncHookBlockedSendPath reports whether the (already decoded) request path
 // targets a gateway mail-send route during a synchronous hook.
 func syncHookBlockedSendPath(p string) bool {
+	if strings.HasSuffix(p, "/send-queue") {
+		p = strings.TrimSuffix(p, "-queue")
+	}
 	if !strings.HasPrefix(p, "/api/plugin/v1/") || !strings.HasSuffix(p, "/send") {
 		return false
 	}
@@ -1124,6 +1127,15 @@ func (e *HostEnv) decryptKVValue(key string, stored []byte) ([]byte, error) {
 	return pt, nil
 }
 
+// Gin decodes escaped path separators before matching a route. Folder
+// names and provider IDs may contain slashes and must round-trip unchanged.
+func gatewayKVPath(key string) string {
+	if strings.Contains(key, "/") || key == "." || key == ".." {
+		return "/api/plugin/v1/kv-b64/" + base64.RawURLEncoding.EncodeToString([]byte(key))
+	}
+	return "/api/plugin/v1/kv/" + url.PathEscape(key)
+}
+
 func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetResponse {
 	if !e.HasHostCapability("core:kv@1") {
 		return plugingo.KVGetResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
@@ -1158,11 +1170,17 @@ func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetRes
 		}
 	}
 
-	apiResp := e.callKVAPI(ctx, http.MethodGet, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), nil)
+	apiResp := e.callKVAPI(ctx, http.MethodGet, gatewayKVPath(req.Key), nil)
 	if apiResp.Error != "" {
 		return plugingo.KVGetResponse{Error: apiResp.Error}
 	}
 	if apiResp.Status == http.StatusNotFound {
+		var issue struct {
+			Code string `json:"code"`
+		}
+		if decodeB64JSON(apiResp.BodyB64, &issue) != nil || issue.Code != "NOT_FOUND" {
+			return plugingo.KVGetResponse{Error: "kv_get returned an unconfirmed 404"}
+		}
 		return plugingo.KVGetResponse{Found: false}
 	}
 	if apiResp.Status < 200 || apiResp.Status >= 300 {
@@ -1203,6 +1221,20 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 		return plugingo.KVPutResponse{Error: "invalid request JSON: " + err.Error()}
 	}
 	if req.Key == "" {
+		var put plugingo.KVConditionalPutRequest
+		if json.Unmarshal(raw, &put) == nil && put.ConditionalKey != "" && put.IfDigest != "" && !isSecretKVRequest(put.ConditionalKey, req.Encrypted) && e.KVStore == nil {
+			resp := e.callKVAPI(ctx, http.MethodPost, "/api/plugin/v1/kv-conditional", raw)
+			if resp.Error != "" {
+				return plugingo.KVPutResponse{Error: resp.Error}
+			}
+			if resp.Status == http.StatusConflict {
+				return plugingo.KVPutResponse{Error: "KV_CONFLICT"}
+			}
+			if resp.Status != http.StatusOK {
+				return plugingo.KVPutResponse{Error: fmt.Sprintf("conditional kv_put returned HTTP %d", resp.Status)}
+			}
+			return plugingo.KVPutResponse{OK: true}
+		}
 		return plugingo.KVPutResponse{Error: "empty key"}
 	}
 	val, err := base64.StdEncoding.DecodeString(req.ValueB64)
@@ -1226,7 +1258,7 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 		"value_b64":   base64.StdEncoding.EncodeToString(val),
 		"ttl_seconds": req.TTLSeconds,
 	})
-	apiResp := e.callKVAPI(ctx, http.MethodPut, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), payload)
+	apiResp := e.callKVAPI(ctx, http.MethodPut, gatewayKVPath(req.Key), payload)
 	if apiResp.Error != "" {
 		return plugingo.KVPutResponse{Error: apiResp.Error}
 	}
@@ -1254,7 +1286,7 @@ func (e *HostEnv) handleKVDelete(ctx context.Context, raw []byte) plugingo.KVDel
 		return plugingo.KVDeleteResponse{OK: true}
 	}
 
-	apiResp := e.callKVAPI(ctx, http.MethodDelete, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), nil)
+	apiResp := e.callKVAPI(ctx, http.MethodDelete, gatewayKVPath(req.Key), nil)
 	if apiResp.Error != "" {
 		return plugingo.KVDeleteResponse{Error: apiResp.Error}
 	}
@@ -1273,6 +1305,9 @@ func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListR
 		return plugingo.KVListResponse{Error: "invalid request JSON: " + err.Error()}
 	}
 	if e.KVStore != nil {
+		if req.Paged {
+			return plugingo.KVListResponse{Error: "paged KV unavailable"}
+		}
 		keys, err := e.KVStore.List(ctx, e.PluginID, req.Prefix, req.Limit)
 		if err != nil {
 			return plugingo.KVListResponse{Error: err.Error()}
@@ -1281,6 +1316,10 @@ func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListR
 	}
 
 	q := url.Values{}
+	if req.Paged {
+		q.Set("paged", "1")
+		q.Set("cursor", req.Cursor)
+	}
 	if req.Prefix != "" {
 		q.Set("prefix", req.Prefix)
 	}
@@ -1300,7 +1339,7 @@ func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListR
 	}
 	var out plugingo.KVListResponse
 	var rawWrap struct {
-		Keys    []string `json:"keys"`
+		plugingo.KVListResponse
 		Entries []struct {
 			Key string `json:"key"`
 		} `json:"entries"`
@@ -1309,6 +1348,7 @@ func (e *HostEnv) handleKVList(ctx context.Context, raw []byte) plugingo.KVListR
 	if err := decodeB64JSON(apiResp.BodyB64, &rawWrap); err != nil {
 		return plugingo.KVListResponse{Error: err.Error()}
 	}
+	out = rawWrap.KVListResponse
 	out.Error = rawWrap.Error
 	if len(rawWrap.Keys) > 0 {
 		out.Keys = rawWrap.Keys

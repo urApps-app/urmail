@@ -231,6 +231,7 @@ export function clearAuth({ keepMailbox = false } = {}): void {
 }
 
 export interface RequestOptions {
+  acceptEmpty202?: boolean;
   cache?: RequestCache;
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -476,7 +477,18 @@ export async function request<T>(
     if (!response.ok) {
       let parsed: ApiError | null = null;
       try {
-        parsed = parseApiErrorPayload(await response.json());
+        const failureBody: unknown = await response.json();
+        parsed = parseApiErrorPayload(failureBody);
+        if (
+          path === "/api/v1/healthz" &&
+          response.status === 503 &&
+          failureBody &&
+          typeof failureBody === "object"
+        ) {
+          parsed = {
+            error: { code: "HEALTH_UNAVAILABLE", details: failureBody },
+          };
+        }
       } catch {
         // Unparseable body falls through to the bounded INTERNAL_ERROR below.
       }
@@ -502,6 +514,10 @@ export async function request<T>(
     }
 
     if (response.status === 204) return undefined as T;
+    if (options.acceptEmpty202 && response.status === 202) {
+      const text = await response.text();
+      return (text === "" ? undefined : JSON.parse(text)) as T;
+    }
     const data = (await response.json()) as T;
     noteEtagResponse(cacheKey, response, data);
     return data;

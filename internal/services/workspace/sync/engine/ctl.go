@@ -18,6 +18,7 @@ type CtlStatus struct {
 	WritableEnabled         bool           `json:"writable_enabled"`
 	ContactsWritableEnabled bool           `json:"contacts_writable_enabled"`
 	LinksByState            map[string]int `json:"links_by_state"`
+	LinksByReason           map[string]int `json:"links_by_reason"`
 	LinksByDirection        map[string]int `json:"links_by_direction"`
 	OutboxByStatus          map[string]int `json:"outbox_by_status"`
 	DeadLetters             int            `json:"dead_letters"`
@@ -30,11 +31,12 @@ type CtlStatus struct {
 func (e *Engine) CtlStatus(ctx context.Context) (CtlStatus, error) {
 	sw := e.switches()
 	st := CtlStatus{WritableEnabled: sw.Writable, ContactsWritableEnabled: sw.ContactsWritable,
-		LinksByState: map[string]int{}, LinksByDirection: map[string]int{}, OutboxByStatus: map[string]int{}, SchedulingLocks: map[string]int{}}
+		LinksByState: map[string]int{}, LinksByReason: map[string]int{}, LinksByDirection: map[string]int{}, OutboxByStatus: map[string]int{}, SchedulingLocks: map[string]int{}}
 	groups := []struct {
 		q   string
 		dst map[string]int
 	}{
+		{`SELECT state_reason,count(*) FROM workspace.dav_sources WHERE revoked_at IS NULL AND state_reason<>'' GROUP BY 1`, st.LinksByReason},
 		{`SELECT sync_state, count(*) FROM workspace.dav_sources WHERE revoked_at IS NULL AND direction <> 'pull' GROUP BY 1`, st.LinksByState},
 		{`SELECT direction, count(*) FROM workspace.dav_sources WHERE revoked_at IS NULL GROUP BY 1`, st.LinksByDirection},
 		{`SELECT status, count(*) FROM workspace.sync_outbox GROUP BY 1`, st.OutboxByStatus},
@@ -84,6 +86,16 @@ var ErrCtlScope = errors.New("sync scope is invalid or matches nothing")
 // CtlPause 暂停（pause=true）或恢复（pause=false）范围内的链路，返回受影响数。
 // --scheduling 不停止同步，只对调度类编辑加 / 解管理员锁（sched_lock='ADMIN'）；其余范围按链路暂停 / 恢复（管理员原因）。
 func (e *Engine) CtlPause(ctx context.Context, scope CtlScope, pause bool, reason string) (int, error) {
+	report, err := e.CtlChange(ctx, scope, pause, reason)
+	return report.Changed, err
+}
+
+// ChangeReport distinguishes successful state changes from races and failures.
+type ChangeReport struct{ Matched, Changed, Skipped, Failed int }
+
+// CtlChange applies one operator request to writable links in scope.
+func (e *Engine) CtlChange(ctx context.Context, scope CtlScope, pause bool, reason string) (ChangeReport, error) {
+	var report ChangeReport
 	if scope.Scheduling {
 		var tag int64
 		var err error
@@ -95,18 +107,18 @@ func (e *Engine) CtlPause(ctx context.Context, scope CtlScope, pause bool, reaso
 			tag, err = t.RowsAffected(), e2
 		}
 		if err != nil {
-			return 0, err
+			return report, err
 		}
 		e.audit.Record(ctx, AuditEvent{Action: "sync.scheduling.admin_lock", TargetType: "sync_instance", TargetID: "scheduling",
 			Detail: map[string]any{"locked": pause, "links": tag, "reason": truncateReason(reason)}})
-		return int(tag), nil
+		return ChangeReport{Matched: int(tag), Changed: int(tag)}, nil
 	}
 	where, args := `revoked_at IS NULL AND direction <> 'pull'`, []any{}
 	switch {
 	case scope.All:
 	case scope.Plugin != "":
 		if strings.ContainsAny(scope.Plugin, "/%_") {
-			return 0, ErrCtlScope
+			return report, ErrCtlScope
 		}
 		where += ` AND endpoint LIKE $1`
 		args = append(args, "provider://"+scope.Plugin+"/%")
@@ -114,49 +126,55 @@ func (e *Engine) CtlPause(ctx context.Context, scope CtlScope, pause bool, reaso
 		where += ` AND mailbox_id IN (SELECT id FROM public.mailboxes WHERE lower(address)=lower($1))`
 		args = append(args, strings.TrimSpace(scope.Mailbox))
 	default:
-		return 0, ErrCtlScope
+		return report, ErrCtlScope
 	}
 	if pause {
-		where += ` AND sync_state NOT IN ('paused','suspended')`
+		where += ` AND sync_state NOT IN ('paused','suspended','needs_attention')`
 	} else {
 		where += ` AND sync_state = 'paused' AND state_reason = '` + ReasonAdminPause + `'`
 	}
-	rows, err := e.pool.Query(ctx, `SELECT id, tenant_id, mailbox_id FROM workspace.dav_sources WHERE `+where+` ORDER BY id`, args...)
+	rows, err := e.pool.Query(ctx, `SELECT id, tenant_id, mailbox_id, generation FROM workspace.dav_sources WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
-		return 0, err
+		return report, err
 	}
-	type target struct{ id, tenant, mailbox int64 }
+	type target struct{ id, tenant, mailbox, generation int64 }
 	var ts []target
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.id, &t.tenant, &t.mailbox); err != nil {
+		if err := rows.Scan(&t.id, &t.tenant, &t.mailbox, &t.generation); err != nil {
 			rows.Close()
-			return 0, err
+			return report, err
 		}
 		ts = append(ts, t)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return report, err
 	}
-	n := 0
+	report.Matched = len(ts)
+	var firstErr error
 	for _, t := range ts {
 		owner := synctypes.Owner{TenantID: t.tenant, MailboxID: t.mailbox}
 		if pause {
-			err = e.Pause(ctx, owner, t.id, true)
+			err = e.pauseSelected(ctx, owner, t.id, true, t.generation)
 		} else {
-			err = e.Resume(ctx, owner, t.id)
+			err = e.resumeSelected(ctx, owner, t.id, resumeOperator, t.generation)
 		}
-		if err != nil && !errors.Is(err, ErrInvalidState) && !errors.Is(err, ErrNotFound) {
-			return n, err
-		}
-		if err == nil {
-			n++
+		switch {
+		case err == nil:
+			report.Changed++
+		case errors.Is(err, ErrInvalidState), errors.Is(err, ErrNotFound):
+			report.Skipped++
+		default:
+			report.Failed++
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	e.audit.Record(ctx, AuditEvent{Action: "sync.admin.scope_changed", TargetType: "sync_instance", TargetID: "links",
-		Detail: map[string]any{"paused": pause, "links": n, "reason": truncateReason(reason)}})
-	return n, nil
+		Detail: map[string]any{"paused": pause, "links": report.Changed, "matched": report.Matched, "skipped": report.Skipped, "failed": report.Failed, "reason": truncateReason(reason)}})
+	return report, firstErr
 }
 
 func truncateReason(s string) string {

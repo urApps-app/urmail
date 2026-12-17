@@ -702,7 +702,9 @@ function renderSchemaField(
     t && prop.title_key
       ? t(prop.title_key, { defaultValue: prop.title ?? key })
       : i18nPrefix && t
-        ? t(`${i18nPrefix}.${fieldId}.title`, { defaultValue: prop.title ?? key })
+        ? t(`${i18nPrefix}.${fieldId}.title`, {
+            defaultValue: prop.title ?? key,
+          })
         : (prop.title ?? key);
   const description =
     t && prop.description_key
@@ -773,10 +775,7 @@ function renderSchemaField(
                   ? t(enumLabelKey, { defaultValue: opt || "—" })
                   : opt || "—";
               return (
-                <SelectItem
-                  key={toSelectValue(opt)}
-                  value={toSelectValue(opt)}
-                >
+                <SelectItem key={toSelectValue(opt)} value={toSelectValue(opt)}>
                   {optLabel}
                 </SelectItem>
               );

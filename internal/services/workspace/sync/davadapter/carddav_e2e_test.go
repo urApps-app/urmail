@@ -58,7 +58,7 @@ func newC2E(t *testing.T, o c2eOpts, fxOpts ...davfixture.Option) *c2e {
 	}
 	dsn := testdb.New(t)
 	ctx := t.Context()
-	testdb.MigrateTo(t, dsn, 270)
+	testdb.MigrateTo(t, dsn, 284)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)

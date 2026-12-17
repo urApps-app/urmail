@@ -180,6 +180,11 @@ DO $$
 DECLARE tbl text;
 BEGIN
   IF to_regnamespace('urmail_ai_0215_rollback') IS NULL THEN RETURN; END IF;
+  -- The archived tables retain FORCE RLS across SET SCHEMA. These read
+  -- policies disappear with their source tables in the same transaction.
+  FOREACH tbl IN ARRAY ARRAY['ai_cloud_consents','ai_daily_usage','ai_summary_messages','ai_operations','ai_task_results'] LOOP
+    EXECUTE format('CREATE POLICY ai_migration_reader ON urmail_ai_0215_rollback.%I FOR SELECT TO urmail_migrate USING (true)',tbl);
+  END LOOP;
   FOREACH tbl IN ARRAY ARRAY['ai_task_defaults','ai_summary_messages','ai_operations','ai_task_results'] LOOP
     EXECUTE format('INSERT INTO workspace.%I SELECT * FROM urmail_ai_0215_rollback.%I',tbl,tbl);
   END LOOP;

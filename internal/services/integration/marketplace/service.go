@@ -542,6 +542,7 @@ func cloneStrings(in []string) []string {
 // listable without a fresh verified sync.
 const maxRemoteIndexCacheAge = 24 * time.Hour
 
+// RemoteIndexSubscription tracks a configured external catalog.
 type RemoteIndexSubscription struct {
 	ID            int64        `json:"id"`
 	Name          string       `json:"name"`

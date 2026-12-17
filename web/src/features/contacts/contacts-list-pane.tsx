@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  MinusSquare,
   CheckSquare,
   Download,
   Mail,
@@ -333,6 +334,15 @@ export function ContactsListPane({
     }
   });
 
+  const selectionKey = JSON.stringify(
+    contacts
+      .filter((contact) => checkedIds.has(contact.id))
+      .map((contact) => [contact.id, contact.version]),
+  );
+  useEffect(() => setConfirmBulkDelete(false), [selectionKey]);
+  useEffect(() => {
+    pendingLetterRef.current = null;
+  }, [searchInput]);
   const allVisibleChecked =
     isPersonalList &&
     contacts.length > 0 &&
@@ -423,11 +433,16 @@ export function ContactsListPane({
                 size="sm"
                 variant="ghost"
                 data-testid="contacts-select-all"
+                aria-pressed={
+                  allVisibleChecked ? true : checkedIds.size ? "mixed" : false
+                }
                 onClick={onToggleSelectAll}
                 className="h-auto p-0 gap-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)] shrink-0"
               >
                 {allVisibleChecked ? (
                   <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
+                ) : checkedIds.size ? (
+                  <MinusSquare className="w-3.5 h-3.5" />
                 ) : (
                   <Square className="w-3.5 h-3.5" />
                 )}

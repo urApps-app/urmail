@@ -88,11 +88,11 @@ describe("WebmailHeader icon buttons", () => {
     expect(screen.queryByTestId("webmail-more-menu")).toBeNull();
   });
 
-  it("hides header compose button on mobile and avoids hitbox overlap between clear and filter buttons", () => {
+  it("keeps header compose button visible on mobile and avoids hitbox overlap between clear and filter buttons", () => {
     renderHeader();
-    expect(screen.getByTestId("webmail-compose-button").className).toContain(
-      "max-md:hidden",
-    );
+    expect(
+      screen.getByTestId("webmail-compose-button").className,
+    ).not.toContain("max-md:hidden");
     expect(
       screen.getByTestId("btn-open-advanced-search").className,
     ).not.toContain("before:-inset-2");

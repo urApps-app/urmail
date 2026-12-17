@@ -49,6 +49,12 @@ test("an expired token lands on the login page without firing doomed requests", 
       });
       return;
     }
+    if (url.pathname.endsWith("/auth/me"))
+      return route.fulfill({
+        status: 401,
+        json: { error: { code: "UNAUTHORIZED" } },
+      });
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
     await route.continue();
   });
 
@@ -74,7 +80,7 @@ test("an expired token lands on the login page without firing doomed requests", 
   );
   expect(stored).toBeNull();
   // Login screen is rendered.
-  await expect(page.locator("#mailbox-email")).toBeVisible();
+  await expect(page.locator("#email")).toBeVisible();
 });
 
 test("a mid-session 401 preserves the workbench and offers one login recovery", async ({
@@ -101,6 +107,8 @@ test("a mid-session 401 preserves the workbench and offers one login recovery", 
         contentType: "application/json",
         body: JSON.stringify({ native: true }),
       });
+    if (!path.startsWith("/api/v1/mailbox/"))
+      return route.fulfill({ json: {} });
     if (path.endsWith("/mailbox/folders"))
       return route.fulfill({
         status: 401,
@@ -148,23 +156,37 @@ for (const remembered of [false, true]) {
   test(`unlock clears the banner without reloading ${remembered ? "in both remembered-session tabs" : "in the current private tab"}`, async ({
     page,
     context,
+    baseURL,
   }) => {
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("Local fixture required");
+
     const seeded = {
       token: "fixture-old-session",
       address: "reader@example.test",
       expires_at: "2099-01-01T00:00:00Z",
     };
+    await context.addCookies([
+      {
+        name: "urmail_mail_sid",
+        value: seeded.token,
+        url: new URL(baseURL).origin,
+        httpOnly: true,
+      },
+    ]);
     await page.addInitScript(
       ({ seeded, remembered }) => {
         const s = remembered ? localStorage : sessionStorage;
         s.setItem("urmail.mailbox-address", seeded.address);
         s.setItem("urmail.mailbox-expires", seeded.expires_at);
-        s.setItem("urmail.mailbox-token", seeded.token);
       },
       { seeded, remembered },
     );
     let expire = false;
-    let delayIdentity = false;
+
     let releaseLate!: () => void;
     let pendingLate = false;
     let lateResponded = false;
@@ -177,15 +199,26 @@ for (const remembered of [false, true]) {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (!path.startsWith("/api/")) return route.continue();
-      const token = request.headers().authorization;
+      const cookies = /\/(identities|folders|messages)$/.test(path)
+        ? await request.headerValue("cookie")
+        : null;
+      const oldSession = cookies?.includes("urmail_mail_sid=" + seeded.token);
+      const recovered = cookies?.includes("urmail_mail_sid=" + fresh);
       if (path.endsWith("/session") && request.method() === "POST") {
         recoveries.push(request.postDataJSON().remember);
-        return route.fulfill({ json: { ...seeded, token: fresh } });
+        return route.fulfill({
+          json: { ...seeded, token: fresh },
+          headers: {
+            "Set-Cookie":
+              "urmail_mail_sid=" + fresh + "; HttpOnly; Path=/; SameSite=Lax",
+          },
+        });
       }
       if (
+        !pendingLate &&
         path.endsWith("/identities") &&
-        delayIdentity &&
-        token === "Bearer " + seeded.token
+        request.frame().page() === page &&
+        oldSession
       ) {
         pendingLate = true;
         await delayed;
@@ -196,11 +229,7 @@ for (const remembered of [false, true]) {
         lateResponded = true;
         return;
       }
-      if (
-        path.endsWith("/folders") &&
-        expire &&
-        token === "Bearer " + seeded.token
-      ) {
+      if (path.endsWith("/folders") && expire && oldSession) {
         return route.fulfill({
           status: 401,
           json: { error: { code: "MAILBOX_UNAUTHORIZED", message: "expired" } },
@@ -214,10 +243,7 @@ for (const remembered of [false, true]) {
             messages: [
               {
                 uid: 9,
-                subject:
-                  token === "Bearer " + fresh
-                    ? "Recovered inbox"
-                    : "Before expiry",
+                subject: recovered ? "Recovered inbox" : "Before expiry",
                 date: "2026-12-01T12:00:00Z",
                 from: [],
                 flags: [],
@@ -260,7 +286,7 @@ for (const remembered of [false, true]) {
         if (frame === p.mainFrame()) navCounts[i]++;
       }),
     );
-    delayIdentity = true;
+
     await page.getByTestId("webmail-compose-button").click();
     await page
       .getByTestId("compose-subject-input")
@@ -274,7 +300,23 @@ for (const remembered of [false, true]) {
     }
     const modal = (peer ?? page).getByTestId("webmail-reauth-modal");
     await modal.locator("input[type=password]").fill("fixture-pass");
-    await modal.locator("button[type=submit]").click();
+    // Verify both tabs actually refetch under the rotated HttpOnly cookie
+    // before checking their rendered messages.
+    await Promise.all([
+      ...pages.map((p) =>
+        p.waitForResponse(
+          async (response) =>
+            new URL(response.url()).pathname.endsWith("/messages") &&
+            response.ok() &&
+            Boolean(
+              (await response.request().headerValue("cookie"))?.includes(
+                "urmail_mail_sid=" + fresh,
+              ),
+            ),
+        ),
+      ),
+      modal.locator("button[type=submit]").click(),
+    ]);
     for (const p of pages) {
       await expect(p.getByTestId("session-expired-banner")).toHaveCount(0);
       await expect(p.getByTestId("webmail-reauth-modal")).toHaveCount(0);

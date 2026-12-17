@@ -154,6 +154,7 @@ describe("mail popout pages", () => {
       () =>
         expect(mailboxApi.saveDraft).toHaveBeenCalledWith(
           expect.objectContaining({ in_reply_to: "<m@x>" }),
+          expect.any(String),
         ),
       { timeout: 5000 },
     );

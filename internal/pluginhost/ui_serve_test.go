@@ -34,7 +34,7 @@ func buildTestURPlugWithUI(t *testing.T, pluginID string, wasmBytes []byte, uiFi
 		}
 	}
 
-	manifestJSON := []byte(`{"schema_version":4,"kind":"plugin","id":"` + pluginID + `","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0","host_abi":"^2.0.0","host_api":"^1.0.0","urmail_version":"^1.0.0"},"scopes":[],"events":[],"config_schema":{"type":"object"}}`)
+	manifestJSON := []byte(`{"schema_version":5,"kind":"plugin","id":"` + pluginID + `","version":"1.0.0","compatibility":{"core_sdk":"^3.0.0","host_abi":"^3.0.0","host_api":"^1.0.0","urmail_version":">=1.0.0"},"scopes":[],"events":[],"config_schema":{"type":"object"}}`)
 	writeEntry("manifest.json", manifestJSON)
 	writeEntry("plugin.wasm", wasmBytes)
 	for rel, data := range uiFiles {
@@ -455,15 +455,13 @@ func TestServer_PluginNamespaceRoutingHeadersAndStaticSecurity(t *testing.T) {
 	})
 
 	t.Run("static route sets hardened headers and revalidating cache", func(t *testing.T) {
-		wantCSP := "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+		// V5 direct assets are inert. Script origins are only used inside the sandboxed frame.
+		wantCSP := "default-src 'none'; sandbox"
 		check := func(t *testing.T, rec *httptest.ResponseRecorder) {
 			t.Helper()
 			h := rec.Header()
 			if got := h.Get("Content-Security-Policy"); got != wantCSP {
 				t.Fatalf("CSP = %q, want %q", got, wantCSP)
-			}
-			if strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors") || strings.Contains(h.Get("Content-Security-Policy"), "sandbox") {
-				t.Fatalf("CSP must not carry frame-ancestors/sandbox: %q", h.Get("Content-Security-Policy"))
 			}
 			for k, v := range map[string]string{
 				"X-Content-Type-Options":       "nosniff",

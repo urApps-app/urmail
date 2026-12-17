@@ -50,7 +50,7 @@ func newE2E(t *testing.T, fxOpts ...davfixture.Option) *e2e {
 	}
 	dsn := testdb.New(t)
 	ctx := t.Context()
-	testdb.MigrateTo(t, dsn, 270)
+	testdb.MigrateTo(t, dsn, 284)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)

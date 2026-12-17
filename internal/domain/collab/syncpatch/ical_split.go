@@ -103,8 +103,9 @@ func (p *icalPatcher) Split(in synctypes.SplitInput) (synctypes.SplitOutput, err
 
 	// ---- 创建新系列 ----
 	edited := in.Edited
-	createdRule := ""
-	if edited.RRule != "" {
+	createdRule := edited.RRule
+	// A non-nil override slice marks a fully remapped series from the scheduler.
+	if edited.RRule != "" && in.Edited.Overrides == nil {
 		er, eex := splitRule(edited.RRule)
 		if er == basePart {
 			n, hasCount := countOf(basePart)

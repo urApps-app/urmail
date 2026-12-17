@@ -108,7 +108,12 @@ beforeEach(() => {
   authState.logout.mockReset();
   vi.spyOn(mailboxApi, "listFolders").mockResolvedValue({ folders: [] });
   vi.spyOn(mailboxApi, "mailboxRequest").mockResolvedValue({ apps: [] });
-  vi.spyOn(tasksApi, "listTasks").mockResolvedValue([]);
+  vi.spyOn(tasksApi, "taskSummary").mockResolvedValue({
+    tasks: [],
+    open_count: 0,
+    overdue_count: 0,
+    has_overdue: false,
+  });
 });
 
 afterEach(() => {

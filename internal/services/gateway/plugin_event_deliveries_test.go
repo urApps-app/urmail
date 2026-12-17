@@ -45,6 +45,8 @@ func TestPluginEventDeliveryQueuePG(t *testing.T) {
 	INSERT INTO integration.mailbox_plugin_grants(tenant_id,mailbox_id,plugin_id,granted_scopes) VALUES(1,1,'event-app',ARRAY['mail:read'])`)
 	testdb.MigrateTo(t, dsn, 217)
 
+	// Current plugin reads include owner_mailbox_id, introduced in 0273.
+	testdb.MigrateTo(t, dsn, 273)
 	secret := []byte("test-key-for-plugin-events")
 	store := &pgPluginDeliveryStore{pool: pool.Pool, internalSecret: secret}
 	now := time.Now().UTC().Truncate(time.Second)

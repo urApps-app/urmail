@@ -225,17 +225,23 @@ func (q *Queries) AIDeleteSummary(ctx context.Context, arg AIDeleteSummaryParams
 
 const aIDispatch = `-- name: AIDispatch :execrows
 UPDATE workspace.ai_operations SET dispatched=true,updated_at=floor(extract(epoch FROM now()))::bigint
-WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='reserved' AND NOT dispatched
+WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='reserved' AND NOT dispatched AND execution_id=$4
 `
 
 type AIDispatchParams struct {
 	TenantID    int64  `json:"tenant_id"`
 	MailboxID   int64  `json:"mailbox_id"`
 	OperationID string `json:"operation_id"`
+	ExecutionID string `json:"execution_id"`
 }
 
 func (q *Queries) AIDispatch(ctx context.Context, arg AIDispatchParams) (int64, error) {
-	result, err := q.db.Exec(ctx, aIDispatch, arg.TenantID, arg.MailboxID, arg.OperationID)
+	result, err := q.db.Exec(ctx, aIDispatch,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.OperationID,
+		arg.ExecutionID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -243,7 +249,7 @@ func (q *Queries) AIDispatch(ctx context.Context, arg AIDispatchParams) (int64, 
 }
 
 const aIDueForRecovery = `-- name: AIDueForRecovery :many
-SELECT tenant_id,mailbox_id,operation_id FROM workspace.ai_operations
+SELECT tenant_id,mailbox_id,operation_id,execution_id FROM workspace.ai_operations
 WHERE status IN ('reserved','uncertain') AND updated_at < floor(extract(epoch FROM now()))::bigint - 120
 ORDER BY updated_at,operation_id LIMIT 32
 `
@@ -252,6 +258,7 @@ type AIDueForRecoveryRow struct {
 	TenantID    int64  `json:"tenant_id"`
 	MailboxID   int64  `json:"mailbox_id"`
 	OperationID string `json:"operation_id"`
+	ExecutionID string `json:"execution_id"`
 }
 
 // sqllint:ignore-tenant
@@ -264,7 +271,12 @@ func (q *Queries) AIDueForRecovery(ctx context.Context) ([]AIDueForRecoveryRow, 
 	items := []AIDueForRecoveryRow{}
 	for rows.Next() {
 		var i AIDueForRecoveryRow
-		if err := rows.Scan(&i.TenantID, &i.MailboxID, &i.OperationID); err != nil {
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.MailboxID,
+			&i.OperationID,
+			&i.ExecutionID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -348,7 +360,7 @@ func (q *Queries) AIEnsureUsage(ctx context.Context, arg AIEnsureUsageParams) er
 
 const aIFinishOperation = `-- name: AIFinishOperation :execrows
 UPDATE workspace.ai_operations SET status=$4,actual_tokens=$5,actual_cost_micros=$6,updated_at=floor(extract(epoch FROM now()))::bigint
-WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status IN ('reserved','uncertain')
+WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status IN ('reserved','uncertain') AND execution_id=$7
 `
 
 type AIFinishOperationParams struct {
@@ -358,6 +370,7 @@ type AIFinishOperationParams struct {
 	Status           string `json:"status"`
 	ActualTokens     int64  `json:"actual_tokens"`
 	ActualCostMicros int64  `json:"actual_cost_micros"`
+	ExecutionID      string `json:"execution_id"`
 }
 
 func (q *Queries) AIFinishOperation(ctx context.Context, arg AIFinishOperationParams) (int64, error) {
@@ -368,6 +381,7 @@ func (q *Queries) AIFinishOperation(ctx context.Context, arg AIFinishOperationPa
 		arg.Status,
 		arg.ActualTokens,
 		arg.ActualCostMicros,
+		arg.ExecutionID,
 	)
 	if err != nil {
 		return 0, err
@@ -435,7 +449,7 @@ func (q *Queries) AIGetMessage(ctx context.Context, arg AIGetMessageParams) (Wor
 }
 
 const aIGetOperation = `-- name: AIGetOperation :one
-SELECT tenant_id, mailbox_id, operation_id, request_hash, task_type, app_id, config_revision, locality, payer, usage_day, held_tokens, held_cost_micros, actual_tokens, actual_cost_micros, status, dispatched, message_key, generation, result_kind, created_at, updated_at FROM workspace.ai_operations WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3
+SELECT tenant_id, mailbox_id, operation_id, request_hash, task_type, app_id, config_revision, locality, payer, usage_day, held_tokens, held_cost_micros, actual_tokens, actual_cost_micros, status, dispatched, message_key, generation, result_kind, created_at, updated_at, execution_id, released_attempts FROM workspace.ai_operations WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3
 `
 
 type AIGetOperationParams struct {
@@ -469,6 +483,8 @@ func (q *Queries) AIGetOperation(ctx context.Context, arg AIGetOperationParams) 
 		&i.ResultKind,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ExecutionID,
+		&i.ReleasedAttempts,
 	)
 	return i, err
 }
@@ -586,9 +602,19 @@ func (q *Queries) AIImportedRisk(ctx context.Context, arg AIImportedRiskParams) 
 }
 
 const aIInsertOperation = `-- name: AIInsertOperation :one
-INSERT INTO workspace.ai_operations (tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
+INSERT INTO workspace.ai_operations AS prior (tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'reserved',$13,$14,$15)
-RETURNING tenant_id, mailbox_id, operation_id, request_hash, task_type, app_id, config_revision, locality, payer, usage_day, held_tokens, held_cost_micros, actual_tokens, actual_cost_micros, status, dispatched, message_key, generation, result_kind, created_at, updated_at
+ON CONFLICT (tenant_id,mailbox_id,operation_id) DO UPDATE SET
+  execution_id=gen_random_uuid()::text,
+  released_attempts=prior.released_attempts || jsonb_build_array(to_jsonb(prior)-'released_attempts'),
+  app_id=excluded.app_id,config_revision=excluded.config_revision,locality=excluded.locality,
+  payer=excluded.payer,usage_day=excluded.usage_day,held_tokens=excluded.held_tokens,
+  held_cost_micros=excluded.held_cost_micros,actual_tokens=0,actual_cost_micros=0,
+  status='reserved',dispatched=false,generation=excluded.generation,
+  created_at=excluded.created_at,updated_at=excluded.updated_at
+WHERE prior.status='released' AND prior.result_kind='default' AND excluded.result_kind='default'
+ AND prior.task_type='summary@1' AND prior.request_hash=excluded.request_hash
+RETURNING tenant_id, mailbox_id, operation_id, request_hash, task_type, app_id, config_revision, locality, payer, usage_day, held_tokens, held_cost_micros, actual_tokens, actual_cost_micros, status, dispatched, message_key, generation, result_kind, created_at, updated_at, execution_id, released_attempts
 `
 
 type AIInsertOperationParams struct {
@@ -650,6 +676,8 @@ func (q *Queries) AIInsertOperation(ctx context.Context, arg AIInsertOperationPa
 		&i.ResultKind,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ExecutionID,
+		&i.ReleasedAttempts,
 	)
 	return i, err
 }

@@ -59,6 +59,7 @@ func (h *WorkspaceSyncHandler) RegisterMemberRoutes(r gin.IRouter) {
 	r.POST("/workspace/dav-sources/:id/sync/pause", h.Pause)
 	r.POST("/workspace/dav-sources/:id/sync/resume", h.Resume)
 	r.GET("/workspace/sync/issues", h.Issues)
+	r.GET("/workspace/sync/issues/:id/preview", h.DeletePreview)
 	r.POST("/workspace/sync/issues/:id/:action", h.IssueAction)
 	r.POST("/workspace/sync/outbox/:id/undo", h.Undo)
 	r.POST("/workspace/sync/outbox/:id/release", h.ReleaseUserReview)
@@ -245,14 +246,22 @@ func (h *WorkspaceSyncHandler) Issues(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// IssueAction 处理问题：POST /workspace/sync/issues/{id}/retry|discard|restore|confirm|dismiss。
-//
-// confirm 的 body 为 {batch_ids?, reauth_password?}：
-//   - reauth_password 只要出现就必须核验通过（与日程调度确认同一实现，同一限流桶），错误一律 403 FORBIDDEN；
-//   - 一次确认放行的批量删除超过 engine.MassDeleteReauthThreshold（200）项时必须带密码，缺失 → 403 FORBIDDEN；
-//   - batch_ids 目前仅作兼容占位：确认以链路为单位放行全部被熔断保留的删除，不支持按批挑选。
-//
-// 只有 confirm 读取 body；其余动作忽略 body。
+// DeletePreview returns the complete versioned approval for the current mailbox.
+func (h *WorkspaceSyncHandler) DeletePreview(c *gin.Context) {
+	owner, ok := h.member(c)
+	if !ok {
+		return
+	}
+	p, err := h.Engine.PreviewDeletes(platformRequestContext(c), owner, c.Param("id"))
+	if err != nil {
+		writeSyncError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, p)
+}
+
+// IssueAction requires the exact preview digest for destructive approvals.
 func (h *WorkspaceSyncHandler) IssueAction(c *gin.Context) {
 	sess, ok := requireWorkspaceMailboxSession(c)
 	if !ok {
@@ -266,8 +275,8 @@ func (h *WorkspaceSyncHandler) IssueAction(c *gin.Context) {
 	ctx := platformRequestContext(c)
 	if action == "confirm" {
 		var body struct {
-			BatchIDs       []string `json:"batch_ids"`
-			ReauthPassword string   `json:"reauth_password"`
+			Digest         string `json:"digest"`
+			ReauthPassword string `json:"reauth_password"`
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 		if c.Request.ContentLength != 0 {
@@ -286,8 +295,12 @@ func (h *WorkspaceSyncHandler) IssueAction(c *gin.Context) {
 				return
 			}
 		}
-	} else {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+		if err := h.Engine.ConfirmDeletes(ctx, owner, issueID, body.Digest, body.ReauthPassword != ""); err != nil {
+			writeSyncError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
 	}
 	if err := h.Engine.IssueAction(ctx, owner, issueID, action); err != nil {
 		writeSyncError(c, err)
@@ -351,7 +364,7 @@ func (h *WorkspaceSyncHandler) KeepUpstream(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"kept_upstream": true})
 }
 
-// Undo 撤销撤销窗口内的删除：POST /workspace/sync/outbox/{id}/undo。
+// Undo revokes a queued delete or a versioned scheduling change.
 func (h *WorkspaceSyncHandler) Undo(c *gin.Context) {
 	owner, ok := h.member(c)
 	if !ok {
@@ -362,7 +375,25 @@ func (h *WorkspaceSyncHandler) Undo(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if err := h.Engine.Undo(platformRequestContext(c), owner, id); err != nil {
+	var body struct {
+		Version *int64 `json:"undo_version"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+	}
+	var version int64
+	if body.Version != nil {
+		version = *body.Version
+		if version <= 0 {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+	}
+	if err := h.Engine.UndoVersion(platformRequestContext(c), owner, id, version); err != nil {
 		writeSyncError(c, err)
 		return
 	}

@@ -57,7 +57,7 @@ func TestOfficialAITaskWASMPostgres(t *testing.T) {
 	}
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 219)
+	testdb.MigrateTo(t, dsn, 287)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestOfficialAITaskWASMPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &pgPluginHostStore{plugins: plugins, pool: pool.Pool, pepper: pepper}
-	gw := httptest.NewServer(newTestPluginHostRouter(PluginHostDeps{Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{"token": {PluginID: id}}}, Store: store}))
+	gw := httptest.NewServer(newTestPluginHostRouter(PluginHostDeps{Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{"token": {PluginID: id, ApprovedHostCapabilities: []string{"core:api@1", "core:kv@1", "net:http@1"}}}}, Store: store}))
 	defer gw.Close()
 	var calls, localCalls atomic.Int32
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +238,14 @@ func TestOfficialAITaskWASMPostgres(t *testing.T) {
 	}
 	message = aitask.NativeMessage("INBOX", 13, 42)
 	localRequest := aitask.RunRequest{Owner: who, Task: aitask.Summary, Message: &message, Input: aitask.Input{Body: "Local summary only."}}
+	// A zero cost estimate cannot satisfy a positive company cost cap.
+	check(localRequest, aitask.ErrBudget, "", 6)
+	if localCalls.Load() != 0 {
+		t.Fatal("unpriced request escaped a company cost limit")
+	}
+	if err = service.SetBudget(ctx, who, aitask.Budget{Calls: 2, Tokens: 30000}); err != nil {
+		t.Fatal(err)
+	}
 	check(localRequest, nil, "local summary", 6)
 	check(localRequest, nil, "local summary", 6)
 	if localCalls.Load() != 1 {

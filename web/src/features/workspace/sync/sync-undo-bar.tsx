@@ -12,9 +12,11 @@ import {
 import type { SyncNotification } from "./sync-types";
 
 export interface SyncUndoState {
-  /** counting：窗口内可撤销；undoing：撤销请求进行中；undone：已撤销；done：窗口已过（已同步 / 已通知）。 */
+  /** Expiration says nothing about remote delivery. */
   phase: "counting" | "undoing" | "undone" | "done";
   outboxId: number;
+  version?: number;
+  resourceKind?: SyncNotification["resource_kind"];
   untilMs: number;
   recipientCount: number;
   mode?: SyncNotification["mode"];
@@ -38,12 +40,14 @@ export function SyncUndoBar({
   state,
   now,
   onUndo,
+  onNext,
   onDismiss,
   label,
 }: {
   state: SyncUndoState;
   now: number;
   onUndo: () => void;
+  onNext?: () => void;
   onDismiss: () => void;
   label: string;
 }) {
@@ -139,6 +143,11 @@ export function SyncUndoBar({
                 {t("workspace.sync.undo.action")}
               </Button>
             </>
+          )}
+          {onNext && state.phase === "counting" && (
+            <Button type="button" size="sm" variant="ghost" onClick={onNext}>
+              {t("workspace.sync.undo.next")}
+            </Button>
           )}
           {(state.phase === "done" || state.phase === "undone") && (
             <Button

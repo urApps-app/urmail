@@ -50,7 +50,7 @@ import {
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-model";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
-import { listTasks } from "@/features/workspace/tasks/api";
+import { taskSummary } from "@/features/workspace/tasks/api";
 import {
   PINNED_APPS_STORAGE_KEY,
   persistAppearancePreference,
@@ -100,9 +100,6 @@ function WorkspaceShellDefault() {
   } = workspace;
 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [mobileMenuAnchor, setMobileMenuAnchor] = useState<
-    "header" | "more" | null
-  >(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [pinnedAppIds, setPinnedAppIds] = useState<string[] | null>(() =>
     readStoredPinnedApps(),
@@ -179,7 +176,6 @@ function WorkspaceShellDefault() {
 
   useEffect(() => {
     dismissToasts();
-    setMobileMenuAnchor(null);
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
@@ -227,8 +223,8 @@ function WorkspaceShellDefault() {
   });
 
   const tasksQuery = useQuery({
-    queryKey: workspaceKeys.tasks(mailboxScope),
-    queryFn: () => listTasks(),
+    queryKey: [...workspaceKeys.tasks(mailboxScope), "summary"],
+    queryFn: () => taskSummary(),
     staleTime: 30_000,
     retry: 1,
     enabled: queriesEnabled && builtinAccess.tasks,
@@ -253,21 +249,8 @@ function WorkspaceShellDefault() {
     return inbox?.unseen ?? 0;
   }, [foldersQuery.data]);
 
-  const { openTasksCount, hasOverdueTasks } = useMemo(() => {
-    const tasks = tasksQuery.data ?? [];
-    const nowMs = Date.now();
-    let open = 0;
-    let overdue = false;
-    for (const task of tasks) {
-      if (task.status !== "done" && task.status !== "archived") {
-        open += 1;
-        if (task.due_at && new Date(task.due_at).getTime() < nowMs) {
-          overdue = true;
-        }
-      }
-    }
-    return { openTasksCount: open, hasOverdueTasks: overdue };
-  }, [tasksQuery.data]);
+  const openTasksCount = tasksQuery.data?.open_count ?? 0;
+  const hasOverdueTasks = tasksQuery.data?.has_overdue ?? false;
 
   const visibleApps = useMemo(
     () => (workspace?.safeMode?.active ? [] : (appsQuery.data ?? [])),
@@ -444,12 +427,12 @@ function WorkspaceShellDefault() {
             notificationBell={
               <NotificationBell scope={mailboxScope} enabled={queriesEnabled} />
             }
-            menuAnchor={mobileMenuAnchor}
-            onMenuAnchorChange={setMobileMenuAnchor}
+            mainRef={mainRef}
             colorModeLocked={colorModeLocked}
             onThemeMode={applyAndPersistThemeMode}
           >
             <main
+              tabIndex={-1}
               ref={mainRef}
               className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto"
             >

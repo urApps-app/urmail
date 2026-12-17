@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -645,6 +646,12 @@ func TestPluginCLIInstallAfterESMRetirementPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	var retired bool
+	if err := pool.QueryRow(ctx, "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='integration' AND table_name='plugins' AND column_name='esm_authorized')").Scan(&retired); err != nil || !retired {
+		t.Fatalf("legacy ESM authorization still present: %v", err)
+	}
+	// Exercise the current CLI only after owner metadata is available.
+	testdb.MigrateTo(t, dsn, 273)
 	store := newPGPluginCLIStore(pool.Pool)
 	for _, test := range []struct {
 		id     string
@@ -755,4 +762,109 @@ func TestResolvePluginDatabaseURL(t *testing.T) {
 			t.Fatalf("resolvePluginDatabaseURL() = %q, want platform URL from config", got)
 		}
 	})
+}
+
+func TestPluginCLIApprovedUpgradePG(t *testing.T) {
+	ctx := t.Context()
+	dsn := testdb.New(t)
+	testdb.MigrateTo(t, dsn, 273)
+	pool, err := db.OpenPlatform(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := newPGPluginCLIStore(pool.Pool)
+	pub, priv, err := plugin.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, publisher := range []string{"fixture", "other"} {
+		if err := store.AddTrustedPublisher(ctx, publisher, pub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install := func(version, publisher, event string) error {
+		t.Helper()
+		raw := fmt.Sprintf(`{"schema_version":5,"kind":"plugin","id":"cli-bot","name":"Bot","version":%q,"publisher":%q,
+			"compatibility":{"core_sdk":"^3.0.0","host_abi":"^3.0.0","host_api":"^1.0.0","urmail_version":">=2.0.0 <3.0.0"},
+			"config_schema":{},"scopes":["ops:read"],"providers":{"event_subscriptions":[{"event":%q}]}}`, version, publisher, event)
+		archive, _, _, err := plugin.PackArchive(plugin.PackageArchive{ManifestRaw: []byte(raw), WasmBytes: []byte("\x00asm\x01\x00\x00\x00")}, priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "app.urplug")
+		if err := os.WriteFile(file, archive, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return runPluginWithStore(ctx, []string{"install", file}, &bytes.Buffer{}, store)
+	}
+	const event = "backup.failed.v1"
+	check := func(version, source string, enabled bool) {
+		t.Helper()
+		rec, err := store.pgStore.GetPlugin(ctx, "cli-bot")
+		if err != nil || !rec.ApprovedByOperator || rec.Publisher != "fixture" || rec.ActiveVersion != version || rec.Enabled != enabled || rec.InstallSource != source {
+			t.Fatalf("unexpected install: version=%s source=%s enabled=%t err=%v", rec.ActiveVersion, rec.InstallSource, rec.Enabled, err)
+		}
+		var subscribed bool
+		err = pool.QueryRow(ctx, `SELECT enabled FROM integration.plugin_event_subscriptions WHERE plugin_id='cli-bot' AND event_type=$1`, event).Scan(&subscribed)
+		if err != nil || subscribed != enabled {
+			t.Fatalf("subscription enabled=%v: %v", subscribed, err)
+		}
+	}
+	if err := install("1.0.0", "fixture", event); err != nil {
+		t.Fatal(err)
+	}
+	check("1.0.0", "cli", false)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE integration.plugins SET enabled=true,status='running',install_source='catalog',auto_update=true, approved_scopes='{}' WHERE id='cli-bot'`)
+	if err := install("1.1.0", "fixture", event); !errors.Is(err, plugin.ErrPluginNotApproved) {
+		t.Fatalf("partial approval: %v", err)
+	}
+	exec(`UPDATE integration.plugins SET approved_scopes='{ops:read}',version='1.2.0' WHERE id='cli-bot'`)
+	if err := install("1.1.0", "fixture", event); !errors.Is(err, plugin.ErrPluginNotApproved) {
+		t.Fatalf("staged upgrade: %v", err)
+	}
+	exec(`UPDATE integration.plugins SET version=active_version WHERE id='cli-bot'`)
+	if err := install("1.1.0", "other", event); !errors.Is(err, plugin.ErrPublisherMismatch) {
+		t.Fatalf("owner change: %v", err)
+	}
+	if err := install("1.1.0", "fixture", "quota.warning.v1"); !errors.Is(err, plugin.ErrPluginNotApproved) {
+		t.Fatalf("event change: %v", err)
+	}
+	if _, err := store.pgStore.GetPackage(ctx, "cli-bot", "1.1.0"); !errors.Is(err, plugin.ErrPackageNotFound) {
+		t.Fatalf("rejected package persisted: %v", err)
+	}
+	exec(`DELETE FROM integration.plugin_event_subscriptions WHERE plugin_id='cli-bot'`)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN urmail_plugin_changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("1.1.0", "fixture", event); err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if notification, err := conn.Conn().WaitForNotification(wait); err != nil || notification.Payload != "cli-bot" {
+		t.Fatalf("refresh notification: %v %v", notification, err)
+	}
+	check("1.1.0", "catalog", true)
+	if err := install("1.1.0", "fixture", "quota.warning.v1"); !errors.Is(err, plugin.ErrPackageDigestConflict) {
+		t.Fatalf("same-version digest change: %v", err)
+	}
+	if err := install("1.0.0", "fixture", event); !errors.Is(err, plugin.ErrDowngradeNotAllowed) {
+		t.Fatalf("implicit downgrade: %v", err)
+	}
+	if err := runPluginWithStore(ctx, []string{"rollback", "--version", "1.0.0", "cli-bot"}, &bytes.Buffer{}, store); err != nil {
+		t.Fatal(err)
+	}
+	check("1.0.0", "catalog", true)
 }

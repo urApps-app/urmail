@@ -33,6 +33,7 @@ const (
 
 // Webhook dispatcher sentinel errors.
 var (
+	ErrReplayConflict   = errors.New("webhook: replay target changed")
 	ErrNilStore         = errors.New("webhook: nil store")
 	ErrDeliveryNotFound = errors.New("webhook: delivery not found")
 	ErrEndpointNotFound = errors.New("webhook: endpoint not found")
@@ -55,6 +56,8 @@ type Endpoint struct {
 
 // Delivery represents a webhook delivery attempt in integration.webhook_deliveries.
 type Delivery struct {
+	ReplayOf      int64
+	ReplayKey     string
 	ID            int64
 	TenantID      int64
 	EndpointID    int64
@@ -198,31 +201,76 @@ func (d *Dispatcher) DispatchEvent(ctx context.Context, tenantID, eventID int64,
 
 // Replay re-attempts delivery of a previously recorded webhook delivery.
 func (d *Dispatcher) Replay(ctx context.Context, tenantID, deliveryID int64) error {
+	_, err := d.ReplayOnce(ctx, tenantID, deliveryID, 0, "")
+	return err
+}
+
+// ReplayOnce returns a durable receipt as soon as the new delivery exists.
+// Only the transaction that inserted the receipt may attempt the network call.
+func (d *Dispatcher) ReplayOnce(ctx context.Context, tenantID, deliveryID, endpointID int64, key string) (int64, error) {
 	prev, payload, err := d.store.GetDelivery(ctx, tenantID, deliveryID)
 	if err != nil {
-		return fmt.Errorf("webhook: get delivery: %w", err)
+		return 0, fmt.Errorf("webhook: get delivery: %w", err)
+	}
+	if endpointID != 0 && prev.EndpointID != endpointID {
+		return 0, ErrReplayConflict
 	}
 	ep, err := d.store.GetEndpoint(ctx, tenantID, prev.EndpointID)
 	if err != nil {
-		return fmt.Errorf("webhook: get endpoint: %w", err)
+		return 0, fmt.Errorf("webhook: get endpoint: %w", err)
 	}
-
-	replayDel := Delivery{
-		TenantID:      tenantID,
-		EndpointID:    ep.ID,
-		EventID:       prev.EventID,
-		EventType:     prev.EventType,
-		Attempt:       prev.Attempt + 1,
-		Status:        StatusPending,
-		FirstFailedAt: prev.FirstFailedAt,
+	del := Delivery{TenantID: tenantID, EndpointID: ep.ID, EventID: prev.EventID, EventType: prev.EventType, Attempt: prev.Attempt + 1, Status: StatusPending, FirstFailedAt: prev.FirstFailedAt, ReplayOf: deliveryID, ReplayKey: key}
+	id, err := d.store.CreateDelivery(ctx, del)
+	if errors.Is(err, errExistingReplay) {
+		return id, nil
 	}
-	id, err := d.store.CreateDelivery(ctx, replayDel)
 	if err != nil {
-		return fmt.Errorf("webhook: create replay delivery: %w", err)
+		return 0, fmt.Errorf("webhook: create replay delivery: %w", err)
 	}
-	replayDel.ID = id
+	del.ID = id
+	// The operator may have closed the tab. Finish recording the bounded attempt.
+	attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return id, d.DeliverAttempt(attempt, ep, del, payload)
+}
 
-	return d.DeliverAttempt(ctx, ep, replayDel, payload)
+var errExistingReplay = errors.New("webhook: existing replay")
+
+// ReplayReceipt is read-only. It must never dispatch a request.
+func (d *Dispatcher) ReplayReceipt(ctx context.Context, tenantID, deliveryID, endpointID int64, key string) (int64, error) {
+	receipts, ok := d.store.(interface {
+		ReplayReceipt(context.Context, int64, int64, int64, string) (int64, error)
+	})
+	if !ok || key == "" {
+		return 0, ErrDeliveryNotFound
+	}
+	return receipts.ReplayReceipt(ctx, tenantID, deliveryID, endpointID, key)
+}
+
+func findReplay(ctx context.Context, tx pgx.Tx, tenantID, deliveryID, endpointID int64, key string) (int64, error) {
+	var id, original, endpoint int64
+	err := tx.QueryRow(ctx, `SELECT id,replay_of,endpoint_id FROM integration.webhook_deliveries WHERE tenant_id=$1 AND replay_key=$2`, tenantID, key).Scan(&id, &original, &endpoint)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrDeliveryNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if original != deliveryID || endpointID != 0 && endpoint != endpointID {
+		return 0, ErrReplayConflict
+	}
+	return id, nil
+}
+
+// ReplayReceipt looks up one tenant-scoped operator action.
+func (s *PGStore) ReplayReceipt(ctx context.Context, tenantID, deliveryID, endpointID int64, key string) (int64, error) {
+	var id int64
+	err := s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		id, err = findReplay(ctx, tx, tenantID, deliveryID, endpointID, key)
+		return err
+	})
+	return id, err
 }
 
 // DeliverAttempt validates the endpoint URL with the SSRF guard, signs the
@@ -407,13 +455,18 @@ func (s *PGStore) GetEndpoint(ctx context.Context, tenantID, endpointID int64) (
 func (s *PGStore) CreateDelivery(ctx context.Context, d Delivery) (int64, error) {
 	var id int64
 	err := s.withTenantTx(ctx, d.TenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
-			`INSERT INTO integration.webhook_deliveries
-			 (tenant_id, endpoint_id, event_id, event_type, attempt, status, first_failed_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7)
-			 RETURNING id`,
-			d.TenantID, d.EndpointID, d.EventID, d.EventType, d.Attempt, d.Status, d.FirstFailedAt,
-		).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO integration.webhook_deliveries
+ (tenant_id,endpoint_id,event_id,event_type,attempt,status,first_failed_at,replay_of,replay_key)
+ VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8::bigint,0),nullif($9::text,''))
+ ON CONFLICT (tenant_id,replay_key) WHERE replay_key IS NOT NULL DO NOTHING RETURNING id`,
+			d.TenantID, d.EndpointID, d.EventID, d.EventType, d.Attempt, d.Status, d.FirstFailedAt, d.ReplayOf, d.ReplayKey).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) && d.ReplayKey != "" {
+			id, err = findReplay(ctx, tx, d.TenantID, d.ReplayOf, d.EndpointID, d.ReplayKey)
+			if err == nil {
+				return errExistingReplay
+			}
+		}
+		return err
 	})
 	return id, err
 }
@@ -706,7 +759,7 @@ func (s *PGStore) ListDeliveries(ctx context.Context, tenantID, endpointID int64
 		}
 		rows, err := tx.Query(ctx,
 			`SELECT id, tenant_id, endpoint_id, event_id, event_type, attempt, status,
-			        http_status, error, next_retry_at, first_failed_at, created_at, delivered_at
+			        http_status, error, next_retry_at, first_failed_at, created_at, delivered_at,coalesce(replay_of,0)
 			 FROM integration.webhook_deliveries
 			 WHERE tenant_id = $1
 			   AND endpoint_id = $2
@@ -723,7 +776,7 @@ func (s *PGStore) ListDeliveries(ctx context.Context, tenantID, endpointID int64
 			var d Delivery
 			if err := rows.Scan(
 				&d.ID, &d.TenantID, &d.EndpointID, &d.EventID, &d.EventType, &d.Attempt, &d.Status,
-				&d.HTTPStatus, &d.Error, &d.NextRetryAt, &d.FirstFailedAt, &d.CreatedAt, &d.DeliveredAt,
+				&d.HTTPStatus, &d.Error, &d.NextRetryAt, &d.FirstFailedAt, &d.CreatedAt, &d.DeliveredAt, &d.ReplayOf,
 			); err != nil {
 				return err
 			}

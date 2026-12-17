@@ -1446,6 +1446,8 @@ type IntegrationWebhookDeliveries struct {
 	FirstFailedAt int64       `json:"first_failed_at"`
 	CreatedAt     int64       `json:"created_at"`
 	DeliveredAt   int64       `json:"delivered_at"`
+	ReplayOf      pgtype.Int8 `json:"replay_of"`
+	ReplayKey     pgtype.Text `json:"replay_key"`
 }
 
 type IntegrationWebhookEndpoints struct {
@@ -2557,6 +2559,18 @@ type PlatformMarketingDispatch struct {
 	LastTurn int64 `json:"last_turn"`
 }
 
+type PluginDeliveryUploads struct {
+	TenantID      int64  `json:"tenant_id"`
+	MailboxID     int64  `json:"mailbox_id"`
+	PluginID      string `json:"plugin_id"`
+	LinkID        int64  `json:"link_id"`
+	SubmissionKey string `json:"submission_key"`
+	PartID        string `json:"part_id"`
+	SizeBytes     int32  `json:"size_bytes"`
+	SealedBody    string `json:"sealed_body"`
+	ExpiresAt     int64  `json:"expires_at"`
+}
+
 type RecallRequests struct {
 	ID               int64       `json:"id"`
 	TenantID         int64       `json:"tenant_id"`
@@ -2833,6 +2847,8 @@ type WorkspaceAiOperations struct {
 	ResultKind       string      `json:"result_kind"`
 	CreatedAt        int64       `json:"created_at"`
 	UpdatedAt        int64       `json:"updated_at"`
+	ExecutionID      string      `json:"execution_id"`
+	ReleasedAttempts []byte      `json:"released_attempts"`
 }
 
 type WorkspaceAiSummaryMessages struct {
@@ -2891,43 +2907,46 @@ type WorkspaceDavSourceItems struct {
 }
 
 type WorkspaceDavSources struct {
-	ID                  int64       `json:"id"`
-	TenantID            int64       `json:"tenant_id"`
-	MailboxID           int64       `json:"mailbox_id"`
-	Kind                string      `json:"kind"`
-	Name                string      `json:"name"`
-	Endpoint            string      `json:"endpoint"`
-	Credentials         string      `json:"credentials"`
-	CollectionID        pgtype.Int8 `json:"collection_id"`
-	Generation          int64       `json:"generation"`
-	LastSyncedAt        int64       `json:"last_synced_at"`
-	NextSyncAt          int64       `json:"next_sync_at"`
-	RevokedAt           int64       `json:"revoked_at"`
-	Direction           string      `json:"direction"`
-	ConflictPolicy      string      `json:"conflict_policy"`
-	DeletePolicy        string      `json:"delete_policy"`
-	SyncState           string      `json:"sync_state"`
-	StateReason         string      `json:"state_reason"`
-	CursorKind          string      `json:"cursor_kind"`
-	RemoteCursor        string      `json:"remote_cursor"`
-	CursorEpoch         int64       `json:"cursor_epoch"`
-	Capabilities        []byte      `json:"capabilities"`
-	WritableEnabledAt   int64       `json:"writable_enabled_at"`
-	WritableConsent     string      `json:"writable_consent"`
-	LastPullAt          int64       `json:"last_pull_at"`
-	LastPushAt          int64       `json:"last_push_at"`
-	LastFullScanAt      int64       `json:"last_full_scan_at"`
-	FailureCount        int32       `json:"failure_count"`
-	BackoffUntil        int64       `json:"backoff_until"`
-	LeaseOwner          pgtype.Text `json:"lease_owner"`
-	LeaseUntil          int64       `json:"lease_until"`
-	HoldDeletes         bool        `json:"hold_deletes"`
-	Stats               []byte      `json:"stats"`
-	VcardVersion        string      `json:"vcard_version"`
-	Topology            string      `json:"topology"`
-	SchedLock           string      `json:"sched_lock"`
-	SchedUnverified     bool        `json:"sched_unverified"`
-	SchedEvidenceMisses int16       `json:"sched_evidence_misses"`
+	ID                      int64       `json:"id"`
+	TenantID                int64       `json:"tenant_id"`
+	MailboxID               int64       `json:"mailbox_id"`
+	Kind                    string      `json:"kind"`
+	Name                    string      `json:"name"`
+	Endpoint                string      `json:"endpoint"`
+	Credentials             string      `json:"credentials"`
+	CollectionID            pgtype.Int8 `json:"collection_id"`
+	Generation              int64       `json:"generation"`
+	LastSyncedAt            int64       `json:"last_synced_at"`
+	NextSyncAt              int64       `json:"next_sync_at"`
+	RevokedAt               int64       `json:"revoked_at"`
+	Direction               string      `json:"direction"`
+	ConflictPolicy          string      `json:"conflict_policy"`
+	DeletePolicy            string      `json:"delete_policy"`
+	SyncState               string      `json:"sync_state"`
+	StateReason             string      `json:"state_reason"`
+	CursorKind              string      `json:"cursor_kind"`
+	RemoteCursor            string      `json:"remote_cursor"`
+	CursorEpoch             int64       `json:"cursor_epoch"`
+	Capabilities            []byte      `json:"capabilities"`
+	WritableEnabledAt       int64       `json:"writable_enabled_at"`
+	WritableConsent         string      `json:"writable_consent"`
+	LastPullAt              int64       `json:"last_pull_at"`
+	LastPushAt              int64       `json:"last_push_at"`
+	LastFullScanAt          int64       `json:"last_full_scan_at"`
+	FailureCount            int32       `json:"failure_count"`
+	BackoffUntil            int64       `json:"backoff_until"`
+	LeaseOwner              pgtype.Text `json:"lease_owner"`
+	LeaseUntil              int64       `json:"lease_until"`
+	HoldDeletes             bool        `json:"hold_deletes"`
+	Stats                   []byte      `json:"stats"`
+	VcardVersion            string      `json:"vcard_version"`
+	Topology                string      `json:"topology"`
+	SchedLock               string      `json:"sched_lock"`
+	SchedUnverified         bool        `json:"sched_unverified"`
+	SchedEvidenceMisses     int16       `json:"sched_evidence_misses"`
+	PendingRemoteDeletes    []int64     `json:"pending_remote_deletes"`
+	RemoteDeleteApproval    pgtype.Text `json:"remote_delete_approval"`
+	RemoteDeleteObservation int64       `json:"remote_delete_observation"`
 }
 
 type WorkspaceEventLocalNotes struct {
@@ -3119,27 +3138,31 @@ type WorkspaceSyncNotifyLedger struct {
 }
 
 type WorkspaceSyncOutbox struct {
-	ID              int64       `json:"id"`
-	TenantID        int64       `json:"tenant_id"`
-	MailboxID       int64       `json:"mailbox_id"`
-	SourceID        int64       `json:"source_id"`
-	Kind            string      `json:"kind"`
-	LocalID         int64       `json:"local_id"`
-	OpHint          string      `json:"op_hint"`
-	LocalVersion    int64       `json:"local_version"`
-	DirtyGen        int64       `json:"dirty_gen"`
-	Status          string      `json:"status"`
-	Attempts        int32       `json:"attempts"`
-	NextAttemptAt   int64       `json:"next_attempt_at"`
-	NotBefore       int64       `json:"not_before"`
-	InflightIntent  []byte      `json:"inflight_intent"`
-	IdempotencyKey  pgtype.UUID `json:"idempotency_key"`
-	HoldReason      string      `json:"hold_reason"`
-	ConfirmIds      []int64     `json:"confirm_ids"`
-	NotifyPlan      []byte      `json:"notify_plan"`
-	LastErrorCode   string      `json:"last_error_code"`
-	FirstEnqueuedAt int64       `json:"first_enqueued_at"`
-	LastEnqueuedAt  int64       `json:"last_enqueued_at"`
+	ID                  int64       `json:"id"`
+	TenantID            int64       `json:"tenant_id"`
+	MailboxID           int64       `json:"mailbox_id"`
+	SourceID            int64       `json:"source_id"`
+	Kind                string      `json:"kind"`
+	LocalID             int64       `json:"local_id"`
+	OpHint              string      `json:"op_hint"`
+	LocalVersion        int64       `json:"local_version"`
+	DirtyGen            int64       `json:"dirty_gen"`
+	Status              string      `json:"status"`
+	Attempts            int32       `json:"attempts"`
+	NextAttemptAt       int64       `json:"next_attempt_at"`
+	NotBefore           int64       `json:"not_before"`
+	InflightIntent      []byte      `json:"inflight_intent"`
+	IdempotencyKey      pgtype.UUID `json:"idempotency_key"`
+	HoldReason          string      `json:"hold_reason"`
+	ConfirmIds          []int64     `json:"confirm_ids"`
+	NotifyPlan          []byte      `json:"notify_plan"`
+	LastErrorCode       string      `json:"last_error_code"`
+	FirstEnqueuedAt     int64       `json:"first_enqueued_at"`
+	LastEnqueuedAt      int64       `json:"last_enqueued_at"`
+	ApprovedDeleteGen   pgtype.Int8 `json:"approved_delete_gen"`
+	ApprovedDeleteEpoch pgtype.Int8 `json:"approved_delete_epoch"`
+	ApprovedDeleteEtag  pgtype.Text `json:"approved_delete_etag"`
+	ApprovedDeletePath  pgtype.Text `json:"approved_delete_path"`
 }
 
 type WorkspaceSyncPolicy struct {

@@ -49,9 +49,9 @@ func (f *fakeSyncCtl) CtlStatus(context.Context) (syncengine.CtlStatus, error) {
 	return f.status, f.err
 }
 
-func (f *fakeSyncCtl) CtlPause(_ context.Context, scope syncengine.CtlScope, pause bool, reason string) (int, error) {
+func (f *fakeSyncCtl) CtlChange(_ context.Context, scope syncengine.CtlScope, pause bool, reason string) (syncengine.ChangeReport, error) {
 	f.pauseArgs = append(f.pauseArgs, fmt.Sprintf("%+v pause=%v reason=%q", scope, pause, reason))
-	return 3, f.err
+	return syncengine.ChangeReport{Matched: 3, Changed: 3}, f.err
 }
 
 func (f *fakeSyncCtl) CtlDisableWritable(_ context.Context, dir string) (int, error) {

@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 import { useTranslation } from "react-i18next";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
@@ -23,6 +25,7 @@ import {
   type ConfirmSessionRequest,
   type SyncConfirmHost,
 } from "./sync-confirm-flow";
+import { invalidateContactsCaches } from "../../contacts/contact-utils";
 import { undoOutbox } from "./sync-api";
 import { SyncUndoBar, type SyncUndoState } from "./sync-undo-bar";
 import type {
@@ -78,7 +81,8 @@ export function SyncConfirmProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
-  const [undo, setUndo] = useState<SyncUndoState | null>(null);
+  const [queue, setQueue] = useState<SyncUndoState[]>([]);
+  const undo = queue[0];
 
   const update = useCallback((patch: Partial<Session>) => {
     setSession((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -89,7 +93,7 @@ export function SyncConfirmProvider({ children }: { children: ReactNode }) {
   const showApplied = useCallback((notification?: SyncNotification) => {
     if (
       !notification ||
-      notification.status !== "scheduled" ||
+      (notification.status !== "scheduled" && notification.status !== "none") ||
       !notification.outbox_id ||
       !notification.undo_until
     ) {
@@ -97,14 +101,34 @@ export function SyncConfirmProvider({ children }: { children: ReactNode }) {
     }
     const until = Date.parse(notification.undo_until);
     if (!Number.isFinite(until)) return;
-    setUndo({
+    const next: SyncUndoState = {
+      version: notification.undo_version,
       phase: Date.now() < until ? "counting" : "done",
       outboxId: notification.outbox_id,
+      resourceKind: notification.resource_kind,
       untilMs: until,
       recipientCount: notification.recipient_count ?? 0,
       mode: notification.mode,
       undoOnly: notification.kind === "undo_only",
       error: null,
+    };
+    setQueue((previous) => {
+      if (
+        previous.some(
+          (item) =>
+            item.outboxId === next.outboxId &&
+            (item.version ?? 0) > (next.version ?? 0),
+        )
+      )
+        return previous;
+      return [
+        next,
+        ...previous.filter(
+          (item) =>
+            item.outboxId !== next.outboxId &&
+            (item.phase === "counting" || item.phase === "undoing"),
+        ),
+      ];
     });
   }, []);
 
@@ -208,43 +232,74 @@ export function SyncConfirmProvider({ children }: { children: ReactNode }) {
     close();
   };
 
-  // 撤销条倒计时：只在窗口内每秒刷新；到点转为「已通知」。
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!undo || undo.phase !== "counting") return;
-    setNow(Date.now());
-    const id = window.setInterval(() => {
+    if (!undo) return;
+    if (undo.phase !== "counting") {
+      if (undo.phase === "undoing" || queue.length === 1) return;
+      const timeout = window.setTimeout(
+        () => setQueue((items) => items.filter((item) => item !== undo)),
+        1200,
+      );
+      return () => window.clearTimeout(timeout);
+    }
+    const tick = () => {
       const current = Date.now();
       setNow(current);
-      setUndo((prev) =>
-        prev && prev.phase === "counting" && current >= prev.untilMs
-          ? { ...prev, phase: "done" }
-          : prev,
-      );
-    }, 1000);
+      if (current >= undo.untilMs)
+        setQueue((items) =>
+          items.map((item) =>
+            item === undo ? { ...item, phase: "done" } : item,
+          ),
+        );
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [undo]);
+  }, [undo, queue.length]);
 
   const performUndo = async () => {
     if (!undo || undo.phase !== "counting") return;
-    const target = undo;
-    setUndo({ ...target, phase: "undoing", error: null });
+    const updateTarget = (
+      phase: SyncUndoState["phase"],
+      error: string | null = null,
+    ) =>
+      setQueue((items) =>
+        items.map((item) =>
+          item.outboxId === undo.outboxId && item.version === undo.version
+            ? { ...item, phase, error }
+            : item,
+        ),
+      );
+    updateTarget("undoing");
     try {
-      await undoOutbox(target.outboxId);
-      setUndo({ ...target, phase: "undone", error: null });
-      void queryClient.invalidateQueries({ queryKey: ["people-events"] });
-      void queryClient.invalidateQueries({
-        queryKey: ["workspace-dav-sources"],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["workspace-sync-issues"],
-      });
-    } catch (err) {
-      if (apiErrorCode(err) === "SYNC_UNDO_EXPIRED") {
-        setUndo({ ...target, phase: "done", error: apiError(err) });
-      } else {
-        setUndo({ ...target, phase: "counting", error: apiError(err) });
+      if (undo.version === undefined) await undoOutbox(undo.outboxId);
+      else await undoOutbox(undo.outboxId, undo.version);
+      updateTarget("undone");
+      if (
+        undo.resourceKind === "contacts" ||
+        (!undo.resourceKind && undo.undoOnly)
+      )
+        void invalidateContactsCaches(queryClient);
+      if (undo.resourceKind !== "contacts")
+        void queryClient.invalidateQueries({
+          queryKey: workspaceKeys.events(
+            (getMailboxAddress() ?? "").toLowerCase(),
+          ),
+        });
+      for (const key of [
+        "workspace-trash",
+        "people-events",
+        "workspace-dav-sources",
+        "workspace-sync-issues",
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
       }
+    } catch (err) {
+      updateTarget(
+        apiErrorCode(err) === "SYNC_UNDO_EXPIRED" ? "done" : "counting",
+        apiError(err),
+      );
     }
   };
 
@@ -268,9 +323,20 @@ export function SyncConfirmProvider({ children }: { children: ReactNode }) {
       {undo && (
         <SyncUndoBar
           state={undo}
+          onNext={
+            queue.length > 1
+              ? () =>
+                  setQueue((items) =>
+                    items.length > 1 ? [...items.slice(1), items[0]] : items,
+                  )
+              : undefined
+          }
           now={now}
           onUndo={() => void performUndo()}
-          onDismiss={() => setUndo(null)}
+          key={`${undo.outboxId}-${undo.version}`}
+          onDismiss={() =>
+            setQueue((items) => items.filter((item) => item !== undo))
+          }
           label={t("workspace.sync.undo.region")}
         />
       )}

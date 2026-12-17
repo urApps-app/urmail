@@ -154,6 +154,12 @@ func validateInput(task string, in Input) error {
 
 // Resolution binds the destination, payer, revision and maximum usage for a call.
 type Resolution struct {
+	// Legacy signed AI builds compare the complete resolution in execute.
+	// Echo these limits only to that provider. Core budgets remain authoritative.
+	LegacyCompanyBudget *struct {
+		Calls  int64 `json:"calls"`
+		Tokens int64 `json:"tokens"`
+	} `json:"legacy_company_budget,omitempty"`
 	Locality       string `json:"locality"`
 	Payer          string `json:"payer"`
 	ConfigRevision string `json:"config_revision"`

@@ -16,6 +16,7 @@ import (
 
 // PGStore implements Store against PostgreSQL workspace.* and identity.* tables.
 type PGStore struct {
+	tx   pgx.Tx
 	pool *pgxpool.Pool
 }
 
@@ -32,6 +33,9 @@ func (s *PGStore) withTx(ctx context.Context, tenantID int64, fn func(tx pgx.Tx)
 	}
 	if tenantID <= 0 {
 		return ErrForbidden
+	}
+	if s.tx != nil {
+		return fn(s.tx)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -62,7 +66,7 @@ func (s *PGStore) IsActiveMailbox(ctx context.Context, tenantID, mailboxID int64
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS (
 				SELECT 1 FROM public.mailboxes
-				WHERE id = $1 AND tenant_id = $2 AND status = 'active'
+				WHERE id = $1 AND tenant_id = $2 AND status = 'active' FOR SHARE
 			)`,
 			mailboxID, tenantID,
 		).Scan(&ok)
@@ -79,7 +83,7 @@ func (s *PGStore) IsDepartmentMember(ctx context.Context, tenantID, departmentID
 				SELECT 1
 				FROM identity.department_members dm
 				JOIN identity.departments d ON d.id = dm.department_id
-				WHERE d.tenant_id = $1 AND dm.department_id = $2 AND dm.mailbox_id = $3
+				WHERE d.tenant_id = $1 AND dm.department_id = $2 AND dm.mailbox_id = $3 FOR SHARE
 			)`,
 			tenantID, departmentID, mailboxID,
 		).Scan(&ok)
@@ -96,7 +100,7 @@ func (s *PGStore) IsGroupMember(ctx context.Context, tenantID, groupID, mailboxI
 				SELECT 1
 				FROM identity.group_members gm
 				JOIN identity.groups g ON g.id = gm.group_id
-				WHERE g.tenant_id = $1 AND gm.group_id = $2 AND gm.mailbox_id = $3
+				WHERE g.tenant_id = $1 AND gm.group_id = $2 AND gm.mailbox_id = $3 FOR SHARE
 			)`,
 			tenantID, groupID, mailboxID,
 		).Scan(&ok)
@@ -208,7 +212,7 @@ func (s *PGStore) GetTask(ctx context.Context, tenantID, taskID int64) (*Task, e
 	var out *Task
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx,
-			`SELECT `+taskSelectCols+` FROM workspace.tasks WHERE tenant_id = $1 AND id = $2`,
+			`SELECT `+taskSelectCols+` FROM workspace.tasks WHERE tenant_id = $1 AND id = $2`+s.taskLock(),
 			tenantID, taskID,
 		)
 		var scanErr error
@@ -220,7 +224,7 @@ func (s *PGStore) GetTask(ctx context.Context, tenantID, taskID int64) (*Task, e
 
 // ListTasks implements Store.ListTasks against PostgreSQL.
 func (s *PGStore) ListTasks(ctx context.Context, tenantID int64, filter TaskFilter) ([]Task, error) {
-	var out []Task
+	out := []Task{}
 	err := s.withTx(ctx, tenantID, func(tx pgx.Tx) error {
 		clauses := []string{"tenant_id = $1"}
 		args := []any{tenantID}
@@ -278,7 +282,7 @@ func (s *PGStore) UpdateTask(ctx context.Context, task Task) (*Task, error) {
 				 priority = $4,
 				 due_at = $5,
 				 position = $6,
-				 assignee_mailbox_id = $7,
+				 assignee_mailbox_id = $7,scope_type=$10,scope_id=$11,
 				 updated_at = now()
 			 WHERE tenant_id = $8 AND id = $9
 			 RETURNING `+taskSelectCols,
@@ -290,7 +294,7 @@ func (s *PGStore) UpdateTask(ctx context.Context, task Task) (*Task, error) {
 			task.Position,
 			task.AssigneeMailboxID,
 			task.TenantID,
-			task.ID,
+			task.ID, task.ScopeType, task.ScopeID,
 		)
 		var scanErr error
 		out, scanErr = scanTask(row)
@@ -562,10 +566,7 @@ func (s *PGStore) UpdateNote(ctx context.Context, note Note, recordRevision bool
 	if err != nil {
 		return nil, err
 	}
-	expectedVersion := note.Version
-	if recordRevision {
-		expectedVersion = note.Version - 1
-	}
+	expectedVersion := note.Version - 1
 	err = s.withTx(ctx, note.TenantID, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx,
 			`UPDATE workspace.notes

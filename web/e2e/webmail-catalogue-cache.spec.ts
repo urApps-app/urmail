@@ -77,12 +77,12 @@ for (const locale of ["zh-CN", "en"] as const) {
         res.end(JSON.stringify(upgraded ? current : legacy));
         return;
       }
-      if (path === "/away" || (path === "/webmail/inbox" && !upgraded)) {
+      if (path === "/away" || (path === "/workspace/mail" && !upgraded)) {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.end(
           path === "/away"
-            ? '<a href="/webmail/inbox">Return to inbox</a>'
+            ? '<a href="/workspace/mail">Return to inbox</a>'
             : `<a href="/away">Leave inbox</a><script>fetch(${JSON.stringify(cataloguePath)}, { headers: { Accept: "application/json" } }).then(r => r.json()).then(dict => { document.body.dataset.missing = String(!dict["webmail_next.sort_time_desc"]); });</script>`,
         );
         return;
@@ -111,7 +111,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         return;
       }
       const target = new URL(baseURL);
-      target.pathname = path === "/webmail/inbox" ? "/" : path;
+      target.pathname = path === "/workspace/mail" ? "/" : path;
       target.search = new URL(req.url || "/", "http://localhost").search;
       const proxy = get(target, (upstream) => {
         res.writeHead(upstream.statusCode ?? 502, upstream.headers);
@@ -129,7 +129,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       const address = server.address();
       if (!address || typeof address === "string")
         throw new Error("Missing fixture port");
-      const inbox = `http://127.0.0.1:${address.port}/webmail/inbox`;
+      const inbox = `http://127.0.0.1:${address.port}/workspace/mail`;
       await page.addInitScript((locale) => {
         localStorage.setItem("urmail.locale", locale);
         sessionStorage.setItem("urmail.mailbox-token", "fixture-session");
@@ -158,13 +158,17 @@ for (const locale of ["zh-CN", "en"] as const) {
       await page.getByRole("link", { name: "Return to inbox" }).click();
       await expect(page).toHaveURL(inbox);
       const sort = page.getByTestId("sort-toggle-button");
+      await page.getByTestId("webmail-view-menu-btn").click();
       await expect(sort.locator("option")).toHaveText(menuLabels[locale]);
       await expect(sort).toHaveAttribute("title", menuLabels[locale][0]);
       await sort.selectOption("arrival:asc");
+      if (!(await sort.isVisible()))
+        await page.getByTestId("webmail-view-menu-btn").click();
       await expect(sort).toHaveAttribute("title", menuLabels[locale][3]);
       expect(requests).toContainEqual({ release: "current", etag: '"legacy"' });
       await page.goto(new URL("/away", inbox).href);
       await page.getByRole("link", { name: "Return to inbox" }).click();
+      await page.getByTestId("webmail-view-menu-btn").click();
       await expect(sort.locator("option")).toHaveText(menuLabels[locale]);
       expect(requests).toContainEqual({
         release: "current",

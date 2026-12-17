@@ -26,7 +26,7 @@ func TestServeSandboxFrameAllowsSignedImageProxy(t *testing.T) {
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "https://box.urmail.cn/_plugin/telegram-bot/app/_frame", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/_plugin/telegram-bot/app/_frame", nil)
 	req.Host = "box.urmail.cn"
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec := httptest.NewRecorder()

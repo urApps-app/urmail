@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/testdb"
+	"github.com/bushixiucai/urmail/migrations"
 )
 
 func TestRestoreTOCPreservesBootstrapAndKeepsBusinessACLs(t *testing.T) {
@@ -139,5 +141,32 @@ func TestRestoreManagedNamespacesPG(t *testing.T) {
 	var retained bool
 	if err := conn.QueryRow(ctx, "SELECT to_regnamespace('workspace') IS NULL AND EXISTS(SELECT 1 FROM site_local.keep WHERE value='retained')").Scan(&retained); err != nil || !retained {
 		t.Fatalf("managed schema or unrelated data: retained=%v, err=%v", retained, err)
+	}
+}
+
+func TestRestoreClassifiesMigrationSchemas(t *testing.T) {
+	entries, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := regexp.MustCompile(`(?im)^\s*CREATE\s+SCHEMA\s+(?:IF NOT EXISTS\s+)?"?([a-z0-9_]+)`)
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		body, err := migrations.FS.ReadFile(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range schema.FindAllStringSubmatch(string(body), -1) {
+			name := m[1]
+			if name == "roundcube" || name == "nextcloud" {
+				continue
+			}
+			before, _, _ := strings.Cut(db.RestoreSQLPrefix, "other_namespaces oid[]")
+			if !strings.Contains(before, "'"+name+"'") {
+				t.Errorf("%s: classify schema %s for atomic restore", entry.Name(), name)
+			}
+		}
 	}
 }

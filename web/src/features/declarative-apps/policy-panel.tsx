@@ -56,7 +56,9 @@ export function DeclarativePolicyPanel({ canWrite }: { canWrite: boolean }) {
           defaultValue: "Declarative policy updated.",
         }),
       );
-      await qc.invalidateQueries({ queryKey: ["console", "declarative-policy"] });
+      await qc.invalidateQueries({
+        queryKey: ["console", "declarative-policy"],
+      });
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : String(err));

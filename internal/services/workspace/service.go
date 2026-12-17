@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -112,6 +113,9 @@ func (s *Service) authorizeScope(ctx context.Context, tenantID, callerMailboxID 
 
 // CreateTask creates a new task after validating fields and scope authorization.
 func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*Task, error) {
+	if pg, ok := s.store.(*PGStore); ok && pg.tx == nil {
+		return pg.taskMutation(ctx, in.TenantID, func(scoped *Service) (*Task, error) { return scoped.CreateTask(ctx, in) })
+	}
 	if in.TenantID <= 0 || in.CreatorMailboxID <= 0 {
 		return nil, ErrForbidden
 	}
@@ -154,11 +158,17 @@ func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*Task, er
 		ScopeType:         scopeType,
 		ScopeID:           scopeID,
 	}
+	if err := s.validateAssignee(ctx, task); err != nil {
+		return nil, err
+	}
 	return s.store.CreateTask(ctx, task)
 }
 
 // CreateTaskFromEmail creates a task linked to a source email message.
 func (s *Service) CreateTaskFromEmail(ctx context.Context, in CreateTaskFromEmailInput) (*Task, error) {
+	if pg, ok := s.store.(*PGStore); ok && pg.tx == nil {
+		return pg.taskMutation(ctx, in.TenantID, func(scoped *Service) (*Task, error) { return scoped.CreateTaskFromEmail(ctx, in) })
+	}
 	if in.TenantID <= 0 || in.CreatorMailboxID <= 0 {
 		return nil, ErrForbidden
 	}
@@ -188,6 +198,13 @@ func (s *Service) CreateTaskFromEmail(ctx context.Context, in CreateTaskFromEmai
 		return nil, err
 	}
 
+	status := strings.ToLower(strings.TrimSpace(in.Status))
+	if status == "" {
+		status = TaskStatusTodo
+	}
+	if !isValidTaskStatus(status) {
+		return nil, ErrInvalidInput
+	}
 	subject := in.SourceSubject
 	uid := in.SourceMessageUID
 	task := Task{
@@ -196,7 +213,7 @@ func (s *Service) CreateTaskFromEmail(ctx context.Context, in CreateTaskFromEmai
 		AssigneeMailboxID: in.AssigneeMailboxID,
 		Title:             title,
 		Description:       in.Description,
-		Status:            TaskStatusTodo,
+		Status:            status,
 		Priority:          priority,
 		DueAt:             in.DueAt,
 		ScopeType:         scopeType,
@@ -204,6 +221,9 @@ func (s *Service) CreateTaskFromEmail(ctx context.Context, in CreateTaskFromEmai
 		SourceFolder:      &folder,
 		SourceMessageUID:  &uid,
 		SourceSubject:     &subject,
+	}
+	if err := s.validateAssignee(ctx, task); err != nil {
+		return nil, err
 	}
 	return s.store.CreateTask(ctx, task)
 }
@@ -228,6 +248,9 @@ func (s *Service) ListTasks(ctx context.Context, tenantID, callerMailboxID int64
 		}
 	}
 
+	if pg, ok := s.store.(*PGStore); ok {
+		return pg.visibleTasks(ctx, tenantID, callerMailboxID, filter)
+	}
 	all, err := s.store.ListTasks(ctx, tenantID, filter)
 	if err != nil {
 		return nil, err
@@ -236,6 +259,8 @@ func (s *Service) ListTasks(ctx context.Context, tenantID, callerMailboxID int64
 	for _, t := range all {
 		if err := s.authorizeScope(ctx, tenantID, callerMailboxID, t.ScopeType, t.ScopeID, t.CreatorMailboxID); err == nil {
 			out = append(out, t)
+		} else if !errors.Is(err, ErrForbidden) {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -262,6 +287,11 @@ func (s *Service) GetTask(ctx context.Context, tenantID, callerMailboxID, taskID
 
 // UpdateTask updates an existing task if the caller is authorized.
 func (s *Service) UpdateTask(ctx context.Context, tenantID, callerMailboxID, taskID int64, in UpdateTaskInput) (*Task, error) {
+	if pg, ok := s.store.(*PGStore); ok && pg.tx == nil {
+		return pg.taskMutation(ctx, tenantID, func(scoped *Service) (*Task, error) {
+			return scoped.UpdateTask(ctx, tenantID, callerMailboxID, taskID, in)
+		})
+	}
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return nil, ErrForbidden
 	}
@@ -314,11 +344,42 @@ func (s *Service) UpdateTask(ctx context.Context, tenantID, callerMailboxID, tas
 		task.AssigneeMailboxID = in.AssigneeMailboxID
 	}
 
+	if in.ExpectedUpdatedAt != nil && !task.UpdatedAt.Equal(*in.ExpectedUpdatedAt) {
+		return nil, ErrConflict
+	}
+	if in.ScopeType != nil || in.ScopeID != nil {
+		scope := task.ScopeType
+		if in.ScopeType != nil {
+			scope = *in.ScopeType
+		}
+		kind, id, err := normalizeScope(scope, in.ScopeID)
+		if err != nil {
+			return nil, err
+		}
+		if kind != task.ScopeType || !sameScopeID(task.ScopeID, id) {
+			if task.CreatorMailboxID != callerMailboxID {
+				return nil, ErrForbidden
+			}
+			if err := s.authorizeScope(ctx, tenantID, callerMailboxID, kind, id, task.CreatorMailboxID); err != nil {
+				return nil, err
+			}
+			task.ScopeType, task.ScopeID = kind, id
+		}
+	}
+	if err := s.validateAssignee(ctx, *task); err != nil {
+		return nil, err
+	}
 	return s.store.UpdateTask(ctx, *task)
 }
 
 // DeleteTask deletes a task if the caller is authorized.
 func (s *Service) DeleteTask(ctx context.Context, tenantID, callerMailboxID, taskID int64) error {
+	if pg, ok := s.store.(*PGStore); ok && pg.tx == nil {
+		_, err := pg.taskMutation(ctx, tenantID, func(scoped *Service) (*Task, error) {
+			return nil, scoped.DeleteTask(ctx, tenantID, callerMailboxID, taskID)
+		})
+		return err
+	}
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return ErrForbidden
 	}
@@ -365,6 +426,9 @@ func (s *Service) ListNoteSpaces(ctx context.Context, tenantID, callerMailboxID 
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return nil, ErrForbidden
 	}
+	if pg, ok := s.store.(*PGStore); ok {
+		return pg.visibleSpaces(ctx, tenantID, callerMailboxID)
+	}
 	all, err := s.store.ListNoteSpaces(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -373,6 +437,8 @@ func (s *Service) ListNoteSpaces(ctx context.Context, tenantID, callerMailboxID 
 	for _, sp := range all {
 		if err := s.authorizeScope(ctx, tenantID, callerMailboxID, sp.Visibility, sp.ScopeID, sp.OwnerMailboxID); err == nil {
 			out = append(out, sp)
+		} else if !errors.Is(err, ErrForbidden) {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -537,6 +603,7 @@ func (s *Service) UpdateNote(ctx context.Context, tenantID, callerMailboxID, not
 			contentOrTitleChanged = true
 		}
 	}
+	linksChanged := in.SetLinkedTaskIDs && !slices.Equal(note.LinkedTaskIDs, in.LinkedTaskIDs) || in.SetMessageRefs && !slices.Equal(note.LinkedMessageRefs, in.LinkedMessageRefs)
 	if in.SetLinkedTaskIDs {
 		if in.LinkedTaskIDs == nil {
 			note.LinkedTaskIDs = []int64{}
@@ -551,9 +618,11 @@ func (s *Service) UpdateNote(ctx context.Context, tenantID, callerMailboxID, not
 			note.LinkedMessageRefs = in.LinkedMessageRefs
 		}
 	}
-	if contentOrTitleChanged {
-		note.Version++
+	if !contentOrTitleChanged && !linksChanged {
+		return note, nil
 	}
+	// Link-only changes participate in optimistic concurrency without duplicating text history.
+	note.Version++
 	editor := callerMailboxID
 	note.UpdatedByMailboxID = &editor
 	return s.store.UpdateNote(ctx, *note, contentOrTitleChanged)

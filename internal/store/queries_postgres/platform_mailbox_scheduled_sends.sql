@@ -25,7 +25,7 @@ ORDER BY created_at DESC,id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: PlatformListMailboxScheduledSendsEnriched :many
-SELECT s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.next_attempt_at, s.claim_token, s.lease_until, s.sent_at, s.sent_copy_state, s.sent_raw, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version,
+SELECT s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.created_at, s.updated_at, s.draft_uidvalidity,  s.next_attempt_at,  s.sent_at, s.sent_copy_state,
        COALESCE(m.subject, '')::text AS subject
 FROM mailbox_scheduled_sends s
 LEFT JOIN mailbox_conversation_messages m
@@ -35,7 +35,11 @@ LEFT JOIN mailbox_conversation_messages m
  AND m.uid_validity = s.draft_uidvalidity
  AND m.uid = s.draft_uid
 WHERE s.tenant_id=$1 AND s.mailbox_id=$2
-ORDER BY s.created_at DESC, s.id DESC
+  AND (sqlc.arg(schedule_id)::bigint=0 OR s.id=sqlc.arg(schedule_id))
+  AND (sqlc.arg(view_group)::text='' OR
+       (s.status IN ('pending','preparing','submitting','uncertain','held'))=(sqlc.arg(view_group)::text='active'))
+ORDER BY CASE WHEN sqlc.arg(view_group)::text='active' THEN s.send_at END ASC,
+         s.created_at DESC, s.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: PlatformRescheduleMailboxScheduledSend :one
@@ -116,3 +120,14 @@ WHERE status IN('preparing','submitting') AND lease_until<now();
 -- name: PlatformAcknowledgeUncertainScheduledSend :one
 UPDATE mailbox_scheduled_sends SET status='cancelled',smtp_secret='',sent_raw=NULL,sent_raw_secret='',lease_until=NULL,claim_token=claim_token+1,last_error='SCHEDULE_UNCERTAIN_ACKNOWLEDGED',updated_at=now()
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('uncertain','held') RETURNING *;
+
+-- name: PlatformListDelegatedSchedules :many
+SELECT id, draft_folder, draft_uid, draft_uidvalidity, status, attempts, send_at, next_attempt_at, sent_at, last_error, sent_copy_state, created_at, updated_at, idempotency_key FROM mailbox_scheduled_sends
+WHERE tenant_id=$1 AND mailbox_id=$2 AND starts_with(idempotency_key, sqlc.arg(key_prefix)::text)
+ORDER BY created_at DESC, id DESC LIMIT 50;
+
+-- name: PlatformDelegatedScheduleCredential :one
+SELECT m.address, COALESCE(l.preferences->>'sealed_mail_secret','')::text AS sealed_secret
+FROM integration.plugin_account_links l
+JOIN public.mailboxes m ON m.id=l.mailbox_id AND m.tenant_id=l.tenant_id
+WHERE l.tenant_id=$1 AND l.mailbox_id=$2 AND l.plugin_id=$3 AND l.id=$4 AND l.revoked_at IS NULL;

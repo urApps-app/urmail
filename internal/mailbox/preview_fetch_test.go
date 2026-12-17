@@ -58,6 +58,12 @@ func startPreviewServer(t *testing.T, searchUIDs []uint32, bodies map[uint32][]b
 				_, _ = io.WriteString(w, "* OK [UIDVALIDITY 7] selected\r\n"+tag+" OK select done\r\n")
 			case strings.Contains(line, "UID SEARCH"):
 				_, _ = io.WriteString(w, "* SEARCH "+itoaJoin(searchUIDs)+"\r\n"+tag+" OK search done\r\n")
+			case strings.Contains(line, "(BODY.PEEK[])"):
+				for _, uid := range requestUIDSet(line) {
+					raw := bodies[uid]
+					_, _ = fmt.Fprintf(w, "* 1 FETCH (UID %d BODY[] {%d}\r\n%s)\r\n", uid, len(raw), raw)
+				}
+				_, _ = io.WriteString(w, tag+" OK fetch done\r\n")
 			// The summary fetch also carries a BODY.PEEK item (References
 			// for threading); only the preview bulk fetch has no ENVELOPE.
 			case strings.Contains(line, "BODY.PEEK") && !strings.Contains(line, "ENVELOPE"):

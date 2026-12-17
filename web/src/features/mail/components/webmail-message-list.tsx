@@ -1206,183 +1206,189 @@ export function WebmailMessageList({
     const canFolderQuickAct =
       (!foreign && !unknownProv) || Boolean(item.conversationId && onBatch);
     return (
-    <WebmailMessageRow
-      item={item}
-      showArrival={shownSort === "arrival"}
-      hideFolderBadge={
-        !isCrossFolder &&
-        activeFolderEnc != null &&
-        sameMailbox(item.folderEnc ?? item.folder, activeFolderEnc)
-      }
-      labels={labels}
-      badges={
-        item.folderEnc == null || sameMailbox(item.folderEnc, activeFolderEnc)
-          ? rowBadges.get(item.uid)
-          : undefined
-      }
-      isSelected={selected.has(itemKey(item))}
-      isActive={isRowActive(item)}
-      selectionActive={count > 0}
-      showDivider={showDivider}
-      accountColorClass={accountColorClass}
-      isCursor={
-        cursorUid === item.uid &&
-        (cursorFolderEnc == null ||
-          sameMailbox(item.folderEnc ?? activeFolderEnc, cursorFolderEnc))
-      }
-      density={density}
-      onSelect={() => {
-        if (unknownProv) {
-          rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc, true);
-        } else {
-          rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
+      <WebmailMessageRow
+        item={item}
+        showArrival={shownSort === "arrival"}
+        hideFolderBadge={
+          !isCrossFolder &&
+          activeFolderEnc != null &&
+          sameMailbox(item.folderEnc ?? item.folder, activeFolderEnc)
         }
-      }}
-      onToggleCheck={(event) => {
-        if ((!onBatch && foreign) || unknownProv) return;
-        rowActionsRef.current.toggleSelect(item, event.shiftKey);
-      }}
-      onToggleStar={
-        canFolderQuickAct
-          ? (event) => {
-              event.stopPropagation();
-              if (
-                rowActionsRef.current.runConversationAction(
-                  item,
-                  item.isStarred ? "unstar" : "star",
+        labels={labels}
+        badges={
+          item.folderEnc == null || sameMailbox(item.folderEnc, activeFolderEnc)
+            ? rowBadges.get(item.uid)
+            : undefined
+        }
+        isSelected={selected.has(itemKey(item))}
+        isActive={isRowActive(item)}
+        selectionActive={count > 0}
+        showDivider={showDivider}
+        accountColorClass={accountColorClass}
+        isCursor={
+          cursorUid === item.uid &&
+          (cursorFolderEnc == null ||
+            sameMailbox(item.folderEnc ?? activeFolderEnc, cursorFolderEnc))
+        }
+        density={density}
+        onSelect={() => {
+          if (unknownProv) {
+            rowActionsRef.current.onSelectMessage(
+              item.uid,
+              item.folderEnc,
+              true,
+            );
+          } else {
+            rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
+          }
+        }}
+        onToggleCheck={(event) => {
+          if ((!onBatch && foreign) || unknownProv) return;
+          rowActionsRef.current.toggleSelect(item, event.shiftKey);
+        }}
+        onToggleStar={
+          canFolderQuickAct
+            ? (event) => {
+                event.stopPropagation();
+                if (
+                  rowActionsRef.current.runConversationAction(
+                    item,
+                    item.isStarred ? "unstar" : "star",
+                  )
                 )
-              )
-                return;
-              if (foreign || unknownProv) return; // folder-scoped op
-              rowActionsRef.current.onToggleStar?.(item.uid);
-            }
-          : undefined
-      }
-      onToggleThread={(event) => {
-        event.stopPropagation();
-        if (item.conversationId) {
-          rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
-          return;
+                  return;
+                if (foreign || unknownProv) return; // folder-scoped op
+                rowActionsRef.current.onToggleStar?.(item.uid);
+              }
+            : undefined
         }
-        if (!item.threadId) return;
-        // Q3 (interview 2026-11-26): this D-D conditional — fully loaded
-        // → inline expansion, missing members → reading stack — is the
-        // CONFIRMED terminal state; do not re-apply V0620 §7's original
-        // "remove inline entirely" draft.
-        // D-D (C1): inline expansion only when every member of the thread
-        // is already loaded in the list; otherwise the pill opens the
-        // reading stack, which progressively loads the missing members.
-        const loaded = loadedThreadCounts.get(item.threadId) ?? 0;
-        // Q4 giant-thread exemption (interview 2026-11-26): threads above
-        // the server weak threshold (weak_aggregation, >20 members) never
-        // inline-expand — children stay collapsed by default and the pill
-        // remains the reading-stack entry.
-        if (
-          item.weakAggregation ||
-          (item.threadCount ?? 0) > THREAD_WEAK_AGGREGATION_THRESHOLD
-        ) {
-          rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
-          return;
-        }
-        if ((item.threadCount ?? 0) > loaded) {
-          rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
-          return;
-        }
-        rowActionsRef.current.toggleThreadExpand(
-          item.threadGroupKey ?? String(item.threadId),
-        );
-      }}
-      onArchive={
-        onArchiveMessage && !foreign && !unknownProv
-          ? (event) => {
-              event.stopPropagation();
-              if (rowActionsRef.current.runConversationAction(item, "archive"))
-                return;
-              rowActionsRef.current.onArchiveMessage?.(item.uid);
-            }
-          : undefined
-      }
-      onDelete={
-        canFolderQuickAct
-          ? (event) => {
-              event.stopPropagation();
-              if (rowActionsRef.current.runConversationAction(item, "trash"))
-                return;
-              if (foreign || unknownProv) return; // folder-scoped op
-              rowActionsRef.current.onDeleteMessage?.(item.uid);
-            }
-          : undefined
-      }
-      onToggleRead={
-        canFolderQuickAct
-          ? (event) => {
-              event.stopPropagation();
-              if (
-                rowActionsRef.current.runConversationAction(
-                  item,
-                  item.isUnread ? "read" : "unread",
+        onToggleThread={(event) => {
+          event.stopPropagation();
+          if (item.conversationId) {
+            rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
+            return;
+          }
+          if (!item.threadId) return;
+          // Q3 (interview 2026-11-26): this D-D conditional — fully loaded
+          // → inline expansion, missing members → reading stack — is the
+          // CONFIRMED terminal state; do not re-apply V0620 §7's original
+          // "remove inline entirely" draft.
+          // D-D (C1): inline expansion only when every member of the thread
+          // is already loaded in the list; otherwise the pill opens the
+          // reading stack, which progressively loads the missing members.
+          const loaded = loadedThreadCounts.get(item.threadId) ?? 0;
+          // Q4 giant-thread exemption (interview 2026-11-26): threads above
+          // the server weak threshold (weak_aggregation, >20 members) never
+          // inline-expand — children stay collapsed by default and the pill
+          // remains the reading-stack entry.
+          if (
+            item.weakAggregation ||
+            (item.threadCount ?? 0) > THREAD_WEAK_AGGREGATION_THRESHOLD
+          ) {
+            rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
+            return;
+          }
+          if ((item.threadCount ?? 0) > loaded) {
+            rowActionsRef.current.onSelectMessage(item.uid, item.folderEnc);
+            return;
+          }
+          rowActionsRef.current.toggleThreadExpand(
+            item.threadGroupKey ?? String(item.threadId),
+          );
+        }}
+        onArchive={
+          onArchiveMessage && !foreign && !unknownProv
+            ? (event) => {
+                event.stopPropagation();
+                if (
+                  rowActionsRef.current.runConversationAction(item, "archive")
                 )
-              )
-                return;
-              if (foreign || unknownProv) return; // folder-scoped op
-              rowActionsRef.current.onToggleRead?.(item.uid);
-            }
-          : undefined
-      }
-      onSnooze={
-        onSnoozeRow && !foreign && !unknownProv
-          ? (e) => {
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              setQuickRowMenu({
-                type: "snooze",
-                uid: item.uid,
-                folderEnc: item.folderEnc,
-                flags: item.flags ?? [],
-                x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
-                y: clampQuickMenuY(rect, 3),
-              });
-            }
-          : undefined
-      }
-      onLabel={
-        onToggleRowLabel && labels.length > 0 && !foreign && !unknownProv
-          ? (e) => {
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              setQuickRowMenu({
-                type: "label",
-                uid: item.uid,
-                folderEnc: item.folderEnc,
-                flags: item.flags ?? [],
-                x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
-                y: clampQuickMenuY(rect, labels.length),
-              });
-            }
-          : undefined
-      }
-      onContextMenu={
-        unknownProv
-          ? undefined
-          : (x, y) => {
-              if ((!onBatch && foreign) || unknownProv) return; // menu actions are folder-scoped
-              rowActionsRef.current.openContextMenu(
-                item.uid,
-                x,
-                y,
-                item.folderEnc,
-              );
-            }
-      }
-      onEndDrag={
-        onDragTarget
-          ? () => rowActionsRef.current.onDragTarget?.(null)
-          : undefined
-      }
-      onDragStartUids={(fallbackUids) =>
-        rowActionsRef.current.dragStartUids(item, fallbackUids)
-      }
-    />
+                  return;
+                rowActionsRef.current.onArchiveMessage?.(item.uid);
+              }
+            : undefined
+        }
+        onDelete={
+          canFolderQuickAct
+            ? (event) => {
+                event.stopPropagation();
+                if (rowActionsRef.current.runConversationAction(item, "trash"))
+                  return;
+                if (foreign || unknownProv) return; // folder-scoped op
+                rowActionsRef.current.onDeleteMessage?.(item.uid);
+              }
+            : undefined
+        }
+        onToggleRead={
+          canFolderQuickAct
+            ? (event) => {
+                event.stopPropagation();
+                if (
+                  rowActionsRef.current.runConversationAction(
+                    item,
+                    item.isUnread ? "read" : "unread",
+                  )
+                )
+                  return;
+                if (foreign || unknownProv) return; // folder-scoped op
+                rowActionsRef.current.onToggleRead?.(item.uid);
+              }
+            : undefined
+        }
+        onSnooze={
+          onSnoozeRow && !foreign && !unknownProv
+            ? (e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setQuickRowMenu({
+                  type: "snooze",
+                  uid: item.uid,
+                  folderEnc: item.folderEnc,
+                  flags: item.flags ?? [],
+                  x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+                  y: clampQuickMenuY(rect, 3),
+                });
+              }
+            : undefined
+        }
+        onLabel={
+          onToggleRowLabel && labels.length > 0 && !foreign && !unknownProv
+            ? (e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setQuickRowMenu({
+                  type: "label",
+                  uid: item.uid,
+                  folderEnc: item.folderEnc,
+                  flags: item.flags ?? [],
+                  x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+                  y: clampQuickMenuY(rect, labels.length),
+                });
+              }
+            : undefined
+        }
+        onContextMenu={
+          unknownProv
+            ? undefined
+            : (x, y) => {
+                if ((!onBatch && foreign) || unknownProv) return; // menu actions are folder-scoped
+                rowActionsRef.current.openContextMenu(
+                  item.uid,
+                  x,
+                  y,
+                  item.folderEnc,
+                );
+              }
+        }
+        onEndDrag={
+          onDragTarget
+            ? () => rowActionsRef.current.onDragTarget?.(null)
+            : undefined
+        }
+        onDragStartUids={(fallbackUids) =>
+          rowActionsRef.current.dragStartUids(item, fallbackUids)
+        }
+      />
     );
   };
 
@@ -1421,7 +1427,9 @@ export function WebmailMessageList({
       {isAllSelected &&
         !snapshot &&
         onSelectMatching &&
-        (isCrossFolder || (totalCount ?? 0) > selectedRows.length) && (
+        (isCrossFolder ||
+          partialSearch ||
+          (totalCount ?? 0) > selectedRows.length) && (
           <Button
             type="button"
             variant="ghost"
@@ -1435,7 +1443,7 @@ export function WebmailMessageList({
             }}
           >
             {t(
-              isCrossFolder
+              isCrossFolder || partialSearch
                 ? "webmail_next.select_matching"
                 : "webmail_next.select_matching_count",
               { count: totalMessages ?? totalCount },
@@ -2070,11 +2078,13 @@ export function WebmailMessageList({
                 testId="empty-quick-filter"
                 icon={SearchX}
                 title={t(
-                  quickFilter === "unread"
-                    ? "webmail_next.empty_unread_title"
-                    : quickFilter === "pinned"
-                      ? "webmail_next.empty_pinned_title"
-                      : "webmail_next.empty_attachments_title",
+                  partialSearch
+                    ? "webmail_next.partial_search_empty"
+                    : quickFilter === "unread"
+                      ? "webmail_next.empty_unread_title"
+                      : quickFilter === "pinned"
+                        ? "webmail_next.empty_pinned_title"
+                        : "webmail_next.empty_attachments_title",
                 )}
                 description={t("webmail_next.empty_quick_filter_body")}
                 actionLabel={t("webmail_next.filter_all", "All")}

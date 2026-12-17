@@ -13,7 +13,14 @@ func OutgoingFromDraft(ctx context.Context, client Client, folder string, uid ui
 	if client == nil || folder == "" || uid == 0 {
 		return Outgoing{}, fmt.Errorf("invalid draft reference")
 	}
-	msg, err := client.GetMessage(ctx, folder, uid)
+	var msg *Message
+	var err error
+	var parts []OutgoingAttachment
+	if conn, ok := client.(*imapConn); ok {
+		msg, err = conn.getMessage(ctx, folder, uid, &parts)
+	} else {
+		msg, err = client.GetMessage(ctx, folder, uid)
+	}
 	if err != nil {
 		return Outgoing{}, err
 	}
@@ -33,7 +40,8 @@ func OutgoingFromDraft(ctx context.Context, client Client, folder string, uid ui
 	}
 	out.InReplyTo = msg.InReplyTo
 	out.References = msg.InReplyTo
-	for _, meta := range msg.Attachments {
+	out.Attachments = parts
+	for _, meta := range msg.Attachments[len(parts):] {
 		filename, ct, data, aerr := client.GetAttachment(ctx, folder, uid, meta.PartID)
 		if aerr != nil {
 			return Outgoing{}, aerr

@@ -1260,7 +1260,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
   const INBOX_148 = {
     uid: 148,
     subject: "cross-box sample",
-    from: [{ name: "Ann", email: "ann@x" }],
+    from: [{ name: "Ann", email: "ann@x.test" }],
     date: "2026-11-06T10:00:00Z",
     flags: [],
     size: 1,
@@ -2553,7 +2553,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
         row.querySelector('[data-testid^="thread-toggle-"]')?.textContent,
       ).toContain("2");
       // Right-click the group row while reading INBOX (contextRow resolves
-      // by folder+uid) → Reply targets ann@x with the INBOX subject.
+      // by folder+uid) → Reply targets ann@x.test with the INBOX subject.
       fireEvent.contextMenu(row);
       const reply = await screen.findByTestId("ctx-reply");
       fireEvent.click(reply);
@@ -2564,7 +2564,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
           timeout: 5000,
         },
       );
-      expect(dock.textContent).toContain("ann@x");
+      expect(dock.textContent).toContain("ann@x.test");
       expect(dock.textContent).toContain("Re: cross-box sample");
       // Close, then Forward the same row: subject prefixed correctly.
       fireEvent.click(
@@ -2775,7 +2775,7 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     expect(
       (screen.getByTestId("compose-subject-input") as HTMLInputElement).value,
     ).toBe("Current draft");
-    expect(screen.queryByTestId("recipient-pill-ann@x")).toBeNull();
+    expect(screen.queryByTestId("recipient-pill-ann@x.test")).toBeNull();
   });
 
   it("ignores an old draft response after opening mail in another folder", async () => {
@@ -3969,9 +3969,19 @@ describe("Mail UX bug regression guards (#50 & #51)", () => {
     vi.mocked(mailboxApi.hasMailboxSession).mockReturnValue(true);
     vi.mocked(mailboxApi.listFolders).mockResolvedValue({
       folders: [
-        { name: "INBOX", name_enc: "INBOX", delimiter: "/", flags: ["\\Inbox"] },
+        {
+          name: "INBOX",
+          name_enc: "INBOX",
+          delimiter: "/",
+          flags: ["\\Inbox"],
+        },
         { name: "Sent", name_enc: "Sent", delimiter: "/", flags: ["\\Sent"] },
-        { name: "Trash", name_enc: "Trash", delimiter: "/", flags: ["\\Trash"] },
+        {
+          name: "Trash",
+          name_enc: "Trash",
+          delimiter: "/",
+          flags: ["\\Trash"],
+        },
       ],
     } as never);
     vi.mocked(mailboxApi.listMessages).mockResolvedValue({
@@ -4162,7 +4172,9 @@ describe("Mail UX bug regression guards (#50 & #51)", () => {
       q: "invoice",
     } as never);
     renderFreshWorkbench();
-    const search = screen.getByTestId("webmail-search-input") as HTMLInputElement;
+    const search = screen.getByTestId(
+      "webmail-search-input",
+    ) as HTMLInputElement;
     fireEvent.change(search, { target: { value: "invoice" } });
     fireEvent.keyDown(search, { key: "Enter" });
     await screen.findByTestId("mail-row-148");

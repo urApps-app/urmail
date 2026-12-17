@@ -96,10 +96,30 @@ export function listSyncIssues(
   );
 }
 
+export function previewSyncDeletes(id: string, signal?: AbortSignal) {
+  return mailboxRequest<{
+    digest: string;
+    source_id: number;
+    source: string;
+    collection_id: number;
+    direction: "inbound" | "outbound";
+    count: number;
+    needs_reauth: boolean;
+    items: {
+      id: number;
+      local_id: number;
+      title: string;
+      may_notify: boolean;
+    }[];
+  }>(`${syncWorkspacePath}/sync/issues/${encodeURIComponent(id)}/preview`, {
+    signal,
+  });
+}
+
 export function actOnSyncIssue(
   id: string,
   action: SyncIssueAction,
-  body?: { batch_ids?: string[]; reauth_password?: string },
+  body?: { digest?: string; reauth_password?: string },
 ) {
   return mailboxRequest<{ ok: boolean }>(
     `${syncWorkspacePath}/sync/issues/${encodeURIComponent(id)}/${action}`,
@@ -107,10 +127,13 @@ export function actOnSyncIssue(
   );
 }
 
-export function undoOutbox(id: number) {
+export function undoOutbox(id: number, version?: number) {
   return mailboxRequest<{ undone: boolean }>(
     `${syncWorkspacePath}/sync/outbox/${id}/undo`,
-    { method: "POST" },
+    {
+      method: "POST",
+      ...(version === undefined ? {} : { body: { undo_version: version } }),
+    },
   );
 }
 

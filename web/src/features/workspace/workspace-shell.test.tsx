@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { useNavigate, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell } from "./workspace-shell";
@@ -90,7 +90,12 @@ beforeEach(() => {
   localeState.setLocale.mockClear();
   vi.spyOn(mailboxApi, "listFolders").mockResolvedValue({ folders: [] });
   vi.spyOn(mailboxApi, "mailboxRequest").mockResolvedValue({ apps: [] });
-  vi.spyOn(tasksApi, "listTasks").mockResolvedValue([]);
+  vi.spyOn(tasksApi, "taskSummary").mockResolvedValue({
+    tasks: [],
+    open_count: 0,
+    overdue_count: 0,
+    has_overdue: false,
+  });
 });
 
 afterEach(() => {
@@ -265,7 +270,7 @@ describe("WorkspaceShell", () => {
     expect(screen.queryByText("Task records")).toBeNull();
     expect(screen.queryByTestId("workspace-nav-tasks")).toBeNull();
     expect(screen.getByTestId("workspace-nav-notes")).toBeTruthy();
-    expect(tasksApi.listTasks).not.toHaveBeenCalled();
+    expect(tasksApi.taskSummary).not.toHaveBeenCalled();
   });
 
   it("shows Admin Console link when user is an admin and toggles theme", () => {
@@ -546,29 +551,12 @@ describe("WorkspaceShell", () => {
         },
       ],
     });
-    vi.mocked(tasksApi.listTasks).mockResolvedValue([
-      {
-        id: 1,
-        title: "Overdue task",
-        description: "",
-        status: "todo",
-        priority: "high",
-        due_at: "2020-01-01T00:00:00Z",
-        scope_type: "personal",
-        created_at: "2020-01-01T00:00:00Z",
-        updated_at: "2020-01-01T00:00:00Z",
-      },
-      {
-        id: 2,
-        title: "Done task",
-        description: "",
-        status: "done",
-        priority: "low",
-        scope_type: "personal",
-        created_at: "2020-01-01T00:00:00Z",
-        updated_at: "2020-01-01T00:00:00Z",
-      },
-    ]);
+    vi.mocked(tasksApi.taskSummary).mockResolvedValue({
+      tasks: [],
+      open_count: 1,
+      overdue_count: 1,
+      has_overdue: true,
+    });
     vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
       apps: [
         { plugin_id: "app-1", name: "App One", connected: true },
@@ -617,7 +605,7 @@ describe("WorkspaceShell", () => {
 
   it("opens WorkspaceCommandPalette from desktop trigger and mobile More menu, and tolerates query errors", async () => {
     vi.mocked(mailboxApi.listFolders).mockRejectedValue(new Error("401"));
-    vi.mocked(tasksApi.listTasks).mockRejectedValue(new Error("401"));
+    vi.mocked(tasksApi.taskSummary).mockRejectedValue(new Error("401"));
     vi.mocked(mailboxApi.mailboxRequest).mockRejectedValue(new Error("401"));
 
     renderWithQuery(
@@ -1040,18 +1028,12 @@ describe("WorkspaceShell", () => {
         },
       ],
     });
-    vi.mocked(tasksApi.listTasks).mockResolvedValue([
-      {
-        id: 1,
-        title: "Open task",
-        description: "",
-        status: "todo",
-        priority: "medium",
-        scope_type: "personal",
-        created_at: "2020-01-01T00:00:00Z",
-        updated_at: "2020-01-01T00:00:00Z",
-      },
-    ]);
+    vi.mocked(tasksApi.taskSummary).mockResolvedValue({
+      tasks: [],
+      open_count: 1,
+      overdue_count: 0,
+      has_overdue: false,
+    });
     vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
       apps: [{ plugin_id: "app-1", name: "App One", connected: true }],
     });
@@ -1523,5 +1505,103 @@ describe("WorkspaceShell", () => {
         .getAttribute("data-mail-dark-rail"),
     ).toBeNull();
     third.unmount();
+  });
+});
+
+describe("mobile workspace navigation", () => {
+  const mountMobile = (path: string, enabled = ["tasks", "notes"]) => {
+    let back = () => {};
+    function Page() {
+      const navigate = useNavigate();
+      back = () => navigate(-1);
+      return <div data-testid="mobile-destination">Destination</div>;
+    }
+    renderWithQuery(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="*" element={<Page />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+      enabled,
+    );
+    return () => act(() => back());
+  };
+  it("keeps focus in the modal and returns it to the actual trigger on Escape, backdrop and Back", async () => {
+    const back = mountMobile("/workspace/mail");
+    const header = screen.getByTestId("workspace-mobile-header-menu-btn");
+    const more = screen.getByTestId("workspace-mobile-more-btn");
+    expect(header.getAttribute("aria-label")).toBe(
+      "workspace.nav.account_menu",
+    );
+    expect(more.getAttribute("aria-label")).toBe("workspace.nav.more");
+    for (const [trigger, method] of [
+      [header, "escape"],
+      [more, "backdrop"],
+      [more, "back"],
+    ] as const) {
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole("dialog");
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(
+        (trigger === header ? more : header).getAttribute("aria-expanded"),
+      ).toBe("false");
+      await waitFor(() =>
+        expect(dialog.contains(document.activeElement)).toBe(true),
+      );
+      expect(document.body.hasAttribute("data-scroll-locked")).toBe(true);
+      const start = document.activeElement as HTMLElement;
+      fireEvent.keyDown(start, { key: "Tab", shiftKey: true });
+      const end = document.activeElement as HTMLElement;
+      expect(end).not.toBe(start);
+      expect(dialog.contains(end)).toBe(true);
+      fireEvent.keyDown(end, { key: "Tab" });
+      expect(document.activeElement).toBe(start);
+      more.focus();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      if (method === "back") back();
+      else if (method === "escape")
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      else
+        fireEvent.click(screen.getByTestId("workspace-mobile-sheet-backdrop"));
+      await waitFor(() =>
+        expect(screen.queryByTestId("workspace-mobile-menu")).toBeNull(),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    }
+  });
+  it("keeps apps direct when builtins are unavailable and moves focus to the page after navigation", async () => {
+    mountMobile("/workspace/apps/plugin-id", []);
+    const bar = screen.getByTestId("workspace-mobile-bar");
+    expect(bar.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(
+      screen
+        .getByTestId("workspace-mobile-nav-apps")
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    const more = screen.getByTestId("workspace-mobile-more-btn");
+    expect(more.hasAttribute("aria-current")).toBe(false);
+    fireEvent.click(more);
+    const grid = await screen.findByTestId("workspace-mobile-nav-grid");
+    expect(grid.querySelector('a[href="/workspace/apps"]')).toBeNull();
+    fireEvent.click(grid.querySelector('a[href="/workspace/settings"]')!);
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"));
+    expect(more.getAttribute("aria-current")).toBe("page");
+    expect(bar.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  });
+  it("maps the directory alias to Contacts when it becomes a direct shortcut", () => {
+    mountMobile("/workspace/directory", ["notes"]);
+    expect(
+      screen
+        .getByTestId("workspace-mobile-nav-contacts")
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      screen
+        .getByTestId("workspace-mobile-more-btn")
+        .hasAttribute("aria-current"),
+    ).toBe(false);
   });
 });

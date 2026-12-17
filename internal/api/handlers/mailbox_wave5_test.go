@@ -129,10 +129,11 @@ func TestMailboxMFAPostgresCredentialLifecycle(t *testing.T) {
 	for _, check := range []struct{ prefix, ip, want string }{
 		{"", "192.0.2.1", ""},
 		{"", "", ""},
-		{"", "127.0.0.1", "primary-hash"},
+		{"", "127.0.0.1", ""},
+		{"a123456789", "127.0.0.1", "mail-hash"},
 		{"a123456789", "192.0.2.1", "mail-hash"},
 		{"b123456789", "192.0.2.1", ""},
-		{"b123456789", "127.0.0.1", "dav-hash"},
+		{"b123456789", "127.0.0.1", ""},
 	} {
 		if got := resolve(check.prefix, check.ip); got != check.want {
 			t.Errorf("resolve(%q, %q) = %q, want %q", check.prefix, check.ip, got, check.want)

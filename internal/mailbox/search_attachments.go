@@ -69,9 +69,7 @@ type attachmentPageResult struct {
 // MIME metadata is read from Dovecot BODYSTRUCTURE, never inferred from a
 // message subject, top-level Content-Type, or an untrusted cached flag.
 func (c *imapConn) filterAttachmentUIDsWithFilter(ctx context.Context, uids []uint32, filenameFilter string) ([]uint32, error) {
-	if len(uids) > 20000 {
-		return nil, fmt.Errorf("%w: narrow attachment search to at most 20000 candidates", ErrInvalidSearchQuery)
-	}
+
 	var result []uint32
 	for offset := 0; offset < len(uids); offset += attachmentBatchSize {
 		end := min(offset+attachmentBatchSize, len(uids))
@@ -139,6 +137,7 @@ func (c *imapConn) filterAttachmentUIDsPaginated(
 
 	var matched []uint32
 	truncated := false
+	var scanned uint32
 	for pos := 0; pos < len(scanUIDs); pos += attachmentBatchSize {
 		if pos > 0 && !time.Now().Before(scanDeadline) {
 			truncated = true
@@ -165,6 +164,7 @@ func (c *imapConn) filterAttachmentUIDsPaginated(
 				return attachmentPageResult{}, err
 			}
 		}
+		scanned = batch[len(batch)-1]
 		matched = append(matched, batchMatches...)
 		if len(matched) >= need {
 			if end < len(scanUIDs) {
@@ -174,16 +174,19 @@ func (c *imapConn) filterAttachmentUIDsPaginated(
 		}
 	}
 
+	var next uint32
+	if truncated {
+		next = scanned
+	}
 	if skip >= len(matched) {
 		return attachmentPageResult{
-			total:       len(matched),
+			nextCursor: next, total: len(matched),
 			cursorReset: cursorReset,
 			truncated:   truncated,
 		}, nil
 	}
 	pageEnd := min(skip+limit, len(matched))
 	page := matched[skip:pageEnd]
-	var next uint32
 	if len(matched) > pageEnd && len(page) > 0 {
 		next = page[len(page)-1]
 	}

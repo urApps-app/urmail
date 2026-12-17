@@ -77,7 +77,7 @@ func (s *Service) RecoverDue(ctx context.Context) error {
 		if e != nil {
 			// Move the metadata-only probe forward so sustained outages in one
 			// provider cannot starve the remaining rows in the next sweep.
-			_, _ = s.durableFinish(ctx, who, row.OperationID, Receipt{Status: "uncertain"})
+			_, _ = s.durableFinish(ctx, who, row.OperationID, row.ExecutionID, Receipt{Status: "uncertain"})
 			if first == nil {
 				first = e
 			}

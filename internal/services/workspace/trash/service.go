@@ -364,8 +364,8 @@ func (s *Service) Restore(ctx context.Context, owner Owner, kind Kind, id int64,
 	newUID := ""
 	if kind == KindEvent {
 		var conflict bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mailbox_events WHERE tenant_id = $1 AND mailbox_id = $2 AND uid = $3 AND deleted_at IS NULL AND id <> $4)`,
-			owner.TenantID, owner.MailboxID, row.uid, id).Scan(&conflict); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mailbox_events WHERE tenant_id = $1 AND mailbox_id = $2 AND uid = $3 AND deleted_at IS NULL AND id <> $4 AND calendar_id = $5)`,
+			owner.TenantID, owner.MailboxID, row.uid, id, target).Scan(&conflict); err != nil {
 			return RestoreResult{}, err
 		}
 		if conflict && !asCopy {
@@ -388,7 +388,10 @@ func (s *Service) Restore(ctx context.Context, owner Owner, kind Kind, id int64,
 		if newID, err = s.insertCopy(ctx, tx, owner, spec, id, target, newUID); err != nil {
 			return RestoreResult{}, mapDBError(err)
 		}
-		result.CopiedToDefault = true
+		result.Copied = true
+		if err = tx.QueryRow(ctx, fmt.Sprintf(`SELECT lower(name) = lower($4) FROM %s WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3`, spec.collectionTable), owner.TenantID, owner.MailboxID, target, spec.defaultName).Scan(&result.CopiedToDefault); err != nil {
+			return RestoreResult{}, err
+		}
 	} else {
 		if newID, err = s.restoreInPlace(ctx, tx, owner, spec, id, target); err != nil {
 			return RestoreResult{}, mapDBError(err)

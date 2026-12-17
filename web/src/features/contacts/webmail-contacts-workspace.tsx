@@ -1,4 +1,11 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ContactsAppDataProvider,
   type AddressBookSourceItem,
@@ -165,7 +172,7 @@ function ContactsWorkspaceInner({
   );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set());
+  const [selection, setCheckedIds] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -237,10 +244,35 @@ function ContactsWorkspaceInner({
     enabled: view === "all" || view === "group",
   });
 
+  const searchPending = searchInput.trim() !== debouncedSearch;
   const contacts = useMemo(
     () => contactsQuery.data?.pages.flatMap((p) => p.contacts || []) ?? [],
     [contactsQuery.data],
   );
+  const selectedContacts = useMemo(
+    () =>
+      searchPending
+        ? []
+        : contacts.filter((contact) => selection.has(contact.id)),
+    [selection, contacts, searchPending],
+  );
+  const checkedIds = useMemo(
+    () => new Set(selectedContacts.map((contact) => contact.id)),
+    [selectedContacts],
+  );
+  useEffect(() => {
+    if (selection.size !== checkedIds.size) setCheckedIds(checkedIds);
+  }, [selection, checkedIds]);
+  const selectionKey = JSON.stringify(
+    selectedContacts.map((contact) => [contact.id, contact.version]),
+  );
+  const checkLimit = () => {
+    if (selectedContacts.length > 200) {
+      setError(t("people.batch_limit"));
+      return false;
+    }
+    return selectedContacts.length > 0;
+  };
   useEffect(() => {
     if (
       initialContactId &&
@@ -282,7 +314,10 @@ function ContactsWorkspaceInner({
     contactsQuery.hasNextPage,
   ]);
 
-  const groups = groupsQuery.data?.groups ?? [];
+  const groups = useMemo(
+    () => groupsQuery.data?.groups ?? [],
+    [groupsQuery.data],
+  );
   const allRecent = useMemo(
     () => recentQuery.data?.recipients ?? [],
     [recentQuery.data],
@@ -379,17 +414,20 @@ function ContactsWorkspaceInner({
     });
   };
 
-  const handleStartEdit = (contact: PeopleContact) => {
-    if (readOnlyBooks.has(contact.addressbook_id)) return;
-    const nextDraft = contactToDraft(contact);
-    setEditing(true);
-    setEditingContact(contact);
-    setDraft(nextDraft);
-    setInitialDraft(nextDraft);
-    setMobileShowDetail(true);
-    setError(null);
-    setNotice(null);
-  };
+  const handleStartEdit = useCallback(
+    (contact: PeopleContact) => {
+      if (readOnlyBooks.has(contact.addressbook_id)) return;
+      const nextDraft = contactToDraft(contact);
+      setEditing(true);
+      setEditingContact(contact);
+      setDraft(nextDraft);
+      setInitialDraft(nextDraft);
+      setMobileShowDetail(true);
+      setError(null);
+      setNotice(null);
+    },
+    [readOnlyBooks],
+  );
 
   // Keyboard navigation: j / k (next/prev), e (edit), / (focus search)
   useEffect(() => {
@@ -446,6 +484,7 @@ function ContactsWorkspaceInner({
     sortedContacts,
     selectedContactId,
     selectedContact,
+    handleStartEdit,
     editing,
   ]);
 
@@ -486,7 +525,7 @@ function ContactsWorkspaceInner({
   };
 
   const handleBulkCompose = () => {
-    const selectedContacts = contacts.filter((c) => checkedIds.has(c.id));
+    if (!checkLimit()) return;
     const addrs = Array.from(
       new Set(
         selectedContacts
@@ -512,6 +551,7 @@ function ContactsWorkspaceInner({
       setError(t("workspace.dav.read_only"));
       return;
     }
+    if (!checkLimit()) return;
     const contactIds = Array.from(checkedIds);
     if (contactIds.length === 0) return;
     await runMutation(async () => {
@@ -529,6 +569,7 @@ function ContactsWorkspaceInner({
       setError(t("workspace.dav.read_only"));
       return;
     }
+    if (!checkLimit()) return;
     const contactIds = Array.from(checkedIds);
     if (contactIds.length === 0) return;
     await runMutation(async () => {
@@ -545,12 +586,17 @@ function ContactsWorkspaceInner({
     string | null
   >(null);
 
+  const confirmedKey = useRef("");
   const handleBulkDelete = async (batchConfirmed = false) => {
+    if (batchConfirmed && confirmedKey.current !== selectionKey) {
+      setError(t("people.batch_changed"));
+      return;
+    }
     if (hasReadOnlySelection) {
       setError(t("workspace.dav.read_only"));
       return;
     }
-    const selectedContacts = contacts.filter((c) => checkedIds.has(c.id));
+    if (!checkLimit()) return;
     if (selectedContacts.length === 0) return;
     const versions: Record<string, number> = {};
     for (const c of selectedContacts) {
@@ -583,6 +629,7 @@ function ContactsWorkspaceInner({
         params?: { source?: string };
       };
       if (!batchConfirmed && apiErr?.code === "SYNC_CONFIRM_REQUIRED") {
+        confirmedKey.current = selectionKey;
         setBatchDeleteConfirmSource(apiErr.params?.source || "external source");
       } else {
         setError(errorMessage(err));
@@ -602,7 +649,7 @@ function ContactsWorkspaceInner({
   };
 
   const handleBulkExportVcf = () => {
-    const selectedContacts = contacts.filter((c) => checkedIds.has(c.id));
+    if (!checkLimit()) return;
     if (selectedContacts.length === 0) return;
     downloadVcfFile(selectedContacts, "selected-contacts.vcf");
   };
@@ -682,7 +729,7 @@ function ContactsWorkspaceInner({
       })),
     ];
     return base;
-  }, [t, liveAllCount, groups, view, corpEnabled]);
+  }, [t, liveAllCount, groups]);
 
   const activeAddressBookId =
     view === "group" && selectedGroupId !== null
@@ -877,7 +924,11 @@ function ContactsWorkspaceInner({
               view={view}
               selectedGroupId={selectedGroupId}
               searchInput={searchInput}
-              onSearchInputChange={setSearchInput}
+              onSearchInputChange={(value) => {
+                setCheckedIds(new Set());
+                setSearchInput(value);
+                setBatchDeleteConfirmSource(null);
+              }}
               searchInputRef={searchInputRef}
               sortBy={sortBy}
               onSortByChange={setSortBy}
@@ -1040,29 +1091,7 @@ function ContactsWorkspaceInner({
           isOpen={importOpen}
           groups={groups}
           onClose={() => setImportOpen(false)}
-          onCommitted={async (targetGroupId, result) => {
-            if (targetGroupId && targetGroupId > 0 && result?.names?.length) {
-              try {
-                const nameSet = new Set(
-                  result.names.map((n) => n.trim().toLowerCase()),
-                );
-                const latest = await peopleContacts(0);
-                const matchedIds = (latest?.contacts ?? [])
-                  .filter((c) =>
-                    nameSet.has((c.display_name || "").trim().toLowerCase()),
-                  )
-                  .map((c) => c.id);
-                if (matchedIds.length > 0) {
-                  await bulkPeopleContacts({
-                    action: "add_group",
-                    contact_ids: matchedIds,
-                    group_id: targetGroupId,
-                  });
-                }
-              } catch {
-                // Best-effort group assignment after import
-              }
-            }
+          onCommitted={async () => {
             await invalidateContactsCaches(queryClient);
             setNotice(t("people.import_complete"));
           }}

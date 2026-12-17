@@ -90,8 +90,18 @@ UPDATE workspace.ai_summary_messages SET default_operation=$4,suppressed=$5,purg
 WHERE tenant_id=$1 AND mailbox_id=$2 AND message_key=$3 RETURNING *;
 
 -- name: AIInsertOperation :one
-INSERT INTO workspace.ai_operations (tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
+INSERT INTO workspace.ai_operations AS prior (tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'reserved',$13,$14,$15)
+ON CONFLICT (tenant_id,mailbox_id,operation_id) DO UPDATE SET
+  execution_id=gen_random_uuid()::text,
+  released_attempts=prior.released_attempts || jsonb_build_array(to_jsonb(prior)-'released_attempts'),
+  app_id=excluded.app_id,config_revision=excluded.config_revision,locality=excluded.locality,
+  payer=excluded.payer,usage_day=excluded.usage_day,held_tokens=excluded.held_tokens,
+  held_cost_micros=excluded.held_cost_micros,actual_tokens=0,actual_cost_micros=0,
+  status='reserved',dispatched=false,generation=excluded.generation,
+  created_at=excluded.created_at,updated_at=excluded.updated_at
+WHERE prior.status='released' AND prior.result_kind='default' AND excluded.result_kind='default'
+ AND prior.task_type='summary@1' AND prior.request_hash=excluded.request_hash
 RETURNING *;
 
 -- name: AIGetOperation :one
@@ -99,11 +109,11 @@ SELECT * FROM workspace.ai_operations WHERE tenant_id=$1 AND mailbox_id=$2 AND o
 
 -- name: AIDispatch :execrows
 UPDATE workspace.ai_operations SET dispatched=true,updated_at=floor(extract(epoch FROM now()))::bigint
-WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='reserved' AND NOT dispatched;
+WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='reserved' AND NOT dispatched AND execution_id=$4;
 
 -- name: AIFinishOperation :execrows
 UPDATE workspace.ai_operations SET status=$4,actual_tokens=$5,actual_cost_micros=$6,updated_at=floor(extract(epoch FROM now()))::bigint
-WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status IN ('reserved','uncertain');
+WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status IN ('reserved','uncertain') AND execution_id=$7;
 
 -- name: AIStoreResult :exec
 INSERT INTO workspace.ai_task_results (tenant_id,mailbox_id,operation_id,result) VALUES ($1,$2,$3,$4);
@@ -152,7 +162,7 @@ DELETE FROM workspace.ai_imported_risk WHERE tenant_id=$1 AND mailbox_id=$2
 
 -- name: AIDueForRecovery :many
 -- sqllint:ignore-tenant
-SELECT tenant_id,mailbox_id,operation_id FROM workspace.ai_operations
+SELECT tenant_id,mailbox_id,operation_id,execution_id FROM workspace.ai_operations
 WHERE status IN ('reserved','uncertain') AND updated_at < floor(extract(epoch FROM now()))::bigint - 120
 ORDER BY updated_at,operation_id LIMIT 32;
 

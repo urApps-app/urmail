@@ -36,16 +36,16 @@ func (s *Service) Reconcile(ctx context.Context, who Owner, id string) (Outcome,
 		return current, nil
 	}
 	if !op.Dispatched {
-		return s.finish(ctx, who, id, Receipt{Status: "released"}, true)
+		return s.finish(ctx, who, id, op.ExecutionID, Receipt{Status: "released"}, true)
 	}
 	if s.provider == nil {
 		return current, ErrDisabled
 	}
-	rcpt, e := s.provider.Reconcile(ctx, who, op.AppID, op.TaskType, id)
+	rcpt, e := s.provider.Reconcile(ctx, who, op.AppID, op.TaskType, providerRequestID(id, op.ExecutionID))
 	if e != nil {
 		return current, e
 	}
-	return s.durableFinish(ctx, who, id, rcpt)
+	return s.durableFinish(ctx, who, id, op.ExecutionID, rcpt)
 }
 
 // Summaries lists saved versions visible to the owner of the original message.

@@ -37,7 +37,7 @@ const (
 // syncCtl 是 sync 子命令依赖的引擎运维面（测试注入假实现）。
 type syncCtl interface {
 	CtlStatus(ctx context.Context) (syncengine.CtlStatus, error)
-	CtlPause(ctx context.Context, scope syncengine.CtlScope, pause bool, reason string) (int, error)
+	CtlChange(ctx context.Context, scope syncengine.CtlScope, pause bool, reason string) (syncengine.ChangeReport, error)
 	CtlDisableWritable(ctx context.Context, exportDir string) (int, error)
 }
 
@@ -278,15 +278,15 @@ func runSyncPauseResume(ctx context.Context, out io.Writer, verb string, args []
 		return err
 	}
 	defer closeFn()
-	n, err := ctl.CtlPause(ctx, syncengine.CtlScope{All: scope.All, Plugin: scope.Plugin, Mailbox: scope.Mailbox, Scheduling: scope.Scheduling}, verb == "pause", *reason)
-	if err != nil {
-		return fmt.Errorf("sync %s: %w", verb, err)
-	}
+	report, changeErr := ctl.CtlChange(ctx, syncengine.CtlScope{All: scope.All, Plugin: scope.Plugin, Mailbox: scope.Mailbox, Scheduling: scope.Scheduling}, verb == "pause", *reason)
 	what := "links"
 	if scope.Scheduling {
 		what = "links (scheduling lock)"
 	}
-	_, err = fmt.Fprintf(out, "sync %s: %d %s affected\n", verb, n, what)
+	_, err = fmt.Fprintf(out, "sync %s: %d %s affected (matched=%d skipped=%d failed=%d)\n", verb, report.Changed, what, report.Matched, report.Skipped, report.Failed)
+	if changeErr != nil {
+		return fmt.Errorf("sync %s: %w", verb, changeErr)
+	}
 	return err
 }
 

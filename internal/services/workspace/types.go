@@ -45,6 +45,7 @@ var allowedAttachmentMIMEs = map[string]bool{
 
 // Task represents a workspace task item.
 type Task struct {
+	CanChangeScope    bool       `json:"can_change_scope"`
 	ID                int64      `json:"id"`
 	TenantID          int64      `json:"tenant_id"`
 	CreatorMailboxID  int64      `json:"creator_mailbox_id"`
@@ -81,6 +82,7 @@ type CreateTaskInput struct {
 
 // CreateTaskFromEmailInput holds fields for creating a task linked to an email message.
 type CreateTaskFromEmailInput struct {
+	Status            string
 	TenantID          int64
 	CreatorMailboxID  int64
 	AssigneeMailboxID *int64
@@ -105,6 +107,9 @@ type TaskFilter struct {
 
 // UpdateTaskInput holds partial updates for an existing task.
 type UpdateTaskInput struct {
+	ExpectedUpdatedAt *time.Time
+	ScopeType         *string
+	ScopeID           *int64
 	Title             *string
 	Description       *string
 	Status            *string

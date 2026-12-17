@@ -48,17 +48,20 @@ type Store interface {
 
 // Options configures the process-local poller; durable state lives in PG.
 type Options struct {
-	Pool        *db.Pool
-	Store       Store
-	Secrets     SecretBox
-	Vault       mailbox.ScheduleSealer
-	Dialer      mailbox.Dialer
-	Submitter   mailbox.Submitter
-	MaySend     func(context.Context, int64, int64) (bool, error)
-	Interval    time.Duration
-	TaskTimeout time.Duration
-	Logger      *zap.Logger
-	Now         func() time.Time
+	Pool      *db.Pool
+	Store     Store
+	Secrets   SecretBox
+	Vault     mailbox.ScheduleSealer
+	Dialer    mailbox.Dialer
+	Submitter mailbox.Submitter
+	MaySend   func(context.Context, int64, int64) (bool, error)
+	// BeforeSend checks the live compose policy exactly once before freezing.
+	BeforeSend       func(context.Context, mailbox.Session, *mailbox.Outgoing) (allowed, temporary bool)
+	DelegatedAllowed func(context.Context, *db.Pool, string, int64, int64) (bool, error)
+	Interval         time.Duration
+	TaskTimeout      time.Duration
+	Logger           *zap.Logger
+	Now              func() time.Time
 }
 
 // Worker claims and submits due schedules without replaying ambiguous deliveries.
@@ -95,7 +98,14 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(w.opts.Interval)
 	defer ticker.Stop()
+	var nextCleanup time.Time
 	for {
+		if reaper, ok := w.opts.Store.(interface{ PlatformReapDeliveryUploads(context.Context) error }); ok && !time.Now().Before(nextCleanup) {
+			nextCleanup = time.Now().Add(5 * time.Minute)
+			if err := reaper.PlatformReapDeliveryUploads(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})); err != nil && ctx.Err() == nil {
+				w.opts.Logger.Warn("reap expired delivery uploads", zap.Error(err))
+			}
+		}
 		for {
 			worked, err := w.Step(ctx)
 			if err != nil && !errors.Is(err, context.Canceled) {
@@ -180,6 +190,21 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		return w.finish(ctx, row, "preparing", "failed", "DRAFT_CHANGED")
 	}
 	uid := uint32(row.DraftUid)
+	plugin, link, delegated := delegatedBinding(row.IdempotencyKey)
+	if strings.HasPrefix(row.IdempotencyKey, "app.") && (!delegated || w.opts.DelegatedAllowed == nil || row.TenantID != 1) {
+		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
+	}
+	checkBinding := func() (bool, error) {
+		if !delegated {
+			return true, nil
+		}
+		return w.opts.DelegatedAllowed(ctx, w.opts.Pool, plugin, link, row.MailboxID)
+	}
+	if ok, e := checkBinding(); e != nil {
+		return w.retry(ctx, row, "preparing", "SCHEDULE_POLICY_UNAVAILABLE")
+	} else if !ok {
+		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
+	}
 	credential, err := openCredential(w.opts.Secrets, row.SmtpSecret)
 	password := credential.Password
 	if err != nil || strings.TrimSpace(password) == "" {
@@ -252,6 +277,15 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		}
 		outgoing.Raw = []byte(frozen)
 	} else {
+		if w.opts.BeforeSend != nil {
+			owner := mailbox.Session{TenantID: row.TenantID, MailboxID: row.MailboxID, Address: address}
+			if ok, temporary := w.opts.BeforeSend(ctx, owner, &outgoing); !ok {
+				if temporary {
+					return w.retry(ctx, row, "preparing", "SCHEDULE_POLICY_UNAVAILABLE")
+				}
+				return w.finish(ctx, row, "preparing", "failed", "COMPOSE_HOOK_REJECTED")
+			}
+		}
 		outgoing = mailbox.FreezeOutgoing(outgoing)
 		outgoing.Raw = []byte(mailbox.BuildMIME(outgoing.From, outgoing))
 		box, ok := w.opts.Secrets.(interface{ EncryptString(string) (string, error) })
@@ -269,6 +303,12 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 			return e
 		}
 		row.SentRawSecret = sealed
+	}
+	// Recheck after the potentially slow IMAP and policy calls.
+	if ok, e := checkBinding(); e != nil {
+		return w.retry(ctx, row, "preparing", "SCHEDULE_POLICY_UNAVAILABLE")
+	} else if !ok {
+		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
 	}
 	// This durable CAS is the cancellation boundary. No SMTP call is allowed
 	// unless this exact claim still owns a live preparing row.

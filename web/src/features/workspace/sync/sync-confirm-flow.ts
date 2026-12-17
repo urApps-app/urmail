@@ -94,8 +94,16 @@ export function hasSyncConfirmHost(): boolean {
  * 不需要确认流程的写入（如联系人删除）在成功后调用：若响应带撤销入口就登记撤销条。
  * 没有宿主（例如未挂载 Provider 的页面）时静默忽略。
  */
-export function announceSyncApplied(result: unknown): void {
-  host?.applied(extractNotification(result));
+export function announceSyncApplied(
+  result: unknown,
+  kind?: SyncNotification["resource_kind"],
+): void {
+  const notification = extractNotification(result);
+  host?.applied(
+    kind && notification
+      ? { ...notification, resource_kind: kind }
+      : notification,
+  );
 }
 
 export function extractNotification(
@@ -106,6 +114,7 @@ export function extractNotification(
     notification?: unknown;
     outbox_id?: unknown;
     undo_until?: unknown;
+    undo_version?: unknown;
   };
   // 删除响应把撤销入口放在顶层（outbox_id / undo_until）；有 notification 块时并入其中，没有时合成一个无收件人的条目。
   const topOutbox =
@@ -116,12 +125,17 @@ export function extractNotification(
     typeof body.undo_until === "string" && body.undo_until
       ? body.undo_until
       : undefined;
+  const version =
+    typeof body.undo_version === "number"
+      ? { undo_version: body.undo_version }
+      : {};
   const n = body.notification;
   if (typeof n === "object" && n !== null) {
     const status = (n as { status?: unknown }).status;
     if (typeof status !== "string") return undefined;
     const base = n as SyncNotification;
     return {
+      ...version,
       ...base,
       ...(base.outbox_id === undefined && topOutbox !== undefined
         ? { outbox_id: topOutbox }
@@ -139,6 +153,7 @@ export function extractNotification(
       recipient_count: 0,
       outbox_id: topOutbox,
       undo_until: topUntil,
+      ...version,
     };
   }
   return undefined;

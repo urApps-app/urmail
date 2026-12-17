@@ -95,7 +95,12 @@ func beginDraftJournal(ctx context.Context, conn interface {
 }
 
 func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client mailbox.Client, session mailbox.Session, req mailboxDraftRequest, out mailbox.Outgoing) (mailbox.DraftSaveResult, bool) {
-	key := c.GetHeader("Idempotency-Key")
+	body, _ := json.Marshal(req)
+	sum := sha256.Sum256(body)
+	return h.saveDraftWithKey(c, client, session, req, out, c.GetHeader("Idempotency-Key"), hex.EncodeToString(sum[:]))
+}
+
+func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.Client, session mailbox.Session, req mailboxDraftRequest, out mailbox.Outgoing, key, digest string) (mailbox.DraftSaveResult, bool) {
 	if !validScheduleKey(key) {
 		authError(c, 400, "INVALID_PARAMS")
 		return mailbox.DraftSaveResult{}, false
@@ -118,6 +123,8 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client mailbox.C
 		return mailbox.DraftSaveResult{}, false
 	}
 	defer release()
+	original := c.Request
+	defer func() { c.Request = original }()
 	c.Request = c.Request.WithContext(conn.Context())
 	tx, err := beginDraftJournal(platformCtx(c), conn, session)
 	if err != nil {
@@ -134,9 +141,7 @@ func (h *MailboxNativeHandler) saveDraftJournal(c *gin.Context, client mailbox.C
 		return mailbox.DraftSaveResult{}, false
 	}
 	ctx := platformCtx(c)
-	body, _ := json.Marshal(req)
-	sum := sha256.Sum256(body)
-	digest := hex.EncodeToString(sum[:])
+
 	row, err := q.PlatformGetDataImportReceipt(ctx, store.PlatformGetDataImportReceiptParams{TenantID: session.TenantID, MailboxID: session.MailboxID, Kind: "draft_save", IdempotencyKey: key})
 	var receipt draftSaveReceipt
 	if err == nil {

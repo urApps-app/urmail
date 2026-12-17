@@ -24,7 +24,11 @@ import {
   wsBtnPrimarySm,
   wsSelectSm,
 } from "@/features/workspace/components/vellum";
-import { WebmailRecipientChips } from "./webmail-recipient-chips";
+import { recipientFields } from "../lib/recipient-address";
+import {
+  WebmailRecipientChips,
+  type WebmailRecipientChipsHandle,
+} from "./webmail-recipient-chips";
 import {
   WebmailEditorTiptap,
   type WebmailEditorApi,
@@ -45,6 +49,7 @@ import {
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   type MessageRef,
   saveDraft,
+  listScheduledSends,
   cancelScheduledSend,
   type MailboxIdentity,
   type MailboxSettingsView,
@@ -112,6 +117,10 @@ export function WebmailInlineReply({
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiPanelMounted, setAiPanelMounted] = useState(false);
   const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const toRef = useRef<WebmailRecipientChipsHandle>(null);
+  const ccRef = useRef<WebmailRecipientChipsHandle>(null);
+  const bccRef = useRef<WebmailRecipientChipsHandle>(null);
+  const [cancelState, setCancelState] = useState("");
   const aiTasks = useWorkspaceAITasks(!safeMode && hasMailboxSession());
   const canShowAI = !safeMode && aiTasks.hasComposeTasks;
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
@@ -257,9 +266,7 @@ export function WebmailInlineReply({
   );
   const outgoing = {
     from: from || undefined,
-    to,
-    cc,
-    bcc,
+    ...(recipientFields({ to, cc, bcc }) ?? { to, cc, bcc }),
     subject,
     text,
     html: html || undefined,
@@ -287,11 +294,14 @@ export function WebmailInlineReply({
     const timer = window.setTimeout(() => {
       setIsSavingDraft(true);
       void enqueueSave(async () => {
+        const fields = recipientFields({ to, cc, bcc });
+        if (!fields) {
+          setError(t("error.INVALID_RECIPIENT"));
+          return;
+        }
         const saved = await saveDraft({
           from: from || undefined,
-          to,
-          cc,
-          bcc,
+          ...fields,
           subject,
           text,
           html: html || undefined,
@@ -328,10 +338,13 @@ export function WebmailInlineReply({
     inReplyTo,
     submissionLocked,
     hasDirtyBody,
+    t,
   ]);
   const persistDraft = (): Promise<MessageRef> =>
     enqueueSave(async () => {
       // Read refs so mid-flight keystrokes are not frozen into a stale closure.
+      if (!recipientFields(outgoingRef.current))
+        throw new Error(t("error.INVALID_RECIPIENT"));
       const saved = await saveDraft({
         ...outgoingRef.current,
         uid: savedDraft.current?.uid,
@@ -348,7 +361,18 @@ export function WebmailInlineReply({
     });
 
   const handleSend = async () => {
-    if (to.length === 0 || sending || pendingScheduleId != null) return;
+    if (sending || pendingScheduleId != null) return;
+    const fields = recipientFields({
+      to: toRef.current?.commitPending() ?? to,
+      cc: ccRef.current?.commitPending() ?? cc,
+      bcc: bccRef.current?.commitPending() ?? bcc,
+    });
+    if (!fields) {
+      setError(t("error.INVALID_RECIPIENT"));
+      return;
+    }
+    if (!fields.to.length) return;
+    outgoingRef.current = { ...outgoing, ...fields };
     setSending(true);
     setError(null);
     try {
@@ -386,6 +410,7 @@ export function WebmailInlineReply({
       }
       await direct.submit(async () => ({
         ...outgoing,
+        ...fields,
         draft_source: hasMailboxSession() ? await persistDraft() : undefined,
       }));
       if (mounted.current) onSent();
@@ -411,8 +436,20 @@ export function WebmailInlineReply({
       if (!(await cancelScheduledSend(pendingScheduleId)).cancelled)
         throw new Error("Cancellation not confirmed");
     } catch {
-      setError(t("page.webmail.scheduled_cancel_failed"));
-      return;
+      let status = "";
+      try {
+        status =
+          (
+            await listScheduledSends(undefined, { id: pendingScheduleId })
+          ).items.find((item) => item.id === pendingScheduleId)?.status ?? "";
+      } catch {
+        /* Keep the schedule locked. */
+      }
+      if (status !== "cancelled") {
+        setCancelState(status);
+        setError(t("page.webmail.scheduled_cancel_failed"));
+        return;
+      }
     }
     setError(null);
     setPendingScheduleId(null);
@@ -517,6 +554,7 @@ export function WebmailInlineReply({
             variant="ghost"
             size="icon"
             data-testid="inline-reply-popout-dock"
+            disabled={isSavingDraft || submissionLocked}
             onClick={() =>
               onPopOutDock({
                 from: from || undefined,
@@ -557,6 +595,7 @@ export function WebmailInlineReply({
       >
         <div className="relative">
           <WebmailRecipientChips
+            ref={toRef}
             label={t("page.webmail.compose_to")}
             recipients={to}
             onChange={setTo}
@@ -589,6 +628,7 @@ export function WebmailInlineReply({
         </div>
         {showCc && (
           <WebmailRecipientChips
+            ref={ccRef}
             label={t("page.webmail.compose_cc")}
             recipients={cc}
             onChange={setCc}
@@ -597,6 +637,7 @@ export function WebmailInlineReply({
         )}
         {showBcc && (
           <WebmailRecipientChips
+            ref={bccRef}
             label={t("page.webmail.compose_bcc")}
             recipients={bcc}
             onChange={setBcc}
@@ -682,12 +723,32 @@ export function WebmailInlineReply({
 
       <div className="px-4 py-2.5 rounded-b-xl border-t border-[var(--um-border-subtle)] bg-[var(--um-surface-subtle)]/60 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
+          {pendingScheduleId != null && error && (
+            <>
+              {cancelState && (
+                <span>
+                  {t(
+                    `webmail_next.scheduled_status_${cancelState}`,
+                    cancelState,
+                  )}
+                </span>
+              )}
+              <button type="button" onClick={onSent}>
+                {t("action.close")}
+              </button>
+            </>
+          )}
           {pendingScheduleId != null ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
               data-testid="inline-reply-undo-button"
+              disabled={Boolean(
+                cancelState &&
+                cancelState !== "preparing" &&
+                cancelState !== "pending",
+              )}
               onClick={() => void handleUndo()}
               className="relative overflow-hidden h-8 px-3 rounded-[var(--um-radius-md)] bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] hover:bg-[var(--um-warning-fill)] text-xs font-medium text-[var(--um-warning-text)] tabular-nums ws-press"
             >
@@ -775,6 +836,16 @@ export function WebmailInlineReply({
             />
           </label>
 
+          {aiTasks.canRetry && (
+            <button
+              type="button"
+              className="px-1 text-xs underline"
+              disabled={aiTasks.retrying}
+              onClick={() => void aiTasks.refetch()}
+            >
+              {t("webmail_next.ai_tasks_retry")}
+            </button>
+          )}
           {canShowAI && (
             <button
               type="button"

@@ -130,20 +130,55 @@ func (r *runCtx) dueOutbox(ctx context.Context) ([]*OutboxRow, error) {
 // applyDeleteBreaker 实现出站批量删除熔断（§9.2）与恢复期删除保留：超过阈值 / 日上限 / hold_deletes 时，
 // 本次到期的全部删除转 held（MASS_DELETE / RESTORE），链路转 needs_attention。返回仍可推送的出站项。
 func (r *runCtx) applyDeleteBreaker(ctx context.Context, rows []*OutboxRow) ([]*OutboxRow, error) {
-	var dels []*OutboxRow
+	// A transport page is not a review boundary. Inspect all unapproved
+	// deletes, including deferred work, before allowing any of them out.
+	due := false
 	for _, o := range rows {
 		if o.OpHint == "delete" && o.Status != OutboxInflight {
-			dels = append(dels, o)
+			due = true
+			break
 		}
 	}
-	if len(dels) == 0 {
+	if !due {
 		return rows, nil
 	}
-	confirmed := r.l.statsBool("confirm_mass_delete")
-	hold, reason := false, holdMassDelete
-	if r.l.HoldDeletes && !confirmed {
+	var dels []*OutboxRow
+	var stale, approved, held bool
+	err := r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
+		rs, err := tx.Query(ctx, `SELECT `+outboxCols+` FROM workspace.sync_outbox
+			WHERE source_id=$1 AND op_hint='delete' AND (status IN ('pending','retry') OR
+			(status='held' AND hold_reason IN ('MASS_DELETE','RESTORE'))) ORDER BY id`, r.l.ID)
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			o, err := scanOutbox(rs)
+			if err != nil {
+				return err
+			}
+			if o.Status == OutboxHeld {
+				held = true
+				continue
+			}
+			if o.ApprovedGen != nil {
+				if *o.ApprovedGen == o.DirtyGen && o.ApprovedEpoch != nil && *o.ApprovedEpoch == r.l.CursorEpoch {
+					approved = true
+					continue
+				}
+				stale = true
+			}
+			dels = append(dels, o)
+		}
+		return rs.Err()
+	})
+	if err != nil || len(dels) == 0 {
+		return rows, err
+	}
+	hold, reason := stale || approved || held, holdMassDelete
+	if r.l.HoldDeletes {
 		hold, reason = true, holdRestore
-	} else if !confirmed {
+	} else if !hold {
 		mapped, err := r.mappedCount(ctx)
 		if err != nil {
 			return nil, err
@@ -164,11 +199,15 @@ func (r *runCtx) applyDeleteBreaker(ctx context.Context, rows []*OutboxRow) ([]*
 		return rows, nil
 	}
 	ids := make(map[int64]bool, len(dels))
-	err := r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
+	err = r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
 		for _, o := range dels {
 			ids[o.ID] = true
-			if _, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='held', hold_reason=$2 WHERE id=$1`, o.ID, reason); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='held',hold_reason=$2 WHERE id=$1 AND dirty_gen=$3 AND status IN ('pending','retry') AND op_hint='delete'`, o.ID, reason, o.DirtyGen)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() == 0 {
+				continue
 			}
 			if _, err := tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state='held_delete' WHERE source_id=$1 AND resource_id=$2
 				AND item_state IN ('pending_delete','synced','pending_update')`, r.l.ID, o.LocalID); err != nil {
@@ -251,6 +290,9 @@ func (r *runCtx) pushOne(ctx context.Context, row *OutboxRow) (bool, bool, error
 		if err != nil || done {
 			return done, false, err
 		}
+		// A retryable reconciliation has already transitioned the durable row.
+		// Keep the version and approval checks for the original work intact.
+		row.Status = OutboxRetry
 	}
 	var prep pushPrep
 	err := r.e.fencedTx(ctx, l, func(tx pgx.Tx) error {
@@ -318,6 +360,19 @@ func (r *runCtx) preparePush(ctx context.Context, tx pgx.Tx, row *OutboxRow) (pu
 		}
 	}
 	prep.item = it
+	current, found, err := getOutbox(ctx, tx, l.ID, l.Kind, local.ID, true)
+	if err != nil {
+		return prep, err
+	}
+	if !found || current.ID != row.ID || current.DirtyGen != row.DirtyGen || current.Status == OutboxHeld || current.Status == OutboxDead {
+		prep.skip = true
+		return prep, nil
+	}
+	if row.OpHint == "delete" && row.ApprovedGen != nil && (it == nil || it.Key != row.ApprovedPath || it.RemoteETag != row.ApprovedETag || local.Version != row.LocalVersion || *row.ApprovedGen != row.DirtyGen || row.ApprovedEpoch == nil || *row.ApprovedEpoch != l.CursorEpoch) {
+		prep.skip = true
+		_, err = tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='held',hold_reason='MASS_DELETE' WHERE id=$1`, row.ID)
+		return prep, err
+	}
 	movedOut := local.CollectionID != l.CollectionID
 	localGone := local.Deleted || movedOut
 
@@ -538,7 +593,13 @@ func (r *runCtx) markInflight(ctx context.Context, row *OutboxRow, in intent) er
 	raw, _ := json.Marshal(in)
 	return r.e.plainTx(ctx, r.l, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='inflight', attempts=attempts+1, inflight_intent=$2::jsonb,
-			local_version=$3 WHERE id=$1 AND status IN ('pending','retry','inflight')`, row.ID, string(raw), in.LocalVersion)
+			local_version=$3 WHERE id=$1 AND source_id=$4 AND status=$5 AND status IN ('pending','retry','inflight')
+			AND dirty_gen=$6 AND op_hint=$7 AND local_version=$8
+			AND (status='inflight' OR (not_before<=now() AND next_attempt_at<=now()))
+			AND approved_delete_gen IS NOT DISTINCT FROM $9 AND approved_delete_epoch IS NOT DISTINCT FROM $10
+			AND coalesce(approved_delete_etag,'')=$11 AND coalesce(approved_delete_path,'')=$12
+			AND confirm_ids IS NOT DISTINCT FROM $13`, row.ID, string(raw), in.LocalVersion, r.l.ID, row.Status,
+			row.DirtyGen, row.OpHint, row.LocalVersion, row.ApprovedGen, row.ApprovedEpoch, row.ApprovedETag, row.ApprovedPath, row.ConfirmIDs)
 		if err == nil && tag.RowsAffected() == 0 {
 			return errOutboxGone
 		}

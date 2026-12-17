@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -131,8 +130,24 @@ func schedEventNotFound(err error) error {
 }
 
 // schedUpdateSpec 构造更新单位：event 是按请求体规范化后的事件。
-func schedUpdateSpec(row store.MailboxEvents, version int64, event collab.Event, scope, rid string) (sched.ItemSpec, error) {
-	spec := sched.ItemSpec{Op: sched.OpUpdate, EventID: row.ID, Version: version, Scope: scope, RecurrenceID: rid}
+func schedUpdateSpec(row store.MailboxEvents, version int64, event collab.Event, scope, rid string, req eventRequest) (sched.ItemSpec, error) {
+	spec := sched.ItemSpec{Op: sched.OpUpdate, EventID: row.ID, Version: version, Scope: scope, RecurrenceID: rid, ResetCount: req.ResetCount}
+	if req.TruncateFrom != "" {
+		master, _, err := appcollab.EventFromRow(row)
+		if err != nil {
+			return spec, sched.NewError("CALENDAR_UNAVAILABLE")
+		}
+		stamp, err := time.Parse(time.RFC3339, req.TruncateFrom)
+		if err != nil || scope != sched.ScopeAll {
+			return spec, sched.NewError("INVALID_PARAMS")
+		}
+		truncated, err := sched.TruncateSeries(master, stamp)
+		if err != nil {
+			return spec, err
+		}
+		spec.Event = &truncated
+		return spec, nil
+	}
 	switch scope {
 	case sched.ScopeThis:
 		master, _, err := appcollab.EventFromRow(row)
@@ -155,6 +170,9 @@ func schedUpdateSpec(row store.MailboxEvents, version int64, event collab.Event,
 }
 
 func schedDeleteSpec(row store.MailboxEvents, version int64, scope, rid string) (sched.ItemSpec, error) {
+	if scope == sched.ScopeThisAndFuture {
+		return sched.ItemSpec{}, sched.NewError("SYNC_SCOPE_UNSUPPORTED")
+	}
 	spec := sched.ItemSpec{Op: sched.OpDelete, EventID: row.ID, Version: version, Scope: scope, RecurrenceID: rid}
 	if scope == sched.ScopeThis {
 		master, _, err := appcollab.EventFromRow(row)
@@ -279,7 +297,7 @@ func (h MailboxCalendarHandler) schedSpecFor(c *gin.Context, sess sched.Session,
 		if nerr != nil {
 			return sched.ItemSpec{}, nerr
 		}
-		return schedUpdateSpec(row, body.Version, event, scope, rid)
+		return schedUpdateSpec(row, body.Version, event, scope, rid, req)
 	case "delete":
 		if body.Version <= 0 {
 			return sched.ItemSpec{}, sched.NewError("INVALID_PARAMS")
@@ -416,7 +434,7 @@ func (h MailboxCalendarHandler) schedUpdate(c *gin.Context, _ appcollab.Principa
 		writeSchedError(c, err)
 		return true
 	}
-	spec, err := schedUpdateSpec(row, req.Version, event, scope, rid)
+	spec, err := schedUpdateSpec(row, req.Version, event, scope, rid, req)
 	if err != nil {
 		writeSchedError(c, err)
 		return true
@@ -445,7 +463,7 @@ func (h MailboxCalendarHandler) schedUpdate(c *gin.Context, _ appcollab.Principa
 }
 
 // schedDelete 接管被可写链路覆盖的日历上的删除（this / all；thisandfuture 由服务端返回 SYNC_SCOPE_UNSUPPORTED）。
-func (h MailboxCalendarHandler) schedDelete(c *gin.Context, _ appcollab.Principal, id, version int64) bool {
+func (h MailboxCalendarHandler) schedDelete(c *gin.Context, id, version int64, scope, rid string, ack *syncAckBody) bool {
 	if !h.schedEnabled() {
 		return false
 	}
@@ -468,32 +486,12 @@ func (h MailboxCalendarHandler) schedDelete(c *gin.Context, _ appcollab.Principa
 	if !governed {
 		return false
 	}
-	var body struct {
-		SyncAck *syncAckBody `json:"sync_ack"`
-		Scope   string       `json:"scope"`
-	}
-	if c.Request.ContentLength != 0 {
-		raw, rerr := io.ReadAll(io.LimitReader(c.Request.Body, maxSyncAckBodyBytes+1))
-		if rerr != nil || len(raw) > maxSyncAckBodyBytes || (len(raw) > 0 && json.Unmarshal(raw, &body) != nil) {
-			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
-			return true
-		}
-	}
-	scopeIn := c.Query("scope")
-	if scopeIn == "" {
-		scopeIn = body.Scope
-	}
-	scope, rid, err := schedScope(scopeIn, c.Query("recurrence_id"))
-	if err != nil {
-		writeSchedError(c, err)
-		return true
-	}
 	spec, err := schedDeleteSpec(row, version, scope, rid)
 	if err != nil {
 		writeSchedError(c, err)
 		return true
 	}
-	res, ok := h.schedLand(c, sess, body.SyncAck, []sched.ItemSpec{spec})
+	res, ok := h.schedLand(c, sess, ack, []sched.ItemSpec{spec})
 	if !ok {
 		return true
 	}
@@ -508,6 +506,7 @@ func (h MailboxCalendarHandler) schedDelete(c *gin.Context, _ appcollab.Principa
 	if scope != sched.ScopeThis {
 		if u, uerr := h.Sched.DeleteUndo(platformCtx(c), sess.TenantID, sess.MailboxID, id); uerr == nil && u != nil {
 			out["outbox_id"] = u.OutboxID
+			out["undo_version"] = u.UndoVersion
 			if u.UndoUntil != nil {
 				out["undo_until"] = u.UndoUntil
 			}
@@ -600,13 +599,18 @@ func (h MailboxCalendarHandler) schedStripImport(c *gin.Context, tenantID, mailb
 		return 0, true
 	}
 	for i := range events {
-		stripped += len(events[i].Attendees)
-		if events[i].Organizer != "" {
-			stripped++
-		}
-		events[i].Organizer = ""
-		events[i].Attendees = nil
-		events[i].AttendeeStatus = nil
+		stripped += stripScheduling(&events[i])
 	}
 	return stripped, true
+}
+
+func stripScheduling(event *collab.Event) int {
+	count := len(event.Attendees)
+	if event.Organizer != "" {
+		count++
+	}
+	event.Organizer = ""
+	event.Attendees = nil
+	event.AttendeeStatus = nil
+	return count
 }

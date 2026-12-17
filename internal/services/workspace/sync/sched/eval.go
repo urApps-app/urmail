@@ -22,6 +22,7 @@ import (
 // ItemSpec 是一次被评估 / 确认的操作。Event 总是「落地后的完整系列事件」（this / all 的语义由调用方已经应用）；
 // thisandfuture 时 Event 是「编辑后的未来系列」，由 expand 拆成截断 + 新建两项。
 type ItemSpec struct {
+	ResetCount   bool
 	Op           Op
 	EventID      int64
 	Version      int64

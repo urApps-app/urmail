@@ -27,14 +27,9 @@ func (a platformAccess) HasDelegatedScopes(context.Context, int64, int64, string
 
 func TestWorkspaceMemberNotificationsPG(t *testing.T) {
 	ctx := t.Context()
-	dsn := testdb.New(t)
-	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 221)
-	pool, err := db.OpenPlatform(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	// Exercise today's notification and plugin stores on the current schema.
+	pool, _ := testdb.OpenMigrated(t)
+	var err error
 	_, err = pool.Exec(ctx, `INSERT INTO brands(slug,name) VALUES('fixture','Fixture');
 	INSERT INTO tenants(brand_id,name,slug,status) VALUES(1,'Fixture','fixture','active');
 	INSERT INTO domains(tenant_id,fqdn,mode,status,verification_token,verified_at) VALUES(1,'notify.example','delegated','active','t',now());

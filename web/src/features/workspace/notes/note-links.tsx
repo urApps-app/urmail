@@ -54,10 +54,13 @@ export function NoteLinks({
     queryKey: workspaceKeys.tasks(mailboxScope),
     queryFn: () => listTasks(),
     enabled: builtinAccess.tasks && showLinkTaskInput,
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
   });
 
   const filteredAvailableTasks = useMemo(() => {
-    const all = tasksQuery.data ?? [];
+    if (!tasksQuery.isSuccess || tasksQuery.isFetching) return [];
+    const all = tasksQuery.data;
     const q = linkTaskInput.trim().toLowerCase();
     return all
       .filter((task) => !draftTaskIds.includes(task.id))
@@ -68,7 +71,13 @@ export function NoteLinks({
         );
       })
       .slice(0, 8);
-  }, [tasksQuery.data, draftTaskIds, linkTaskInput]);
+  }, [
+    tasksQuery.data,
+    tasksQuery.isSuccess,
+    tasksQuery.isFetching,
+    draftTaskIds,
+    linkTaskInput,
+  ]);
 
   const handleAddLinkedTask = (taskIdOverride?: number) => {
     const num = taskIdOverride ?? Number(linkTaskInput.trim());

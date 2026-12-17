@@ -760,7 +760,11 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	_, err = tx.Exec(ctx, `
+	upgrade, err := plugin.CheckCLIUpgradeTx(ctx, tx, pkg.Manifest, pkg.Digest, allowUnsigned)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO integration.plugin_packages (plugin_id, version, digest, package_bytes, signature, publisher, manifest)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (plugin_id, version) DO UPDATE
@@ -770,9 +774,14 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		    publisher = EXCLUDED.publisher,
 		    manifest = EXCLUDED.manifest,
 		    installed_at = NOW()
+		WHERE plugin_packages.digest = EXCLUDED.digest AND plugin_packages.publisher = EXCLUDED.publisher
 	`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ArchiveBytes, pkg.SignatureB64, pkg.Manifest.Publisher, pkg.ManifestRaw)
 	if err != nil {
 		return err
+	}
+
+	if tag.RowsAffected() != 1 {
+		return plugin.ErrPackageDigestConflict
 	}
 
 	seenScopes := make(map[string]struct{})
@@ -811,20 +820,15 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    active_version = EXCLUDED.active_version,
 			    image_digest = EXCLUDED.image_digest,
 			    manifest = EXCLUDED.manifest,
-			    publisher = EXCLUDED.publisher,
-			    approved_scopes = EXCLUDED.approved_scopes,
-			    approved_hosts = EXCLUDED.approved_hosts,
-			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
-			    approved_by_operator = TRUE,
 			    enabled = FALSE,
 			    status = 'disabled_incompatible',
-			    install_source = 'cli',
 			    incompatible_reason = EXCLUDED.incompatible_reason,
 			    checked_core_version = EXCLUDED.checked_core_version,
 			    was_enabled_before_incompat = integration.plugins.enabled OR integration.plugins.was_enabled_before_incompat,
 			    updated_at = NOW()
+			WHERE $11 AND (integration.plugins.manifest->'collections') IS NOT DISTINCT FROM (EXCLUDED.manifest->'collections')
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer, upgrade).Scan(&isEnabled)
 	} else {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, updated_at)
@@ -834,20 +838,18 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    active_version = EXCLUDED.active_version,
 			    image_digest = EXCLUDED.image_digest,
 			    manifest = EXCLUDED.manifest,
-			    publisher = EXCLUDED.publisher,
-			    approved_scopes = EXCLUDED.approved_scopes,
-			    approved_hosts = EXCLUDED.approved_hosts,
-			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
-			    approved_by_operator = TRUE,
-			    install_source = 'cli',
 			    updated_at = NOW()
+			WHERE $9 AND (integration.plugins.manifest->'collections') IS NOT DISTINCT FROM (EXCLUDED.manifest->'collections')
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, upgrade).Scan(&isEnabled)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("plugin changed concurrently or requires collection reconciliation: use the console")
 	}
 	if err != nil {
 		return err
 	}
-	if err := syncPluginEventSubscriptionsTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Events, isEnabled); err != nil {
+	if err := syncPluginEventSubscriptionsTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.DeclaredEvents(), isEnabled); err != nil {
 		return err
 	}
 	if err := syncPluginHooksTx(ctx, tx, pkg.Manifest.ID, pkg.Manifest.Hooks, isEnabled); err != nil {
@@ -870,7 +872,9 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		}
 	}
 
-	_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pkg.Manifest.ID)
+	if _, err := tx.Exec(ctx, `SELECT pg_notify('urmail_plugin_changed', $1)`, pkg.Manifest.ID); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 

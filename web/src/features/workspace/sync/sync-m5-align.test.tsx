@@ -184,6 +184,63 @@ describe("A7: delete responses carry the undo entry", () => {
     ).toBeUndefined();
   });
 
+  it("preserves queued deletions, rejects stale receipts and refreshes contact and trash views on undo", async () => {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(
+      <QueryClientProvider client={client}>
+        <SyncConfirmProvider>{null}</SyncConfirmProvider>
+      </QueryClientProvider>,
+    );
+    act(() => {
+      for (const [outbox_id, undo_version] of [
+        [41, 3],
+        [42, 5],
+        [41, 2],
+      ]) {
+        announceSyncApplied(
+          { deleted: true, outbox_id, undo_version, undo_until: until() },
+          "contacts",
+        );
+      }
+    });
+    h.mailboxRequest.mockResolvedValue({ undone: true });
+    fireEvent.click(await screen.findByText("workspace.sync.undo.next"));
+    fireEvent.click(screen.getByTestId("sync-undo-button"));
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["people-contacts"],
+      }),
+    );
+    for (const key of [
+      "people-groups",
+      "people-group",
+      "workspace-trash",
+      "people-events",
+    ]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+    }
+    expect(h.mailboxRequest).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/workspace/sync/outbox/41/undo",
+      expect.objectContaining({ method: "POST", body: { undo_version: 3 } }),
+    );
+    fireEvent.click(screen.getByLabelText("workspace.sync.undo.dismiss"));
+    fireEvent.click(screen.getByTestId("sync-undo-button"));
+    await waitFor(() =>
+      expect(h.mailboxRequest).toHaveBeenNthCalledWith(
+        2,
+        "/api/v1/workspace/sync/outbox/42/undo",
+        expect.objectContaining({ method: "POST", body: { undo_version: 5 } }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("sync-undo-bar").getAttribute("data-phase"),
+      ).toBe("undone"),
+    );
+  });
+
   it("shows the undo bar for a delete and undoes it through the outbox endpoint", async () => {
     const client = new QueryClient();
     render(

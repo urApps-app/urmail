@@ -639,11 +639,12 @@ func (v *validator) httpSource(path string, m map[string]any) {
 		v.add(path+"/url", CodeMissingProp, "url is required")
 	} else {
 		uStr, ok := rawURL.(string)
-		if !ok {
+		switch {
+		case !ok:
 			v.add(path+"/url", CodeInvalidProp, "url must be a static https:// string")
-		} else if len(uStr) > 512 {
+		case len(uStr) > 512:
 			v.add(path+"/url", CodeStringTooLong, "url exceeds 512 bytes")
-		} else if !validStaticHTTPSURL(uStr) {
+		case !validStaticHTTPSURL(uStr):
 			v.add(path+"/url", CodeUnsafeURL, "http source url must be a valid https:// URL without credentials or fragments")
 		}
 	}

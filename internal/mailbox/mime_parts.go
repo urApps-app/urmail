@@ -235,6 +235,12 @@ func htmlDeclaresCharset(data []byte) bool {
 }
 
 func parseMIMEBodyStrict(raw []byte) (text, html string, atts []AttachmentMeta, err error) {
+	return parseMIMEBodyWithParts(raw, nil)
+}
+
+// Scheduled sends need the bytes as well as metadata. Capture them during the
+// same bounded traversal instead of fetching BODY.PEEK[] for every attachment.
+func parseMIMEBodyWithParts(raw []byte, parts *[]OutgoingAttachment) (text, html string, atts []AttachmentMeta, err error) {
 	atts = []AttachmentMeta{}
 	err = visitMIME(raw, func(part mimeLeaf) error {
 		var decodeErr error
@@ -242,6 +248,16 @@ func parseMIMEBodyStrict(raw []byte) (text, html string, atts []AttachmentMeta, 
 		case part.attachment:
 			// Surfaced attachment list is capped (WEBMAIL-007); downloads of
 			// later parts still work via their part IDs.
+			if parts != nil {
+				if len(part.body) > MaxAttachmentBytes || len(*parts) >= MaxAttachmentsPerMessage {
+					return ErrAttachmentTooLarge
+				}
+				filename := part.filename
+				if filename == "" {
+					filename = "attachment-" + part.id
+				}
+				*parts = append(*parts, OutgoingAttachment{Filename: filename, ContentType: part.attachmentContentType, Content: part.body, ContentID: part.contentID, Inline: part.inline})
+			}
 			if len(atts) < MaxAttachmentsPerMessage {
 				atts = append(atts, AttachmentMeta{PartID: part.id, Filename: part.filename, ContentType: part.attachmentContentType, Inline: part.inline, Size: int64(len(part.body)), ContentID: part.contentID})
 			}

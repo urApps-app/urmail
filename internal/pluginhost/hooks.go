@@ -434,7 +434,7 @@ func isFailClosed(hook ApprovedHookSpec) bool {
 // breaker. An attacker can trigger terminal decisions on non-SMTP stages too,
 // so restricting the exemption to SMTP stages let them bypass approved
 // security checks (for example attachment.scan@1 or auth.before_login@1).
-func breakerExempt(stage string, hook ApprovedHookSpec) bool {
+func breakerExempt(_ string, hook ApprovedHookSpec) bool {
 	return hook.canTerminate()
 }
 

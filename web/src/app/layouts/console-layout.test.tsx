@@ -100,7 +100,11 @@ vi.mock("@/components/brand/public-brand", () => ({
 }));
 
 vi.mock("@/features/auth/public-status", () => ({
-  usePublicStatus: () => ({ quarantined: statusState.quarantined }),
+  usePublicStatus: () => ({
+    quarantined: statusState.quarantined,
+    complete: true,
+    retry: vi.fn(),
+  }),
 }));
 
 vi.mock("@/lib/api/client", () => ({
@@ -445,6 +449,19 @@ describe("ConsoleLayout", () => {
     });
   });
 
+  it("does not mark a missing overview as healthy and keeps the command name on mobile", async () => {
+    renderConsole("/console");
+    expect(
+      await screen.findByRole("button", { name: /console.health.unknown/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "运行正常" })).toBeNull();
+    expect(screen.getByRole("button", { name: "快捷跳转" })).toBeTruthy();
+  });
+  it("keeps a known quarantine visible even without overview data", () => {
+    statusState.quarantined = true;
+    renderConsole("/console");
+    expect(screen.getByRole("link", { name: "系统异常" })).toBeTruthy();
+  });
   it("renders system health indicator and global domain selector when domains load", async () => {
     vi.mocked(request).mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v1/domains")) {
@@ -460,7 +477,12 @@ describe("ConsoleLayout", () => {
       }
       if (url === "/api/v1/console/overview") {
         return {
-          platform: { db_ok: true, agent: { status: "synced" } },
+          platform: {
+            db_ok: true,
+            quarantined: false,
+            workers_held: false,
+            agent: { status: "synced" },
+          },
         };
       }
       return {};
@@ -468,7 +490,7 @@ describe("ConsoleLayout", () => {
 
     renderConsole("/console");
 
-    expect(screen.getByRole("link", { name: "运行正常" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "运行正常" })).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "域名上下文" })).toBeTruthy();
     });

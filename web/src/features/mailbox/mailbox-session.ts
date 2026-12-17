@@ -33,6 +33,13 @@ let inMemoryPrivateTab = false;
 // sign-in in another tab must never attach its session to the old account's UI.
 let sharedOwner: string | null = null;
 let sessionSubscribers = 0;
+let sessionGeneration = 0;
+
+// An HttpOnly cookie can rotate between a request and its 401 response,
+// including when both old and new sessions have no in-memory bearer.
+export function getMailboxSessionGeneration(): number {
+  return sessionGeneration;
+}
 
 function getMailboxStorageItem(key: string): string | null {
   if (typeof window === "undefined" || expiredSession) return null;
@@ -199,6 +206,7 @@ export function clearMailboxSession({
   inMemoryMailboxToken = null;
   inMemoryMailboxAddress = null;
   inMemoryMailboxExpiresAt = null;
+  sessionGeneration++;
   clearApiEtagCache();
   clearUserScopedStorage();
   if (typeof window === "undefined") return;
@@ -247,6 +255,7 @@ export async function hydrateMailboxSession(): Promise<boolean> {
     const address =
       typeof data?.address === "string" ? data.address.trim() : "";
     if (!address) return false;
+    sessionGeneration++;
     inMemoryMailboxAddress = address;
     try {
       window.sessionStorage.setItem(MAILBOX_ADDRESS_KEY, address);
@@ -275,7 +284,8 @@ export function hasMailboxSession(): boolean {
   if (expiresMs <= Date.now()) {
     if (sessionSubscribers) {
       // This check may run during render. Publish after React commits.
-      queueMicrotask(() => notifyMailboxSessionExpired(token));
+      const generation = sessionGeneration;
+      queueMicrotask(() => notifyMailboxSessionExpired(token, generation));
     } else {
       clearMailboxSession();
     }
@@ -358,6 +368,7 @@ export function getExpiredMailboxSession() {
 }
 
 function restoreMailboxSession(): void {
+  sessionGeneration++;
   expiredSession = null;
   rejectedSharedAddress = null;
   lastSessionReturnTo = null;
@@ -379,8 +390,11 @@ function expireMailboxSession(address: string, remembered: boolean): void {
   sessionExpirySink({ loginPath: "/login", returnTo });
 }
 
-export function notifyMailboxSessionExpired(requestToken: string | null): void {
-  if (expiredSession) return;
+export function notifyMailboxSessionExpired(
+  requestToken: string | null,
+  requestGeneration = sessionGeneration,
+): void {
+  if (expiredSession || requestGeneration !== sessionGeneration) return;
   if (requestToken && requestToken !== getMailboxToken()) return;
   if (!requestToken && !getMailboxToken() && !getMailboxAddress()) return;
   const address = getMailboxAddress() || "";
@@ -400,9 +414,12 @@ export function notifyMailboxSessionExpired(requestToken: string | null): void {
   // Lock the workbench even if the browser refuses to remove the dead session.
   try {
     if (!remembered) window.sessionStorage.setItem(MAILBOX_PRIVATE_KEY, "1");
-    removeStoredMailboxSession(
-      remembered ? window.localStorage : window.sessionStorage,
-    );
+    const storage = remembered ? window.localStorage : window.sessionStorage;
+    removeStoredMailboxSession(storage);
+    // Only a failed removal must block reconciliation with the stale address.
+    // A later storage event for the same account can then unlock this tab.
+    if (remembered && !storage.getItem(MAILBOX_ADDRESS_KEY))
+      rejectedSharedAddress = null;
   } catch {
     // The in-memory lock also blocks a session that could not be removed.
   }

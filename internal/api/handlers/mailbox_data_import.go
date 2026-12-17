@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
@@ -31,17 +32,20 @@ import (
 // Cancellation or a restart before commit rolls the entire mutation back.
 type MailboxDataImport struct{ Pool *db.Pool }
 type metadataImportRequest struct {
-	Kind    string `json:"kind"`
-	Format  string `json:"format"`
-	Content string `json:"content"`
-	Mode    string `json:"mode"`
-	Digest  string `json:"digest"`
+	CalendarID int64  `json:"calendar_id,omitempty"`
+	GroupID    int64  `json:"group_id,omitempty"`
+	Kind       string `json:"kind"`
+	Format     string `json:"format"`
+	Content    string `json:"content"`
+	Mode       string `json:"mode"`
+	Digest     string `json:"digest"`
 }
 type metadataImportError struct {
 	Index int    `json:"index"`
 	Key   string `json:"key"`
 }
 type metadataImportResult struct {
+	Stripped  int                   `json:"stripped_scheduling_fields,omitempty"`
 	Digest    string                `json:"digest"`
 	Valid     int                   `json:"valid"`
 	Added     int                   `json:"added"`
@@ -57,13 +61,17 @@ type metadataRecord struct {
 }
 
 func metadataDigest(in metadataImportRequest) string {
-	sum := sha256.Sum256([]byte(in.Kind + "\x00" + in.Format + "\x00" + in.Mode + "\x00" + in.Content))
+	prefix := ""
+	if in.CalendarID != 0 || in.GroupID != 0 {
+		prefix = "target-v1\x00" + strconv.FormatInt(in.CalendarID, 10) + "\x00" + strconv.FormatInt(in.GroupID, 10) + "\x00"
+	}
+	sum := sha256.Sum256([]byte(prefix + in.Kind + "\x00" + in.Format + "\x00" + in.Mode + "\x00" + in.Content))
 	return hex.EncodeToString(sum[:])
 }
 
 func parseMetadata(in metadataImportRequest) ([]metadataRecord, metadataImportResult, error) {
 	result := metadataImportResult{Digest: metadataDigest(in), Errors: []metadataImportError{}, Names: []string{}}
-	if len(in.Content) == 0 || len(in.Content) > 1<<20 || !utf8.ValidString(in.Content) || (in.Mode != "skip" && in.Mode != "keep_both") || (in.Kind != "contacts" && in.Kind != "calendar") {
+	if in.CalendarID < 0 || in.GroupID < 0 || in.Kind != "calendar" && in.CalendarID > 0 || in.Kind != "contacts" && in.GroupID > 0 || len(in.Content) == 0 || len(in.Content) > 1<<20 || !utf8.ValidString(in.Content) || (in.Mode != "skip" && in.Mode != "keep_both") || (in.Kind != "contacts" && in.Kind != "calendar") {
 		return nil, result, errors.New("invalid metadata import")
 	}
 	records := []metadataRecord{}
@@ -247,18 +255,17 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
-	if c.Param("action") == "preview" {
-		c.JSON(200, result)
-		return
-	}
-	if c.Param("action") != "commit" || input.Digest != result.Digest {
-		authError(c, 409, "CONFLICT")
-		return
-	}
+	preview := c.Param("action") == "preview"
 	key := c.GetHeader("Idempotency-Key")
-	if len(key) < 8 || len(key) > 200 {
-		authError(c, 400, "INVALID_PARAMS")
-		return
+	if !preview {
+		if c.Param("action") != "commit" || input.Digest != result.Digest {
+			authError(c, 409, "CONFLICT")
+			return
+		}
+		if len(key) < 8 || len(key) > 200 {
+			authError(c, 400, "INVALID_PARAMS")
+			return
+		}
 	}
 	ctx := c.Request.Context()
 	tx, err := h.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)
@@ -268,39 +275,75 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.Queries(tx)
-	if err = q.PlatformLockDataImport(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformLockDataImportParams{TenantID: strconv.FormatInt(sess.TenantID, 10), MailboxID: strconv.FormatInt(sess.MailboxID, 10), IdempotencyKey: "metadata-import"}); err != nil {
-		authError(c, 503, "DB_ERROR")
-		return
-	}
 	kind := "import_" + input.Kind
-	previous, err := q.PlatformGetDataImportReceipt(ctx, store.PlatformGetDataImportReceiptParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, Kind: kind, IdempotencyKey: key})
-	if err == nil {
-		var receipt metadataImportResult
-		if json.Unmarshal(previous.Payload, &receipt) != nil || receipt.Digest != result.Digest {
-			authError(c, 409, "CONFLICT")
+	if !preview {
+		if err = q.PlatformLockDataImport(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), store.PlatformLockDataImportParams{TenantID: strconv.FormatInt(sess.TenantID, 10), MailboxID: strconv.FormatInt(sess.MailboxID, 10), IdempotencyKey: "metadata-import"}); err != nil {
+			authError(c, 503, "DB_ERROR")
 			return
 		}
-		c.JSON(200, receipt)
-		return
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		authError(c, 503, "DB_ERROR")
-		return
+
+		previous, err := q.PlatformGetDataImportReceipt(ctx, store.PlatformGetDataImportReceiptParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, Kind: kind, IdempotencyKey: key})
+		if err == nil {
+			var receipt metadataImportResult
+			if json.Unmarshal(previous.Payload, &receipt) != nil || receipt.Digest != result.Digest {
+				authError(c, 409, "CONFLICT")
+				return
+			}
+			c.JSON(200, receipt)
+			return
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			authError(c, 503, "DB_ERROR")
+			return
+		}
 	}
 	principal := appcollab.Principal{TenantID: sess.TenantID, MailboxID: sess.MailboxID}
 	service := appcollab.Service{Q: q}
-	var book, calendar int64
-	if input.Kind == "contacts" {
-		row, e := service.EnsureAddressbook(ctx, principal, "Contacts")
-		err = e
-		book = row.ID
-	} else {
-		row, e := service.EnsureCalendar(ctx, principal, defaultCalendarName, "UTC")
-		err = e
-		calendar = row.ID
+	var collection int64
+	switch {
+	case input.GroupID > 0:
+		collection, err = q.PlatformImportContactGroup(ctx, store.PlatformImportContactGroupParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, ID: input.GroupID})
+	case input.Kind == "contacts":
+		if !preview {
+			book, e := service.EnsureAddressbook(ctx, principal, "Contacts")
+			collection, err = book.ID, e
+		}
+	default:
+		collection, err = q.PlatformImportCalendar(ctx, store.PlatformImportCalendarParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, TargetID: input.CalendarID, DefaultName: defaultCalendarName})
+		if input.CalendarID == 0 && errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+			if !preview {
+				cal, e := service.EnsureCalendar(ctx, principal, defaultCalendarName, "UTC")
+				collection, err = cal.ID, e
+			}
+		}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		authError(c, 400, "INVALID_PARAMS")
+		return
 	}
 	if err != nil {
 		authError(c, 503, "DB_ERROR")
+		return
+	}
+	if collection != 0 {
+		direction, e := q.PlatformImportSource(ctx, store.PlatformImportSourceParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, Kind: input.Kind, CollectionID: pgtype.Int8{Int64: collection, Valid: true}})
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			authError(c, 503, "DB_ERROR")
+			return
+		}
+		if direction == "pull" {
+			authError(c, 403, "READ_ONLY_SOURCE")
+			return
+		}
+		if direction != "" && input.Kind == "calendar" {
+			for _, record := range records {
+				result.Stripped += stripScheduling(record.Event)
+			}
+		}
+	}
+	if preview {
+		c.JSON(200, result)
 		return
 	}
 	for _, record := range records {
@@ -319,7 +362,11 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 					continue
 				}
 			}
-			if _, err = service.CreateContact(ctx, principal, book, contact); err != nil {
+			created, e := service.CreateContact(ctx, principal, collection, contact)
+			if e == nil && input.GroupID > 0 {
+				e = appcollab.AddGroupMember(ctx, q, principal, input.GroupID, created.ID)
+			}
+			if e != nil {
 				authError(c, 503, "CONTACTS_UNAVAILABLE")
 				return
 			}
@@ -331,12 +378,12 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 				event.UID = "import-" + hex.EncodeToString(fingerprint[:16]) + "@urmail"
 			}
 			if event.UID != "" && input.Mode == "skip" {
-				_, e := q.PlatformGetEventByUID(ctx, store.PlatformGetEventByUIDParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, Uid: event.UID})
-				if e == nil {
+				exists, e := q.PlatformImportEventExists(ctx, store.PlatformImportEventExistsParams{TenantID: sess.TenantID, MailboxID: sess.MailboxID, CalendarID: collection, Uid: event.UID})
+				if exists {
 					result.Skipped++
 					continue
 				}
-				if !errors.Is(e, pgx.ErrNoRows) {
+				if e != nil {
 					authError(c, 503, "DB_ERROR")
 					return
 				}
@@ -344,7 +391,7 @@ func (h MailboxDataImport) Handle(c *gin.Context) {
 			if input.Mode == "keep_both" {
 				event.UID = ""
 			}
-			if _, err = service.CreateEvent(ctx, principal, calendar, event.UID, event); err != nil {
+			if _, err = service.CreateEvent(ctx, principal, collection, event.UID, event); err != nil {
 				authError(c, 503, "CALENDAR_UNAVAILABLE")
 				return
 			}

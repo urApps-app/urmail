@@ -1000,7 +1000,9 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion() || backendHooksExpanded(prev.Manifest.BackendHooks, pkg.Manifest.BackendHooks)
 		// 声明式应用（独立安装轨道）：同 ID 不同摘要即新版本，无论权限是否扩大都必须重新批准。
 		if opts.ForceReapproval && prev.ImageDigest != pkg.Digest {
-			liveUpgradeNeedsReapproval = true
+			// Live and compatibility-parked versions retain their approved
+			// package. Manually stopped local apps replace it unapproved.
+			liveUpgradeNeedsReapproval = opts.InstallSource != InstallSourceDeclarative || publisher != LocalPublisher || prev.Enabled || prev.WasEnabledBeforeIncompat
 		}
 	}
 

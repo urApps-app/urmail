@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useMemo,
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -34,11 +34,9 @@ export interface UseNoteEditorInput {
   loadRevisions: (noteId: number) => void | Promise<void>;
 }
 
-/**
- * Draft, dirty check, save, image insert, and revision restore.
- * Moved verbatim from the page so in-flight saves still close over the
- * note and draft snapshot from the render that started them.
- */
+const equal = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
 export function useNoteEditor({
   selectedNote,
   notesQueryKey,
@@ -71,24 +69,21 @@ export function useNoteEditor({
     taskIds: draftTaskIds,
     refs: draftMessageRefs,
   };
-  const baseVersionRef = useRef(0);
+  const baseRef = useRef<WorkspaceNote | null>(null);
+  const [conflict, setConflict] = useState<WorkspaceNote | null>(null);
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const epoch = useRef(0);
   const savingRef = useRef(false);
-  const continueSaveRef = useRef(false);
+  const restoring = useRef(false);
   const selectedNoteRef = useRef(selectedNote);
   selectedNoteRef.current = selectedNote;
-  const saveImplRef = useRef<() => Promise<void>>(async () => {});
-
-  const isDirty = useMemo(() => {
-    if (!selectedNote) return false;
-    return (
-      draftTitle !== selectedNote.title ||
-      draftContent !== selectedNote.content_md ||
-      JSON.stringify(draftTaskIds) !==
-        JSON.stringify(selectedNote.linked_task_ids ?? []) ||
-      JSON.stringify(draftMessageRefs) !==
-        JSON.stringify(selectedNote.linked_message_refs ?? [])
-    );
-  }, [selectedNote, draftTitle, draftContent, draftTaskIds, draftMessageRefs]);
+  const base = baseRef.current;
+  const isDirty =
+    !!base &&
+    (draftTitle !== base.title ||
+      draftContent !== base.content_md ||
+      !equal(draftTaskIds, base.linked_task_ids ?? []) ||
+      !equal(draftMessageRefs, base.linked_message_refs ?? []));
 
   const replaceCachedNote = useCallback(
     (updated: WorkspaceNote) => {
@@ -100,7 +95,10 @@ export function useNoteEditor({
   );
 
   const syncDraftFromNote = useCallback((note: WorkspaceNote | null) => {
-    baseVersionRef.current = note?.version ?? 0;
+    epoch.current++;
+    baseRef.current = note;
+    setConflict(null);
+    setPendingImage(null);
     if (!note) {
       setDraftTitle("");
       setDraftContent("");
@@ -114,133 +112,197 @@ export function useNoteEditor({
     setDraftMessageRefs(note.linked_message_refs ?? []);
   }, []);
 
-  saveImplRef.current = async () => {
-    const note = selectedNoteRef.current;
-    if (!note) return;
-    if (savingRef.current) {
-      continueSaveRef.current = true;
-      return;
-    }
-    const snapshot = {
-      ...draftRef.current,
-      version: baseVersionRef.current,
-      noteId: note.id,
-    };
+  useEffect(
+    () => () => {
+      epoch.current++;
+    },
+    [],
+  );
+  const saveImplRef = useRef<(confirmed?: WorkspaceNote) => Promise<boolean>>(
+    async () => false,
+  );
+  saveImplRef.current = async (confirmed) => {
+    const id = selectedNoteRef.current?.id;
+    if (
+      !id ||
+      savingRef.current ||
+      restoring.current ||
+      (conflict && !confirmed)
+    )
+      return false;
+    const generation = epoch.current;
+    const current = () =>
+      epoch.current === generation && selectedNoteRef.current?.id === id;
     savingRef.current = true;
     setSavingNote(true);
     try {
-      const updated = await updateNote(snapshot.noteId, {
-        title: snapshot.title.trim() || t("workspace.notes.untitled"),
-        content_md: snapshot.content,
-        linked_task_ids: snapshot.taskIds,
-        linked_message_refs: snapshot.refs,
-        expected_version: snapshot.version,
-      });
-      replaceCachedNote(updated);
-      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.recentNotes(mailboxScope),
-      });
-      const current = draftRef.current;
-      const sameDraft =
-        selectedNoteRef.current?.id === updated.id &&
-        current.title === snapshot.title &&
-        current.content === snapshot.content &&
-        JSON.stringify(current.taskIds) === JSON.stringify(snapshot.taskIds) &&
-        JSON.stringify(current.refs) === JSON.stringify(snapshot.refs);
-      if (sameDraft) {
-        syncDraftFromNote(updated);
-        toast({
-          variant: "success",
-          title: t("workspace.notes.toast.note_saved"),
+      while (current()) {
+        const original = baseRef.current;
+        if (!original || original.id !== id) return false;
+        const snapshot = draftRef.current;
+        const updated = await updateNote(id, {
+          expected_version: confirmed?.version ?? original.version,
+          ...(snapshot.title !== original.title
+            ? { title: snapshot.title.trim() || t("workspace.notes.untitled") }
+            : {}),
+          ...(snapshot.content !== original.content_md
+            ? { content_md: snapshot.content }
+            : {}),
+          ...(!equal(snapshot.taskIds, original.linked_task_ids ?? [])
+            ? { linked_task_ids: snapshot.taskIds }
+            : {}),
+          ...(!equal(snapshot.refs, original.linked_message_refs ?? [])
+            ? { linked_message_refs: snapshot.refs }
+            : {}),
         });
-      } else if (selectedNoteRef.current?.id === updated.id) {
-        baseVersionRef.current = updated.version;
-        continueSaveRef.current = true;
-      }
-      if (sidePanel === "revisions") {
-        void loadRevisions(updated.id);
+        replaceCachedNote(updated);
+        void queryClient.invalidateQueries({
+          queryKey: workspaceKeys.recentNotes(mailboxScope),
+        });
+        if (!current()) return false;
+        if (sidePanel === "revisions") void loadRevisions(id);
+        if (equal(snapshot, draftRef.current)) {
+          baseRef.current = updated;
+          setConflict(null);
+          setDraftTitle(updated.title);
+          setDraftContent(updated.content_md);
+          setDraftTaskIds(updated.linked_task_ids ?? []);
+          setDraftMessageRefs(updated.linked_message_refs ?? []);
+          void queryClient.invalidateQueries({ queryKey: notesQueryKey });
+          toast({
+            variant: "success",
+            title: t("workspace.notes.toast.note_saved"),
+          });
+          return true;
+        }
+        // Only edits made after this snapshot may be part of the next PATCH.
+        baseRef.current = {
+          ...updated,
+          title: snapshot.title,
+          content_md: snapshot.content,
+          linked_task_ids: snapshot.taskIds,
+          linked_message_refs: snapshot.refs,
+        };
+        confirmed = undefined;
       }
     } catch (err) {
+      if (!current()) return false;
       if (err instanceof ApiRequestError && err.status === 409) {
         toast({
           variant: "destructive",
           title: t("workspace.notes.toast.save_conflict"),
         });
         try {
-          const fresh = await getNote(snapshot.noteId);
-          if (selectedNoteRef.current?.id === fresh.id) {
-            baseVersionRef.current = fresh.version;
-            replaceCachedNote(fresh);
-          }
-        } catch {
-          // Keep the local draft. The next save retries the same version.
+          const fresh = await getNote(id);
+          if (current() && fresh.id === id) setConflict(fresh);
+        } catch (loadErr) {
+          toast({ variant: "destructive", title: formatApiError(loadErr) });
         }
-      } else {
-        toast({ variant: "destructive", title: formatApiError(err) });
-      }
+      } else toast({ variant: "destructive", title: formatApiError(err) });
     } finally {
       savingRef.current = false;
       setSavingNote(false);
-      if (continueSaveRef.current) {
-        continueSaveRef.current = false;
-        void saveImplRef.current();
-      }
     }
+    return false;
   };
-
   const handleSaveNote = useCallback(() => saveImplRef.current(), []);
-
+  const insertImage = (markdown: string, start?: number, end?: number) => {
+    setDraftContent((text) =>
+      start === undefined
+        ? text
+          ? text + "\n" + markdown
+          : markdown
+        : text.slice(0, start) + markdown + text.slice(end ?? start),
+    );
+    setPendingImage(null);
+    toast({
+      variant: "success",
+      title: t("workspace.notes.toast.image_uploaded"),
+    });
+  };
   const handleUploadImage = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !selectedNote) return;
+    if (!file || !selectedNote || uploadingImage || pendingImage) return;
+    const generation = epoch.current;
+    const start = textareaRef.current?.selectionStart,
+      end = textareaRef.current?.selectionEnd;
+    const text = draftRef.current.content;
     setUploadingImage(true);
     try {
       const { markdown } = await uploadNoteAttachment(selectedNote.id, file);
-      const el = textareaRef.current;
-      if (el && typeof el.selectionStart === "number") {
-        const start = el.selectionStart;
-        const end = el.selectionEnd;
-        const nextContent = `${draftContent.slice(0, start)}${markdown}${draftContent.slice(end)}`;
-        setDraftContent(nextContent);
-      } else {
-        setDraftContent((prev) => (prev ? `${prev}\n${markdown}` : markdown));
+      if (
+        epoch.current !== generation ||
+        selectedNoteRef.current?.id !== selectedNote.id
+      )
+        return;
+      if (
+        text !== draftRef.current.content ||
+        start !== textareaRef.current?.selectionStart ||
+        end !== textareaRef.current?.selectionEnd
+      ) {
+        setPendingImage(markdown);
+        return;
       }
-      toast({
-        variant: "success",
-        title: t("workspace.notes.toast.image_uploaded"),
-      });
+      insertImage(markdown, start, end);
     } catch (err) {
       toast({ variant: "destructive", title: formatApiError(err) });
     } finally {
       setUploadingImage(false);
     }
   };
-
   const handleRestoreRevision = async (revisionId: number) => {
-    if (!selectedNote) return;
+    if (!selectedNote || restoring.current || savingRef.current) return;
+    const generation = epoch.current;
+    const snapshot = draftRef.current;
+    restoring.current = true;
     try {
       const restored = await restoreNoteRevision(selectedNote.id, revisionId);
-      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, (prev = []) =>
-        prev.map((item) => (item.id === restored.id ? restored : item)),
-      );
+      replaceCachedNote(restored);
       void queryClient.invalidateQueries({ queryKey: notesQueryKey });
       void queryClient.invalidateQueries({
         queryKey: workspaceKeys.recentNotes(mailboxScope),
       });
+      if (
+        epoch.current !== generation ||
+        selectedNoteRef.current?.id !== restored.id
+      )
+        return;
+      if (!equal(snapshot, draftRef.current)) {
+        setConflict(restored);
+        return;
+      }
       syncDraftFromNote(restored);
-      void loadRevisions(selectedNote.id);
+      void loadRevisions(restored.id);
       toast({
         variant: "success",
         title: t("workspace.notes.toast.revision_restored"),
       });
     } catch (err) {
       toast({ variant: "destructive", title: formatApiError(err) });
+    } finally {
+      restoring.current = false;
     }
   };
 
   return {
+    conflict,
+    pendingImage,
+    resolveConflict: (keepLocal: boolean) => {
+      if (!conflict) return;
+      if (keepLocal) void saveImplRef.current(conflict);
+      else {
+        replaceCachedNote(conflict);
+        syncDraftFromNote(conflict);
+      }
+    },
+    resolveImage: (append: boolean) => {
+      if (pendingImage)
+        insertImage(
+          pendingImage,
+          append ? undefined : textareaRef.current?.selectionStart,
+        );
+    },
     draftTitle,
     setDraftTitle,
     draftContent,

@@ -373,6 +373,36 @@ paths:
           $ref: "#/components/responses/BadRequest"
 
   /webhooks/deliveries/{delivery_id}/replay:
+    get:
+      operationId: getWebhookReplayReceipt
+      summary: Look up a replay receipt without dispatching another delivery
+      tags: [Integration]
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: endpoint_id
+          in: query
+          schema: {type: integer, format: int64}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: The existing manual replay delivery
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivery_id]
+                properties:
+                  delivery_id: {type: integer, format: int64}
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The receipt belongs to a different target
     post:
       operationId: replayWebhookDelivery
       summary: Replay a failed or completed webhook delivery
@@ -384,10 +414,18 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: endpoint_id
+          in: query
+          schema: {type: integer, format: int64}
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
       responses:
         "202":
-          description: Webhook replay queued
+          description: Replay accepted. Check the delivery log for the outcome.
+          headers:
+            X-UrMail-Delivery-ID:
+              schema: {type: integer, format: int64}
+        "409":
+          description: The operation key or expected endpoint does not match the target
         "404":
           $ref: "#/components/responses/NotFound"
 

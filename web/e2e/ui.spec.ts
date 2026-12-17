@@ -21,14 +21,26 @@ test("console restores the same session after a temporary failure", async ({
       "utf8",
     ),
   );
+  await page.goto("/login");
+  await page.evaluate(() => localStorage.setItem("urmail.locale", "en"));
+  await page
+    .context()
+    .addCookies([
+      {
+        name: "urmail_admin_sid",
+        value: "local-fixture",
+        httpOnly: true,
+        url: new URL("/", page.url()).href,
+      },
+    ]);
   let unavailable = true;
-  await page.route("**/api/v1/**", (route) => {
+  await page.route("**/api/v1/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.includes("/i18n/")) return route.fulfill({ json: catalogue });
     if (pathname.endsWith("/auth/me")) {
-      expect(route.request().headers().authorization).toBe(
-        "Bearer local-fixture",
-      );
+      const headers = await route.request().allHeaders();
+      expect(headers.cookie).toContain("urmail_admin_sid=local-fixture");
+      expect(headers.authorization).toBeUndefined();
       return unavailable
         ? route.fulfill({ status: 503, json: { error: { code: "DB_ERROR" } } })
         : route.fulfill({
@@ -46,11 +58,6 @@ test("console restores the same session after a temporary failure", async ({
           });
     }
     return route.fulfill({ status: 404, json: {} });
-  });
-  await page.goto("/login");
-  await page.evaluate(() => {
-    sessionStorage.setItem("urmail.session-token", "local-fixture");
-    localStorage.setItem("urmail.locale", "en");
   });
   await page.goto("/console");
   await expect(page.getByRole("alert")).toHaveText(catalogue["error.DB_ERROR"]);

@@ -7,6 +7,7 @@ import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context"
 import { decodeFolderName } from "../lib/folder-names";
 import { sourceAccountKey, type SourceAccount } from "../mail-sources";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
+import { createPortal } from "react-dom";
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -28,7 +29,11 @@ import {
   wsBtnPrimarySm,
   wsBtnSecondarySm,
 } from "@/features/workspace/components/vellum";
-import { WebmailRecipientChips } from "./webmail-recipient-chips";
+import { recipientFields } from "../lib/recipient-address";
+import {
+  WebmailRecipientChips,
+  type WebmailRecipientChipsHandle,
+} from "./webmail-recipient-chips";
 import {
   WebmailEditorTiptap,
   type WebmailEditorApi,
@@ -44,6 +49,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { ComposeTemplatePicker } from "./compose-template-picker";
 import {
+  listScheduledSends,
   cancelScheduledSend,
   hasMailboxSession,
   listMailboxIdentities,
@@ -132,6 +138,7 @@ export interface WebmailComposeDockProps {
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
   aiSource?: MailboxAISource;
+  closeNonce?: number;
   sendNonce?: number;
   minimizeNonce?: number;
   undoDelaySeconds?: number;
@@ -192,6 +199,7 @@ export function WebmailComposeDock({
   onMailChanged,
   inReplyTo,
   aiSource,
+  closeNonce = 0,
   sendNonce = 0,
   minimizeNonce = 0,
   undoDelaySeconds = 10,
@@ -231,6 +239,10 @@ export function WebmailComposeDock({
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiPanelMounted, setAiPanelMounted] = useState(false);
   const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const toRef = useRef<WebmailRecipientChipsHandle>(null);
+  const ccRef = useRef<WebmailRecipientChipsHandle>(null);
+  const bccRef = useRef<WebmailRecipientChipsHandle>(null);
+  const [cancelState, setCancelState] = useState("");
   const aiTasks = useWorkspaceAITasks(
     !safeMode && isOpen && hasMailboxSession(),
   );
@@ -348,6 +360,8 @@ export function WebmailComposeDock({
 
   const {
     draft,
+    recovery,
+    chooseRecovery,
     updateDraft,
     clearDraft,
     discardDraft,
@@ -403,10 +417,11 @@ export function WebmailComposeDock({
     if (draft.from.startsWith(EXTERNAL_ACCOUNT_KEY_PREFIX)) return;
     const address = draft.from.toLowerCase();
     if (identities.some((id) => id.address.toLowerCase() === address)) return;
-    const match = externalAccounts.find(
+    const matches = externalAccounts.filter(
       (account) => account.email?.toLowerCase() === address,
     );
-    if (match) updateDraft({ from: sourceAccountKey(match) });
+    if (matches.length === 1)
+      updateDraft({ from: sourceAccountKey(matches[0]) });
   }, [draft.from, externalAccounts, identities, isOpen, updateDraft]);
   const draftTextRef = useRef(draft.text);
   draftTextRef.current = draft.text;
@@ -450,7 +465,14 @@ export function WebmailComposeDock({
     });
   };
   const sendAction = useRef<() => void>(() => {});
-  const seenSend = useRef(0);
+  const seenSend = useRef(sendNonce);
+  const seenClose = useRef(closeNonce);
+  useEffect(() => {
+    if (isOpen && closeNonce !== seenClose.current) {
+      seenClose.current = closeNonce;
+      handleClose.current();
+    }
+  }, [isOpen, closeNonce]);
   const seenMinimize = useRef(0);
   // N5: a double click on "open in a new window" must not reserve two windows
   // and save the same draft twice.
@@ -562,7 +584,33 @@ export function WebmailComposeDock({
     return () => cancelAnimationFrame(frame);
   }, [isOpen, isMinimized]);
 
+  const [viewport, setViewport] = useState<{
+    height: number;
+    bottom: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!isOpen || presentation !== "dock") return;
+    const vv = window.visualViewport;
+    const sync = () =>
+      setViewport({
+        height: vv?.height || window.innerHeight,
+        bottom: vv
+          ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+          : 0,
+      });
+    sync();
+    vv?.addEventListener("resize", sync);
+    vv?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      vv?.removeEventListener("resize", sync);
+      vv?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [isOpen, presentation]);
   if (!isOpen) return null;
+  const ccVisible = showCc || Boolean(draft.cc?.length);
+  const bccVisible = showBcc || Boolean(draft.bcc?.length);
 
   const addAttachmentFiles = async (files: File[]) => {
     if (files.length === 0 || readingAttachments || discarding) return;
@@ -651,8 +699,24 @@ export function WebmailComposeDock({
     return { draft_uid: saved.uid, draft_uidvalidity: saved.uid_validity };
   };
 
+  const commitRecipients = () => {
+    const fields = recipientFields({
+      to: toRef.current?.commitPending() ?? draft.to,
+      cc: ccRef.current?.commitPending() ?? draft.cc,
+      bcc: bccRef.current?.commitPending() ?? draft.bcc,
+    });
+    if (!fields) {
+      toast({
+        description: t("error.INVALID_RECIPIENT"),
+        variant: "destructive",
+      });
+      return null;
+    }
+    return fields;
+  };
   const handleScheduleAt = async (isoDate: string) => {
-    if (draft.to.length === 0 || !isoDate) return;
+    if (localOnly || recovery || !isoDate || !commitRecipients()?.to.length)
+      return;
     setScheduleOpen(false);
     if (submitting.current) return;
     timedRetry.current = isoDate;
@@ -681,8 +745,16 @@ export function WebmailComposeDock({
   };
 
   const handleSend = async () => {
-    if (readingAttachments || discarding) return;
-    if (draft.to.length === 0) return;
+    if (readingAttachments || discarding || recovery) return;
+    const recipients = commitRecipients();
+    if (!recipients?.to.length) return;
+    if (localOnly && (!selectedExternalAccount || !onSendExternal)) {
+      toast({
+        description: t("webmail_next.source_unavailable"),
+        variant: "destructive",
+      });
+      return;
+    }
 
     if (submitting.current || undoTimerRef.current) return;
 
@@ -692,9 +764,7 @@ export function WebmailComposeDock({
       setUndoToast({ visible: true, countdown: 0, phase: "sending" });
       try {
         await onSendExternal(selectedExternalAccount, {
-          to: draft.to,
-          cc: draft.cc || [],
-          bcc: draft.bcc || [],
+          ...recipients,
           subject: draft.subject,
           html: draft.html || "",
           text: draft.text,
@@ -816,9 +886,7 @@ export function WebmailComposeDock({
                   }
                 : undefined,
             from: from || undefined,
-            to: draft.to,
-            cc: draft.cc,
-            bcc: draft.bcc,
+            ...recipients,
             subject: draft.subject,
             // Reply/forward flows pass the original Message-ID so the SMTP
             // layer writes In-Reply-To/References and the reply threads.
@@ -886,8 +954,26 @@ export function WebmailComposeDock({
         if (!result.cancelled) throw new Error("Cancellation not confirmed");
         onMailChanged?.();
       } catch {
-        setUndoToast((previous) => ({ ...previous, phase: "cancelFailed" }));
-        return;
+        const id = undoToast.scheduledId;
+        let status = "";
+        try {
+          status =
+            (await listScheduledSends(undefined, { id })).items.find(
+              (item) => item.id === id,
+            )?.status ?? "";
+        } catch {
+          /* Keep the original schedule locked until confirmed. */
+        }
+        onMailChanged?.();
+        if (status !== "cancelled") {
+          setCancelState(status);
+          setUndoToast((previous) => ({
+            ...previous,
+            countdown: 0,
+            phase: "cancelFailed",
+          }));
+          return;
+        }
       } finally {
         submitting.current = false;
       }
@@ -906,7 +992,12 @@ export function WebmailComposeDock({
   const page = presentation === "page";
   const chromeLess = popout || page;
   const openPopoutWindow = () => {
-    if (popoutPendingRef.current) return;
+    if (
+      popoutPendingRef.current ||
+      recovery ||
+      (localOnly && hasComposeContent(draft))
+    )
+      return;
     if (readingAttachments || discarding || preparing) return;
     // Open synchronously so the browser keeps the click gesture; async
     // window.open after draft flush would navigate the current tab or get blocked.
@@ -975,14 +1066,59 @@ export function WebmailComposeDock({
     })();
   };
 
-  return (
+  const surface = (
     <>
+      {recovery && (
+        <div
+          role="alertdialog"
+          aria-label={t("webmail_next.recover_local")}
+          className="fixed z-[60] inset-x-2 top-8 mx-auto max-w-sm max-h-[80dvh] overflow-auto rounded-xl p-4 bg-[var(--um-surface)] text-sm shadow-lg"
+        >
+          <p>{t("webmail_next.recover_local")}</p>
+          {[recovery, draft].map((choice, i) => (
+            <div key={i} className="mt-3 border-t p-1 break-words">
+              <p>{choice.subject}</p>
+              <p>
+                {[
+                  ...choice.to,
+                  ...(choice.cc ?? []),
+                  ...(choice.bcc ?? []),
+                ].join(", ")}
+              </p>
+              <p className="max-h-28 overflow-auto whitespace-pre-wrap">
+                {choice.text}
+              </p>
+              <Button type="button" onClick={() => chooseRecovery(i === 0)}>
+                {t(
+                  i === 0
+                    ? "webmail_next.keep_local"
+                    : "webmail_next.keep_server",
+                )}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
       {/* 1. Floating Docked Compose Window */}
       <div
         data-testid="webmail-compose-dock"
         data-compose-dock="true"
         data-presentation={presentation}
+        style={
+          chromeLess || !viewport
+            ? undefined
+            : {
+                ...(isMinimized
+                  ? {}
+                  : {
+                      maxHeight: `calc(${viewport.height}px - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom))`,
+                    }),
+                top: "auto",
+                bottom: `calc(${viewport.bottom}px + env(safe-area-inset-bottom) + ${isMinimized ? "0px" : "0.5rem"})`,
+              }
+        }
         inert={
+          Boolean(recovery) ||
           discarding ||
           preparing ||
           Boolean(
@@ -1020,7 +1156,7 @@ export function WebmailComposeDock({
             void addAttachmentFiles(files);
           }
         }}
-        className={`um-compose-surface ws-mail-card fixed z-50 transition-[top,right,bottom,left,width,height,border-radius,box-shadow] duration-[220ms] ease-[var(--ws-ease-out)] bg-[var(--um-surface)] border shadow-[var(--elev-dock)] flex flex-col ${
+        className={`um-compose-surface ws-mail-card fixed z-50 transition-shadow duration-[220ms] ease-[var(--ws-ease-out)] bg-[var(--um-surface)] border shadow-[var(--elev-dock)] flex flex-col ${
           isDragOverFiles
             ? "border-[var(--um-cta)] ring-2 ring-[var(--um-cta)]/25"
             : "border-[var(--ws-mail-card-border,var(--um-border-strong))]"
@@ -1030,10 +1166,10 @@ export function WebmailComposeDock({
             : popout
               ? "inset-0 h-dvh w-full max-w-none rounded-none border-0 shadow-none"
               : isMaximized
-                ? "inset-4 rounded-xl"
+                ? "inset-x-4 h-dvh rounded-xl"
                 : isMinimized
                   ? "bottom-0 right-8 w-72 h-10 rounded-t-xl overflow-hidden"
-                  : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-xl"
+                  : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:h-[min(640px,calc(100dvh-1rem))] sm:w-[580px] max-w-full rounded-t-xl"
         }`}
       >
         {/* Dock Header */}
@@ -1088,13 +1224,18 @@ export function WebmailComposeDock({
                   variant="ghost"
                   size="icon"
                   data-testid="compose-popout-button"
+                  disabled={localOnly && hasComposeContent(draft)}
                   onClick={openPopoutWindow}
                   className="ws-mail-toolbar-btn !h-7 !w-7"
                   aria-label={t(
                     "webmail_next.popout_window",
                     "Open in new window",
                   )}
-                  title={t("webmail_next.popout_window", "Open in new window")}
+                  title={
+                    localOnly && hasComposeContent(draft)
+                      ? t("webmail_next.popout_external_disabled")
+                      : t("webmail_next.popout_window", "Open in new window")
+                  }
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </Button>
@@ -1143,181 +1284,192 @@ export function WebmailComposeDock({
           <div className="flex-1 min-h-0 flex bg-[var(--um-surface)] rounded-b-xl">
             {/* Left Column: Editor & Form Controls */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--um-surface)] rounded-b-xl">
-              {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
-              <div className="px-4 pt-2 border-b border-[var(--um-border-subtle)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
-                {(identities.length > 0 || externalAccounts.length > 0) && (
-                  <div className="flex items-center gap-2 py-1 border-b border-[var(--um-border-subtle)]">
-                    <span className="w-12 text-[13px] text-[var(--um-ink-muted)] shrink-0">
-                      {t("webmail_next.from_label", "From")}:
-                    </span>
-                    <div className="relative flex items-center min-w-0">
-                      <select
-                        data-testid="compose-from-select"
-                        value={from}
-                        onChange={(e) => handleSelectIdentity(e.target.value)}
-                        className="ws-select h-7 w-auto max-w-full rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] pl-2 pr-7 text-xs font-medium text-[var(--um-ink)] hover:border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
-                      >
-                        {identities.map((id) => (
-                          <option key={id.address} value={id.address}>
-                            {id.address}
-                          </option>
-                        ))}
-                        {externalAccounts.map((acc) => {
-                          const key = sourceAccountKey(acc);
-                          return (
-                            <option key={key} value={key}>
-                              {acc.email || acc.displayName || acc.id}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
-                  </div>
-                )}
-                <div className="relative">
-                  <WebmailRecipientChips
-                    label={t("page.webmail.compose_to")}
-                    recipients={draft.to}
-                    onChange={(to) => updateDraft({ to })}
-                    testId="compose-to-input"
-                  />
-                  <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
-                    {!showCc && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setShowCc(true)}
-                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
-                      >
-                        {t("page.webmail.compose_cc")}
-                      </Button>
-                    )}
-                    {!showBcc && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setShowBcc(true)}
-                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
-                      >
-                        {t("page.webmail.compose_bcc")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {showCc && (
-                  <WebmailRecipientChips
-                    label={t("page.webmail.compose_cc")}
-                    recipients={draft.cc || []}
-                    onChange={(cc) => updateDraft({ cc })}
-                    testId="compose-cc-input"
-                  />
-                )}
-
-                {showBcc && (
-                  <WebmailRecipientChips
-                    label={t("page.webmail.compose_bcc")}
-                    recipients={draft.bcc || []}
-                    onChange={(bcc) => updateDraft({ bcc })}
-                    testId="compose-bcc-input"
-                  />
-                )}
-
-                <div className="flex items-center py-1">
-                  <Input
-                    data-testid="compose-subject-input"
-                    type="text"
-                    value={draft.subject}
-                    onChange={(e) => updateDraft({ subject: e.target.value })}
-                    placeholder={t("compose.subject_placeholder")}
-                    className="w-full h-auto border-0 shadow-none px-0 bg-transparent text-sm text-[var(--um-ink)] font-medium placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0 py-1.5"
-                  />
-                </div>
-              </div>
-
-              {/* Attachment Error Notice */}
-              {attachmentError && (
-                <div
-                  data-testid="attachment-error-notice"
-                  className="px-4 py-1.5 bg-[var(--um-danger-fill)] border-b border-[var(--um-danger-border)] flex items-center gap-2 text-xs text-[var(--um-danger-strong)]"
-                >
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{attachmentError}</span>
-                </div>
-              )}
-
-              {/* Attachments Pill List */}
-              {draft.attachments && draft.attachments.length > 0 && (
-                <div className="px-4 py-1.5 border-b border-[var(--um-border-subtle)] flex flex-wrap gap-1.5 max-h-24 overflow-y-auto bg-[var(--um-surface-subtle)]/40">
-                  {draft.attachments.map((att, idx) => (
-                    <div
-                      key={att.filename + idx}
-                      className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-full text-[12.5px] text-[var(--um-ink-secondary)]"
-                    >
-                      <Paperclip className="w-3 h-3 text-[var(--um-ink-secondary)]" />
-                      <span className="truncate max-w-[140px]">
-                        {att.filename}
+              <div className="min-h-0 max-h-[55%] overflow-y-auto overscroll-contain shrink-0">
+                {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
+                <div className="px-4 pt-2 border-b border-[var(--um-border-subtle)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
+                  {(identities.length > 0 || externalAccounts.length > 0) && (
+                    <div className="flex items-center gap-2 py-1 border-b border-[var(--um-border-subtle)]">
+                      <span className="w-12 text-[13px] text-[var(--um-ink-muted)] shrink-0">
+                        {t("webmail_next.from_label", "From")}:
                       </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleRemoveAttachment(idx)}
-                        className="h-4 w-4 p-0.5 hover:bg-transparent hover:text-[var(--um-danger-strong)]"
-                      >
-                        <X className="w-3 h-3" />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {canShowAI && (
-                <div
-                  data-testid="compose-ai-panel-disclosure"
-                  data-open={aiPanelOpen ? "true" : "false"}
-                  className="ws-disclosure shrink-0"
-                >
-                  <div className="ws-disclosure-inner">
-                    {(aiPanelOpen || aiPanelMounted) && (
-                      <div className="px-4 pt-2.5 pb-1">
-                        <MailboxAIPanel
-                          embedded
-                          draft={draft.text}
-                          locked={Boolean(
-                            discarding ||
-                            preparing ||
-                            undoToast.scheduledId ||
-                            scheduling.attempt.current ||
-                            direct.attempt.current,
-                          )}
-                          message={
-                            draft.reply_source
-                              ? {
-                                  folder: decodeFolderName(
-                                    draft.reply_source.folder_enc,
-                                  ),
-                                  uid: draft.reply_source.uid,
-                                  uid_validity: draft.reply_source.uid_validity,
-                                }
-                              : undefined
-                          }
-                          onAdopt={(value, subject) =>
-                            updateDraft({
-                              text: value,
-                              html: plainToHTML(value),
-                              ...(subject ? { subject } : {}),
-                            })
-                          }
-                        />
+                      <div className="relative flex items-center min-w-0">
+                        <select
+                          data-testid="compose-from-select"
+                          value={from}
+                          onChange={(e) => handleSelectIdentity(e.target.value)}
+                          className="ws-select h-7 w-auto max-w-full rounded-[var(--um-radius-sm)] border border-[var(--um-border)] bg-[var(--um-surface-subtle)] pl-2 pr-7 text-xs font-medium text-[var(--um-ink)] hover:border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                        >
+                          {identities.map((id) => (
+                            <option key={id.address} value={id.address}>
+                              {id.address}
+                            </option>
+                          ))}
+                          {externalAccounts.map((acc) => {
+                            const key = sourceAccountKey(acc);
+                            return (
+                              <option key={key} value={key}>
+                                {acc.email || acc.displayName || acc.id}
+                              </option>
+                            );
+                          })}
+                        </select>
                       </div>
-                    )}
+                    </div>
+                  )}
+                  <div className="relative">
+                    <WebmailRecipientChips
+                      ref={toRef}
+                      label={t("page.webmail.compose_to")}
+                      recipients={draft.to}
+                      onChange={(to) => updateDraft({ to })}
+                      testId="compose-to-input"
+                    />
+                    <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
+                      {!ccVisible && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowCc(true)}
+                          className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
+                        >
+                          {t("page.webmail.compose_cc")}
+                        </Button>
+                      )}
+                      {!bccVisible && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShowBcc(true)}
+                          className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
+                        >
+                          {t("page.webmail.compose_bcc")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {ccVisible && (
+                    <WebmailRecipientChips
+                      ref={ccRef}
+                      label={t("page.webmail.compose_cc")}
+                      recipients={draft.cc || []}
+                      onChange={(cc) => {
+                        setShowCc(true);
+                        updateDraft({ cc });
+                      }}
+                      testId="compose-cc-input"
+                    />
+                  )}
+
+                  {bccVisible && (
+                    <WebmailRecipientChips
+                      ref={bccRef}
+                      label={t("page.webmail.compose_bcc")}
+                      recipients={draft.bcc || []}
+                      onChange={(bcc) => {
+                        setShowBcc(true);
+                        updateDraft({ bcc });
+                      }}
+                      testId="compose-bcc-input"
+                    />
+                  )}
+
+                  <div className="flex items-center py-1">
+                    <Input
+                      data-testid="compose-subject-input"
+                      type="text"
+                      value={draft.subject}
+                      onChange={(e) => updateDraft({ subject: e.target.value })}
+                      placeholder={t("compose.subject_placeholder")}
+                      className="w-full h-auto border-0 shadow-none px-0 bg-transparent text-sm text-[var(--um-ink)] font-medium placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0 py-1.5"
+                    />
                   </div>
                 </div>
-              )}
 
+                {/* Attachment Error Notice */}
+                {attachmentError && (
+                  <div
+                    data-testid="attachment-error-notice"
+                    className="px-4 py-1.5 bg-[var(--um-danger-fill)] border-b border-[var(--um-danger-border)] flex items-center gap-2 text-xs text-[var(--um-danger-strong)]"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{attachmentError}</span>
+                  </div>
+                )}
+
+                {/* Attachments Pill List */}
+                {draft.attachments && draft.attachments.length > 0 && (
+                  <div className="px-4 py-1.5 border-b border-[var(--um-border-subtle)] flex flex-wrap gap-1.5 max-h-24 overflow-y-auto bg-[var(--um-surface-subtle)]/40">
+                    {draft.attachments.map((att, idx) => (
+                      <div
+                        key={att.filename + idx}
+                        className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-full text-[12.5px] text-[var(--um-ink-secondary)]"
+                      >
+                        <Paperclip className="w-3 h-3 text-[var(--um-ink-secondary)]" />
+                        <span className="truncate max-w-[140px]">
+                          {att.filename}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleRemoveAttachment(idx)}
+                          className="h-4 w-4 p-0.5 hover:bg-transparent hover:text-[var(--um-danger-strong)]"
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {canShowAI && (
+                  <div
+                    data-testid="compose-ai-panel-disclosure"
+                    data-open={aiPanelOpen ? "true" : "false"}
+                    className="ws-disclosure shrink-0"
+                  >
+                    <div className="ws-disclosure-inner">
+                      {(aiPanelOpen || aiPanelMounted) && (
+                        <div className="px-4 pt-2.5 pb-1">
+                          <MailboxAIPanel
+                            embedded
+                            draft={draft.text}
+                            locked={Boolean(
+                              discarding ||
+                              preparing ||
+                              undoToast.scheduledId ||
+                              scheduling.attempt.current ||
+                              direct.attempt.current,
+                            )}
+                            message={
+                              draft.reply_source
+                                ? {
+                                    folder: decodeFolderName(
+                                      draft.reply_source.folder_enc,
+                                    ),
+                                    uid: draft.reply_source.uid,
+                                    uid_validity:
+                                      draft.reply_source.uid_validity,
+                                  }
+                                : undefined
+                            }
+                            onAdopt={(value, subject) =>
+                              updateDraft({
+                                text: value,
+                                html: plainToHTML(value),
+                                ...(subject ? { subject } : {}),
+                              })
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
               {/* TipTap Rich Text Editor */}
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <WebmailEditorTiptap
@@ -1352,7 +1504,7 @@ export function WebmailComposeDock({
                       <Send className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.send")}</span>
                     </Button>
-                    {!selectedExternalAccount && (
+                    {!localOnly && (
                       <button
                         ref={scheduleButtonRef}
                         data-testid="compose-schedule-toggle"
@@ -1516,6 +1668,16 @@ export function WebmailComposeDock({
                     />
                   </label>
 
+                  {aiTasks.canRetry && (
+                    <button
+                      type="button"
+                      className="px-1 text-xs underline"
+                      disabled={aiTasks.retrying}
+                      onClick={() => void aiTasks.refetch()}
+                    >
+                      {t("webmail_next.ai_tasks_retry")}
+                    </button>
+                  )}
                   {canShowAI && (
                     <button
                       type="button"
@@ -1550,7 +1712,9 @@ export function WebmailComposeDock({
                     </span>
                   ) : discardError ? (
                     <span role="alert">{t(discardError)}</span>
-                  ) : localOnly && hasComposeContent(draft) ? (
+                  ) : !lastSaveFailed &&
+                    localOnly &&
+                    hasComposeContent(draft) ? (
                     // R3: external source accounts never reach the server
                     // draft endpoint, so this draft is deliberately local.
                     <span data-testid="draft-local-only-notice" role="status">
@@ -1671,7 +1835,10 @@ export function WebmailComposeDock({
             </span>
           )}
           {((undoToast.phase === "sending" && undoToast.countdown > 0) ||
-            undoToast.phase === "cancelFailed") && (
+            (undoToast.phase === "cancelFailed" &&
+              (!cancelState ||
+                cancelState === "preparing" ||
+                cancelState === "pending"))) && (
             <Button
               data-testid="undo-send-button"
               type="button"
@@ -1683,6 +1850,27 @@ export function WebmailComposeDock({
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.undo_send")}</span>
             </Button>
+          )}
+          {undoToast.phase === "cancelFailed" && (
+            <>
+              {cancelState && (
+                <span>
+                  {t(
+                    `webmail_next.scheduled_status_${cancelState}`,
+                    cancelState,
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  clearDraft();
+                  onClose();
+                }}
+              >
+                {t("action.close")}
+              </button>
+            </>
           )}
           {(undoToast.phase === "failed" ||
             undoToast.phase === "unconfirmed" ||
@@ -1707,4 +1895,10 @@ export function WebmailComposeDock({
       )}
     </>
   );
+
+  const host =
+    !chromeLess && typeof document !== "undefined"
+      ? document.querySelector(".um-shell[data-um-workspace]")
+      : null;
+  return host ? createPortal(surface, host) : surface;
 }

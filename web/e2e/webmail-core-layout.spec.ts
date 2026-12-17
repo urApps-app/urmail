@@ -98,18 +98,24 @@ test.describe("Webmail Core Layout & Responsiveness", () => {
     );
 
     // Verify density menu changes the document density class
-    const densityBtn = page.getByTestId("webmail-density-toggle");
+    const densityBtn = page.getByTestId("webmail-view-menu-btn");
     await expect(densityBtn).toBeVisible();
     const initialDensityClass = await page.evaluate(
       () => document.documentElement.className,
     );
     await densityBtn.click();
-    await page.getByTestId("webmail-density-comfortable").click();
+    const next = initialDensityClass.includes("density-comfortable")
+      ? "compact"
+      : "comfortable";
+    await page.getByTestId(`webmail-density-${next}`).click();
+    await expect(page.locator("html")).toHaveClass(
+      new RegExp("density-" + next),
+    );
     const newDensityClass = await page.evaluate(
       () => document.documentElement.className,
     );
     expect(newDensityClass).not.toEqual(initialDensityClass);
-    expect(newDensityClass).toContain("density-comfortable");
+    expect(newDensityClass).toContain("density-" + next);
 
     // Verify zero horizontal scrollbar
     const scrollWidth = await page.evaluate(

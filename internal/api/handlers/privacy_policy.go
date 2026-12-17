@@ -276,11 +276,12 @@ func (h *PrivacyPolicyHandler) PublicPage(c *gin.Context) {
 	}
 
 	var bodyHTML string
-	if strings.TrimSpace(cfg.CustomMarkdown) != "" {
+	switch {
+	case strings.TrimSpace(cfg.CustomMarkdown) != "":
 		bodyHTML = renderSafePrivacyMarkdown(cfg.CustomMarkdown)
-	} else if lang == "zh-CN" {
+	case lang == "zh-CN":
 		bodyHTML = renderDefaultPrivacyZH(siteName, host, contactEmail)
-	} else {
+	default:
 		bodyHTML = renderDefaultPrivacyEN(siteName, host, contactEmail)
 	}
 

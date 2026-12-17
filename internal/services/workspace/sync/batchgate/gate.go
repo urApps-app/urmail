@@ -243,7 +243,7 @@ func Confirm(ctx context.Context, pool *db.Pool, tenantID, mailboxID, outboxID i
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='pending', hold_reason='', attempts=0,
-		next_attempt_at=now(), not_before=now(), last_error_code='', idempotency_key=gen_random_uuid()
+		next_attempt_at=now(), last_error_code='', idempotency_key=gen_random_uuid()
 		WHERE id=$1 AND tenant_id=$2 AND mailbox_id=$3 AND status='held' AND hold_reason=$4`,
 		outboxID, tenantID, mailboxID, HoldUserReview)
 	if err != nil {

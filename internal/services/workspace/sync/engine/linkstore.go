@@ -27,6 +27,9 @@ type Link struct {
 	CursorKind              string
 	RemoteCursor            string
 	CursorEpoch             int64
+	PendingRemoteDeletes    []int64
+	RemoteDeleteApproval    string
+	RemoteDeleteObservation int64
 	Capabilities            LinkCaps
 	WritableConsent         string
 	WritableEnabledAt       *time.Time
@@ -114,7 +117,7 @@ func (l *Link) pluginID() string {
 const linkCols = `id,tenant_id,mailbox_id,kind,name,endpoint,coalesce(collection_id,0),generation,direction,conflict_policy,delete_policy,
  sync_state,state_reason,cursor_kind,remote_cursor,cursor_epoch,capabilities,writable_consent,writable_enabled_at,
  last_pull_at,last_push_at,last_full_scan_at,last_synced_at,next_sync_at,failure_count,backoff_until,hold_deletes,stats,vcard_version,
- sched_lock,sched_unverified,sched_evidence_misses,coalesce(lease_owner,''),lease_until`
+ sched_lock,sched_unverified,sched_evidence_misses,coalesce(lease_owner,''),lease_until,pending_remote_deletes,coalesce(remote_delete_approval,''),remote_delete_observation`
 
 func scanLink(row pgx.Row) (*Link, error) {
 	var l Link
@@ -124,7 +127,7 @@ func scanLink(row pgx.Row) (*Link, error) {
 		&l.ConflictPolicy, &l.DeletePolicy, &l.State, &l.StateReason, &l.CursorKind, &l.RemoteCursor, &l.CursorEpoch, &caps,
 		&l.WritableConsent, &l.WritableEnabledAt, &l.LastPullAt, &l.LastPushAt, &l.LastFullScanAt, &l.LastSyncedAt, &l.NextSyncAt,
 		&l.FailureCount, &l.BackoffUntil, &l.HoldDeletes, &stats, &l.VCardVersion, &l.SchedLock, &l.SchedUnverified,
-		&l.SchedEvidenceMisses, &l.LeaseOwner, &l.LeaseUntil)
+		&l.SchedEvidenceMisses, &l.LeaseOwner, &l.LeaseUntil, &l.PendingRemoteDeletes, &l.RemoteDeleteApproval, &l.RemoteDeleteObservation)
 	if err != nil {
 		return nil, err
 	}

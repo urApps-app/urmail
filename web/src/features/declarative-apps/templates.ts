@@ -274,7 +274,8 @@ export function buildTemplateManifest(
     name: "轻量记录清单 / Simple Tracker",
     version: "1.0.0",
     publisher,
-    description: "单集合记录表，支持新建与删除。Simple single-collection tracker.",
+    description:
+      "单集合记录表，支持新建与删除。Simple single-collection tracker.",
     compatibility: {
       urmail_version: ">=2.7.0",
       dsl: ">=1.0.0",
@@ -402,7 +403,13 @@ export function buildTemplateManifest(
       { id: "delete_item", kind: "collection.delete", collection: "items" },
     ],
     nav: [
-      { id: "items", label: "记录 / Items", view: "items", order: 1, icon: "list" },
+      {
+        id: "items",
+        label: "记录 / Items",
+        view: "items",
+        order: 1,
+        icon: "list",
+      },
     ],
   };
 }

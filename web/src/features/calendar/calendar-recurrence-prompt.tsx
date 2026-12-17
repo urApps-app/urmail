@@ -20,6 +20,7 @@ import {
 export type RecurrenceScope = "single" | "following" | "series";
 
 interface CalendarRecurrencePromptProps {
+  allowFollowing?: boolean;
   open: boolean;
   mode: "edit" | "delete";
   summary: string;
@@ -28,6 +29,7 @@ interface CalendarRecurrencePromptProps {
 }
 
 export function CalendarRecurrencePrompt({
+  allowFollowing = true,
   open,
   mode,
   summary,
@@ -75,6 +77,7 @@ export function CalendarRecurrencePrompt({
           <Button
             type="button"
             variant="outline"
+            disabled={!allowFollowing}
             data-testid="btn-recurrence-following"
             onClick={() => onSelect("following")}
             className={`justify-start ${calSecondaryBtnLg}`}

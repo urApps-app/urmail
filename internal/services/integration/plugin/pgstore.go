@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -423,6 +424,46 @@ func (s *PGStore) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 	return rec, nil
 }
 
+// CheckCLIUpgradeTx locks an existing install until the caller commits. The CLI
+// can refresh an approved package, but cannot stage approvals or reconcile new
+// collection definitions. A false result requires an insert-only first install.
+func CheckCLIUpgradeTx(ctx context.Context, tx pgx.Tx, next Manifest, digest string, allowUnsigned bool) (bool, error) {
+	prev, err := scanPluginRecord(tx.QueryRow(ctx,
+		`SELECT `+pluginSelectColumns+` FROM integration.plugins WHERE id = $1 FOR UPDATE`, next.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if allowUnsigned || prev.Publisher == "" || prev.Publisher != next.Publisher {
+		return false, fmt.Errorf("%w: upgrades require a verified signature from the current publisher", ErrPublisherMismatch)
+	}
+	if !prev.ApprovedByOperator || prev.StagedVersion != "" || prev.WasEnabledBeforeIncompat ||
+		(prev.Status != StatusStopped && prev.Status != StatusRunning && prev.Status != StatusDegraded) {
+		return false, fmt.Errorf("%w: resolve approval or recovery in the console", ErrPluginNotApproved)
+	}
+	if next.Version == prev.Version {
+		if prev.ImageDigest != digest {
+			return false, ErrPackageDigestConflict
+		}
+	} else {
+		from, fromErr := contracts.ParseSemVer(prev.Version)
+		to, toErr := contracts.ParseSemVer(next.Version)
+		if fromErr != nil || toErr != nil || contracts.CompareSemVer(to, from) <= 0 {
+			return false, fmt.Errorf("%w: use plugin rollback for a previous version", ErrDowngradeNotAllowed)
+		}
+	}
+	target := next.PermissionSnapshot()
+	if contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(prev), target).HasExpansion() ||
+		contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), target).HasExpansion() ||
+		len(effectiveApprovedHooks(next.Hooks, prev.ApprovedHooks)) != len(next.Hooks) ||
+		backendHooksExpanded(prev.ApprovedBackendHooks, next.BackendHooks) {
+		return false, fmt.Errorf("%w: review changed permissions in the console", ErrPluginNotApproved)
+	}
+	return true, nil
+}
+
 // CorruptPluginRow identifies an integration.plugins row that could not be decoded.
 type CorruptPluginRow struct {
 	PluginID string
@@ -816,12 +857,14 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	// once (pkg.ClaimLegacyOwner is only set after the signature was verified against a
 	// trusted, non-revoked publisher key).
 	var ownerPublisher string
+	var protectActive bool
+	var activeVersion string
 	publisherClaimed := false
 	pluginExists := false
 	ownerErr := tx.QueryRow(ctx,
-		`SELECT COALESCE(publisher, '') FROM integration.plugins WHERE id = $1 FOR UPDATE`,
+		`SELECT COALESCE(publisher, ''),enabled OR COALESCE(was_enabled_before_incompat,false),COALESCE(active_version,'') FROM integration.plugins WHERE id = $1 FOR UPDATE`,
 		pkg.PluginID,
-	).Scan(&ownerPublisher)
+	).Scan(&ownerPublisher, &protectActive, &activeVersion)
 	switch {
 	case ownerErr == nil:
 		pluginExists = true
@@ -863,6 +906,11 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	).Scan(&existingDigest)
 	switch {
 	case digestErr == nil:
+		// A staged upgrade must leave the running (or parked) package
+		// available. An active version cannot also be its own staged version.
+		if protectActive && pkg.Publisher == LocalPublisher && pkg.InstallSource == InstallSourceDeclarative && activeVersion == pkg.Version && existingDigest != pkg.Digest {
+			return PackageRecord{}, fmt.Errorf("%w: stop the app or use a new version", ErrPackageDigestConflict)
+		}
 		allowLocalOverwrite := pkg.AllowOverwrite && (pkg.Publisher == LocalPublisher || pkg.Publisher == PersonalPublisher)
 		if existingDigest != pkg.Digest && !IsExtensionDevMode() && pkg.Publisher != PersonalPublisher && !allowLocalOverwrite {
 			return PackageRecord{}, fmt.Errorf("%w: %s@%s", ErrPackageDigestConflict, pkg.PluginID, pkg.Version)
@@ -943,6 +991,16 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
+		}
+		// The new local digest and the invalidation of the old approval
+		// must be committed together, even when import races with enable.
+		if existed && installSource == InstallSourceDeclarative && pkg.Publisher == LocalPublisher {
+			if protectActive {
+				return PackageRecord{}, ErrDeclarativeApprovalRequired
+			}
+			if _, err := tx.Exec(ctx, `UPDATE integration.plugins SET approved_by_operator=false,enabled=false,status='stopped' WHERE id=$1`, pkg.PluginID); err != nil {
+				return PackageRecord{}, err
+			}
 		}
 		if !existed {
 			var preservedConfig, preservedScope, preservedPublisher string
@@ -1914,6 +1972,26 @@ func envInt64OrDefault(name string, def int64) int64 {
 
 // KVPut inserts or updates a plugin KV entry with an optional expiration, enforcing per-plugin quotas.
 func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time) error {
+	return s.putKV(ctx, pluginID, key, value, expiresAt, "", "")
+}
+
+// ErrKVConflict indicates a stale value or a present deletion fence.
+var ErrKVConflict = errors.New("plugin kv precondition failed")
+
+// KVConditionalPut validates the observed digest and guard under the plugin quota lock.
+func (s *PGStore) KVConditionalPut(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time, digest, guard string) error {
+	if digest == "" {
+		return ErrKVConflict
+	}
+	return s.putKV(ctx, pluginID, key, value, expiresAt, digest, guard)
+}
+
+func lockKV(ctx context.Context, tx pgx.Tx, pluginID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('plugin-kv:' || $1::text,0))`, pluginID)
+	return err
+}
+
+func (s *PGStore) putKV(ctx context.Context, pluginID, key string, value []byte, expiresAt *time.Time, digest, guard string) error {
 	if err := s.checkPool(); err != nil {
 		return err
 	}
@@ -1935,7 +2013,10 @@ func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Clean up expired entries for this plugin before counting quota.
+	// Serialize quota checks, guards and writes across host instances.
+	if err := lockKV(ctx, tx, pluginID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM integration.plugin_kv WHERE plugin_id = $1 AND expires_at IS NOT NULL AND expires_at <= now()`,
 		pluginID,
@@ -1943,6 +2024,25 @@ func (s *PGStore) KVPut(ctx context.Context, pluginID, key string, value []byte,
 		return err
 	}
 
+	if digest != "" {
+		var old []byte
+		err := tx.QueryRow(ctx, `SELECT value FROM integration.plugin_kv WHERE plugin_id=$1 AND key=$2`, pluginID, key).Scan(&old)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if plugingo.KVDigest(old, err == nil) != digest {
+			return ErrKVConflict
+		}
+		if guard != "" {
+			var blocked bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM integration.plugin_kv WHERE plugin_id=$1 AND key=$2)`, pluginID, guard).Scan(&blocked); err != nil {
+				return err
+			}
+			if blocked {
+				return ErrKVConflict
+			}
+		}
+	}
 	var otherCount, otherBytes int64
 	if err := tx.QueryRow(ctx,
 		`SELECT COUNT(*) FILTER (WHERE key <> $2),
@@ -1979,11 +2079,37 @@ func (s *PGStore) KVDelete(ctx context.Context, pluginID, key string) error {
 	if err := s.checkPool(); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx,
-		`DELETE FROM integration.plugin_kv WHERE plugin_id = $1 AND key = $2`,
-		pluginID, key,
-	)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockKV(ctx, tx, pluginID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM integration.plugin_kv WHERE plugin_id=$1 AND key=$2`, pluginID, key)
+		return err
+	})
+}
+
+// KVPage lists visible keys in byte order. Empty continuation denotes EOF.
+func (s *PGStore) KVPage(ctx context.Context, id, prefix, after string, limit int) ([]string, string, error) {
+	if err := s.checkPool(); err != nil {
+		return nil, "", err
+	}
+	if limit < 1 || limit > 1000 {
+		return nil, "", errors.New("invalid kv page size")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT key FROM integration.plugin_kv WHERE plugin_id=$1 AND starts_with(key,$2) AND key COLLATE "C" > $3
+ AND NOT starts_with(key,'_bind_secret:') AND (expires_at IS NULL OR expires_at>now())
+ ORDER BY key COLLATE "C" LIMIT $4`, id, prefix, after, limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, "", err
+	}
+	if len(keys) > limit {
+		return keys[:limit], keys[limit-1], nil
+	}
+	return keys, "", nil
 }
 
 // KVList lists plugin KV entries matching prefix up to limit.
@@ -1998,7 +2124,7 @@ func (s *PGStore) KVList(ctx context.Context, pluginID, prefix string, limit int
 		`SELECT plugin_id, key, expires_at, updated_at
 		 FROM integration.plugin_kv
 		 WHERE plugin_id = $1
-		   AND ($2 = '' OR key LIKE $2 || '%')
+		   AND starts_with(key,$2)
 		   AND (expires_at IS NULL OR expires_at > now())
 		 ORDER BY key ASC
 		 LIMIT $3`,

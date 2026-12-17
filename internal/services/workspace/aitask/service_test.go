@@ -44,7 +44,7 @@ func TestTaskLifecyclePG(t *testing.T) {
 	ctx := context.Background()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 215)
+	testdb.MigrateTo(t, dsn, 287)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +317,7 @@ func TestSummaryReleasedRecoveryAndCostCapPG(t *testing.T) {
 	ctx := context.Background()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 215)
+	testdb.MigrateTo(t, dsn, 287)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -352,8 +352,10 @@ func TestSummaryReleasedRecoveryAndCostCapPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO workspace.ai_summary_messages(tenant_id,mailbox_id,message_key,source_folder,source_uid,source_validity) VALUES(1,$1,$2,'INBOX','77','100');
-		INSERT INTO workspace.ai_operations(tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
+	if _, err = pool.Exec(ctx, `INSERT INTO workspace.ai_summary_messages(tenant_id,mailbox_id,message_key,source_folder,source_uid,source_validity) VALUES(1,$1,$2,'INBOX','77','100')`, mailboxID, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO workspace.ai_operations(tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
 		VALUES(1,$1,$3,$4,'summary@1','test-provider','rev1','local','company',(now() AT TIME ZONE 'UTC')::date,10,5,'released',$2,0,'default')`,
 		mailboxID, key, opID, hash); err != nil {
 		t.Fatal(err)
@@ -364,6 +366,15 @@ func TestSummaryReleasedRecoveryAndCostCapPG(t *testing.T) {
 	}
 	if out.Status != "completed" || p.calls.Load() != 1 {
 		t.Fatalf("unexpected outcome after released recovery: %+v calls=%d", out, p.calls.Load())
+	}
+
+	var execution string
+	var attempts int
+	if err = pool.QueryRow(ctx, `SELECT execution_id,jsonb_array_length(released_attempts) FROM workspace.ai_operations WHERE tenant_id=1 AND mailbox_id=$1 AND operation_id=$2`, mailboxID, opID).Scan(&execution, &attempts); err != nil || execution == "" || execution == opID || attempts != 1 {
+		t.Fatalf("execution=%q attempts=%d err=%v", execution, attempts, err)
+	}
+	if _, err = s.durableFinish(ctx, who, opID, "", Receipt{Status: "uncertain"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late legacy execution was accepted: %v", err)
 	}
 
 	// Case 2: finish rejects receipt whose CostMicros exceeds HeldCostMicros.

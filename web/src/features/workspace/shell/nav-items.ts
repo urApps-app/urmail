@@ -69,8 +69,8 @@ export function isNavItemActive(item: NavItem, pathname: string): boolean {
   if (item.exact) {
     return pathname === item.to || pathname === `${item.to}/`;
   }
-  return (item.matchPrefixes ?? [item.to]).some((prefix) =>
-    pathname.startsWith(prefix),
+  return (item.matchPrefixes ?? [item.to]).some(
+    (prefix) => pathname === prefix || pathname.startsWith(prefix + "/"),
   );
 }
 

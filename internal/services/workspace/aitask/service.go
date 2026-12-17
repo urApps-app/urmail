@@ -260,7 +260,8 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 	if !res.valid() {
 		return Outcome{}, ErrProvider
 	}
-	err = s.txPG(ctx, r.Owner, func(tx pgx.Tx, q *store.Queries) error {
+	var execution string
+	err = s.tx(ctx, r.Owner, func(q *store.Queries) error {
 		msg, found, e := inspect(ctx, q, r, key, opID, hash)
 		existing = found
 		if e != nil || found != nil {
@@ -269,12 +270,7 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 		if e = checkConsent(ctx, q, r.Owner, app, res.Locality); e != nil {
 			return e
 		}
-		if r.Task == Summary && !r.Regenerate {
-			if _, e = tx.Exec(ctx, `DELETE FROM workspace.ai_operations WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='released'`, r.Owner.TenantID, r.Owner.MailboxID, opID); e != nil {
-				return e
-			}
-		}
-		return reserve(ctx, q, r, key, opID, hash, app, res, msg.Generation)
+		return reserve(ctx, q, r, key, opID, hash, app, res, msg.Generation, &execution)
 	})
 	if err != nil {
 		return Outcome{}, err
@@ -307,7 +303,7 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 					return ErrDeleted
 				}
 			}
-			n, e := q.AIDispatch(ctx, store.AIDispatchParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, OperationID: opID})
+			n, e := q.AIDispatch(ctx, store.AIDispatchParams{ExecutionID: execution, TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, OperationID: opID})
 			if e == nil && n != 1 {
 				return ErrConflict
 			}
@@ -317,18 +313,18 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 	if err != nil {
 		// Commit acknowledgement might have been lost, but this caller has
 		// not handed any content to the provider yet.
-		_, saveErr := s.durableFinish(ctx, r.Owner, opID, Receipt{Status: "released"})
+		_, saveErr := s.durableFinish(ctx, r.Owner, opID, execution, Receipt{Status: "released"})
 		return Outcome{}, errors.Join(err, saveErr)
 	}
-	reply, callErr := s.provider.Execute(ctx, r.Owner, app, r.Task, opID, res, r.Input)
+	reply, callErr := s.provider.Execute(ctx, r.Owner, app, r.Task, providerRequestID(opID, execution), res, r.Input)
 	if callErr != nil {
 		reply = Receipt{Status: "uncertain"}
 	}
-	out, saveErr := s.durableFinish(ctx, r.Owner, opID, reply)
+	out, saveErr := s.durableFinish(ctx, r.Owner, opID, execution, reply)
 	return out, errors.Join(callErr, saveErr)
 }
 
-func reserve(ctx context.Context, q *store.Queries, r RunRequest, key, opID, hash, app string, res Resolution, generation int64) error {
+func reserve(ctx context.Context, q *store.Queries, r RunRequest, key, opID, hash, app string, res Resolution, generation int64, execution *string) error {
 	hold := store.AIHoldUsageParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, Payer: res.Payer, TokensToHold: res.MaxTokens, CostToHold: res.MaxCostMicros}
 	if res.Payer == Company {
 		limits, err := q.AIEffectiveBudget(ctx, store.AIEffectiveBudgetParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID})
@@ -362,15 +358,16 @@ func reserve(ctx context.Context, q *store.Queries, r RunRequest, key, opID, has
 			kind = "custom"
 		}
 	}
-	_, err = q.AIInsertOperation(ctx, store.AIInsertOperationParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, OperationID: opID, RequestHash: hash,
+	op, err := q.AIInsertOperation(ctx, store.AIInsertOperationParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, OperationID: opID, RequestHash: hash,
 		TaskType: r.Task, AppID: app, ConfigRevision: res.ConfigRevision, Locality: res.Locality, Payer: res.Payer, UsageDay: day, HeldTokens: res.MaxTokens, HeldCostMicros: res.MaxCostMicros, MessageKey: key, Generation: generation, ResultKind: kind})
+	*execution = op.ExecutionID
 	return err
 }
 
-func (s *Service) durableFinish(ctx context.Context, who Owner, id string, r Receipt) (Outcome, error) {
+func (s *Service) durableFinish(ctx context.Context, who Owner, id, execution string, r Receipt) (Outcome, error) {
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.finish(saveCtx, who, id, r, false)
+	return s.finish(saveCtx, who, id, execution, r, false)
 }
 
 func validCompletedReceipt(op store.WorkspaceAiOperations, r Receipt) bool {
@@ -393,7 +390,7 @@ func validCompletedReceipt(op store.WorkspaceAiOperations, r Receipt) bool {
 	return true
 }
 
-func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, requireUnsent bool) (Outcome, error) {
+func (s *Service) finish(ctx context.Context, who Owner, id, execution string, r Receipt, requireUnsent bool) (Outcome, error) {
 	var out Outcome
 	var invalid bool
 	var ackApp, ackTask string
@@ -401,6 +398,9 @@ func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, r
 		op, e := q.AIGetOperation(ctx, store.AIGetOperationParams{TenantID: who.TenantID, MailboxID: who.MailboxID, OperationID: id})
 		if e != nil {
 			return e
+		}
+		if op.ExecutionID != execution {
+			return ErrConflict
 		}
 		if op.Status == "completed" || op.Status == "released" || (requireUnsent && op.Dispatched) {
 			out, e = snapshot(ctx, q, op)
@@ -428,7 +428,7 @@ func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, r
 				return ErrConflict
 			}
 		}
-		n, e := q.AIFinishOperation(ctx, store.AIFinishOperationParams{TenantID: who.TenantID, MailboxID: who.MailboxID, OperationID: id, Status: r.Status, ActualTokens: r.Tokens, ActualCostMicros: r.CostMicros})
+		n, e := q.AIFinishOperation(ctx, store.AIFinishOperationParams{ExecutionID: execution, TenantID: who.TenantID, MailboxID: who.MailboxID, OperationID: id, Status: r.Status, ActualTokens: r.Tokens, ActualCostMicros: r.CostMicros})
 		if e != nil {
 			return e
 		}
@@ -465,7 +465,7 @@ func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, r
 		}); ok {
 			// Failure to acknowledge leaves the bounded recovery copy to expire.
 			ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_ = a.Acknowledge(ackCtx, who, ackApp, ackTask, id)
+			_ = a.Acknowledge(ackCtx, who, ackApp, ackTask, providerRequestID(id, execution))
 			cancel()
 		}
 	}
@@ -473,4 +473,12 @@ func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, r
 		return out, errors.Join(ErrProvider, err)
 	}
 	return out, err
+}
+
+// Provider request IDs are stable for one execution, including legacy rows.
+func providerRequestID(operation, execution string) string {
+	if execution == "" {
+		return operation
+	}
+	return execution
 }

@@ -1,3 +1,9 @@
+-- The migration role owns these FORCE RLS tables. Give only that role
+-- transaction-scoped read access so pending usage cannot appear settled.
+CREATE POLICY ai_migration_reader ON workspace.ai_imported_risk FOR SELECT TO urmail_migrate USING (true);
+CREATE POLICY ai_migration_reader ON workspace.ai_operations FOR SELECT TO urmail_migrate USING (true);
+CREATE POLICY ai_migration_reader ON workspace.ai_daily_usage FOR SELECT TO urmail_migrate USING (true);
+CREATE POLICY ai_migration_reader ON workspace.ai_cloud_consents FOR SELECT TO urmail_migrate USING (true);
 -- Only settled usage can be represented by the v4 counters.
 DO $$
 BEGIN
@@ -35,6 +41,9 @@ UPDATE integration.plugins SET enabled=false WHERE id='urmail-ai';
 -- Results, deletion markers, personal usage and limits have no representation
 -- in v4. Isolate them until 0215 is reapplied. Existing mailbox FKs still
 -- cascade on account deletion while v4 is serving traffic.
+DROP POLICY ai_migration_reader ON workspace.ai_operations;
+DROP POLICY ai_migration_reader ON workspace.ai_daily_usage;
+DROP POLICY ai_migration_reader ON workspace.ai_cloud_consents;
 CREATE SCHEMA urmail_ai_0215_rollback;
 REVOKE ALL ON SCHEMA urmail_ai_0215_rollback FROM PUBLIC;
 DO $$

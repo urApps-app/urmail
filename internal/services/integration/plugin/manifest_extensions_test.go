@@ -318,11 +318,11 @@ func TestServiceCoreContractsCtxOverlaysInstalledApps(t *testing.T) {
 	}
 }
 
-// 三个官方应用的真实清单（工作区 ../plugins/*/manifest.json）必须仍通过新校验与新评估。
+// Match the release floor for each current app and separately exercise archived manifests.
 func TestOfficialManifestsStillPass(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..", "..", "plugins")
 	found := 0
-	for _, name := range []string{"external-mail", "telegram-bot", "urmail-ai"} {
+	for _, name := range []string{"external-mail", "telegram-bot", "urmail-ai", "urmail-mcp"} {
 		raw, err := os.ReadFile(filepath.Join(root, name, "manifest.json"))
 		if err != nil {
 			continue
@@ -335,16 +335,23 @@ func TestOfficialManifestsStillPass(t *testing.T) {
 		if len(m.EventsPublished) != 0 {
 			t.Fatalf("%s must not publish custom events yet", name)
 		}
-		if name != "external-mail" && m.Providers != nil && len(m.Providers.Ext) != 0 {
+		if name == "urmail-mcp" {
+			if m.Providers == nil || len(m.Providers.Ext) != 1 || len(m.Providers.Ext[contracts.ProviderMCPServer]) == 0 {
+				t.Fatal("missing MCP server provider")
+			}
+		} else if name != "external-mail" && m.Providers != nil && len(m.Providers.Ext) != 0 {
 			t.Fatalf("%s must not use providers.ext", name)
 		}
 		cores := []contracts.CoreContracts{
-			contracts.CurrentCoreContracts("2.7.0"),
-			contracts.CurrentContracts("2.7.0", contracts.ExtensionSnapshot{}),
-			contracts.CurrentCoreContracts("2.9.1"),
+			contracts.CurrentCoreContracts("2.12.0"),
+			contracts.CurrentContracts("2.12.0", contracts.ExtensionSnapshot{}),
 		}
-		if name != "external-mail" {
-			cores = append([]contracts.CoreContracts{contracts.CurrentCoreContracts("2.6.0")}, cores...)
+		if name == "urmail-ai" {
+			for _, v := range []string{"2.6.0", "2.7.0", "2.9.1"} {
+				cores = append(cores, contracts.CurrentCoreContracts(v))
+			}
+		} else if evaluateManifestCompat(contracts.CurrentCoreContracts("2.11.2"), m).Compatible {
+			t.Fatalf("%s accepted on a host without queue and KV extensions", name)
 		}
 		for _, core := range cores {
 			rep := evaluateManifestCompat(core, m)

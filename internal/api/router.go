@@ -982,6 +982,7 @@ func New(opts Options) *gin.Engine {
 		probes.GET("/system/deployment-preflight", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermSystemRead, rbac.PermSystemManage), deploymentPreflightHandler.Get)
 
 		pluginMailInternal := &handlers.PluginMailInternalHandler{
+			HookInvoker:    composeHookInvoker,
 			PlatformPool:   opts.PlatformPool,
 			Dialer:         mailboxNative.Dialer,
 			Submitter:      mailboxNative.Submitter,
@@ -1005,6 +1006,7 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.PATCH("/mailboxes/:id/preferences", pluginMailInternal.UpdateMailboxPreferences)
 			pluginMailGroup.GET("/mailboxes/:id/contacts", pluginMailInternal.ListRecentContacts)
 			pluginMailGroup.POST("/mailboxes/:id/send", pluginMailInternal.SendMessage)
+			pluginMailGroup.POST("/mailboxes/:id/send-queue", pluginMailInternal.SendQueue)
 			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
 			pluginMailGroup.POST("/mailboxes/:id/app-password", pluginMailInternal.CreateAppPassword)
 		}

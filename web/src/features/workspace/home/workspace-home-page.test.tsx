@@ -66,7 +66,7 @@ vi.mock("@/features/mailbox/mailbox-api", async (importOriginal) => {
 });
 
 vi.mock("@/features/workspace/tasks/api", () => ({
-  listTasks: vi.fn(),
+  taskSummary: vi.fn(),
   createTask: vi.fn(),
   updateTask: vi.fn(),
 }));
@@ -202,7 +202,12 @@ function setupDefaultMocks() {
       updated_at: todayIso,
     },
   ];
-  vi.mocked(tasksApi.listTasks).mockResolvedValue(sampleTasks);
+  vi.mocked(tasksApi.taskSummary).mockResolvedValue({
+    tasks: sampleTasks.slice(0, 2),
+    open_count: 2,
+    overdue_count: 1,
+    has_overdue: true,
+  });
 
   vi.mocked(notesApi.listRecentNotes).mockResolvedValue([
     {

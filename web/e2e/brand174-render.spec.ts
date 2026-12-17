@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 // 品牌 #174 登录后显示缺口（pm-fe-brand174-webmail-display-1）：
 // W1（修复前必须真实失败）：邮箱真登录 → /workspace/mail?brand=mail174 →
-//   document.title 含 "Brand174 Mail" 且 --primary = #f70。
+//   document.title 含 "Brand174 Mail" 且 --brand-primary = #f70。
 // W2 默认回退：无 brand 参数 → 标题不泄漏品牌（现状语义保持）。
 // W3 登录前不回归：/login 页面行为按当时实际记录。
 
@@ -46,11 +46,13 @@ test("W1 post-login webmail consumes platform brand", async ({
   await expect
     .poll(
       () =>
-        page.evaluate(() =>
-          getComputedStyle(document.documentElement)
-            .getPropertyValue("--primary")
-            .trim(),
-        ),
+        page
+          .getByTestId("webmail-message-list")
+          .evaluate((element) =>
+            getComputedStyle(element)
+              .getPropertyValue("--brand-primary")
+              .trim(),
+          ),
       { timeout: 10000 },
     )
     .toBe("#f70");
@@ -60,11 +62,11 @@ test("W1 post-login webmail consumes platform brand", async ({
   await expect(
     page.locator('[data-testid="webmail-message-list"]'),
   ).toBeVisible({ timeout: 20000 });
-  const primaryAfter = await page.evaluate(() =>
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--primary")
-      .trim(),
-  );
+  const primaryAfter = await page
+    .getByTestId("webmail-message-list")
+    .evaluate((element) =>
+      getComputedStyle(element).getPropertyValue("--brand-primary").trim(),
+    );
   console.log(
     `RESIDUE_CHECK primary_after_fallback=${JSON.stringify(primaryAfter)}`,
   );

@@ -34,7 +34,7 @@ import {
 } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
-import { Palmtree, Pencil } from "lucide-react";
+import { Palmtree } from "lucide-react";
 import { MailAppDataProvider, type MailboxFolderItem } from "@urmail/sdk";
 import { Badge } from "@/components/ui/badge";
 import { WebmailHeader } from "./components/webmail-header";
@@ -115,6 +115,8 @@ import {
   assertAttachmentTotal,
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
   listScheduledSends,
+  acknowledgeUncertainScheduledSend,
+  repairScheduledSentCopy,
   cancelScheduledSend,
   rescheduleScheduledSend,
   listMailboxLabels,
@@ -361,6 +363,7 @@ function WebmailNextWorkbenchDefault({
   const [moveNoticeToken, setMoveNoticeToken] = useState(0);
   const [moveUndo, setMoveUndo] = useState<MoveUndo | null>(null);
   const moveTokenRef = useRef(0);
+  const [closeNonce, setCloseNonce] = useState(0);
   const [sendNonce, setSendNonce] = useState(0);
   const [composeCc, setComposeCc] = useState<string[]>([]);
   const [composeBcc, setComposeBcc] = useState<string[]>([]);
@@ -617,7 +620,6 @@ function WebmailNextWorkbenchDefault({
     root.classList.add(`density-${effectiveDensity}`);
   }, [effectiveDensity]);
   // B2-3：列表批量条激活时写信 FAB 上移让位（批量条 <md 固定底部）。
-  const [bulkActive, setBulkActive] = useState(false);
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const sourceRecovery = useWorkspaceTheme()?.safeMode?.active === true;
@@ -829,12 +831,55 @@ function WebmailNextWorkbenchDefault({
     setThemeMode,
   ]);
 
+  const [scheduledGroup, setScheduledGroup] = useState<"active" | "history">(
+    "active",
+  );
+  const [scheduledPage, setScheduledPage] = useState(0);
+  const [scheduledError, setScheduledError] = useState(false);
+  const [scheduledBusy, setScheduledBusy] = useState(false);
+  const [reviewSchedule, setReviewSchedule] = useState<number | null>(null);
   const scheduledQuery = useQuery({
-    queryKey: ["webmail", "scheduled", mailboxScope],
-    queryFn: ({ signal }) => listScheduledSends(signal),
+    queryKey: [
+      "webmail",
+      "scheduled",
+      mailboxScope,
+      scheduledGroup,
+      scheduledPage,
+    ],
+    queryFn: ({ signal }) =>
+      listScheduledSends(signal, {
+        group: scheduledGroup,
+        offset: scheduledPage * 50,
+        limit: 50,
+      }),
     enabled: isScheduledView,
     staleTime: 10_000,
+    refetchInterval: scheduledGroup === "active" ? 15000 : false,
   });
+  useEffect(() => {
+    setScheduledGroup("active");
+    setScheduledPage(0);
+    setScheduledError(false);
+    setReviewSchedule(null);
+  }, [mailboxScope, isScheduledView]);
+  const changeSchedule = async (action: () => Promise<unknown>) => {
+    if (scheduledBusy) return;
+    setScheduledBusy(true);
+    setScheduledError(false);
+    try {
+      await action();
+      setReschedulingId(null);
+      setReviewSchedule(null);
+    } catch {
+      setScheduledError(true);
+    } finally {
+      setScheduledBusy(false);
+      void queryClient.invalidateQueries({
+        queryKey: ["webmail", "scheduled", mailboxScope],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
+    }
+  };
 
   const labelsQuery = useQuery({
     queryKey: ["webmail", "labels", mailboxScope],
@@ -1014,6 +1059,9 @@ function WebmailNextWorkbenchDefault({
   } = useInfiniteQuery({
     queryKey: messageListKey,
     retry: (count, error) => {
+      // Index catch-up is the only retryable 4xx, and requires an explicit delay.
+      const delay = conversationCatchupDelay(error);
+      if (delay != null) return delay <= 30_000 && count < 3;
       if (
         error instanceof ApiRequestError &&
         error.status >= 400 &&
@@ -1022,8 +1070,6 @@ function WebmailNextWorkbenchDefault({
         return false;
       }
       if (folderAccessLost(error)) return false;
-      const delay = conversationCatchupDelay(error);
-      if (delay != null) return delay <= 30_000 && count < 3;
       const retry = queryClient.getDefaultOptions().queries?.retry ?? 3;
       return typeof retry === "function"
         ? retry(count, error)
@@ -1192,11 +1238,17 @@ function WebmailNextWorkbenchDefault({
     }
     return out;
   }, [pages, restartPage, activeFolder]);
-  const messageTotal = messageListData?.total ?? messages.length;
+  const attachmentScan =
+    !isCrossFolder && Boolean(pages?.some((page) => page.truncated));
+  const scanPending = attachmentScan && Boolean(hasNextPage);
+  const messageTotal = attachmentScan
+    ? messages.length
+    : (messageListData?.total ?? messages.length);
   const searchCapped =
-    isCrossFolder &&
-    (Boolean(messageListData?.truncated) ||
-      (messageTotal > messages.length && !hasNextPage));
+    scanPending ||
+    (isCrossFolder &&
+      (Boolean(messageListData?.truncated) ||
+        (messageTotal > messages.length && !hasNextPage)));
 
   useEffect(() => {
     if (searchPhase === "idle") return;
@@ -3213,7 +3265,7 @@ function WebmailNextWorkbenchDefault({
         setActiveFolder(inboxEnc);
         clearReading();
       } else if (action === "send") setSendNonce((nonce) => nonce + 1);
-      else if (action === "close-compose") setIsComposeOpen(false);
+      else if (action === "close-compose") setCloseNonce((value) => value + 1);
       else if (action === "close-overlay") {
         if (isAdvancedSearchOpen) setIsAdvancedSearchOpen(false);
         else if (isHelpOpen) setIsHelpOpen(false);
@@ -3959,9 +4011,22 @@ function WebmailNextWorkbenchDefault({
                         role="status"
                         className="px-3 py-1 text-xs text-[var(--um-ink-secondary)]"
                       >
-                        {t("webmail_next.search_capped", {
-                          count: messages.length,
-                        })}
+                        {t(
+                          scanPending
+                            ? "webmail_next.scan_partial"
+                            : "webmail_next.search_capped",
+                          { count: messages.length },
+                        )}
+                        {scanPending && (
+                          <button
+                            type="button"
+                            className="ms-2 underline"
+                            onClick={loadMore}
+                            disabled={isListFetching}
+                          >
+                            {t("webmail_next.scan_continue")}
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -4073,6 +4138,32 @@ function WebmailNextWorkbenchDefault({
                           data-testid="webmail-scheduled-list"
                           className="flex-1 min-h-0 p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
                         >
+                          <div className="flex gap-2">
+                            {(["active", "history"] as const).map((group) => (
+                              <button
+                                type="button"
+                                key={group}
+                                className={wsBtnSecondarySm}
+                                aria-pressed={group === scheduledGroup}
+                                onClick={() => {
+                                  setScheduledGroup(group);
+                                  setScheduledPage(0);
+                                  setReschedulingId(null);
+                                  setReviewSchedule(null);
+                                  setScheduledError(false);
+                                }}
+                              >
+                                {group === "active"
+                                  ? t("webmail_next.schedule_active")
+                                  : t("webmail_next.schedule_history")}
+                              </button>
+                            ))}
+                          </div>
+                          {scheduledError && (
+                            <p role="alert">
+                              {t("webmail_next.schedule_action_failed")}
+                            </p>
+                          )}
                           {scheduledQuery.isError && (
                             <div
                               role="alert"
@@ -4139,46 +4230,76 @@ function WebmailNextWorkbenchDefault({
                                     </span>
                                   </div>
                                 </div>
-                                {item.status === "pending" && (
-                                  <div className="flex items-center gap-1.5 shrink-0">
+                                {(item.status === "uncertain" ||
+                                  item.status === "held") && (
+                                  <button
+                                    type="button"
+                                    className={wsBtnSecondarySm}
+                                    disabled={scheduledBusy}
+                                    onClick={() => setReviewSchedule(item.id)}
+                                  >
+                                    {t("webmail_next.review_delivery")}
+                                  </button>
+                                )}
+                                {item.status === "sent" &&
+                                  (item.sent_copy_state === "unknown" ||
+                                    item.sent_copy_state === "held") && (
                                     <button
                                       type="button"
-                                      data-testid={`scheduled-reschedule-${item.id}`}
-                                      onClick={() => {
-                                        if (reschedulingId === item.id) {
-                                          setReschedulingId(null);
-                                        } else {
-                                          setReschedulingId(item.id);
-                                          const dt = new Date(item.send_at);
-                                          if (Number.isNaN(dt.getTime())) {
-                                            setRescheduleValue(
-                                              item.send_at.slice(0, 16),
-                                            );
-                                          } else {
-                                            const pad = (n: number) =>
-                                              String(n).padStart(2, "0");
-                                            setRescheduleValue(
-                                              `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
-                                            );
-                                          }
-                                        }
-                                      }}
-                                      className={`${wsBtnSecondarySm} h-7 text-xs`}
+                                      className={wsBtnSecondarySm}
+                                      disabled={scheduledBusy}
+                                      onClick={() =>
+                                        void changeSchedule(() =>
+                                          repairScheduledSentCopy(item.id),
+                                        )
+                                      }
                                     >
-                                      {t(
-                                        "webmail_next.reschedule",
-                                        "Reschedule",
-                                      )}
+                                      {t("webmail_next.repair_copy")}
                                     </button>
+                                  )}
+                                {(item.status === "pending" ||
+                                  item.status === "preparing") && (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {item.status === "pending" && (
+                                      <button
+                                        disabled={scheduledBusy}
+                                        type="button"
+                                        data-testid={`scheduled-reschedule-${item.id}`}
+                                        onClick={() => {
+                                          if (reschedulingId === item.id) {
+                                            setReschedulingId(null);
+                                          } else {
+                                            setReschedulingId(item.id);
+                                            const dt = new Date(item.send_at);
+                                            if (Number.isNaN(dt.getTime())) {
+                                              setRescheduleValue(
+                                                item.send_at.slice(0, 16),
+                                              );
+                                            } else {
+                                              const pad = (n: number) =>
+                                                String(n).padStart(2, "0");
+                                              setRescheduleValue(
+                                                `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+                                              );
+                                            }
+                                          }
+                                        }}
+                                        className={`${wsBtnSecondarySm} h-7 text-xs`}
+                                      >
+                                        {t(
+                                          "webmail_next.reschedule",
+                                          "Reschedule",
+                                        )}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        void cancelScheduledSend(item.id).then(
-                                          () => {
-                                            void scheduledQuery.refetch();
-                                          },
-                                        );
-                                      }}
+                                      disabled={scheduledBusy}
+                                      onClick={() =>
+                                        void changeSchedule(() =>
+                                          cancelScheduledSend(item.id),
+                                        )
+                                      }
                                       className={`${wsBtnSecondarySm} h-7 text-xs`}
                                     >
                                       {t("common.cancel", "Cancel")}
@@ -4186,49 +4307,119 @@ function WebmailNextWorkbenchDefault({
                                   </div>
                                 )}
                               </div>
-                              {reschedulingId === item.id && (
-                                <div className="flex items-center gap-2 pt-2 border-t border-[var(--um-border)]">
-                                  <input
-                                    type="datetime-local"
-                                    data-testid={`scheduled-reschedule-input-${item.id}`}
-                                    min={(() => {
-                                      const minDt = new Date(
-                                        Date.now() + 60_000,
-                                      );
-                                      const pad = (n: number) =>
-                                        String(n).padStart(2, "0");
-                                      return `${minDt.getFullYear()}-${pad(minDt.getMonth() + 1)}-${pad(minDt.getDate())}T${pad(minDt.getHours())}:${pad(minDt.getMinutes())}`;
-                                    })()}
-                                    value={rescheduleValue}
-                                    onChange={(e) =>
-                                      setRescheduleValue(e.target.value)
-                                    }
-                                    className="h-7 px-2 rounded border border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)]"
-                                  />
-                                  <button
-                                    type="button"
-                                    data-testid={`scheduled-reschedule-save-${item.id}`}
-                                    disabled={!rescheduleValue}
-                                    onClick={() => {
-                                      const parsed = new Date(rescheduleValue);
-                                      if (Number.isNaN(parsed.getTime()))
-                                        return;
-                                      void rescheduleScheduledSend(
-                                        item.id,
-                                        parsed.toISOString(),
-                                      ).then(() => {
-                                        setReschedulingId(null);
-                                        void scheduledQuery.refetch();
-                                      });
-                                    }}
-                                    className="px-2.5 h-7 rounded bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
-                                  >
-                                    {t("action.save", "Save")}
-                                  </button>
-                                </div>
+                              {item.last_error && (
+                                <p role="status">
+                                  {t(
+                                    `error.${item.last_error}`,
+                                    item.last_error,
+                                  )}
+                                </p>
                               )}
+                              {reviewSchedule === item.id &&
+                                (item.status === "uncertain" ||
+                                  item.status === "held") && (
+                                  <div role="alert">
+                                    <p>
+                                      {t(
+                                        "webmail_next.schedule_unknown_warning",
+                                      )}
+                                    </p>
+                                    <button
+                                      type="button"
+                                      disabled={scheduledBusy}
+                                      className={wsBtnSecondarySm}
+                                      onClick={() =>
+                                        void changeSchedule(() =>
+                                          acknowledgeUncertainScheduledSend(
+                                            item.id,
+                                          ),
+                                        )
+                                      }
+                                    >
+                                      {t("webmail_next.release_draft")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={wsBtnSecondarySm}
+                                      onClick={() => setReviewSchedule(null)}
+                                    >
+                                      {t("action.cancel")}
+                                    </button>
+                                  </div>
+                                )}
+                              {item.status === "pending" &&
+                                reschedulingId === item.id && (
+                                  <div className="flex items-center gap-2 pt-2 border-t border-[var(--um-border)]">
+                                    <input
+                                      type="datetime-local"
+                                      data-testid={`scheduled-reschedule-input-${item.id}`}
+                                      min={(() => {
+                                        const minDt = new Date(
+                                          Date.now() + 60_000,
+                                        );
+                                        const pad = (n: number) =>
+                                          String(n).padStart(2, "0");
+                                        return `${minDt.getFullYear()}-${pad(minDt.getMonth() + 1)}-${pad(minDt.getDate())}T${pad(minDt.getHours())}:${pad(minDt.getMinutes())}`;
+                                      })()}
+                                      value={rescheduleValue}
+                                      onChange={(e) =>
+                                        setRescheduleValue(e.target.value)
+                                      }
+                                      className="h-7 px-2 rounded border border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)]"
+                                    />
+                                    <button
+                                      type="button"
+                                      data-testid={`scheduled-reschedule-save-${item.id}`}
+                                      disabled={
+                                        scheduledBusy || !rescheduleValue
+                                      }
+                                      onClick={() => {
+                                        const parsed = new Date(
+                                          rescheduleValue,
+                                        );
+                                        if (Number.isNaN(parsed.getTime()))
+                                          return;
+                                        void changeSchedule(() =>
+                                          rescheduleScheduledSend(
+                                            item.id,
+                                            parsed.toISOString(),
+                                          ),
+                                        );
+                                      }}
+                                      className="px-2.5 h-7 rounded bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                                    >
+                                      {t("action.save", "Save")}
+                                    </button>
+                                  </div>
+                                )}
                             </div>
                           ))}
+                          {(scheduledPage > 0 ||
+                            scheduledQuery.data?.has_more) && (
+                            <div className="flex gap-3">
+                              <button
+                                type="button"
+                                className={wsBtnSecondarySm}
+                                disabled={scheduledPage === 0}
+                                onClick={() =>
+                                  setScheduledPage((value) => value - 1)
+                                }
+                              >
+                                {t("webmail_next.schedule_previous")}
+                              </button>
+                              <span>{scheduledPage + 1}</span>
+                              <button
+                                type="button"
+                                className={wsBtnSecondarySm}
+                                disabled={!scheduledQuery.data?.has_more}
+                                onClick={() =>
+                                  setScheduledPage((value) => value + 1)
+                                }
+                              >
+                                {t("webmail_next.schedule_next")}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <WebmailMessageList
@@ -4325,9 +4516,7 @@ function WebmailNextWorkbenchDefault({
                           onLoadedUids={rememberLoadedUids}
                           onVisibleEntriesChange={rememberVisibleEntries}
                           density={effectiveDensity}
-                          onSelectionCountChange={(count) =>
-                            setBulkActive(count > 0)
-                          }
+
                           sort={sortKey}
                           order={sortOrder}
                           onSortChange={(key, ord) => {
@@ -4642,7 +4831,7 @@ function WebmailNextWorkbenchDefault({
                                     transferred.html,
                                     transferred.text,
                                     transferred.inReplyTo,
-                                    [],
+                                    transferred.attachments ?? [],
                                     transferred.draftSource?.uid,
                                     transferred.draftSource?.uid_validity,
                                     transferred.from,
@@ -4672,22 +4861,6 @@ function WebmailNextWorkbenchDefault({
             </>
           )}
         </div>
-
-        {/* B2-3: mobile compose FAB (hidden when dock open or non-mail module; yields up when bulk bar active) */}
-        {isMobileViewport && !isComposeOpen && activeModule === "mail" && (
-          <button
-            type="button"
-            data-testid="mobile-compose-fab"
-            aria-label={t("webmail_next.compose")}
-            onClick={openDefaultCompose}
-            className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] ws-press shadow-[var(--ws-elev-modal)] md:hidden"
-            style={{
-              bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
-            }}
-          >
-            <Pencil className="w-5 h-5" />
-          </button>
-        )}
 
         {/* Minimized Multi-Draft Tray */}
         {minimizedDrafts.length > 0 && (
@@ -4745,6 +4918,7 @@ function WebmailNextWorkbenchDefault({
               initialUidValidity={composeUidValidity}
               draftFolderEnc={draftsEnc}
               inReplyTo={composeInReplyTo}
+              closeNonce={closeNonce}
               sendNonce={sendNonce}
               onMinimizeToTray={(draftState) => {
                 setMinimizedDrafts((prev) => [

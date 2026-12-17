@@ -838,6 +838,9 @@ func (s *pgPluginHostStore) GetKV(ctx context.Context, pluginID, key string) (Pl
 		return PluginKVEntry{}, ErrPluginNotFound
 	}
 	rec, err := s.plugins.KVGet(ctx, pluginID, key)
+	if err != nil && !errors.Is(err, plugin.ErrKVNotFound) {
+		return PluginKVEntry{}, err
+	}
 	if err != nil {
 		return PluginKVEntry{}, ErrPluginNotFound
 	}
@@ -962,15 +965,15 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 		"plugin_host": "ok",
 	}
 	status := map[string]any{
-		"queue_depth":        0,
-		"deferred_count":     0,
-		"last_backup_status": "none",
-		"service_health":     serviceHealth,
-		"domains":            0,
-		"mailboxes":          0,
-		"aliases":            0,
-		"admins":             0,
-		"tg_bindings":        0,
+		"queue_depth":           0,
+		"deferred_count":        0,
+		"last_backup_status":    "none",
+		"service_health":        serviceHealth,
+		"domains":               0,
+		"mailboxes":             0,
+		"aliases":               0,
+		"admins":                0,
+		"tg_bindings":           0,
 		"mailbox_storage_bytes": int64(0),
 		"mailbox_quota_bytes":   int64(0),
 		"outbox_pending":        0,
@@ -1564,6 +1567,9 @@ func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string,
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if strings.HasSuffix(path, "/send-queue") {
+			return queueError(resp.StatusCode)
+		}
 		return fmt.Errorf("plugin-mail %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(rawResp)))
 	}
 	if respBody != nil && len(rawResp) > 0 {

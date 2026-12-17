@@ -113,7 +113,7 @@ export function SourceTag({
       <span className="truncate">{task.source_subject}</span>
     </>
   );
-  if (task.source_folder && task.source_message_uid) {
+  if (task.can_change_scope && task.source_folder && task.source_message_uid) {
     const readUrl = mailReadEntryPath(
       task.source_folder,
       task.source_message_uid,

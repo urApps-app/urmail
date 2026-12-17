@@ -1,7 +1,7 @@
 package sched
 
 import (
-	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,9 +16,6 @@ import (
 type SplitResult struct {
 	Truncated collab.Event
 	Created   collab.Event
-	// DroppedOverrides / DroppedExceptions 是未能迁移到新系列、被清除的未来例外个数（在预览里提示）。
-	DroppedOverrides  int
-	DroppedExceptions int
 }
 
 type ruleParts struct {
@@ -62,139 +59,204 @@ func (p ruleParts) join(count int, until string, exceptions []string) string {
 	return strings.Join(parts, ";")
 }
 
-func sameBase(a, b ruleParts) bool { return strings.Join(a.base, ";") == strings.Join(b.base, ";") }
+const splitStamp = "20060102T150405Z"
 
-// occurrencesBefore 统计规则（不含 EXDATE 过滤，COUNT 计的是规则产生的全部实例）在 rid 之前产生的实例数。
-func occurrencesBefore(master collab.Event, rid time.Time) (int, error) {
-	parts := parseRuleParts(master.RRule)
-	loc, err := time.LoadLocation(master.Timezone)
+// Read raw slots before applying exceptions. A cancellation still consumes COUNT.
+func seriesSlots(ev collab.Event, through time.Time, limit int) ([]time.Time, error) {
+	parts := parseRuleParts(ev.RRule)
+	loc, err := time.LoadLocation(ev.Timezone)
 	if err != nil {
-		loc = time.UTC
+		return nil, err
 	}
-	opts, err := rrule.StrToROptionInLocation(strings.Join(parts.base, ";"), loc)
+	opts, err := rrule.StrToROptionInLocation(parts.join(parts.count, parts.until, nil), loc)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	opts.Dtstart = master.StartsAt.In(loc)
+	opts.Dtstart = ev.StartsAt.In(loc)
 	rule, err := rrule.NewRRule(*opts)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	next := rule.Iterator()
-	n := 0
-	for scanned := 0; scanned < 20000; scanned++ {
+	var slots []time.Time
+	for len(slots) < 20000 {
 		t, ok := next()
-		if !ok || !t.UTC().Before(rid) {
-			return n, nil
+		if !ok {
+			break
 		}
-		n++
+		slots = append(slots, t.UTC())
+		if limit > 0 && len(slots) >= limit || !through.IsZero() && !t.Before(through) {
+			break
+		}
 	}
-	return 0, collab.ErrInvalidEvent
+	return slots, nil
 }
 
-// SplitSeries 在 rid（含）处拆分重复系列。master 是当前存储的系列；edited 是用户对「此次及以后」的编辑结果
-// （StartsAt / EndsAt 对应 rid 那一次实例）；newUID 是新系列的 UID。
-func SplitSeries(master collab.Event, rid time.Time, edited collab.Event, newUID string) (SplitResult, error) {
-	rid = rid.UTC()
-	if master.RRule == "" || !rid.After(master.StartsAt.UTC()) {
-		return SplitResult{}, collab.ErrInvalidEvent
+func splitBlocked(ids ...string) error {
+	return errWith("SYNC_SCOPE_UNSUPPORTED", "affected_instances", ids)
+}
+
+// TruncateSeries never deletes the first occurrence or silently falls back to deleting a series.
+func TruncateSeries(master collab.Event, rid time.Time) (collab.Event, error) {
+	if !rid.After(master.StartsAt) || master.RRule == "" {
+		return collab.Event{}, splitBlocked(fmtTime(rid))
 	}
-	hits, err := collab.ExpandInstances(master, rid, rid.Add(time.Second))
-	if err != nil {
-		return SplitResult{}, err
-	}
-	found := false
-	for _, h := range hits {
-		if h.Equal(rid) {
-			found = true
-		}
-	}
-	if !found {
-		return SplitResult{}, collab.ErrInvalidEvent
+	slots, err := seriesSlots(master, rid, 0)
+	if err != nil || len(slots) == 0 || !slots[len(slots)-1].Equal(rid) {
+		return collab.Event{}, splitBlocked(fmtTime(rid))
 	}
 	parts := parseRuleParts(master.RRule)
-	var res SplitResult
-
-	// ① 截断旧系列：UNTIL = rid 前一刻；保留 < rid 的 EXDATE 与覆盖。
-	until := rid.Add(-time.Second).UTC().Format("20060102T150405Z")
-	var keepEx []string
+	var keep []string
 	for _, ex := range parts.exceptions {
-		t, perr := time.Parse("20060102T150405Z", ex)
-		if perr == nil && t.Before(rid) {
-			keepEx = append(keepEx, ex)
-		} else {
-			res.DroppedExceptions++
+		t, err := time.Parse(splitStamp, ex)
+		if err != nil {
+			return collab.Event{}, splitBlocked(ex)
+		}
+		if t.Before(rid) {
+			keep = append(keep, ex)
 		}
 	}
 	trunc := master
-	trunc.RRule = parts.join(0, until, keepEx)
+	trunc.RRule = parts.join(0, rid.UTC().Add(-time.Second).Format(splitStamp), keep)
 	trunc.Overrides = nil
 	for _, o := range master.Overrides {
 		if o.RecurrenceID.Before(rid) {
 			trunc.Overrides = append(trunc.Overrides, o)
 		}
 	}
-	trunc.Sequence = master.Sequence + 1
-	res.Truncated = trunc
+	trunc.Sequence++
+	trunc, err = collab.NormalizeEvent(trunc)
+	if err != nil {
+		return collab.Event{}, splitBlocked(fmtTime(rid))
+	}
+	return trunc, nil
+}
 
-	// ② 新建新系列。
-	created := edited
-	created.UID = newUID
-	created.Sequence = 0
-	created.Organizer = ""
-	created.RecurrenceID = ""
-	created.Overrides = nil
-	created.AttendeeStatus = nil
-	editedParts := parseRuleParts(created.RRule)
-	sameRule := created.RRule != "" && sameBase(parts, editedParts)
-	unchangedStart := edited.StartsAt.UTC().Equal(rid)
-	if sameRule && unchangedStart {
-		// 规则与起点都没变：COUNT 扣减已过去的实例，EXDATE / 覆盖按基准迁移。
-		count := editedParts.count
-		if parts.count > 0 && editedParts.count == parts.count {
-			before, cerr := occurrencesBefore(master, rid)
-			if cerr != nil {
-				return SplitResult{}, cerr
-			}
-			count = parts.count - before
-			if count < 1 {
-				return SplitResult{}, collab.ErrInvalidEvent
-			}
+// SplitSeries preserves exceptions by their original occurrence number.
+func SplitSeries(master collab.Event, rid time.Time, edited collab.Event, newUID string) (SplitResult, error) {
+	return SplitSeriesWithCount(master, rid, edited, newUID, false)
+}
+
+// Dragging an unedited, single-weekday rule carries its old BYDAY. Anchor it to
+// the new local start. Explicit rule edits and multi-day patterns stay intact.
+func alignWeeklyStart(parts ruleParts, edited collab.Event) {
+	if !slices.Contains(parts.base, "FREQ=WEEKLY") {
+		return
+	}
+	loc, err := time.LoadLocation(edited.Timezone)
+	if err != nil {
+		return
+	}
+	days := [...]string{"SU", "MO", "TU", "WE", "TH", "FR", "SA"}
+	for i, field := range parts.base {
+		if day, ok := strings.CutPrefix(field, "BYDAY="); ok && slices.Contains(days[:], day) {
+			parts.base[i] = "BYDAY=" + days[edited.StartsAt.In(loc).Weekday()]
 		}
-		var carryEx []string
-		for _, ex := range parts.exceptions {
-			if t, perr := time.Parse("20060102T150405Z", ex); perr == nil && !t.Before(rid) {
-				carryEx = append(carryEx, ex)
-			}
+	}
+}
+
+// SplitSeriesWithCount remaps exception IDs by ordinal while keeping overridden times intact.
+func SplitSeriesWithCount(master collab.Event, rid time.Time, edited collab.Event, newUID string, resetCount bool) (SplitResult, error) {
+	rid = rid.UTC()
+	if master.RRule == "" || rid.Before(master.StartsAt) {
+		return SplitResult{}, splitBlocked(fmtTime(rid))
+	}
+	var result SplitResult
+	if rid.After(master.StartsAt) {
+		var err error
+		result.Truncated, err = TruncateSeries(master, rid)
+		if err != nil {
+			return SplitResult{}, err
 		}
-		created.RRule = editedParts.join(count, editedParts.until, carryEx)
-		for _, o := range master.Overrides {
-			if !o.RecurrenceID.Before(rid) {
-				created.Overrides = append(created.Overrides, o)
-			}
+	}
+	parts := parseRuleParts(master.RRule)
+	last := rid
+	var exceptions []time.Time
+	for _, ex := range parts.exceptions {
+		t, err := time.Parse(splitStamp, ex)
+		if err != nil {
+			return SplitResult{}, splitBlocked(ex)
 		}
+		if t.Before(rid) {
+			continue
+		}
+		exceptions = append(exceptions, t)
+		if t.After(last) {
+			last = t
+		}
+	}
+	for _, o := range master.Overrides {
+		if o.RecurrenceID.After(last) {
+			last = o.RecurrenceID
+		}
+	}
+	slots, err := seriesSlots(master, last, 0)
+	if err != nil {
+		return SplitResult{}, splitBlocked(fmtTime(rid))
+	}
+	index := make(map[time.Time]int, len(slots))
+	for i, t := range slots {
+		index[t] = i
+	}
+	cut, ok := index[rid]
+	if !ok {
+		return SplitResult{}, splitBlocked(fmtTime(rid))
+	}
+	if cut > 0 {
+		edited.UID = newUID
+		edited.Sequence = 0
+		edited.Organizer = ""
+		edited.AttendeeStatus = nil
 	} else {
-		for _, o := range master.Overrides {
-			if !o.RecurrenceID.Before(rid) {
-				res.DroppedOverrides++
-			}
+		edited.UID = master.UID
+	}
+	edited.RecurrenceID = ""
+	edited.Overrides = nil
+	target := parseRuleParts(edited.RRule)
+	if edited.RRule == master.RRule {
+		alignWeeklyStart(target, edited)
+	}
+	if !resetCount && target.count > 0 && target.count == parts.count {
+		target.count -= cut
+	}
+	var mapped []time.Time
+	if edited.RRule != "" {
+		edited.RRule = target.join(target.count, target.until, nil)
+		mapped, err = seriesSlots(edited, time.Time{}, len(slots)-cut)
+		if err != nil || len(mapped) == 0 || !mapped[0].Equal(edited.StartsAt) {
+			return SplitResult{}, splitBlocked(fmtTime(rid))
 		}
-		res.DroppedExceptions = 0
-		for _, ex := range parts.exceptions {
-			if t, perr := time.Parse("20060102T150405Z", ex); perr == nil && !t.Before(rid) {
-				res.DroppedExceptions++
-			}
+	}
+	var blocked, exNew []string
+	remap := func(t time.Time) time.Time {
+		i, found := index[t.UTC()]
+		if !found || i < cut || i-cut >= len(mapped) {
+			blocked = append(blocked, fmtTime(t))
+			return time.Time{}
+		}
+		return mapped[i-cut]
+	}
+	for _, t := range exceptions {
+		exNew = append(exNew, remap(t).Format(splitStamp))
+	}
+	if len(exNew) > 0 {
+		edited.RRule = target.join(target.count, target.until, exNew)
+	}
+	for _, o := range master.Overrides {
+		if !o.RecurrenceID.Before(rid) {
+			o.RecurrenceID = remap(o.RecurrenceID)
+			edited.Overrides = append(edited.Overrides, o)
 		}
 	}
-	if len(created.Overrides) > MaxOverrides {
-		return SplitResult{}, fmt.Errorf("%w: too many overrides", collab.ErrInvalidEvent)
+	if len(blocked) > 0 {
+		return SplitResult{}, splitBlocked(blocked...)
 	}
-	var verr error
-	if res.Truncated, verr = collab.NormalizeEvent(res.Truncated); verr != nil {
-		return SplitResult{}, verr
+	if len(edited.Overrides) > MaxOverrides {
+		return SplitResult{}, splitBlocked(fmtTime(rid))
 	}
-	if res.Created, verr = collab.NormalizeEvent(created); verr != nil {
-		return SplitResult{}, verr
+	result.Created, err = collab.NormalizeEvent(edited)
+	if err != nil {
+		return SplitResult{}, splitBlocked(fmtTime(rid))
 	}
-	return res, nil
+	return result, nil
 }

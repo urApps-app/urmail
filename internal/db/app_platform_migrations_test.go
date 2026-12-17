@@ -76,6 +76,8 @@ func TestAppPlatformUpgradeRollbackReupgradePG(t *testing.T) {
 		INSERT INTO workspace.tasks(tenant_id,creator_mailbox_id,title) VALUES(1,1,'scope-protected-task');
 	INSERT INTO mailbox.inbound_watermarks(tenant_id,mailbox_id,folder,last_uid,uid_validity) VALUES(1,1,'INBOX',17,99)`)
 	mail("accepted on v5")
+	// Current plugin reads include owner_mailbox_id, introduced in 0273.
+	testdb.MigrateTo(t, dsn, 273)
 	ok := true
 	state := plugin.CompatStateUpdate{Status: plugin.StatusRunning, Enabled: true, ApprovedByOperator: &ok, ApprovedScopes: []string{"mail:read"}, UpdateApprovedPermissions: true,
 		ExpectedActiveVersion: "1", ActivateStagedVersion: "2", CheckedCoreVersion: "2.0.0"}

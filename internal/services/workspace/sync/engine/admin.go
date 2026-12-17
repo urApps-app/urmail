@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,7 +97,7 @@ func (e *Engine) suspend(ctx context.Context, l *Link, reason string) error {
 			return err
 		}
 		saved = n
-		_, err = tx.Exec(ctx, `UPDATE workspace.dav_sources SET sync_state='suspended', state_reason=$2,
+		_, err = tx.Exec(ctx, `UPDATE workspace.dav_sources SET sync_state='suspended', state_reason=$2, remote_delete_approval=NULL,remote_delete_observation=remote_delete_observation+1,
 			stats = stats || jsonb_build_object('suspended_at', extract(epoch from now())::bigint) WHERE id=$1 AND generation=$3`, l.ID, reason, l.Generation)
 		return err
 	})
@@ -147,11 +148,23 @@ func (e *Engine) auditState(ctx context.Context, l *Link, to, reason string) {
 
 // Pause 暂停链路（成员 / 管理员）：不再运行；本地编辑照常入队，恢复后推送。
 func (e *Engine) Pause(ctx context.Context, owner synctypes.Owner, id int64, byAdmin bool) error {
+	return e.pauseSelected(ctx, owner, id, byAdmin, 0)
+}
+
+// A bulk operator action must still target the selected writable generation.
+// A direct pause may also apply to a pull-only mirror.
+func (e *Engine) pauseSelected(ctx context.Context, owner synctypes.Owner, id int64, byAdmin bool, selected int64) error {
 	reason := ReasonUserPause
 	if byAdmin {
 		reason = ReasonAdminPause
 	}
 	l, err := e.external(ctx, owner, id, func(tx pgx.Tx, l *Link) error {
+		if selected != 0 && (!l.Writable() || l.Generation != selected) {
+			return ErrInvalidState
+		}
+		if l.State == StateSuspended || l.State == StateNeedsAttention || byAdmin && l.State == StatePaused {
+			return ErrInvalidState
+		}
 		if l.State == StatePaused {
 			return nil
 		}
@@ -174,40 +187,68 @@ func (e *Engine) Pause(ctx context.Context, owner synctypes.Owner, id int64, byA
 // Resume 恢复链路。暂停的直接转 active；挂起（suspended）的需要授权重新通过，转 active 并带 hold_deletes（首次对账不传播删除）；
 // 挂起超过 7 天转 needs_attention(RESTORE_RECONCILE) 并清游标，待用户「立即同步」确认。
 func (e *Engine) Resume(ctx context.Context, owner synctypes.Owner, id int64) error {
-	return e.resume(ctx, owner, id, false)
+	return e.resume(ctx, owner, id, resumeMember)
 }
 
-func (e *Engine) resume(ctx context.Context, owner synctypes.Owner, id int64, auto bool) error {
+type resumeActor int
+
+const (
+	resumeMember resumeActor = iota
+	resumeOperator
+	resumeAutomatic
+)
+
+func canResume(l *Link, actor resumeActor) bool {
+	switch actor {
+	case resumeOperator:
+		return l.State == StatePaused && l.StateReason == ReasonAdminPause
+	case resumeAutomatic:
+		return l.Writable() && l.State == StateSuspended && slices.Contains(resumableReasons, l.StateReason)
+	case resumeMember:
+		return l.StateReason != ReasonAdminPause && (l.State == StatePaused || l.State == StateSuspended || l.State == StateNeedsAttention)
+	default:
+		return false
+	}
+}
+
+func (e *Engine) resume(ctx context.Context, owner synctypes.Owner, id int64, actor resumeActor) error {
+	return e.resumeSelected(ctx, owner, id, actor, 0)
+}
+
+func (e *Engine) resumeSelected(ctx context.Context, owner synctypes.Owner, id int64, actor resumeActor, selected int64) error {
 	cur, err := e.getLink(ctx, owner, id)
 	if err != nil {
 		return err
 	}
-	if cur.State != StatePaused && cur.State != StateSuspended && cur.State != StateNeedsAttention {
+	if !canResume(cur, actor) {
 		return ErrInvalidState
-	}
-	// ADMIN_PAUSE 是管理员持有的状态：成员侧 Resume 不得解除，只有管理员/运维
-	// 路径（byAdmin）或授权层自动恢复（resumableReasons 不含管理员原因）能清除它。
-	if !auto && cur.StateReason == ReasonAdminPause {
-		return ErrInvalidState
-	}
-	if cur.State == StateSuspended || cur.State == StateNeedsAttention {
-		pol, err := e.policy.Get(ctx, owner.TenantID)
-		if err != nil {
-			return err
-		}
-		dec, err := e.auth.Authorize(ctx, cur, pol, e.switches())
-		if err != nil {
-			return err
-		}
-		if !dec.OK {
-			return fmt.Errorf("%w: %s", ErrNotWritable, dec.Reason)
-		}
 	}
 	long := false
 	if at, ok := cur.Stats["suspended_at"].(float64); ok && cur.State == StateSuspended {
 		long = e.now().Sub(time.Unix(int64(at), 0)) >= 7*24*time.Hour
 	}
 	l, err := e.external(ctx, owner, id, func(tx pgx.Tx, l *Link) error {
+		// The preflight used a separate snapshot. Never clear a newer pause,
+		// restoration fence or revocation, including a change of pause owner.
+		if l.Direction != cur.Direction || l.Endpoint != cur.Endpoint || l.CursorEpoch != cur.CursorEpoch || l.Generation != cur.Generation || l.State != cur.State || l.StateReason != cur.StateReason || !canResume(l, actor) {
+			return ErrInvalidState
+		}
+		if selected != 0 && (!l.Writable() || l.Generation != selected) {
+			return ErrInvalidState
+		}
+		if l.Writable() {
+			pol, err := e.policy.Get(ctx, owner.TenantID)
+			if err != nil {
+				return err
+			}
+			dec, err := e.auth.Authorize(ctx, l, pol, e.switches())
+			if err != nil {
+				return err
+			}
+			if !dec.OK {
+				return fmt.Errorf("%w: %s", ErrNotWritable, dec.Reason)
+			}
+		}
 		switch {
 		case l.State == StateSuspended && long:
 			_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET sync_state='needs_attention', state_reason=$2, remote_cursor='', cursor_epoch=cursor_epoch+1,
@@ -231,7 +272,7 @@ func (e *Engine) resume(ctx context.Context, owner synctypes.Owner, id int64, au
 		to, reason = StateNeedsAttention, ReasonRestoreReconcile
 	}
 	e.auditState(ctx, l, to, reason)
-	if auto {
+	if actor == resumeAutomatic {
 		e.audit.Record(ctx, AuditEvent{TenantID: l.TenantID, MailboxID: l.MailboxID, Action: "sync.link.auto_resumed", TargetType: "sync_link", TargetID: itoa(l.ID),
 			Detail: map[string]any{"from_reason": l.StateReason}})
 	}
@@ -273,7 +314,7 @@ func (e *Engine) resumeSuspended(ctx context.Context) {
 		if dec, err := e.auth.Authorize(ctx, l, pol, e.switches()); err != nil || !dec.OK {
 			continue
 		}
-		if err := e.resume(ctx, x.owner, x.id, true); err != nil {
+		if err := e.resume(ctx, x.owner, x.id, resumeAutomatic); err != nil {
 			e.log.Debug("sync: auto resume failed", "source_id", x.id)
 		}
 	}
@@ -294,7 +335,7 @@ func (e *Engine) DisableWritable(ctx context.Context, owner synctypes.Owner, id 
 			AND item_state IN ('pending_create','pending_update','pending_delete','held_delete','held_sched','blocked')`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET direction='pull', writable_consent='', writable_enabled_at=NULL, sync_state='active',
+		_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET direction='pull', remote_delete_approval=NULL,remote_delete_observation=remote_delete_observation+1, writable_consent='', writable_enabled_at=NULL, sync_state='active',
 			state_reason='', hold_deletes=false, failure_count=0, backoff_until=NULL, next_sync_at=now() WHERE id=$1`, id)
 		return err
 	})
@@ -410,30 +451,13 @@ func (e *Engine) EnableWritable(ctx context.Context, owner synctypes.Owner, id i
 	return nil
 }
 
-// ConfirmMassDelete 由成员 / 管理员确认被熔断保留的批量删除：本次放行（出站 held → 待推送，入站按远端删除应用）。
-func (e *Engine) ConfirmMassDelete(ctx context.Context, owner synctypes.Owner, id int64) error {
-	l, err := e.external(ctx, owner, id, func(tx pgx.Tx, _ *Link) error {
-		if _, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET status='pending', hold_reason='', next_attempt_at=now(), not_before=now()
-			WHERE source_id=$1 AND status='held' AND hold_reason IN ('MASS_DELETE','RESTORE')`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE workspace.dav_source_items SET item_state='pending_delete' WHERE source_id=$1 AND item_state='held_delete'`, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET hold_deletes=false, sync_state='active', state_reason='', failure_count=0, backoff_until=NULL,
-			stats = (stats - 'remote_mass_delete_pending') || '{"confirm_mass_delete": true, "confirm_missing": true}'::jsonb, next_sync_at=now() WHERE id=$1`, id)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	e.audit.Record(ctx, AuditEvent{TenantID: l.TenantID, MailboxID: l.MailboxID, Action: "sync.mass_delete.confirmed", TargetType: "sync_link", TargetID: itoa(l.ID)})
-	return nil
+// Undo retains the unversioned interface for ordinary deletes.
+func (e *Engine) Undo(ctx context.Context, owner synctypes.Owner, outboxID int64) error {
+	return e.UndoVersion(ctx, owner, outboxID, 0)
 }
 
-// Undo 取消一条等待传播的删除（撤销窗口内）。窗口外（已到 not_before / 已推送 / 死信）→ synctypes.ErrUndoExpired。
-// 撤销 = 以链路写者身份恢复本地行（不触发捕获），删除出站项，映射回到 synced。实现 synctypes.UndoService。
-func (e *Engine) Undo(ctx context.Context, owner synctypes.Owner, outboxID int64) error {
+// UndoVersion compares the client receipt to the queue under a source lock.
+func (e *Engine) UndoVersion(ctx context.Context, owner synctypes.Owner, outboxID, version int64) error {
 	var linkID int64
 	err := e.pool.QueryRow(ctx, `SELECT source_id FROM workspace.sync_outbox WHERE id=$1 AND tenant_id=$2 AND mailbox_id=$3`,
 		outboxID, owner.TenantID, owner.MailboxID).Scan(&linkID)
@@ -453,12 +477,21 @@ func (e *Engine) Undo(ctx context.Context, owner synctypes.Owner, outboxID int64
 		if err != nil {
 			return err
 		}
+		if version != 0 && version != o.DirtyGen || version == 0 && len(o.ConfirmIDs) > 0 {
+			return synctypes.ErrUndoExpired
+		}
+		if o.OpHint == "upsert" {
+			if version <= 0 {
+				return synctypes.ErrUndoExpired
+			}
+			return e.undoSchedule(ctx, tx, l, o)
+		}
 		var inWindow bool
-		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > now()`, o.NotBefore).Scan(&inWindow); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, o.NotBefore).Scan(&inWindow); err != nil {
 			return err
 		}
 		held := o.Status == OutboxHeld
-		if o.OpHint != "delete" || o.Status == OutboxInflight || o.Status == OutboxDead || (!inWindow && !held) {
+		if o.OpHint != "delete" || o.Status != OutboxPending && !held || len(o.Intent) > 0 || o.Attempts != 0 || (!inWindow && !held) {
 			expired = true
 			return nil
 		}
@@ -470,6 +503,9 @@ func (e *Engine) Undo(ctx context.Context, owner synctypes.Owner, outboxID int64
 		if err != nil {
 			return err
 		}
+		if local.Version != o.LocalVersion {
+			return synctypes.ErrUndoExpired
+		}
 		p := appcollab.Principal{TenantID: l.TenantID, MailboxID: l.MailboxID}
 		ver := local.Version
 		if local.Deleted {
@@ -477,15 +513,16 @@ func (e *Engine) Undo(ctx context.Context, owner synctypes.Owner, outboxID int64
 				return err
 			}
 		}
-		if err := deleteOutbox(ctx, tx, l.ID, o.Kind, o.LocalID); err != nil {
+		if err := e.cancelQueued(ctx, tx, l, o); err != nil {
 			return err
 		}
-		// 同一事务内取消该删除带来的外发通知（账本 planned → cancelled，擦除暂存收件人 / 凭据）；
-		// 失败则整个撤销回滚——不能出现「条目已恢复、取消通知却仍会发出」。
-		if canceller, ok := e.gate.(NotificationCanceller); ok && len(o.ConfirmIDs) > 0 {
-			if _, err := canceller.CancelNotifications(ctx, tx, synctypes.Owner{TenantID: l.TenantID, MailboxID: l.MailboxID}, o.ConfirmIDs); err != nil {
-				return err
-			}
+		// A merged change is not the upstream baseline. Preserve the member's
+		// pre-delete content, but require a new confirmation before sending.
+		if local.Deleted && o.DirtyGen > 1 && o.Kind == synctypes.KindCalendar && len(o.ConfirmIDs) > 0 {
+			return retainMergedSchedule(ctx, tx, l, o, local, ver)
+		}
+		if err := deleteOutbox(ctx, tx, l.ID, o.Kind, o.LocalID); err != nil {
+			return err
 		}
 		restored, err := loadLocal(ctx, tx, o.Kind, l.TenantID, l.MailboxID, o.LocalID, false)
 		if err != nil {

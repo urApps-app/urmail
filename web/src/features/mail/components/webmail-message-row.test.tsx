@@ -84,7 +84,9 @@ describe("webmailMessageRowPropsAreEqual", () => {
     expect(
       webmailMessageRowPropsAreEqual(base, {
         ...base,
-        labels: [{ id: 1, name: "Work", keyword: "$work", color_idx: 0, sort: 1 }],
+        labels: [
+          { id: 1, name: "Work", keyword: "$work", color_idx: 0, sort: 1 },
+        ],
       }),
     ).toBe(false);
   });

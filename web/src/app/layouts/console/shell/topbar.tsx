@@ -16,7 +16,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-export type ConsoleHealthStatus = "error" | "degraded" | "healthy";
+export type ConsoleHealthStatus =
+  "error" | "degraded" | "healthy" | "unknown" | "restricted" | "mfa";
 
 export interface ConsoleBreadcrumb {
   group: string;
@@ -29,6 +30,7 @@ interface ConsoleTopbarProps {
   breadcrumb: ConsoleBreadcrumb;
   entityLabel: string | null;
   healthStatus: ConsoleHealthStatus;
+  onRetryHealth?: () => void;
   domainScope: "all" | "selected";
   allowedDomainCount: number;
   domains: ConsoleDomainItem[];
@@ -42,6 +44,7 @@ export function ConsoleTopbar({
   breadcrumb,
   entityLabel,
   healthStatus,
+  onRetryHealth,
   domainScope,
   allowedDomainCount,
   domains,
@@ -74,6 +77,23 @@ export function ConsoleTopbar({
   }).replace(/(\.{3}|…)$/, "");
 
   const healthConfig = useMemo(() => {
+    if (
+      healthStatus === "unknown" ||
+      healthStatus === "restricted" ||
+      healthStatus === "mfa"
+    ) {
+      return {
+        dotClass: "bg-muted-foreground",
+        label: t(
+          healthStatus === "unknown"
+            ? "console.health.unknown"
+            : healthStatus === "mfa"
+              ? "console.health.mfa"
+              : "console.health.restricted",
+        ),
+        href: "/console/system?tab=diagnostics",
+      };
+    }
     if (healthStatus === "error") {
       return {
         dotClass: "bg-[var(--console-status-danger)]",
@@ -145,21 +165,35 @@ export function ConsoleTopbar({
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <Link
-          to={healthConfig.href}
-          aria-label={healthConfig.label}
-          title={healthConfig.label}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-2.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] hover:border-[var(--console-border-strong)] hover:text-foreground console-press whitespace-nowrap"
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              "h-2 w-2 rounded-full shrink-0",
-              healthConfig.dotClass,
-            )}
-          />
-          <span className="hidden xl:inline">{healthConfig.label}</span>
-        </Link>
+        {healthStatus === "unknown" && onRetryHealth ? (
+          <button
+            type="button"
+            onClick={onRetryHealth}
+            className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs text-muted-foreground"
+            aria-label={healthConfig.label + " · " + t("action.retry")}
+          >
+            <span aria-hidden="true">?</span>
+            <span className="hidden sm:inline">
+              {healthConfig.label} · {t("action.retry")}
+            </span>
+          </button>
+        ) : (
+          <Link
+            to={healthConfig.href}
+            aria-label={healthConfig.label}
+            title={healthConfig.label}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-2.5 text-xs font-medium text-[var(--console-ink-secondary,var(--muted-foreground))] hover:border-[var(--console-border-strong)] hover:text-foreground console-press whitespace-nowrap"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-2 w-2 rounded-full shrink-0",
+                healthConfig.dotClass,
+              )}
+            />
+            <span className="hidden xl:inline">{healthConfig.label}</span>
+          </Link>
+        )}
 
         {domainScope === "selected" && (
           <Badge
@@ -244,6 +278,8 @@ export function ConsoleTopbar({
           variant="outline"
           size="sm"
           onClick={onOpenCommand}
+          aria-label={commandLabel}
+          aria-keyshortcuts="Control+k Meta+k"
           className="h-8 gap-2 px-2.5 text-xs text-[var(--console-ink-secondary,var(--muted-foreground))] hover:text-foreground border-[var(--console-border-strong,var(--input))] bg-[var(--console-surface,var(--card))] shrink-0 whitespace-nowrap console-press"
         >
           <Search className="h-3.5 w-3.5 shrink-0" />

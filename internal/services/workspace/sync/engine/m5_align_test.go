@@ -279,7 +279,10 @@ func TestUndoCancelsNotificationsInSameTransaction(t *testing.T) {
 
 	// 取消失败 → 整个撤销回滚：条目仍是已删除，出站项还在。
 	gate.failErr = errors.New("ledger unavailable")
-	if err := v.e.Undo(v.ctx, v.owner, outboxID); err == nil {
+	if err := v.e.Undo(v.ctx, v.owner, outboxID); !errors.Is(err, synctypes.ErrUndoExpired) {
+		t.Fatal("unversioned scheduling receipt accepted")
+	}
+	if err := v.e.UndoVersion(v.ctx, v.owner, outboxID, 1); !errors.Is(err, gate.failErr) {
 		t.Fatal("undo must fail when the notification cancel fails")
 	}
 	if v.outboxCount("") != 1 || v.liveSummaries()["Keep Me"] != 0 {
@@ -287,7 +290,7 @@ func TestUndoCancelsNotificationsInSameTransaction(t *testing.T) {
 	}
 
 	gate.failErr, gate.calls = nil, nil
-	if err := v.e.Undo(v.ctx, v.owner, outboxID); err != nil {
+	if err := v.e.UndoVersion(v.ctx, v.owner, outboxID, 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(gate.calls) != 1 || len(gate.calls[0]) != 2 || gate.calls[0][0] != 41 || gate.calls[0][1] != 42 {
@@ -311,5 +314,50 @@ func TestUndoCancelsNotificationsInSameTransaction(t *testing.T) {
 	}
 	if len(gate.calls) != 0 {
 		t.Fatalf("no confirmation ⇒ nothing to cancel, got %v", gate.calls)
+	}
+}
+
+func TestHeldSchedulingDeleteRequiresCurrentReceipt(t *testing.T) {
+	gate := &cancelRecorder{}
+	v := newEnv(t, envOpts{policy: "delete_grace_seconds=600", gate: gate})
+	v.seedRemote("held.ics", v.ics("uid-held", "Held meeting"))
+	v.runOK()
+	row, _ := v.findLocal("Held meeting")
+	v.memberDelete(row.ID)
+	var id int64
+	if err := v.pool.QueryRow(v.ctx, `UPDATE workspace.sync_outbox SET status='held',hold_reason='SCHED_REBASE',confirm_ids=ARRAY[41]::bigint[], not_before=now()-interval '1 minute' WHERE source_id=$1 RETURNING id`, v.linkID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	load := func() Issue {
+		issues, _, err := v.e.Issues(v.ctx, v.owner, "held", v.linkID, "", 10)
+		if err != nil || len(issues) != 1 {
+			t.Fatalf("issues=%v err=%v", issues, err)
+		}
+		return issues[0]
+	}
+	issue := load()
+	if issue.Reason != "SCHED_REBASE_DELETE" || issue.UndoVersion != 1 {
+		t.Fatalf("missing held receipt: %+v", issue)
+	}
+	if err := v.e.IssueAction(v.ctx, v.owner, issue.ID, "dismiss"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("unversioned dismissal: %v", err)
+	}
+	if _, err := v.pool.Exec(v.ctx, `UPDATE workspace.sync_outbox SET dirty_gen=dirty_gen+1,attempts=1 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if blocked := load(); blocked.UndoVersion != 0 {
+		t.Fatal("advertised an attempted deletion")
+	}
+	if _, err := v.pool.Exec(v.ctx, `UPDATE workspace.sync_outbox SET attempts=0 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.UndoVersion(v.ctx, v.owner, id, issue.UndoVersion); !errors.Is(err, synctypes.ErrUndoExpired) || len(gate.calls) != 0 || v.liveSummaries()["Held meeting"] != 0 {
+		t.Fatalf("stale receipt changed a newer plan: %v", err)
+	}
+	if err := v.e.UndoVersion(v.ctx, v.owner, id, load().UndoVersion); err != nil {
+		t.Fatal(err)
+	}
+	if current := load(); current.Reason != "SCHED_REBASE" || current.UndoVersion != 0 || v.liveSummaries()["Held meeting"] != 1 || len(gate.calls) != 1 {
+		t.Fatalf("expected restored event held for a new confirmation: %+v", current)
 	}
 }

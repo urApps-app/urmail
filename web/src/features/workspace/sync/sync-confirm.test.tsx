@@ -301,6 +301,7 @@ describe("runWithSyncConfirm", () => {
         mode: "client",
         recipient_count: 2,
         outbox_id: 55,
+        undo_version: 7,
         undo_until: until,
       },
     });
@@ -312,7 +313,7 @@ describe("runWithSyncConfirm", () => {
     await waitFor(() =>
       expect(h.mailboxRequest).toHaveBeenCalledWith(
         "/api/v1/workspace/sync/outbox/55/undo",
-        expect.objectContaining({ method: "POST" }),
+        expect.objectContaining({ method: "POST", body: { undo_version: 7 } }),
       ),
     );
     expect(await screen.findByText("workspace.sync.undo.undone")).toBeTruthy();

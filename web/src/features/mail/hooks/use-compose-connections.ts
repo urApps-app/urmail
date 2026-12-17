@@ -143,10 +143,13 @@ export function useComposeConnections(
 
   // Same invalidation set the workbench used before the connection layer.
   const onMailChanged = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ["webmail", "scheduled", mailboxScope],
+    });
     void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
     void queryClient.invalidateQueries({ queryKey: workspaceKeys.foldersAll });
     void queryClient.invalidateQueries({ queryKey: ["thread-members"] });
-  }, [queryClient]);
+  }, [queryClient, mailboxScope]);
 
   const onTrashDraft = useCallback(
     async (uid: number, validity: number): Promise<boolean> => {

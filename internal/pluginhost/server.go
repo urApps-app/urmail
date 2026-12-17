@@ -66,7 +66,7 @@ type Server struct {
 	logger        *slog.Logger
 	handler       http.Handler
 	// httpInflight bounds how many public route requests are reading,
-	// base64-encoding and marshalling bodies at the same time. It is acquired
+	// base64-encoding and marshaling bodies at the same time. It is acquired
 	// before the body is touched so a burst of large requests cannot pin
 	// unbounded memory ahead of the per-plugin WASM gate.
 	httpInflight chan struct{}

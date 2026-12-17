@@ -33,9 +33,13 @@ const (
 var (
 	personalAppIDPattern = regexp.MustCompile(`^user\.([1-9][0-9]*)\.([a-z][a-z0-9-]{1,40})$`)
 
+	// ErrPersonalAppsDisabled reports that policy disallows personal apps.
 	ErrPersonalAppsDisabled = errors.New("plugin: personal declarative apps are disabled by policy")
-	ErrPersonalAppQuota     = errors.New("plugin: personal declarative app quota exceeded")
-	ErrPersonalHTTPHost     = errors.New("plugin: external HTTP host is not allowed by personal app policy")
+	// ErrPersonalAppQuota reports personal application capacity exhaustion.
+	ErrPersonalAppQuota = errors.New("plugin: personal declarative app quota exceeded")
+	// ErrPersonalHTTPHost rejects hosts outside the configured policy.
+	ErrPersonalHTTPHost = errors.New("plugin: external HTTP host is not allowed by personal app policy")
+	// ErrPersonalAppForbidden rejects access outside the current mailbox.
 	ErrPersonalAppForbidden = errors.New("plugin: personal declarative app does not belong to this mailbox")
 	errPolicyStoreRequired  = errors.New("plugin: declarative policy store is not supported")
 )

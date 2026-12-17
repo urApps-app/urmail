@@ -20,13 +20,9 @@ import { listRecentNotes } from "@/features/workspace/notes/api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   createTask,
-  listTasks,
+  taskSummary,
   updateTask,
 } from "@/features/workspace/tasks/api";
-import type {
-  TaskPriority,
-  WorkspaceTask,
-} from "@/features/workspace/tasks/types";
 import { formatH23Date } from "@/lib/format-h23";
 import { HomeHeader } from "./home-header";
 import { makeKpiOpenTasks } from "./kpi-open-tasks";
@@ -40,13 +36,6 @@ import { makeScheduleWidget } from "./schedule-card";
 import { makeTasksWidget } from "./tasks-card";
 
 const QUERY_STALE_TIME = 30_000;
-
-const PRIORITY_RANK: Record<TaskPriority, number> = {
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-};
 
 function getDayBounds(now: Date) {
   const startOfToday = new Date(
@@ -155,9 +144,11 @@ function WorkspaceHomePageDefault() {
   });
 
   const tasksQuery = useQuery({
-    queryKey: workspaceKeys.tasks(mailboxScope),
+    queryKey: [...workspaceKeys.tasks(mailboxScope), "summary"],
     enabled: builtinAccess.tasks,
-    queryFn: () => listTasks(),
+    queryFn: () => taskSummary(),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
@@ -209,6 +200,9 @@ function WorkspaceHomePageDefault() {
       toast.success(t("workspace.home.task_completed"));
     },
     onError: () => {
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.tasks(mailboxScope),
+      });
       toast.error(t("workspace.home.load_error"));
     },
     onSettled: () => {
@@ -241,44 +235,15 @@ function WorkspaceHomePageDefault() {
     }).length;
   }, [sortedEvents, startOfToday, startOfTomorrow]);
 
-  const { openTasksCount, overdueTasksCount, topTasks } = useMemo(() => {
-    const allTasks = tasksQuery.data ?? [];
-    const open = allTasks.filter(
-      (task) => task.status !== "done" && task.status !== "archived",
-    );
-    const todayStartMs = startOfToday.getTime();
-    const tomorrowStartMs = startOfTomorrow.getTime();
-
-    const classifyDue = (task: WorkspaceTask) => {
-      if (!task.due_at) return 2;
-      const dueMs = new Date(task.due_at).getTime();
-      if (Number.isNaN(dueMs)) return 2;
-      if (dueMs < todayStartMs) return 0; // overdue
-      if (dueMs < tomorrowStartMs) return 1; // due today
-      return 2;
-    };
-
-    const overdueCount = open.filter(
-      (task) => task.due_at && new Date(task.due_at).getTime() < todayStartMs,
-    ).length;
-
-    const sorted = [...open].sort((a, b) => {
-      const dueDiff = classifyDue(a) - classifyDue(b);
-      if (dueDiff !== 0) return dueDiff;
-      const priDiff =
-        (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
-      if (priDiff !== 0) return priDiff;
-      return (
-        new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-      );
-    });
-
-    return {
-      openTasksCount: open.length,
-      overdueTasksCount: overdueCount,
-      topTasks: sorted.slice(0, 6),
-    };
-  }, [tasksQuery.data, startOfToday, startOfTomorrow]);
+  const taskData =
+    builtinAccess.tasks &&
+    tasksQuery.isSuccess &&
+    tasksQuery.isFetchedAfterMount
+      ? tasksQuery.data
+      : undefined;
+  const openTasksCount = taskData?.open_count ?? 0;
+  const overdueTasksCount = taskData?.overdue_count ?? 0;
+  const topTasks = useMemo(() => taskData?.tasks ?? [], [taskData]);
 
   const submitQuickTask = createTaskMutation.mutate;
   const quickTaskPending = createTaskMutation.isPending;

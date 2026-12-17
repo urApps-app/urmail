@@ -18,7 +18,7 @@ func TestParseXMLDocBoundedCharData(t *testing.T) {
 		b.WriteString("ab<!--c-->")
 	}
 	b.WriteString("</displayname></prop></response></multistatus>")
-	root, err := parseXMLDoc([]byte(b.String()))
+	root, err := parseXMLDoc(b.Bytes())
 	if err != nil {
 		t.Fatalf("comment-separated text rejected: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestParseXMLDocBoundedCharData(t *testing.T) {
 		big.WriteString("xxxxx<!--y-->")
 	}
 	big.WriteString("</b></a>")
-	if _, err := parseXMLDoc([]byte(big.String())); err == nil {
+	if _, err := parseXMLDoc(big.Bytes()); err == nil {
 		t.Fatal("node text budget not enforced")
 	}
 }

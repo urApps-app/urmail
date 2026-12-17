@@ -17,6 +17,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/engine"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
+
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -153,7 +155,7 @@ type syncHandlerHTTP struct {
 func newSyncHandlerHTTP(t *testing.T) *syncHandlerHTTP {
 	t.Helper()
 	s := newSchedHTTP(t, "none")
-	eng, err := engine.New(engine.Config{Pool: s.f.pool})
+	eng, err := engine.New(engine.Config{Pool: s.f.pool, Gate: sched.NewGate(s.svc), Switches: func() engine.Switches { return engine.Switches{Writable: true} }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +226,9 @@ func TestSyncHandlerPatchConsentIsPinned(t *testing.T) {
 
 func (s *syncHandlerHTTP) seedHeld(n int) int64 {
 	s.t.Helper()
+	s.exec(`INSERT INTO workspace.sync_policy(tenant_id,writable_enabled,direct_dav_writable,direct_dav_hosts)
+ VALUES($1,true,'allowlist','{dav.example}') ON CONFLICT (tenant_id) DO UPDATE SET writable_enabled=true,direct_dav_writable='allowlist',direct_dav_hosts='{dav.example}'`, s.tenant)
+	s.exec(`UPDATE workspace.dav_sources SET writable_consent='m5-v1', writable_enabled_at=now() WHERE id=$1`, s.link)
 	s.exec(`INSERT INTO workspace.sync_outbox(tenant_id,mailbox_id,source_id,kind,local_id,op_hint,local_version,status,hold_reason)
 		SELECT $1,$2,$3,'calendar',1000+g,'delete',1,'held','MASS_DELETE' FROM generate_series(1,$4) g`, s.tenant, s.box, s.link, n)
 	var first int64
@@ -234,6 +239,16 @@ func (s *syncHandlerHTTP) seedHeld(n int) int64 {
 }
 
 // A3：超过阈值（200）的批量删除确认必须带并核验口令；少量不要求，但带了就必须正确。
+func (s *syncHandlerHTTP) previewDigest(path string) string {
+	s.t.Helper()
+	rec := s.call(http.MethodGet, strings.TrimSuffix(path, "/confirm")+"/preview", "", s.member())
+	var preview engine.DeletePreview
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || preview.Digest == "" || preview.Count != len(preview.Items) {
+		s.t.Fatalf("preview %d %s", rec.Code, rec.Body)
+	}
+	return preview.Digest
+}
+
 func TestSyncHandlerConfirmMassDeleteReauth(t *testing.T) {
 	s := newSyncHandlerHTTP(t)
 	first := s.seedHeld(engine.MassDeleteReauthThreshold + 1)
@@ -248,7 +263,7 @@ func TestSyncHandlerConfirmMassDeleteReauth(t *testing.T) {
 	if n := s.count(`SELECT count(*) FROM workspace.sync_outbox WHERE source_id=$1 AND status='held'`, s.link); n != engine.MassDeleteReauthThreshold+1 {
 		t.Fatalf("a refused confirm released rows: %d held", n)
 	}
-	if rec := s.call(http.MethodPost, path, `{"reauth_password":"`+s.f.password+`"}`, mkHdr); rec.Code != 200 {
+	if rec := s.call(http.MethodPost, path, `{"digest":"`+s.previewDigest(path)+`","reauth_password":"`+s.f.password+`"}`, mkHdr); rec.Code != 200 {
 		t.Fatalf("right password %d %s", rec.Code, rec.Body)
 	}
 	if n := s.count(`SELECT count(*) FROM workspace.sync_outbox WHERE source_id=$1 AND status='held'`, s.link); n != 0 {
@@ -263,7 +278,10 @@ func TestSyncHandlerConfirmSmallBatchNeedsNoPasswordButChecksOneIfGiven(t *testi
 	if rec := s.call(http.MethodPost, path, `{"reauth_password":"nope"}`, s.member()); rec.Code != 403 {
 		t.Fatalf("a supplied wrong password must be rejected %d %s", rec.Code, rec.Body)
 	}
-	if rec := s.call(http.MethodPost, path, `{}`, s.member()); rec.Code != 200 {
+	if rec := s.call(http.MethodPost, path, `{}`, s.member()); rec.Code < 400 {
+		t.Fatal("missing digest accepted")
+	}
+	if rec := s.call(http.MethodPost, path, `{"digest":"`+s.previewDigest(path)+`"}`, s.member()); rec.Code != 200 {
 		t.Fatalf("small batch without password %d %s", rec.Code, rec.Body)
 	}
 	// 未登录：拒绝。
@@ -328,5 +346,32 @@ func TestSyncHandlerAdminDiagnosticsAndReplay(t *testing.T) {
 	}
 	if rec = s.call(http.MethodPost, "/console/workspace-sync/dead-letters/999999/replay", `{}`, super); rec.Code != 404 {
 		t.Fatalf("unknown dead letter %d", rec.Code)
+	}
+}
+
+func TestSyncHandlerUndoScheduledCreate(t *testing.T) {
+	s := newSyncHandlerHTTP(t)
+	event, _ := s.createGoverned("Withdraw", "bob@ext.test")
+	var id, gen int64
+	if err := s.f.pool.QueryRow(t.Context(), `SELECT id,dirty_gen FROM workspace.sync_outbox WHERE local_id=$1 AND source_id=$2`, event, s.link).Scan(&id, &gen); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/workspace/sync/outbox/%d/undo", id)
+	post := func(body string) int {
+		rec := s.call(http.MethodPost, path, body, s.member())
+		return rec.Code
+	}
+	if post("{}") == 200 || post(fmt.Sprintf(`{"undo_version":%d}`, gen+1)) == 200 {
+		t.Fatal("missing or stale receipt accepted")
+	}
+	body := fmt.Sprintf(`{"undo_version":%d}`, gen)
+	if rec := s.call(http.MethodPost, path, body, s.member()); rec.Code != 200 {
+		t.Fatalf("undo %d %s", rec.Code, rec.Body)
+	}
+	if post(body) == 200 {
+		t.Fatal("undo replay")
+	}
+	if s.count(`SELECT count(*) FROM mailbox_events WHERE id=$1`, event) != 0 || s.count(`SELECT count(*) FROM workspace.sync_outbox WHERE source_id=$1`, s.link) != 0 || s.count(`SELECT count(*) FROM workspace.sync_confirmations WHERE source_id=$1 AND (notify_plan ? 'recipients' OR notify_plan ? 'cred')`, s.link) != 0 {
+		t.Fatal("undo left event, work or recipient data")
 	}
 }

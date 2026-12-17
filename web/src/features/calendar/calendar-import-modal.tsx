@@ -312,6 +312,13 @@ export function CalendarImportModal({
                   failed: preview.errors.length,
                 })}
               </p>
+              {!!preview.stripped_scheduling_fields && (
+                <p role="note">
+                  {t("people.import_stripped", {
+                    count: preview.stripped_scheduling_fields,
+                  })}
+                </p>
+              )}
               {(preview.names?.length ?? 0) > 0 && (
                 <ul className="max-h-36 list-disc list-inside overflow-y-auto text-xs text-[var(--um-ink-secondary)]">
                   {preview.names!.slice(0, 100).map((name, idx) => (

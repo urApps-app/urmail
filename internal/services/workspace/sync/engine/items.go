@@ -123,32 +123,34 @@ func nonEmpty(s, def string) string {
 
 // OutboxRow 是 workspace.sync_outbox 的引擎视图。
 type OutboxRow struct {
-	ID            int64
-	Kind          synctypes.Kind
-	LocalID       int64
-	OpHint        string
-	LocalVersion  int64
-	DirtyGen      int64
-	Status        string
-	Attempts      int
-	NextAttemptAt time.Time
-	NotBefore     time.Time
-	Intent        []byte
-	IdemKey       string
-	HoldReason    string
-	ConfirmIDs    []int64
-	LastError     string
-	FirstEnqueued time.Time
+	ID                         int64
+	Kind                       synctypes.Kind
+	LocalID                    int64
+	OpHint                     string
+	LocalVersion               int64
+	DirtyGen                   int64
+	Status                     string
+	Attempts                   int
+	NextAttemptAt              time.Time
+	NotBefore                  time.Time
+	Intent                     []byte
+	IdemKey                    string
+	HoldReason                 string
+	ConfirmIDs                 []int64
+	LastError                  string
+	FirstEnqueued              time.Time
+	ApprovedGen, ApprovedEpoch *int64
+	ApprovedETag, ApprovedPath string
 }
 
 const outboxCols = `id,kind,local_id,op_hint,local_version,dirty_gen,status,attempts,next_attempt_at,not_before,inflight_intent,
- idempotency_key::text,hold_reason,confirm_ids,last_error_code,first_enqueued_at`
+ idempotency_key::text,hold_reason,confirm_ids,last_error_code,first_enqueued_at,approved_delete_gen,approved_delete_epoch,coalesce(approved_delete_etag,''),coalesce(approved_delete_path,'')`
 
 func scanOutbox(row pgx.Row) (*OutboxRow, error) {
 	var o OutboxRow
 	var kind string
 	if err := row.Scan(&o.ID, &kind, &o.LocalID, &o.OpHint, &o.LocalVersion, &o.DirtyGen, &o.Status, &o.Attempts, &o.NextAttemptAt,
-		&o.NotBefore, &o.Intent, &o.IdemKey, &o.HoldReason, &o.ConfirmIDs, &o.LastError, &o.FirstEnqueued); err != nil {
+		&o.NotBefore, &o.Intent, &o.IdemKey, &o.HoldReason, &o.ConfirmIDs, &o.LastError, &o.FirstEnqueued, &o.ApprovedGen, &o.ApprovedEpoch, &o.ApprovedETag, &o.ApprovedPath); err != nil {
 		return nil, err
 	}
 	o.Kind = synctypes.Kind(kind)

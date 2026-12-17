@@ -21,6 +21,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiRequestError } from "@/lib/api/client";
+import {
+  isSourceWritable,
+  useDAVSources,
+} from "@/features/workspace/dav-sources";
 import { SyncEditNotice } from "@/features/workspace/sync/sync-edit-notice";
 import { useSyncAwareApiError } from "@/features/workspace/sync/use-sync-api-error";
 import {
@@ -75,6 +79,7 @@ export interface EventModalInitialTarget {
   mode: "create" | "edit";
   event?: PeopleEvent;
   override?: OccurrenceOverride;
+  followingId?: string;
   recurrenceId?: string;
   initialStart?: Date;
   initialEnd?: Date;
@@ -160,9 +165,25 @@ export function CalendarEventModal({
 
   const existingEvent = target?.mode === "edit" ? target.event : undefined;
   const activeEvent = persistedEvent ?? existingEvent;
+  const followingId = target?.followingId;
+  const resetCount = useRef(false);
+  const lastDraft = useRef("");
+  const [unknown, setUnknown] = useState(false);
+  const { data: sources } = useDAVSources();
+  const managed =
+    !!activeEvent?.sync ||
+    sources?.sources.some(
+      (src) =>
+        src.kind === "calendar" &&
+        src.collection_id === calendarId &&
+        isSourceWritable(src),
+    );
   const occurrenceId = target?.recurrenceId || undefined;
 
   useEffect(() => {
+    lastDraft.current = "";
+    resetCount.current = false;
+    setUnknown(false);
     if (!open || !target) {
       setPersistedEvent(undefined);
       return;
@@ -173,7 +194,7 @@ export function CalendarEventModal({
     setDeleting(false);
     setNotifyCancel(false);
     setClearExceptions(false);
-    setPersistedEvent(target.mode === "edit" ? target.event : undefined);
+    setPersistedEvent(undefined);
 
     const availableCalendars = calendarsRef.current;
 
@@ -344,6 +365,7 @@ export function CalendarEventModal({
     if (busy) return;
     setBusy(true);
     setError("");
+    let sending = false;
     try {
       const startsAt = zonedInputToISO(startInput, timezone, disambiguation);
       const effectiveEndInput = allDay
@@ -375,21 +397,52 @@ export function CalendarEventModal({
         rrule,
         attendees,
         ...(!occurrenceId ? { reminders: [...new Set(reminders)] } : {}),
-        ...(occurrenceId
-          ? { recurrence_id: occurrenceId }
-          : activeEvent?.recurrence_overrides
-            ? {
-                recurrence_overrides: clearExceptions
-                  ? []
-                  : activeEvent.recurrence_overrides,
-              }
-            : {}),
+        ...(!persistedEvent && followingId
+          ? {
+              scope: "thisandfuture" as const,
+              recurrence_id: followingId,
+              ...(resetCount.current ? { reset_count: true } : {}),
+            }
+          : occurrenceId
+            ? { recurrence_id: occurrenceId }
+            : activeEvent?.recurrence_overrides
+              ? {
+                  recurrence_overrides: clearExceptions
+                    ? []
+                    : activeEvent.recurrence_overrides,
+                }
+              : {}),
       };
 
-      const saved = await savePeopleEvent(draft, activeEvent);
+      const fingerprint = JSON.stringify({
+        ...draft,
+        scope: undefined,
+        recurrence_id: undefined,
+        reset_count: undefined,
+        recurrence_overrides: undefined,
+      });
+      const unchanged = persistedEvent && lastDraft.current === fingerprint;
+      const saved = unchanged
+        ? persistedEvent
+        : await savePeopleEvent(draft, activeEvent);
       setPersistedEvent(saved);
-      await onSaved(t("people.saved"));
-      if (sendInvites && attendees.length > 0 && !occurrenceId) {
+      lastDraft.current = fingerprint;
+      if (!unchanged)
+        await onSaved(
+          saved.notification?.mode === "none" && attendees.length
+            ? t("people.invite_none")
+            : t("people.saved"),
+        );
+      if (
+        sendInvites &&
+        attendees.length > 0 &&
+        !occurrenceId &&
+        !managed &&
+        !saved.sync &&
+        !saved.notification &&
+        !unknown
+      ) {
+        sending = true;
         const inviteRes = await sendPeopleEventInvitations(
           saved.id,
           saved.version,
@@ -402,6 +455,20 @@ export function CalendarEventModal({
       }
       onClose();
     } catch (err) {
+      if (sending) {
+        const uncertain =
+          !(err instanceof ApiRequestError) ||
+          err.code === "MAILBOX_SEND_UNCERTAIN" ||
+          err.status >= 500 ||
+          err.status === 0;
+        setUnknown(uncertain);
+        setError(
+          (uncertain ? t("people.invite_unknown") : t("people.invite_failed")) +
+            " " +
+            apiError(err),
+        );
+        return;
+      }
       if (isAmbiguousDstError(err)) {
         setShowDstPrompt(true);
       }
@@ -510,7 +577,7 @@ export function CalendarEventModal({
                   <span>{t("webmail_next.calendar_belong")}</span>
                   <Select
                     value={String(calendarId)}
-                    disabled={Boolean(occurrenceId)}
+                    disabled={Boolean(occurrenceId || followingId)}
                     onValueChange={(val) => setCalendarId(Number(val))}
                   >
                     <SelectTrigger
@@ -777,15 +844,16 @@ export function CalendarEventModal({
                         min={1}
                         max={400}
                         value={rruleState.count}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          resetCount.current = true;
                           setRruleState((prev) => ({
                             ...prev,
                             count: Math.max(
                               1,
                               Math.min(400, Number(e.target.value) || 1),
                             ),
-                          }))
-                        }
+                          }));
+                        }}
                         required
                         className={`${calInputSm} text-xs tabular-nums`}
                       />
@@ -799,21 +867,22 @@ export function CalendarEventModal({
                   </p>
                 )}
 
-                {Boolean(
-                  activeEvent?.recurrence_overrides?.length ||
-                  rruleState.extraParts.length > 0 ||
-                  rruleState.isCustom,
-                ) && (
-                  <label className="flex items-start gap-2 text-xs text-[var(--um-ink-secondary)] cursor-pointer">
-                    <Checkbox
-                      checked={clearExceptions}
-                      onCheckedChange={(checked) =>
-                        setClearExceptions(checked === true)
-                      }
-                    />
-                    <span>{t("people.clear_exceptions")}</span>
-                  </label>
-                )}
+                {!followingId &&
+                  Boolean(
+                    activeEvent?.recurrence_overrides?.length ||
+                    rruleState.extraParts.length > 0 ||
+                    rruleState.isCustom,
+                  ) && (
+                    <label className="flex items-start gap-2 text-xs text-[var(--um-ink-secondary)] cursor-pointer">
+                      <Checkbox
+                        checked={clearExceptions}
+                        onCheckedChange={(checked) =>
+                          setClearExceptions(checked === true)
+                        }
+                      />
+                      <span>{t("people.clear_exceptions")}</span>
+                    </label>
+                  )}
               </div>
             )}
 
@@ -982,7 +1051,7 @@ export function CalendarEventModal({
 
             <DialogFooter className="-mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] px-5 py-3 sm:justify-between sm:space-x-0">
               <div className="flex flex-wrap items-center gap-2">
-                {activeEvent && (
+                {activeEvent && !followingId && (
                   <>
                     <Button
                       type="button"
@@ -1033,18 +1102,21 @@ export function CalendarEventModal({
                 >
                   {t("action.save")}
                 </Button>
-                {!occurrenceId && attendees.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={busy || !summary.trim()}
-                    onClick={() => void submitSave(true)}
-                    className={calSecondaryBtn}
-                  >
-                    <Send className="mr-1.5 h-3.5 w-3.5" />
-                    {t("webmail_next.calendar_save_send")}
-                  </Button>
-                )}
+                {!managed &&
+                  !unknown &&
+                  !occurrenceId &&
+                  attendees.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !summary.trim()}
+                      onClick={() => void submitSave(true)}
+                      className={calSecondaryBtn}
+                    >
+                      <Send className="mr-1.5 h-3.5 w-3.5" />
+                      {t("webmail_next.calendar_save_send")}
+                    </Button>
+                  )}
               </div>
             </DialogFooter>
           </form>

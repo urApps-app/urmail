@@ -108,9 +108,6 @@ func (s Notifications) visibleSources(ctx context.Context, tenantID, mailboxID i
 	}
 	allowed := make([]string, 0, len(ids))
 	for _, source := range ids {
-		if source == "core:mail" {
-			continue
-		}
 		ok, err := s.allowed(ctx, tenantID, mailboxID, source)
 		if err != nil {
 			return nil, err
@@ -214,6 +211,10 @@ func (s Notifications) List(ctx context.Context, tenantID, mailboxID, before int
 }
 
 func (s Notifications) noticeVisible(ctx context.Context, tenantID, mailboxID int64, n Notification) (bool, error) {
+	// Mail arrival alerts remain external-only, including legacy rows.
+	if n.SourceApp == "core:mail" {
+		return n.TypeID == "mail.schedule_failed", nil
+	}
 	if strings.HasPrefix(n.SourceApp, "plugin:") {
 		on, err := s.sourceTypeAllowed(ctx, tenantID, mailboxID, n.SourceApp, n.TypeID)
 		if err != nil || !on {

@@ -35,14 +35,9 @@ export interface WebmailRecipientChipsHandle {
   commitPending: () => string[];
 }
 
-const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-
-export function isValidRecipientEmail(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  const angleMatch = trimmed.match(/<([^<>]+)>$/);
-  const addr = (angleMatch ? angleMatch[1] : trimmed).trim();
-  return EMAIL_RE.test(addr);
+import { recipientAddress } from "../lib/recipient-address";
+export function isValidRecipientEmail(raw: string) {
+  return recipientAddress(raw) !== null;
 }
 
 export function splitRecipientList(raw: string): string[] {
@@ -51,7 +46,7 @@ export function splitRecipientList(raw: string): string[] {
   let inQuotes = false;
   for (let i = 0; i < raw.length; i += 1) {
     const ch = raw[i];
-    if (ch === '"') {
+    if (ch === '"' && raw[i - 1] !== "\\") {
       inQuotes = !inQuotes;
       current += ch;
     } else if (
@@ -433,7 +428,7 @@ export const WebmailRecipientChips = forwardRef<
 
     if (
       e.key === "Enter" ||
-      e.key === "," ||
+      (e.key === "," && inputValue.split('"').length % 2 === 1) ||
       e.key === ";" ||
       (e.key === "Tab" && inputValue.trim().length > 0)
     ) {

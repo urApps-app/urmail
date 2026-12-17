@@ -211,6 +211,10 @@ func TestDeclarativeRollbackAndReplaceRequireApprovalPG(t *testing.T) {
 	if _, err := f.svc.ApproveDeclarative(ctx, "local.crm", r2.Package.Digest); err != nil {
 		t.Fatal(err)
 	}
+	sameVersion := declarativeCRMManifest(func(m map[string]any) { m["version"] = "1.1.0"; m["description"] = "Different bytes" })
+	if _, err := f.svc.ImportDeclarativeWithOptions(ctx, sameVersion, mustDigest(t, sameVersion), true); !errors.Is(err, ErrPackageDigestConflict) {
+		t.Fatalf("active version cannot be overwritten in place: %v", err)
+	}
 	// 回到较小版本：权限只会收窄，运行中可直接回滚。
 	if rb, err := f.svc.RollbackDeclarative(ctx, "local.crm", "1.0.0"); err != nil || rb.ActiveVersion != "1.0.0" {
 		t.Fatalf("narrowing rollback = %+v err=%v", rb, err)
@@ -242,6 +246,15 @@ func TestDeclarativeRollbackAndReplaceRequireApprovalPG(t *testing.T) {
 	r3 := importDecl(t, f, v3)
 	if r3.Staged || r3.Plugin.ApprovedByOperator || r3.Plugin.Enabled {
 		t.Fatalf("replacing a disabled app must require a fresh approval: %+v", r3.Plugin)
+	}
+	if _, err := f.svc.EnableDeclarative(ctx, "local.crm"); !errors.Is(err, ErrPluginNotApproved) {
+		t.Fatalf("replaced digest unexpectedly enabled: %v", err)
+	}
+	if _, err := f.svc.ApproveDeclarative(ctx, "local.crm", r2.Package.Digest); !errors.Is(err, ErrDeclarativeDigestMismatch) {
+		t.Fatalf("accepted previous approval: %v", err)
+	}
+	if updated, err := f.svc.ApproveDeclarative(ctx, "local.crm", r3.Package.Digest); err != nil || !updated.Enabled || updated.ActiveVersion != "1.2.0" {
+		t.Fatalf("new approval: %v %+v", err, updated)
 	}
 }
 

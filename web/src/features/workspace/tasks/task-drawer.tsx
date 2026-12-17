@@ -49,7 +49,12 @@ const DRAWER_SELECT = cn(
   "flex items-center justify-between shadow-none",
 );
 
+import { ScopeField, useScopeOptions, useTaskMembers } from "../scope-field";
 export interface TaskFormValues {
+  scope_id?: number;
+  assignee_mailbox_id?: number;
+  dueChanged?: boolean;
+  assigneeChanged?: boolean;
   title: string;
   description: string;
   status: TaskStatus;
@@ -100,7 +105,28 @@ export function TaskDrawer({
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [dueAt, setDueAt] = useState("");
   const [assigneeEmail, setAssigneeEmail] = useState("");
+  const [scopeId, setScopeId] = useState<number>();
+  const [assigneeChanged, setAssigneeChanged] = useState(false);
+  const { data: options } = useScopeOptions("tasks", open);
   const [scopeType, setScopeType] = useState<TaskScopeType>("personal");
+  const members = useTaskMembers(
+    open && scopeType !== "personal",
+    scopeType,
+    scopeId,
+    assigneeChanged ? assigneeEmail : undefined,
+  );
+  const canChangeScope = !editingTask || !!editingTask.can_change_scope;
+  const choices = [
+    ...(members.data?.members ?? []).map((m) => ({
+      id: m.mailbox_id,
+      email: m.email || m.address || "",
+    })),
+    ...(options?.address
+      ? [{ id: options.mailbox_id, email: options.address }]
+      : []),
+  ].filter(
+    (m, i, all) => m.email && all.findIndex((other) => other.id === m.id) === i,
+  );
   const [sourceSubject, setSourceSubject] = useState<string | null>(null);
   const [sourceFolder, setSourceFolder] = useState<string | null>(null);
   const [sourceMessageUid, setSourceMessageUid] = useState<number | null>(null);
@@ -109,6 +135,8 @@ export function TaskDrawer({
   useEffect(() => {
     if (!open) return;
     setValidationError(null);
+    setScopeId(editingTask?.scope_id ?? initialPrefill?.scope_id ?? undefined);
+    setAssigneeChanged(!editingTask);
     if (editingTask) {
       setTitle(editingTask.title);
       setDescription(editingTask.description ?? "");
@@ -142,7 +170,26 @@ export function TaskDrawer({
       return;
     }
     setValidationError(null);
+    const id = assigneeChanged
+      ? choices.find(
+          (m) => m.email.toLowerCase() === assigneeEmail.trim().toLowerCase(),
+        )?.id
+      : editingTask?.assignee_mailbox_id;
+    if (
+      (assigneeChanged && assigneeEmail.trim() && !id) ||
+      (id &&
+        scopeType === "personal" &&
+        options?.mailbox_id &&
+        id !== options.mailbox_id)
+    ) {
+      setValidationError(t("workspace.tasks.validation.invalid_assignee"));
+      return;
+    }
     await onSubmit({
+      scope_id: scopeId,
+      assignee_mailbox_id: id ?? undefined,
+      assigneeChanged,
+      dueChanged: dueAt !== toDateInputValue(editingTask?.due_at),
       title: trimmed,
       description: description.trim(),
       status,
@@ -228,7 +275,7 @@ export function TaskDrawer({
                     <span className="shrink-0 text-[var(--um-ink-muted)]">
                       {t("workspace.tasks.source_email_label")}:
                     </span>
-                    {sourceFolder && sourceMessageUid ? (
+                    {canChangeScope && sourceFolder && sourceMessageUid ? (
                       <a
                         href={mailReadEntryPath(sourceFolder, sourceMessageUid)}
                         onClick={(event) => {
@@ -392,7 +439,11 @@ export function TaskDrawer({
                     </Label>
                     <Select
                       value={scopeType}
-                      onValueChange={(v) => setScopeType(v as TaskScopeType)}
+                      disabled={!canChangeScope}
+                      onValueChange={(v) => {
+                        setScopeType(v as TaskScopeType);
+                        setScopeId(undefined);
+                      }}
                     >
                       <SelectTrigger
                         data-testid="task-scope-select"
@@ -419,23 +470,43 @@ export function TaskDrawer({
                 </div>
 
                 <div className="space-y-1.5">
+                  <ScopeField
+                    kind={scopeType}
+                    options={options?.scopes}
+                    value={scopeId}
+                    onChange={setScopeId}
+                    disabled={!canChangeScope}
+                  />
+                  {sourceSubject && scopeType !== "personal" && (
+                    <p className="text-xs">
+                      {t("workspace.tasks.scope.source_hint")}
+                    </p>
+                  )}
                   <Label htmlFor="task-assignee-input" className={DRAWER_LABEL}>
                     {t("workspace.tasks.field.assignee")}
                   </Label>
                   <Input
                     id="task-assignee-input"
                     data-testid="task-assignee-input"
-                    type="email"
+                    type="text"
+                    list="task-members"
                     value={assigneeEmail}
-                    onChange={(e) => setAssigneeEmail(e.target.value)}
+                    onChange={(e) => {
+                      setAssigneeChanged(true);
+                      setAssigneeEmail(e.target.value);
+                    }}
                     placeholder={t(
                       "workspace.tasks.field.assignee_placeholder",
                     )}
                     className={DRAWER_INPUT}
                   />
+                  <datalist id="task-members">
+                    {choices.map((m) => (
+                      <option key={m.id} value={m.email} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
-
               {isEdit && editingTask && (
                 <div className="px-6 pb-3 empty:hidden">
                   <WorkspaceUIActions

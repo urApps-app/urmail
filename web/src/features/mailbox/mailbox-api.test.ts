@@ -586,6 +586,51 @@ it("ignores an old request rejecting a token after another login", async () => {
   expect(isMailboxSessionExpired()).toBe(false);
 });
 
+it("ignores a stale cookie-only 401 after the same account unlocks in a peer tab", async () => {
+  setMailboxSession({ ...sharedSession, token: "" });
+  const unsubscribe = subscribeMailboxSession(() => {});
+  let finish!: (value: Response) => void;
+  const unauthorized = () =>
+    new Response(JSON.stringify({ error: { code: "MAILBOX_UNAUTHORIZED" } }), {
+      status: 401,
+    });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(unauthorized()),
+  );
+  try {
+    const pending = listFolders();
+    await expect(listFolders()).rejects.toMatchObject({ status: 401 });
+    expect(isMailboxSessionExpired()).toBe(true);
+    expect(localStorage.getItem("urmail.mailbox-address")).toBeNull();
+    localStorage.setItem("urmail.mailbox-address", sharedSession.address);
+    localStorage.setItem("urmail.mailbox-expires", sharedSession.expires_at);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "urmail.mailbox-expires",
+        storageArea: localStorage,
+      }),
+    );
+    expect(isMailboxSessionExpired()).toBe(false);
+    expect(getMailboxToken()).toBeNull();
+    finish(unauthorized());
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(getMailboxAddress()).toBe(sharedSession.address);
+    expect(isMailboxSessionExpired()).toBe(false);
+  } finally {
+    unsubscribe();
+    clearMailboxSession();
+  }
+});
+
 it("re-arms the expiry funnel on a fresh login", async () => {
   const sink = vi.fn();
   setMailboxSessionExpiryHandler(sink);

@@ -1159,9 +1159,9 @@ describe("Mail list UX fixes (#50 & #51)", () => {
     );
     fireEvent.click(btn);
     expect(screen.queryByTestId("list-filter-button")).toBeNull();
-    expect(
-      screen.getByTestId("webmail-view-menu").textContent,
-    ).not.toContain("webmail_next.refresh");
+    expect(screen.getByTestId("webmail-view-menu").textContent).not.toContain(
+      "webmail_next.refresh",
+    );
   });
 
   it("renders ApiRequestError error code and per-quick-filter empty states (#50 #2, #51 #17)", () => {
@@ -1209,7 +1209,9 @@ describe("Mail list UX fixes (#50 & #51)", () => {
         onSelectMatching={onSelectMatching}
         onBulkLabel={vi.fn()}
         onBulkSnooze={vi.fn()}
-        labels={[{ id: 1, name: "Work", keyword: "$work", color_idx: 1, sort: 1 }]}
+        labels={[
+          { id: 1, name: "Work", keyword: "$work", color_idx: 1, sort: 1 },
+        ]}
         moveFolders={[{ name: "Archive", name_enc: "Archive" }]}
       />,
     );

@@ -448,7 +448,7 @@ func resetRestoredSyncAndDerivedState(ctx context.Context, tx pgx.Tx, restoreID 
 //     cursor (cursor_epoch+1) so the next run is a full pull against the restored mapping;
 //   - unconsumed confirmation tokens expire, planned notification ledger rows are cancelled.
 //
-// Suspended links stay suspended (that state is stricter than needs_attention). The step is idempotent.
+// Preserve pause ownership and suspensions across restore. Those links reconcile only after a valid resume.
 func holdRestoredWritableSourceSync(ctx context.Context, tx pgx.Tx, restoreID string, held map[string]int64) error {
 	var present bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('workspace.sync_outbox') IS NOT NULL AND to_regclass('workspace.dav_sources') IS NOT NULL
@@ -464,17 +464,40 @@ func holdRestoredWritableSourceSync(ctx context.Context, tx pgx.Tx, restoreID st
 		  FROM workspace.sync_outbox WHERE status IN ('pending','inflight','retry')`, restoreID); err != nil {
 		return fmt.Errorf("preserve restored sync outbox provenance: %w", err)
 	}
+	columns, err := restoreColumnsIn(ctx, tx, "workspace", "dav_sources")
+	if err != nil {
+		return err
+	}
+	if columns["remote_delete_approval"] {
+		if _, err := tx.Exec(ctx, `UPDATE workspace.dav_sources SET remote_delete_approval=NULL,remote_delete_observation=remote_delete_observation+1 WHERE pending_remote_deletes IS NOT NULL`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE workspace.sync_outbox SET approved_delete_gen=NULL,approved_delete_epoch=NULL,approved_delete_etag=NULL,approved_delete_path=NULL WHERE approved_delete_gen IS NOT NULL`); err != nil {
+			return err
+		}
+	}
+	confirmationColumns, err := restoreColumnsIn(ctx, tx, "workspace", "sync_confirmations")
+	if err != nil {
+		return err
+	}
+	if confirmationColumns["notify_plan"] {
+		if _, err := tx.Exec(ctx, `UPDATE workspace.sync_confirmations SET notify_plan=(notify_plan-'recipients'-'cred'-'dispatch_started')||'{"withdrawn":true}'::jsonb
+			WHERE notify_plan IS NOT NULL AND (notify_plan ? 'recipients' OR notify_plan ? 'cred' OR NOT notify_plan ? 'withdrawn')`); err != nil {
+			return err
+		}
+	}
 	steps := []struct{ key, query string }{
-		{"workspace.sync_outbox", `UPDATE workspace.sync_outbox SET status='held', hold_reason='RESTORE', last_enqueued_at=statement_timestamp()
-			WHERE status IN ('pending','inflight','retry')`},
+		{"workspace.sync_outbox", `UPDATE workspace.sync_outbox SET status='held', hold_reason=CASE WHEN cardinality(confirm_ids)>0 THEN 'SCHED_REBASE' ELSE 'RESTORE' END, last_enqueued_at=statement_timestamp()
+			WHERE status IN ('pending','inflight','retry') OR (status IN ('held','dead') AND cardinality(confirm_ids)>0 AND hold_reason<>'SCHED_REBASE')`},
 		{"workspace.dav_sources", `UPDATE workspace.dav_sources SET
-				sync_state = CASE WHEN direction <> 'pull' AND sync_state <> 'suspended' THEN 'needs_attention' ELSE sync_state END,
-				state_reason = CASE WHEN direction <> 'pull' AND sync_state <> 'suspended' THEN 'RESTORE_RECONCILE' ELSE state_reason END,
+				sync_state = CASE WHEN direction <> 'pull' AND sync_state NOT IN ('paused','suspended') THEN 'needs_attention' ELSE sync_state END,
+				state_reason = CASE WHEN direction <> 'pull' AND sync_state NOT IN ('paused','suspended') THEN 'RESTORE_RECONCILE' ELSE state_reason END,
 				hold_deletes = hold_deletes OR direction <> 'pull',
 				remote_cursor = '', cursor_epoch = cursor_epoch + 1, lease_owner = NULL, lease_until = NULL, backoff_until = NULL
 			WHERE revoked_at IS NULL
 			  AND (remote_cursor <> ''
-			       OR (direction <> 'pull' AND sync_state <> 'suspended'
+			       OR (direction <> 'pull' AND sync_state IN ('paused','suspended') AND NOT hold_deletes)
+			       OR (direction <> 'pull' AND sync_state NOT IN ('paused','suspended')
 			           AND NOT (sync_state = 'needs_attention' AND state_reason = 'RESTORE_RECONCILE')))`},
 		{"workspace.sync_confirmations", `UPDATE workspace.sync_confirmations SET expires_at = LEAST(expires_at, statement_timestamp())
 			WHERE consumed_at IS NULL AND expires_at > statement_timestamp()`},

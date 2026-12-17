@@ -93,6 +93,8 @@ func (h MailboxCalendarHandler) invitationSender(c *gin.Context) (collab.InviteS
 }
 
 type eventRequest struct {
+	TruncateFrom   string                      `json:"truncate_from"`
+	ResetCount     bool                        `json:"reset_count"`
 	CalendarID     int64                       `json:"calendar_id"`
 	Reminders      []int                       `json:"reminders"`
 	Overrides      []collab.OccurrenceOverride `json:"recurrence_overrides"`
@@ -928,7 +930,16 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 	if !ok {
 		return
 	}
+	scope, rid, scopeErr := schedScope(req.Scope, req.RecurrenceID)
+	if scopeErr != nil || (scope == sched.ScopeAll && req.RecurrenceID != "") || (scope != sched.ScopeAll && req.TruncateFrom != "") {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
 	if h.schedUpdate(c, p, id, req, event) {
+		return
+	}
+	if scope == sched.ScopeThisAndFuture || req.TruncateFrom != "" {
+		h.updateSeries(c, p, id, req, event, rid)
 		return
 	}
 	ctx := platformCtx(c)
@@ -1088,7 +1099,32 @@ func (h MailboxCalendarHandler) DeleteEvent(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if h.schedDelete(c, p, id, version) {
+	var body struct {
+		SyncAck      *syncAckBody `json:"sync_ack"`
+		Scope        string       `json:"scope"`
+		RecurrenceID string       `json:"recurrence_id"`
+	}
+	if c.Request.ContentLength != 0 {
+		raw, rerr := io.ReadAll(io.LimitReader(c.Request.Body, maxSyncAckBodyBytes+1))
+		if rerr != nil || len(raw) > maxSyncAckBodyBytes || (len(raw) > 0 && json.Unmarshal(raw, &body) != nil) {
+			authError(c, 400, "INVALID_PARAMS")
+			return
+		}
+	}
+	requested := c.Query("scope")
+	if requested == "" {
+		requested = body.Scope
+	}
+	if body.Scope != "" && body.Scope != requested || body.RecurrenceID != "" && body.RecurrenceID != c.Query("recurrence_id") {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
+	scope, rid, scopeErr := schedScope(requested, c.Query("recurrence_id"))
+	if scopeErr != nil || scope == sched.ScopeThisAndFuture || rid == "" && c.Query("recurrence_id") != "" {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
+	if h.schedDelete(c, id, version, scope, rid, body.SyncAck) {
 		return
 	}
 	if c.Query("recurrence_id") != "" {
@@ -1482,6 +1518,7 @@ func (h MailboxCalendarHandler) ImportEventsCSV(c *gin.Context) {
 }
 
 type inviteRequest struct {
+	Version *int64 `json:"version"`
 	// Confirm is the explicit out-of-band confirmation: no mail leaves
 	// without it, regardless of the rest of the payload.
 	Confirm bool   `json:"confirm"`
@@ -1542,6 +1579,10 @@ func (h MailboxCalendarHandler) SendInvitations(c *gin.Context) {
 	}
 	if err != nil {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	if req.Version != nil && *req.Version != row.Version {
+		authError(c, http.StatusConflict, "EVENT_CONFLICT")
 		return
 	}
 	if h.schedManaged(c, row.CalendarID) {

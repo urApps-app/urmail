@@ -381,3 +381,18 @@ describe("request timeout (FE-006)", () => {
     }
   });
 });
+
+it("accepts empty replay acknowledgements only on explicit 202 endpoints", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response("{", { status: 202 })),
+  );
+  const opts = { method: "POST" as const, acceptEmpty202: true };
+  expect(await request("/replay", opts)).toBeUndefined();
+  await expect(request("/required", { method: "POST" })).rejects.toThrow();
+  await expect(request("/replay", opts)).rejects.toThrow();
+});

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"strings"
 
 	"github.com/bushixiucai/urmail/internal/db"
 )
@@ -79,15 +81,54 @@ func restoreDatabaseArchive(ctx context.Context, databaseURL, dump, directory st
 	if err = sql.Close(); err != nil {
 		return err
 	}
-	consumer, err := postgresCommand(ctx, "psql", databaseURL, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file", sqlPath)
+	consumer, err := postgresCommand(ctx, "psql", databaseURL, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=verbose", "--file", sqlPath)
 	if err != nil {
 		return err
 	}
 	consumer.Stdout = io.Discard
-	consumer.Stderr = io.Discard
+	var diagnostic restoreDiagnostic
+	consumer.Stderr = &diagnostic
 	consumer.ExtraFiles = append(consumer.ExtraFiles, operationLock)
 	if err = consumer.Run(); err != nil {
-		return fmt.Errorf("atomic database restore failed; writers remain quarantined: %w", err)
+		return fmt.Errorf("atomic database restore failed%s; writers remain quarantined: %w", diagnostic.summary(), err)
 	}
 	return nil
+}
+
+// psql writes paths, SQL fragments and row data to stderr. Retain only a
+// bounded tail and report a SQLSTATE and a known schema on the error line.
+type restoreDiagnostic struct{ tail []byte }
+
+func (d *restoreDiagnostic) Write(p []byte) (int, error) {
+	const limit = 16 << 10
+	n := len(p)
+	if n >= limit {
+		d.tail = append(d.tail[:0], p[n-limit:]...)
+	} else {
+		if drop := len(d.tail) + n - limit; drop > 0 {
+			d.tail = d.tail[:copy(d.tail, d.tail[drop:])]
+		}
+		d.tail = append(d.tail, p...)
+	}
+	return n, nil
+}
+
+var restoreErrorLine = regexp.MustCompile(`(?m)(?:^|: )(?:ERROR|FATAL):[ \t]+([A-Z0-9]{5}):[ \t]+([^\r\n]*)`)
+var restoreSchema = regexp.MustCompile(`^schema "([a-z0-9_]{1,63})" (?:already exists|does not exist)$`)
+
+func (d *restoreDiagnostic) summary() string {
+	m := restoreErrorLine.FindSubmatch(d.tail)
+	if m == nil {
+		return ""
+	}
+	detail := " SQLSTATE=" + string(m[1])
+	if schema := restoreSchema.FindSubmatch(m[2]); schema != nil {
+		name := string(schema[1])
+		_, schemas, _ := strings.Cut(db.RestoreSQLPrefix, "managed_names constant text[] := ARRAY[")
+		schemas, _, _ = strings.Cut(schemas, "]")
+		if name == "public" || strings.Contains(schemas, "'"+name+"'") {
+			detail += " schema=" + name
+		}
+	}
+	return detail
 }

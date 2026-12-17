@@ -417,7 +417,7 @@ func TestWasmOnHookAndOnUpgradeEndToEnd(t *testing.T) {
 	defer m.Close(context.Background())
 
 	manifest1 := ManifestV2{
-		SchemaVersion: 4,
+		SchemaVersion: 5,
 		ID:            "wasm-hook",
 		Version:       "1.0.0",
 		Compatibility: &contracts.PluginCompatInput{

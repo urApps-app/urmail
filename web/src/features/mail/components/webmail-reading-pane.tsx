@@ -1499,7 +1499,16 @@ export function WebmailReadingPane({
     setAiPanelOpen((open) => !open);
   };
 
-  const aiToggleButton = canShowAI ? (
+  const aiToggleButton = aiTasks.canRetry ? (
+    <button
+      type="button"
+      className="px-1 text-xs underline"
+      disabled={aiTasks.retrying}
+      onClick={() => void aiTasks.refetch()}
+    >
+      {t("webmail_next.ai_tasks_retry")}
+    </button>
+  ) : canShowAI ? (
     <Button
       type="button"
       variant="ghost"

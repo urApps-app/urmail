@@ -224,7 +224,8 @@ export function PersonalAppsPanel({
               <div className="font-medium text-[var(--um-ink)]">
                 {preview.valid
                   ? t("declarative_app.personal.preview_ok", {
-                      defaultValue: "Validation passed. Ready to save and enable.",
+                      defaultValue:
+                        "Validation passed. Ready to save and enable.",
                     })
                   : t("declarative_app.personal.preview_failed", {
                       defaultValue: "Validation found issues:",

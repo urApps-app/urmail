@@ -643,10 +643,10 @@ func TestSyncSourceRetriesWithCacheBustOnSplitCDNSignatureMismatch(t *testing.T)
 			seenCB = append(seenCB, cb)
 		}
 		var body []byte
-		switch {
-		case req.URL.Path == "/index.json":
+		switch req.URL.Path {
+		case "/index.json":
 			body = rawNew
-		case req.URL.Path == "/index.json.sig":
+		case "/index.json.sig":
 			// Without cache-busting query, simulate stale CDN signature from sequence 24.
 			if cb == "" {
 				body = []byte(sigStale)

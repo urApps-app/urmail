@@ -61,6 +61,7 @@ func dedupePluginMessageActions(actions []string) []string {
 // /api/v1/internal/plugin-mail for urmail-gateway's /api/plugin/v1 proxy.
 // Authentication is enforced via X-Internal-Secret.
 type PluginMailInternalHandler struct {
+	HookInvoker    PluginHookInvoker
 	PlatformPool   *db.Pool
 	Dialer         mailbox.Dialer
 	Submitter      mailbox.Submitter

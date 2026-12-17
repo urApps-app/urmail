@@ -51,7 +51,7 @@ func TestWorkspaceAISummaryAPIPG(t *testing.T) {
 	ctx := context.Background()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 215)
+	testdb.MigrateTo(t, dsn, 287)
 	pool, e := db.OpenPlatform(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)

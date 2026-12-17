@@ -452,6 +452,7 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.PATCH("/mailboxes/:id/preferences", h.updateMailboxPreferences)
 	rg.GET("/mailboxes/:id/contacts", h.listContacts)
 	rg.POST("/mailboxes/:id/send", h.sendMessage)
+	rg.POST("/mailboxes/:id/send-queue", h.sendQueue)
 
 	rg.POST("/approvals/:challenge_id/respond", h.respondApproval)
 
@@ -459,9 +460,13 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.GET("/alerts", h.listAlerts)
 
 	rg.GET("/kv", h.listKV)
+	rg.POST("/kv-conditional", h.conditionalKV)
 	rg.GET("/kv/:key", h.getKV)
 	rg.PUT("/kv/:key", h.putKV)
 	rg.DELETE("/kv/:key", h.deleteKV)
+	rg.GET("/kv-b64/:encoded", h.getKV)
+	rg.PUT("/kv-b64/:encoded", h.putKV)
+	rg.DELETE("/kv-b64/:encoded", h.deleteKV)
 
 	rg.POST("/events/:delivery_id/ack", h.ackEvent)
 }
@@ -1387,6 +1392,10 @@ func (h *pluginHostHandler) listKV(c *gin.Context) {
 		problem.Write(c, problem.Forbidden(PluginCallCodeHostCapabilityDenied, "Forbidden", "host capability not approved: "+contracts.HostCapabilityKV))
 		return
 	}
+	if c.Query("paged") == "1" {
+		h.pageKV(c, ident.PluginID)
+		return
+	}
 	entries, err := h.deps.Store.ListKV(c.Request.Context(), ident.PluginID, strings.TrimSpace(c.Query("prefix")))
 	if err != nil {
 		writePluginStoreError(c, err)
@@ -1397,7 +1406,7 @@ func (h *pluginHostHandler) listKV(c *gin.Context) {
 
 func (h *pluginHostHandler) getKV(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
-	key := strings.TrimSpace(c.Param("key"))
+	key := pluginKVKey(c)
 	if key == "" {
 		problem.Write(c, problem.BadRequest("INVALID_KEY", "Bad Request", "missing kv key"))
 		return
@@ -1425,7 +1434,7 @@ func (h *pluginHostHandler) getKV(c *gin.Context) {
 
 func (h *pluginHostHandler) putKV(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
-	key := strings.TrimSpace(c.Param("key"))
+	key := pluginKVKey(c)
 	if key == "" {
 		problem.Write(c, problem.BadRequest("INVALID_KEY", "Bad Request", "missing kv key"))
 		return
@@ -1462,7 +1471,7 @@ func (h *pluginHostHandler) putKV(c *gin.Context) {
 
 func (h *pluginHostHandler) deleteKV(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
-	key := strings.TrimSpace(c.Param("key"))
+	key := pluginKVKey(c)
 	if key == "" {
 		problem.Write(c, problem.BadRequest("INVALID_KEY", "Bad Request", "missing kv key"))
 		return
