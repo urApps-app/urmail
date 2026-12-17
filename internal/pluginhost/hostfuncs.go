@@ -37,7 +37,7 @@ const (
 	defaultMaxResponseBytes int64  = 4 << 20 // 4 MiB
 	defaultMaxRandomBytes   uint64 = 1 << 20 // 1 MiB
 	defaultOutboundTimeout         = 15 * time.Second
-	defaultGatewayTimeout          = 15 * time.Second
+	defaultGatewayTimeout          = 60 * time.Second
 	secretKVKeyPrefix              = "secret:"
 	secretKVEnvelopePrefix         = "urmail:kvenc:v1:" //nolint:gosec // KV envelope format prefix, not a secret
 )

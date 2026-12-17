@@ -7,7 +7,7 @@ import {
 import { ApiRequestError } from "@/lib/api/client";
 import { getMailboxAddress, mailboxRequest } from "./mailbox-api";
 
-export const WORKSPACE_AI_ROOT = "/api/v1/mailbox/workspace/ai";
+export const WORKSPACE_AI_ROOT = "/api/v1/workspace/ai";
 
 export type MailboxAITaskName =
   "summary" | "classify" | "translate" | "risk" | "improve" | "draft";

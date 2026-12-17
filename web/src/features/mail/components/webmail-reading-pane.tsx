@@ -160,10 +160,12 @@ async function fetchRawMessageResponse(
   signal: AbortSignal,
 ) {
   const token = getMailboxToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(
     `/api/v1/mailbox/folders/${encodeURIComponent(folder)}/messages/${uid}/raw?uid_validity=${validity}`,
     {
-      headers: { Authorization: `Bearer ${token ?? ""}` },
+      headers,
       signal,
       credentials: "include",
       cache: "no-store",

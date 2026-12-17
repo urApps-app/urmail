@@ -334,6 +334,7 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 		JOIN integration.plugin_packages pkg
 		  ON pkg.plugin_id = p.id AND pkg.version = p.active_version
 		WHERE p.enabled = true
+		  AND COALESCE(p.manifest->>'runtime', '') <> 'declarative'
 		ORDER BY p.id ASC
 	`
 

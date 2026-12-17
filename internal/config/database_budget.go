@@ -23,8 +23,12 @@ func loadDatabaseBudgets(values map[string]string) (DatabaseBudgets, error) {
 		{"CORE", &result.Core, 8}, {"AI", &result.AI, 2}, {"MARKETING", &result.Marketing, 2}, {"BACKGROUND", &result.Background, 3},
 	} {
 		b := db.Budget{MaxConns: item.conns, MaxQueue: 4, AcquireTimeout: 250 * time.Millisecond, OperationTimeout: 30 * time.Second}
-		if item.name == "CORE" {
+		switch item.name {
+		case "CORE":
 			b.MaxQueue = 32
+		case "BACKGROUND":
+			b.MaxQueue = 16
+			b.AcquireTimeout = 2 * time.Second
 		}
 		prefix := "URMAIL_DB_" + item.name + "_"
 		for _, field := range []struct {
