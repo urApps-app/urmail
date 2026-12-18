@@ -176,6 +176,7 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
           enabled: false,
           status: "stopped",
           approved_by_operator: true,
+          catalog_source_id: 1,
           auto_update: false,
           manifest: { id: "alpha", name: "Alpha", version: "1.0.0" },
         },
@@ -187,6 +188,7 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
           enabled: true,
           status: "running",
           approved_by_operator: true,
+          catalog_source_id: 1,
           auto_update: false,
           manifest: { id: "beta", name: "Beta", version: "2.0.0" },
         },
@@ -330,6 +332,51 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
     expect((install as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId("plugin-upgrade-alpha")).toBeNull();
     expect(screen.getByText("catalog.index_verified")).toBeTruthy();
+  });
+
+  it("keeps CLI provenance and blocks unverified updates and revoked activation", async () => {
+    const plugins = ["linked", "manual"].map((id, i) => ({
+      id,
+      plugin_id: id,
+      install_source: "cli",
+      publisher: "urmail",
+      version: "1.0.0",
+      catalog_source_id: i === 0 ? 1 : 0,
+      enabled: false,
+      auto_update: false,
+      manifest: { id, name: id, version: "1.0.0" },
+    }));
+    vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
+      devMode: false,
+      plugins,
+    } as never);
+    vi.mocked(pluginsApi.listCatalogEntriesWithMeta).mockResolvedValue({
+      entries: plugins.map(({ id }) => ({
+        id,
+        name: id,
+        publisher: "urmail",
+        source_id: 1,
+        installed_release_status: "revoked",
+      })),
+    });
+    renderPage();
+    await screen.findByTestId("plugin-toggle-linked");
+    expect(
+      (screen.getByTestId("plugin-toggle-linked") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("plugin-toggle-manual") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.getByText(/cli · catalog.linked/)).toBeTruthy();
+    expect(screen.getByText(/cli · catalog.unlinked/)).toBeTruthy();
+    const switches = screen.getAllByRole("switch", {
+      name: "page.open_platform.plugins.auto_update",
+    });
+    expect(
+      switches.filter((sw) => (sw as HTMLButtonElement).disabled),
+    ).toHaveLength(1);
   });
 
   it("hides write actions when plugins:write is missing", async () => {

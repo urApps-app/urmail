@@ -5,6 +5,7 @@ import {
   getPluginId,
   getPluginName,
   getPluginVersion,
+  matchesCatalogOrigin,
   type CatalogPluginEntry,
   type CatalogUpdateRecord,
   type ExtendedPluginRecord,
@@ -153,7 +154,10 @@ export function buildStoreRows(params: {
       }
       installedOfficialIds.add(pid);
       const meta = resolvePluginMeta(plugin);
-      const catalogEntry = catalogById.get(pid);
+      const candidate = catalogById.get(pid);
+      const catalogEntry = matchesCatalogOrigin(plugin, candidate)
+        ? candidate
+        : undefined;
       const updateInfo = updateMap.get(pid);
       rows.push({
         rowKind: "official_installed",

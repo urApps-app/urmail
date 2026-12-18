@@ -133,6 +133,7 @@ describe("PluginsInstalledPage Step-Up for super-admin lifecycle operations", ()
           enabled: false,
           status: "disabled_incompatible",
           approved_by_operator: true,
+          catalog_source_id: 1,
           auto_update: false,
           last_error: "core too old",
           was_enabled_before_incompat: true,

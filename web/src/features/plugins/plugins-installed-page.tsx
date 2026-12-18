@@ -144,6 +144,9 @@ import {
   type CatalogMeta,
   updateTarget,
   lifecycleReview,
+  matchesCatalogOrigin,
+  activationBlocked,
+  restoreBlocked,
   type CatalogUpdateRecord,
   type ExtendedPluginRecord,
   type HookStageSafeMode,
@@ -423,13 +426,14 @@ export function PluginsInstalledPage() {
       if (
         (u.kind === "plugin" || !u.kind) &&
         u.source_id &&
-        u.release?.digest
+        u.release?.digest &&
+        plugins.some((p) => !p.staged_version && matchesCatalogOrigin(p, u))
       ) {
         map.set(u.id, u);
       }
     }
     return map;
-  }, [catalogUpdates]);
+  }, [catalogUpdates, plugins]);
 
   const upgradeableUpdates = useMemo(
     () =>
@@ -509,7 +513,11 @@ export function PluginsInstalledPage() {
     for (const row of allRows) {
       if (row.installed) installed += 1;
       if (row.category === "builtin") builtin += 1;
-      if (row.category === "official") official += 1;
+      if (
+        row.category === "official" &&
+        (row.rowKind === "official_available" || row.plugin.catalog_source_id)
+      )
+        official += 1;
       if (row.category === "declarative") declarative += 1;
     }
     return {
@@ -527,7 +535,12 @@ export function PluginsInstalledPage() {
       if (categoryFilter === "installed" && !row.installed) return false;
       if (categoryFilter === "builtin" && row.category !== "builtin")
         return false;
-      if (categoryFilter === "official" && row.category !== "official")
+      if (
+        categoryFilter === "official" &&
+        (row.category !== "official" ||
+          (row.rowKind === "official_installed" &&
+            !row.plugin.catalog_source_id))
+      )
         return false;
       if (categoryFilter === "declarative" && row.category !== "declarative")
         return false;
@@ -976,16 +989,17 @@ export function PluginsInstalledPage() {
                   </Badge>
                 )}
 
-                {item.category === "official" && (
-                  <Badge
-                    variant="outline"
-                    className="h-[19px] px-1.5 text-[11px] font-medium border-[var(--console-status-info-border,var(--border))] bg-[var(--console-status-info-fill,transparent)] text-[var(--console-status-info-text,var(--foreground))]"
-                  >
-                    {t("page.plugins.store_badge_official", {
-                      defaultValue: "官方",
-                    })}
-                  </Badge>
-                )}
+                {item.category === "official" &&
+                  (!plugin || !!plugin.catalog_source_id) && (
+                    <Badge
+                      variant="outline"
+                      className="h-[19px] px-1.5 text-[11px] font-medium border-[var(--console-status-info-border,var(--border))] bg-[var(--console-status-info-fill,transparent)] text-[var(--console-status-info-text,var(--foreground))]"
+                    >
+                      {t("page.plugins.store_badge_official", {
+                        defaultValue: "官方",
+                      })}
+                    </Badge>
+                  )}
 
                 {item.category === "declarative" && (
                   <Badge
@@ -1009,6 +1023,23 @@ export function PluginsInstalledPage() {
                 )}
               </div>
 
+              {plugin && (
+                <div className="text-xs text-muted-foreground">
+                  {plugin.install_source && (
+                    <>
+                      {t(`page.plugins.source.${plugin.install_source}`, {
+                        defaultValue: plugin.install_source,
+                      })}{" "}
+                      ·{" "}
+                    </>
+                  )}
+                  {t(
+                    plugin.catalog_source_id
+                      ? "catalog.linked"
+                      : "catalog.unlinked",
+                  )}
+                </div>
+              )}
               {entry && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <button
@@ -1018,20 +1049,6 @@ export function PluginsInstalledPage() {
                   >
                     {t("page.plugins.version_history")}
                   </button>
-                  {plugin?.install_source && (
-                    <span>
-                      {t(`page.plugins.source.${plugin.install_source}`, {
-                        defaultValue: plugin.install_source,
-                      })}
-                      {" · "}
-                      {t(
-                        plugin.catalog_source_id === entry.source_id &&
-                          !!entry.source_id
-                          ? "catalog.linked"
-                          : "catalog.unlinked",
-                      )}
-                    </span>
-                  )}
                   {entry.latest_version && (
                     <span>
                       {t("catalog.latest", { version: entry.latest_version })}
@@ -1057,6 +1074,15 @@ export function PluginsInstalledPage() {
                       <Badge variant="warning">
                         {t(`catalog.status.${entry.installed_release_status}`, {
                           defaultValue: entry.installed_release_status,
+                        })}
+                      </Badge>
+                    )}
+                  {entry.staged_release_status &&
+                    entry.staged_release_status !== "available" && (
+                      <Badge variant="warning">
+                        {plugin?.staged_version} ·{" "}
+                        {t(`catalog.status.${entry.staged_release_status}`, {
+                          defaultValue: entry.staged_release_status,
                         })}
                       </Badge>
                     )}
@@ -1091,7 +1117,11 @@ export function PluginsInstalledPage() {
                     <SuperAdminHint allowed={isSuperAdmin}>
                       <button
                         type="button"
-                        disabled={isRestoring || !isSuperAdmin}
+                        disabled={
+                          isRestoring ||
+                          !isSuperAdmin ||
+                          restoreBlocked(plugin, entry)
+                        }
                         onClick={() => void handleRestore(plugin)}
                         className="inline-flex cursor-pointer items-center gap-1 font-medium underline disabled:opacity-50"
                       >
@@ -1117,7 +1147,11 @@ export function PluginsInstalledPage() {
                     <SuperAdminHint allowed={isSuperAdmin}>
                       <button
                         type="button"
-                        disabled={isRestoring || !isSuperAdmin}
+                        disabled={
+                          isRestoring ||
+                          !isSuperAdmin ||
+                          restoreBlocked(plugin, entry)
+                        }
                         onClick={() => void handleRestore(plugin)}
                         className="inline-flex cursor-pointer items-center gap-1 font-medium underline disabled:opacity-50"
                       >
@@ -1330,6 +1364,7 @@ export function PluginsInstalledPage() {
                 disabled={
                   !canWritePlugins ||
                   !isSuperAdmin ||
+                  (!plugin.catalog_source_id && !plugin.auto_update) ||
                   togglingAutoUpdateId === pid
                 }
                 aria-label={t("page.open_platform.plugins.auto_update")}
@@ -1618,7 +1653,11 @@ export function PluginsInstalledPage() {
                     size="sm"
                     variant="ghost"
                     className="h-7 px-2 text-xs console-press"
-                    disabled={!isSuperAdmin && !plugin.enabled}
+                    disabled={
+                      (!isSuperAdmin ||
+                        activationBlocked(plugin, item.catalogEntry)) &&
+                      !plugin.enabled
+                    }
                     onClick={() => void handleToggleEnable(plugin)}
                     data-testid={`plugin-toggle-${pid}`}
                   >
@@ -1668,7 +1707,11 @@ export function PluginsInstalledPage() {
                     >
                       <DropdownMenuItem
                         className="w-full"
-                        disabled={!isSuperAdmin && !plugin.enabled}
+                        disabled={
+                          (!isSuperAdmin ||
+                            activationBlocked(plugin, item.catalogEntry)) &&
+                          !plugin.enabled
+                        }
                         onSelect={() => void handleToggleEnable(plugin)}
                       >
                         {plugin.enabled ? (

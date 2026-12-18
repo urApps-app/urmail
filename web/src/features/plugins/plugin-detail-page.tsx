@@ -56,6 +56,7 @@ import {
   enablePlugin,
   invalidateConsolePluginQueries,
   listCatalogUpdates,
+  listCatalogEntriesWithMeta,
   listPlugins,
   restorePlugin,
   runPluginAction,
@@ -80,6 +81,10 @@ import {
   type CatalogUpdateRecord,
   type CatalogTarget,
   lifecycleReview,
+  matchesCatalogOrigin,
+  activationBlocked,
+  restoreBlocked,
+  type CatalogPluginEntry,
   updateTarget,
   type ExtendedPluginRecord,
   type PluginActionManifest,
@@ -137,6 +142,7 @@ export function PluginDetailPage() {
   const { withStepUp, stepUpDialog } = useStepUpRetry();
 
   const [plugin, setPlugin] = useState<ExtendedPluginRecord | null>(null);
+  const [entry, setEntry] = useState<CatalogPluginEntry>();
   const [catalogUpdate, setCatalogUpdate] =
     useState<CatalogUpdateRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -194,11 +200,27 @@ export function PluginDetailPage() {
       if (id !== loadId.current) return;
       const found =
         plugins.find((p) => getPluginId(p) === pluginIdParam) ?? null;
+      const catalog = found?.catalog_source_id
+        ? await listCatalogEntriesWithMeta().catch((err) => {
+            if (id === loadId.current)
+              setCatalogError(errorMessageRef.current(err));
+            return undefined;
+          })
+        : undefined;
+      if (id !== loadId.current) return;
+      if (catalog?.error) setCatalogError(catalog.error);
+      setEntry(
+        found
+          ? catalog?.entries.find((e) => matchesCatalogOrigin(found, e))
+          : undefined,
+      );
       setPlugin(found);
       setCatalogUpdate(
-        updates.find(
-          (u) => u.id === pluginIdParam && u.source_id && u.release?.digest,
-        ) ?? null,
+        found && !found.staged_version
+          ? (updates.find(
+              (u) => matchesCatalogOrigin(found, u) && u.release?.digest,
+            ) ?? null)
+          : null,
       );
     } catch (err: unknown) {
       if (id === loadId.current) setLoadError(errorMessageRef.current(err));
@@ -509,7 +531,9 @@ export function PluginDetailPage() {
               <Switch
                 checked={Boolean(plugin.enabled)}
                 disabled={
-                  !canWritePlugins || (!canManageLifecycle && !plugin.enabled)
+                  !canWritePlugins ||
+                  ((!canManageLifecycle || activationBlocked(plugin, entry)) &&
+                    !plugin.enabled)
                 }
                 aria-label={t("page.plugins.enabled_label", {
                   defaultValue: "启用应用",
@@ -522,6 +546,19 @@ export function PluginDetailPage() {
       />
 
       {/* Conditional status alerts */}
+      {[
+        [version, entry?.installed_release_status],
+        [plugin.staged_version, entry?.staged_release_status],
+      ].map(([v, status]) =>
+        status && status !== "available" ? (
+          <InlineAlert
+            key={v}
+            variant="warning"
+            title={displayName + " · " + v}
+            message={t(`catalog.status.${status}`, { defaultValue: status })}
+          />
+        ) : null,
+      )}
       {plugin.last_error && (
         <InlineAlert
           variant="destructive"
@@ -552,7 +589,11 @@ export function PluginDetailPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={restoring || !canManageLifecycle}
+                  disabled={
+                    restoring ||
+                    !canManageLifecycle ||
+                    restoreBlocked(plugin, entry)
+                  }
                   onClick={() => void handleRestore()}
                 >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
@@ -576,7 +617,11 @@ export function PluginDetailPage() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={restoring || !canManageLifecycle}
+                disabled={
+                  restoring ||
+                  !canManageLifecycle ||
+                  restoreBlocked(plugin, entry)
+                }
                 onClick={() => void handleRestore()}
               >
                 <ShieldAlert className="mr-1.5 h-3.5 w-3.5" />
@@ -649,6 +694,7 @@ export function PluginDetailPage() {
             <CatalogHistory
               key={pid}
               id={pid}
+              source={plugin.catalog_source_id}
               onClose={() => setHistory(false)}
             />
           )}
@@ -669,18 +715,36 @@ export function PluginDetailPage() {
               <div className="space-y-0.5">
                 <h2 className="text-sm font-semibold text-foreground">
                   {t("page.open_platform.plugins.auto_update")}
-                  <button
-                    type="button"
-                    className="ml-3 text-xs font-normal underline underline-offset-2"
-                    onClick={() => setHistory(true)}
-                  >
-                    {t("page.plugins.version_history")}
-                  </button>
+                  {!!plugin.catalog_source_id && (
+                    <button
+                      type="button"
+                      className="ml-3 text-xs font-normal underline underline-offset-2"
+                      onClick={() => setHistory(true)}
+                    >
+                      {t("page.plugins.version_history")}
+                    </button>
+                  )}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {t("page.plugins.auto_update_desc", {
-                    defaultValue: "检测到官方签名新版本时自动升级。",
-                  })}
+                  {plugin.install_source && (
+                    <>
+                      {t(`page.plugins.source.${plugin.install_source}`, {
+                        defaultValue: plugin.install_source,
+                      })}{" "}
+                      ·{" "}
+                    </>
+                  )}
+                  {t(
+                    plugin.catalog_source_id
+                      ? "catalog.linked"
+                      : "catalog.unlinked",
+                  )}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {!!plugin.catalog_source_id &&
+                    t("page.plugins.auto_update_desc", {
+                      defaultValue: "检测到官方签名新版本时自动升级。",
+                    })}
                 </p>
               </div>
               <SuperAdminHint allowed={canManageLifecycle}>
@@ -689,6 +753,7 @@ export function PluginDetailPage() {
                   disabled={
                     !canWritePlugins ||
                     !canManageLifecycle ||
+                    (!plugin.catalog_source_id && !plugin.auto_update) ||
                     togglingAutoUpdate
                   }
                   aria-label={t("page.open_platform.plugins.auto_update")}

@@ -94,6 +94,7 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
         {
           id: "alpha-plugin",
           plugin_id: "alpha-plugin",
+          catalog_source_id: 1,
           name: "Alpha Plugin",
           version: "1.0.0",
           enabled: false,

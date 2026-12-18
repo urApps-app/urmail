@@ -128,6 +128,7 @@ export interface CatalogPluginEntry {
   auto_update_version?: string;
   installed_status?: string;
   installed_release_status?: string;
+  staged_release_status?: string;
   scopes?: string[];
   delegated_scopes?: string[];
   allowed_hosts?: string[];
@@ -135,6 +136,41 @@ export interface CatalogPluginEntry {
   provides_capabilities?: string[];
   release?: CatalogRelease;
   releases?: CatalogRelease[];
+}
+
+export function matchesCatalogOrigin(
+  plugin: ExtendedPluginRecord,
+  record?: Pick<CatalogPluginEntry, "id" | "source_id" | "publisher">,
+) {
+  return (
+    !!plugin.catalog_source_id &&
+    record?.id === getPluginId(plugin) &&
+    record.source_id === plugin.catalog_source_id &&
+    (!plugin.publisher || record.publisher === plugin.publisher)
+  );
+}
+
+export function activationBlocked(
+  plugin: ExtendedPluginRecord,
+  entry?: CatalogPluginEntry,
+) {
+  return (
+    !!plugin.staged_version ||
+    plugin.status === "pending_reapproval" ||
+    entry?.installed_release_status === "revoked" ||
+    plugin.last_error === "catalog release revoked"
+  );
+}
+
+export function restoreBlocked(
+  plugin: ExtendedPluginRecord,
+  entry?: CatalogPluginEntry,
+) {
+  return plugin.staged_version
+    ? !!entry?.staged_release_status &&
+        entry.staged_release_status !== "available"
+    : entry?.installed_release_status === "revoked" ||
+        plugin.last_error === "catalog release revoked";
 }
 
 export interface CatalogTarget {
