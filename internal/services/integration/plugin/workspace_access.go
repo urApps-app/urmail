@@ -26,6 +26,7 @@ var ErrInvalidVisibilityMode = errors.New("plugin: visibility_mode must be all, 
 
 // VisibilityPolicy identifies the allowed and explicitly denied mailbox audiences.
 type VisibilityPolicy struct {
+	Version             string    `json:"version,omitempty"`
 	PluginID            string    `json:"plugin_id"`
 	VisibilityMode      string    `json:"visibility_mode"`
 	DomainIDs           []int64   `json:"domain_ids"`

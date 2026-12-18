@@ -266,7 +266,7 @@ func TestWorkspacePluginsConsoleVisibilityRoutes(t *testing.T) {
 			t.Context(),
 			http.MethodPut,
 			"/console/plugins/notes-ext/visibility",
-			bytes.NewBufferString(`{"visibility_mode":"invalid"}`),
+			bytes.NewBufferString(`{"version":"0","visibility_mode":"invalid"}`),
 		)
 		reqBad.Header.Set("Content-Type", "application/json")
 		recBad := httptest.NewRecorder()
@@ -280,7 +280,7 @@ func TestWorkspacePluginsConsoleVisibilityRoutes(t *testing.T) {
 			t.Context(),
 			http.MethodPut,
 			"/console/plugins/notes-ext/visibility",
-			bytes.NewBufferString(`{"visibility_mode":"custom","domain_ids":[10],"department_ids":[20],"group_ids":[30]}`),
+			bytes.NewBufferString(`{"version":"0","visibility_mode":"custom","domain_ids":[10],"department_ids":[20],"group_ids":[30]}`),
 		)
 		reqPut.Header.Set("Content-Type", "application/json")
 		recPut := httptest.NewRecorder()

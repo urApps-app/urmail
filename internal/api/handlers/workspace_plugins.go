@@ -30,25 +30,26 @@ type WorkspacePluginCatalogStore interface {
 
 // WorkspaceAppItem describes an enabled, visible plugin in GET /workspace/apps.
 type WorkspaceAppItem struct {
-	PluginID           string                       `json:"plugin_id"`
-	ID                 string                       `json:"id"`
-	Name               string                       `json:"name,omitempty"`
-	Publisher          string                       `json:"publisher,omitempty"`
-	Description        string                       `json:"description,omitempty"`
-	Version            string                       `json:"version"`
-	Icon               string                       `json:"icon,omitempty"`
-	IconURL            string                       `json:"icon_url,omitempty"`
-	Connected          bool                         `json:"connected"`
-	AddedToWorkspace   bool                         `json:"added_to_workspace"`
-	Provides           []string                     `json:"provides"`
-	DelegatedScopes    []string                     `json:"delegated_scopes"`
-	GrantedScopes      []string                     `json:"granted_scopes"`
-	NeedsConsent       bool                         `json:"needs_consent"`
-	SettingsTab        string                       `json:"settings_tab,omitempty"`
-	UserSettingsSchema json.RawMessage              `json:"user_settings_schema,omitempty"`
-	RenderMode         string                       `json:"render_mode,omitempty"`
-	Entry              string                       `json:"entry,omitempty"`
-	ConsoleMenus       []plugin.ConsoleMenuManifest `json:"console_menus,omitempty"`
+	AdminApprovalRequired bool                         `json:"admin_approval_required"`
+	PluginID              string                       `json:"plugin_id"`
+	ID                    string                       `json:"id"`
+	Name                  string                       `json:"name,omitempty"`
+	Publisher             string                       `json:"publisher,omitempty"`
+	Description           string                       `json:"description,omitempty"`
+	Version               string                       `json:"version"`
+	Icon                  string                       `json:"icon,omitempty"`
+	IconURL               string                       `json:"icon_url,omitempty"`
+	Connected             bool                         `json:"connected"`
+	AddedToWorkspace      bool                         `json:"added_to_workspace"`
+	Provides              []string                     `json:"provides"`
+	DelegatedScopes       []string                     `json:"delegated_scopes"`
+	GrantedScopes         []string                     `json:"granted_scopes"`
+	NeedsConsent          bool                         `json:"needs_consent"`
+	SettingsTab           string                       `json:"settings_tab,omitempty"`
+	UserSettingsSchema    json.RawMessage              `json:"user_settings_schema,omitempty"`
+	RenderMode            string                       `json:"render_mode,omitempty"`
+	Entry                 string                       `json:"entry,omitempty"`
+	ConsoleMenus          []plugin.ConsoleMenuManifest `json:"console_menus,omitempty"`
 	// Unsigned 标记自建的声明式应用（local.*，无签名）；render_mode 此时为 "declarative"，
 	// 由前端经 /mailbox/apps/:id/{views,query,actions} 渲染（M2-B）。
 	Unsigned bool `json:"unsigned,omitempty"`
@@ -217,13 +218,25 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 		return
 	}
 
-	var req plugin.VisibilityPolicy
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var body struct {
+		plugin.VisibilityPolicy
+		Toggle *bool `json:"deny_all"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
+	req := body.VisibilityPolicy
+	if req.Version == "" {
+		authError(c, http.StatusPreconditionRequired, "VISIBILITY_VERSION_REQUIRED")
+		return
+	}
+	if body.Toggle != nil {
+		req.DenyAll = *body.Toggle
+	}
 	mode := strings.TrimSpace(req.VisibilityMode)
-	if !plugin.IsValidVisibilityMode(mode) {
+	toggle := builtin != "" && mode == "" && body.Toggle != nil
+	if !toggle && !plugin.IsValidVisibilityMode(mode) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": plugin.ErrInvalidVisibilityMode.Error()})
 		return
 	}
@@ -244,6 +257,19 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
 			return
 		}
+		if toggle {
+			current, err := store.GetAppPolicy(ctx, plugin.AppBuiltin, builtin)
+			if err != nil {
+				writePolicyError(c, err)
+				return
+			}
+			if current.Version != req.Version {
+				writePolicyError(c, plugin.ErrPolicyChanged)
+				return
+			}
+			current.DenyAll = req.DenyAll
+			req = current
+		}
 		p, err := store.SetAppPolicy(ctx, plugin.AppBuiltin, req)
 		if err != nil {
 			writePolicyError(c, err)
@@ -263,7 +289,7 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 
 	saved, err := access.SetVisibilityPolicy(ctx, req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save visibility policy"})
+		writePolicyError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, saved)
@@ -278,6 +304,8 @@ func (h *WorkspacePluginsHandler) appPolicyStore() *plugin.PGWorkspaceAccessStor
 
 func writePolicyError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, plugin.ErrPolicyChanged):
+		authError(c, http.StatusConflict, "VISIBILITY_CHANGED")
 	case errors.Is(err, plugin.ErrImmutableApp):
 		authError(c, http.StatusConflict, "APP_ALWAYS_ENABLED")
 	case errors.Is(err, plugin.ErrPluginNotFound):
@@ -362,9 +390,18 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		if provides == nil {
 			provides = []string{}
 		}
-		delegated := slices.Clone(rec.Manifest.DelegatedScopes)
-		if delegated == nil {
-			delegated = []string{}
+		delegated := []string{}
+		missing := false
+		for _, scope := range rec.Manifest.DelegatedScopes {
+			scope = strings.TrimSpace(scope)
+			if scope == "" || slices.Contains(delegated, scope) {
+				continue
+			}
+			if !isPersonal && !slices.Contains(rec.ApprovedScopes, scope) {
+				missing = true
+				continue
+			}
+			delegated = append(delegated, scope)
 		}
 
 		grant, hasGrant := grantByPlugin[rec.ID]
@@ -373,7 +410,11 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		if isPersonal {
 			grantedScopes = slices.Clone(delegated)
 		} else if activeGrant && len(grant.GrantedScopes) > 0 {
-			grantedScopes = slices.Clone(grant.GrantedScopes)
+			for _, scope := range delegated {
+				if slices.Contains(grant.GrantedScopes, scope) {
+					grantedScopes = append(grantedScopes, scope)
+				}
+			}
 		}
 
 		needsConsent := false
@@ -411,18 +452,18 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 		icon, iconURL := resolveWorkspaceAppIcon(rec)
 		apps = append(apps, WorkspaceAppItem{
-			PluginID:           rec.ID,
-			ID:                 rec.ID,
-			Name:               rec.Manifest.Name,
-			Publisher:          rec.Manifest.Publisher,
-			Description:        rec.Manifest.Description,
-			Version:            rec.Version,
-			Icon:               icon,
-			IconURL:            iconURL,
-			Connected:          activeGrant,
-			AddedToWorkspace:   activeGrant,
-			Provides:           provides,
-			DelegatedScopes:    delegated,
+			PluginID:         rec.ID,
+			ID:               rec.ID,
+			Name:             rec.Manifest.Name,
+			Publisher:        rec.Manifest.Publisher,
+			Description:      rec.Manifest.Description,
+			Version:          rec.Version,
+			Icon:             icon,
+			IconURL:          iconURL,
+			Connected:        activeGrant,
+			AddedToWorkspace: activeGrant,
+			Provides:         provides,
+			DelegatedScopes:  delegated, AdminApprovalRequired: missing,
 			GrantedScopes:      grantedScopes,
 			NeedsConsent:       needsConsent,
 			SettingsTab:        settingsTab,

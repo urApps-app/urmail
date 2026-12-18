@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -53,6 +54,9 @@ func validApp(kind, id string) bool {
 	return false
 }
 
+// ErrPolicyChanged indicates an audience changed after the operator read it.
+var ErrPolicyChanged = errors.New("application visibility changed")
+
 // GetAppPolicy returns the stored audience or the default for the application kind.
 func (s *PGWorkspaceAccessStore) GetAppPolicy(ctx context.Context, kind, id string) (VisibilityPolicy, error) {
 	if s == nil || s.pool == nil {
@@ -61,7 +65,7 @@ func (s *PGWorkspaceAccessStore) GetAppPolicy(ctx context.Context, kind, id stri
 	if !validApp(kind, id) {
 		return VisibilityPolicy{}, ErrPluginNotFound
 	}
-	p := VisibilityPolicy{PluginID: id, VisibilityMode: VisibilityAll}
+	p := VisibilityPolicy{Version: "0", PluginID: id, VisibilityMode: VisibilityAll}
 	if kind == AppBuiltin && builtinTier(id) == TierAlways {
 		return p, nil
 	}
@@ -76,6 +80,7 @@ func (s *PGWorkspaceAccessStore) GetAppPolicy(ctx context.Context, kind, id stri
 		}
 		return p, nil
 	}
+	p.Version = p.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	return p, err
 }
 
@@ -101,16 +106,39 @@ func (s *PGWorkspaceAccessStore) SetAppPolicy(ctx context.Context, kind string, 
 	p.DeniedDomainIDs = normalizeIDSlice(p.DeniedDomainIDs)
 	p.DeniedDepartmentIDs = normalizeIDSlice(p.DeniedDepartmentIDs)
 	p.DeniedGroupIDs = normalizeIDSlice(p.DeniedGroupIDs)
-	err := s.pool.QueryRow(ctx, `INSERT INTO integration.app_access_policies
+	var revision *time.Time
+	if p.Version != "" && p.Version != "0" {
+		v, parseErr := time.Parse(time.RFC3339Nano, p.Version)
+		if parseErr != nil {
+			return VisibilityPolicy{}, ErrPolicyChanged
+		}
+		revision = &v
+	}
+	args := []any{kind, p.PluginID, p.VisibilityMode, p.DomainIDs, p.DepartmentIDs, p.GroupIDs, p.DenyAll, p.DeniedDomainIDs, p.DeniedDepartmentIDs, p.DeniedGroupIDs}
+	// A conditional update must never recreate a deleted policy. A concurrent
+	// first write may insert once only. Internal callers can still upsert.
+	query := `INSERT INTO integration.app_access_policies
         (app_kind, app_id, visibility_mode, domain_ids, department_ids, group_ids, deny_all,
         denied_domain_ids, denied_department_ids, denied_group_ids)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        ON CONFLICT (app_kind,app_id) DO UPDATE SET visibility_mode=EXCLUDED.visibility_mode,
-        domain_ids=EXCLUDED.domain_ids, department_ids=EXCLUDED.department_ids, group_ids=EXCLUDED.group_ids,
-        deny_all=EXCLUDED.deny_all, denied_domain_ids=EXCLUDED.denied_domain_ids,
-        denied_department_ids=EXCLUDED.denied_department_ids, denied_group_ids=EXCLUDED.denied_group_ids,
-        updated_at=now() RETURNING updated_at`, kind, p.PluginID, p.VisibilityMode, p.DomainIDs, p.DepartmentIDs, p.GroupIDs,
-		p.DenyAll, p.DeniedDomainIDs, p.DeniedDepartmentIDs, p.DeniedGroupIDs).Scan(&p.UpdatedAt)
+        ON CONFLICT (app_kind,app_id) DO `
+	const changes = `visibility_mode=$3, domain_ids=$4, department_ids=$5, group_ids=$6, deny_all=$7,
+        denied_domain_ids=$8, denied_department_ids=$9, denied_group_ids=$10,
+        updated_at=GREATEST(clock_timestamp(),app_access_policies.updated_at+interval '1 microsecond')`
+	switch {
+	case revision != nil:
+		query = "UPDATE integration.app_access_policies SET " + changes + " WHERE app_kind=$1 AND app_id=$2 AND updated_at=$11"
+		args = append(args, *revision)
+	case p.Version == "0":
+		query += "NOTHING"
+	default:
+		query += "UPDATE SET " + changes
+	}
+	err := s.pool.QueryRow(ctx, query+" RETURNING updated_at", args...).Scan(&p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return VisibilityPolicy{}, ErrPolicyChanged
+	}
+	p.Version = p.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	return p, err
 }
 
