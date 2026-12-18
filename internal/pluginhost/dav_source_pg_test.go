@@ -33,8 +33,8 @@ func TestHostedDAVSourceMirrorRevocationPG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	// 生成的 sqlc 查询包含 0264 的回收站列，因此升级到 M5 数据层（0268）。
-	testdb.MigrateTo(t, dsn, 287)
+	// Current plugin reads include catalog_source_id, introduced in 0293.
+	testdb.MigrateTo(t, dsn, 293)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
