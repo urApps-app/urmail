@@ -971,16 +971,18 @@ type IntegrationCatalogIndexRatchet struct {
 }
 
 type IntegrationCatalogSources struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	IndexUrl     string `json:"index_url"`
-	Publisher    string `json:"publisher"`
-	PublicKeyB64 string `json:"public_key_b64"`
-	Enabled      bool   `json:"enabled"`
-	CachedIndex  []byte `json:"cached_index"`
-	LastSyncedAt int64  `json:"last_synced_at"`
-	LastError    string `json:"last_error"`
-	CreatedAt    int64  `json:"created_at"`
+	ID             int64       `json:"id"`
+	Name           string      `json:"name"`
+	IndexUrl       string      `json:"index_url"`
+	Publisher      string      `json:"publisher"`
+	PublicKeyB64   string      `json:"public_key_b64"`
+	Enabled        bool        `json:"enabled"`
+	CachedIndex    []byte      `json:"cached_index"`
+	LastSyncedAt   int64       `json:"last_synced_at"`
+	LastError      string      `json:"last_error"`
+	CreatedAt      int64       `json:"created_at"`
+	SignedIndex    []byte      `json:"signed_index"`
+	IndexSignature pgtype.Text `json:"index_signature"`
 }
 
 type IntegrationCollectionDefs struct {
@@ -1340,15 +1342,16 @@ type IntegrationPluginKvSecurityQuarantine struct {
 }
 
 type IntegrationPluginPackages struct {
-	ID           int64  `json:"id"`
-	PluginID     string `json:"plugin_id"`
-	Version      string `json:"version"`
-	Digest       string `json:"digest"`
-	PackageBytes []byte `json:"package_bytes"`
-	Signature    string `json:"signature"`
-	Publisher    string `json:"publisher"`
-	Manifest     []byte `json:"manifest"`
-	InstalledAt  int64  `json:"installed_at"`
+	ID            int64       `json:"id"`
+	PluginID      string      `json:"plugin_id"`
+	Version       string      `json:"version"`
+	Digest        string      `json:"digest"`
+	PackageBytes  []byte      `json:"package_bytes"`
+	Signature     string      `json:"signature"`
+	Publisher     string      `json:"publisher"`
+	Manifest      []byte      `json:"manifest"`
+	InstalledAt   int64       `json:"installed_at"`
+	CatalogStatus pgtype.Text `json:"catalog_status"`
 }
 
 type IntegrationPluginPipelineSettings struct {
@@ -1413,6 +1416,7 @@ type IntegrationPlugins struct {
 	LegacyEsmSnapshot          []byte      `json:"legacy_esm_snapshot"`
 	OwnerMailboxID             pgtype.Int8 `json:"owner_mailbox_id"`
 	ConfigRevision             pgtype.UUID `json:"config_revision"`
+	CatalogSourceID            pgtype.Int8 `json:"catalog_source_id"`
 }
 
 type IntegrationThemeOptions struct {
