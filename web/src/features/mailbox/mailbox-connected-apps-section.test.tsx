@@ -125,4 +125,95 @@ describe("MailboxConnectedAppsSection", () => {
       expect(screen.getByText("/bind tok123")).toBeTruthy();
     });
   });
+
+  it("allows granting missing approved scopes on an existing link", async () => {
+    const initialPayload = {
+      apps: [
+        {
+          plugin_id: "telegram-bot",
+          name: "Telegram Bot",
+          version: "4.6.2",
+          content_policy: "allow_send",
+          delegated_scopes: [
+            "mail:read",
+            "mail:send",
+            "mail:write",
+            "auth:challenge:respond",
+          ],
+          approved_scopes: ["mail:read", "mail:send", "mail:write"],
+          links: [
+            {
+              id: 11,
+              plugin_id: "telegram-bot",
+              external_subject: "5131924767",
+              delegated_scopes: ["mail:read", "mail:send"],
+              created_at: "2026-12-07T00:02:42Z",
+            },
+          ],
+        },
+      ],
+      links: [],
+    };
+
+    mockedRequest.mockResolvedValueOnce(initialPayload);
+    render(<MailboxConnectedAppsSection />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("page.webmail.connected_apps.new_scopes_available"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByText("page.webmail.connected_apps.manage_permissions"),
+    );
+
+    const writeCheckbox = screen.getByRole("checkbox", {
+      name: /workspace\.apps\.scopes\.mail_write/i,
+    });
+    expect(writeCheckbox.getAttribute("data-state")).toBe("unchecked");
+    fireEvent.click(writeCheckbox);
+    expect(writeCheckbox.getAttribute("data-state")).toBe("checked");
+
+    const unapprovedCheckbox = screen.getByRole("checkbox", {
+      name: /workspace\.apps\.scopes\.auth_challenge_respond/i,
+    });
+    expect(unapprovedCheckbox.hasAttribute("disabled")).toBe(true);
+
+    mockedRequest.mockResolvedValueOnce({
+      id: 11,
+      plugin_id: "telegram-bot",
+      delegated_scopes: ["mail:read", "mail:send", "mail:write"],
+    });
+    mockedRequest.mockResolvedValueOnce({
+      ...initialPayload,
+      apps: [
+        {
+          ...initialPayload.apps[0],
+          links: [
+            {
+              ...initialPayload.apps[0].links[0],
+              delegated_scopes: ["mail:read", "mail:send", "mail:write"],
+            },
+          ],
+        },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByText("page.webmail.connected_apps.permissions_save"),
+    );
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/connected-apps/links/11/scopes",
+        expect.objectContaining({
+          method: "PATCH",
+          body: {
+            delegated_scopes: ["mail:read", "mail:send", "mail:write"],
+          },
+        }),
+      );
+    });
+  });
 });

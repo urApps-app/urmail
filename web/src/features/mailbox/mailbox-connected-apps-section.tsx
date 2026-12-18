@@ -7,14 +7,39 @@ import {
   Plug,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Unlink,
 } from "lucide-react";
 import { ApiRequestError, getCSRFToken, request } from "@/lib/api/client";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "@/components/ui/toast";
 import { getMailboxToken, hasMailboxSession } from "./mailbox-api";
+
+const SCOPE_LABEL_KEYS: Record<string, string> = {
+  "mail:read": "workspace.apps.scopes.mail_read",
+  "mail:write": "workspace.apps.scopes.mail_write",
+  "mail:send": "workspace.apps.scopes.mail_send",
+  "ai:summarize": "workspace.apps.scopes.ai_summarize",
+  "auth:challenge:respond": "workspace.apps.scopes.auth_challenge_respond",
+  "contacts:read": "workspace.apps.scopes.contacts_read",
+  "contacts:write": "workspace.apps.scopes.contacts_write",
+  "calendar:read": "workspace.apps.scopes.calendar_read",
+  "calendar:write": "workspace.apps.scopes.calendar_write",
+  "tasks:read": "workspace.apps.scopes.tasks_read",
+  "tasks:write": "workspace.apps.scopes.tasks_write",
+  "notes:read": "workspace.apps.scopes.notes_read",
+  "notes:write": "workspace.apps.scopes.notes_write",
+  "source.mail:read": "workspace.apps.scopes.source_mail_read",
+  "source.mail:write": "workspace.apps.scopes.source_mail_write",
+  "source.mail:send": "workspace.apps.scopes.source_mail_send",
+};
+
+const SCOPE_DESC_KEYS: Record<string, string> = {
+  "mail:write": "page.webmail.connected_apps.scope_desc_mail_write",
+};
 
 export interface ConnectedAppLink {
   id: number | string;
@@ -40,6 +65,7 @@ export interface ConnectedAppPlugin {
   status?: string;
   content_policy?: string;
   delegated_scopes?: string[];
+  approved_scopes?: string[];
   links?: ConnectedAppLink[];
 }
 
@@ -168,6 +194,8 @@ export function MailboxConnectedAppsSection({
   const [bindTokens, setBindTokens] = useState<
     Record<string, ConnectedAppBindTokenResponse>
   >({});
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
+  const [draftScopes, setDraftScopes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const formatErr = useCallback(
@@ -203,14 +231,21 @@ export function MailboxConnectedAppsSection({
     void loadConnectedApps();
   }, [loadConnectedApps]);
 
-  const handleGenerateBindToken = async (pluginId: string) => {
+  const handleGenerateBindToken = async (
+    pluginId: string,
+    requestedScopes?: string[],
+  ) => {
     setBusyKey(`bind:${pluginId}`);
     setError(null);
     try {
+      const body =
+        requestedScopes && requestedScopes.length > 0
+          ? { delegated_scopes: requestedScopes }
+          : {};
       const res =
         await mailboxConnectedAppsRequest<ConnectedAppBindTokenResponse>(
           `/api/v1/mailbox/connected-apps/${encodeURIComponent(pluginId)}/bind-token`,
-          { method: "POST", body: {} },
+          { method: "POST", body },
         );
       setBindTokens((prev) => ({ ...prev, [pluginId]: res }));
       if (res.deep_link) {
@@ -221,6 +256,67 @@ export function MailboxConnectedAppsSection({
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleOpenScopeEditor = (link: ConnectedAppLink) => {
+    const key = String(link.id);
+    if (editingLinkId === key) {
+      setEditingLinkId(null);
+      setDraftScopes([]);
+      return;
+    }
+    setEditingLinkId(key);
+    setDraftScopes([...(link.delegated_scopes ?? [])]);
+  };
+
+  const handleToggleDraftScope = (scope: string, checked: boolean) => {
+    setDraftScopes((prev) => {
+      if (checked) {
+        return prev.includes(scope) ? prev : [...prev, scope];
+      }
+      return prev.filter((item) => item !== scope);
+    });
+  };
+
+  const handleSaveLinkScopes = async (
+    linkId: number | string,
+    orderedAllowed: string[],
+  ) => {
+    const nextScopes = orderedAllowed.filter((s) => draftScopes.includes(s));
+    setBusyKey(`scopes:${linkId}`);
+    setError(null);
+    try {
+      await mailboxConnectedAppsRequest(
+        `/api/v1/mailbox/connected-apps/links/${encodeURIComponent(String(linkId))}/scopes`,
+        {
+          method: "PATCH",
+          body: { delegated_scopes: nextScopes },
+        },
+      );
+      toast.success(t("page.webmail.connected_apps.permissions_saved"));
+      setEditingLinkId(null);
+      setDraftScopes([]);
+      await loadConnectedApps();
+    } catch (err: unknown) {
+      setError(
+        formatErr(err, "page.webmail.connected_apps.permissions_save_failed"),
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const formatScopeLabel = (scope: string): string => {
+    const key = SCOPE_LABEL_KEYS[scope];
+    if (!key) return scope;
+    return t(key, { defaultValue: scope });
+  };
+
+  const formatScopeDesc = (scope: string): string | null => {
+    const key = SCOPE_DESC_KEYS[scope];
+    if (!key) return null;
+    const text = t(key, { defaultValue: "" });
+    return text || null;
   };
 
   const handleUnbind = async (linkId: number | string) => {
@@ -330,6 +426,11 @@ export function MailboxConnectedAppsSection({
               const bindToken = bindTokens[pluginId];
               const bindBusy = busyKey === `bind:${pluginId}`;
               const scopes = plugin.delegated_scopes ?? [];
+              const approvedScopes =
+                plugin.approved_scopes !== undefined
+                  ? plugin.approved_scopes
+                  : scopes;
+              const approvedScopeSet = new Set(approvedScopes);
               const pluginDisabled = plugin.enabled === false;
               const copyValue = bindToken?.command || bindToken?.token || "";
               const localizedName = t(`plugin.${pluginId}.name`, {
@@ -382,7 +483,9 @@ export function MailboxConnectedAppsSection({
                       type="button"
                       size="sm"
                       disabled={pluginDisabled || busyKey !== null}
-                      onClick={() => void handleGenerateBindToken(pluginId)}
+                      onClick={() =>
+                        void handleGenerateBindToken(pluginId, approvedScopes)
+                      }
                     >
                       <Link2 className="h-3.5 w-3.5 mr-1.5" />
                       {bindBusy
@@ -422,18 +525,45 @@ export function MailboxConnectedAppsSection({
                   {pluginLinks.length > 0 && (
                     <div className="space-y-2 pt-1">
                       {pluginLinks.map((link) => {
+                        const linkKey = String(link.id);
                         const unbindBusy = busyKey === `unbind:${link.id}`;
+                        const saveBusy = busyKey === `scopes:${link.id}`;
+                        const isEditing = editingLinkId === linkKey;
                         const linkScopes = link.delegated_scopes ?? [];
+                        const hasMissingApprovedScope = approvedScopes.some(
+                          (scope) => !linkScopes.includes(scope),
+                        );
+                        const nextOrderedScopes = approvedScopes.filter((s) =>
+                          draftScopes.includes(s),
+                        );
+                        const currentOrderedScopes = approvedScopes.filter(
+                          (s) => linkScopes.includes(s),
+                        );
+                        const scopesChanged =
+                          nextOrderedScopes.length !==
+                            currentOrderedScopes.length ||
+                          nextOrderedScopes.some(
+                            (s, idx) => s !== currentOrderedScopes[idx],
+                          );
+                        const emptyDisallowed =
+                          scopes.length > 0 && nextOrderedScopes.length === 0;
                         return (
                           <div
-                            key={String(link.id)}
-                            className="space-y-1.5 rounded-lg bg-[var(--um-surface-subtle)] px-3 py-2"
+                            key={linkKey}
+                            className="space-y-2 rounded-lg bg-[var(--um-surface-subtle)] px-3 py-2.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <Badge variant="success">
                                   {t("page.webmail.connected_apps.bound")}
                                 </Badge>
+                                {hasMissingApprovedScope && (
+                                  <Badge variant="outline">
+                                    {t(
+                                      "page.webmail.connected_apps.new_scopes_available",
+                                    )}
+                                  </Badge>
+                                )}
                                 {link.external_subject && (
                                   <span className="font-mono text-[var(--um-ink)]">
                                     {link.external_subject}
@@ -446,21 +576,39 @@ export function MailboxConnectedAppsSection({
                                   </span>
                                 )}
                               </div>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-7 border-[var(--um-danger-border)] text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
-                                disabled={busyKey !== null}
-                                onClick={() => void handleUnbind(link.id)}
-                              >
-                                <Unlink className="h-3.5 w-3.5 mr-1.5" />
-                                {unbindBusy
-                                  ? t("state.loading")
-                                  : t("page.webmail.connected_apps.unbind")}
-                              </Button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {scopes.length > 0 && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={isEditing ? "secondary" : "outline"}
+                                    className="h-7 text-xs"
+                                    disabled={pluginDisabled || busyKey !== null}
+                                    onClick={() => handleOpenScopeEditor(link)}
+                                  >
+                                    <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
+                                    {t(
+                                      "page.webmail.connected_apps.manage_permissions",
+                                    )}
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 border-[var(--um-danger-border)] text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleUnbind(link.id)}
+                                >
+                                  <Unlink className="h-3.5 w-3.5 mr-1.5" />
+                                  {unbindBusy
+                                    ? t("state.loading")
+                                    : t("page.webmail.connected_apps.unbind")}
+                                </Button>
+                              </div>
                             </div>
-                            {linkScopes.length > 0 &&
+                            {!isEditing &&
+                              linkScopes.length > 0 &&
                               linkScopes.length !== scopes.length && (
                                 <div className="flex flex-wrap gap-1">
                                   {linkScopes.map((scope) => (
@@ -474,6 +622,116 @@ export function MailboxConnectedAppsSection({
                                   ))}
                                 </div>
                               )}
+                            {isEditing && (
+                              <div className="space-y-2.5 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] p-3">
+                                <div className="space-y-2">
+                                  {scopes.map((scope) => {
+                                    const approved =
+                                      approvedScopeSet.has(scope);
+                                    const checked =
+                                      approved && draftScopes.includes(scope);
+                                    const label = formatScopeLabel(scope);
+                                    const desc = formatScopeDesc(scope);
+                                    const checkboxId = `connected-app-scope-${linkKey}-${scope}`;
+                                    return (
+                                      <label
+                                        key={scope}
+                                        htmlFor={checkboxId}
+                                        className={
+                                          approved
+                                            ? "flex items-start gap-2.5 text-xs cursor-pointer"
+                                            : "flex items-start gap-2.5 text-xs opacity-60 cursor-not-allowed"
+                                        }
+                                      >
+                                        <Checkbox
+                                          id={checkboxId}
+                                          checked={checked}
+                                          disabled={
+                                            !approved || busyKey !== null
+                                          }
+                                          onCheckedChange={(state) =>
+                                            handleToggleDraftScope(
+                                              scope,
+                                              state === true,
+                                            )
+                                          }
+                                          className="mt-0.5"
+                                        />
+                                        <span className="min-w-0 flex-1 space-y-0.5">
+                                          <span className="flex flex-wrap items-center gap-1.5">
+                                            <span className="font-medium text-[var(--um-ink)]">
+                                              {label}
+                                            </span>
+                                            <code className="rounded bg-[var(--um-surface-subtle)] px-1 py-0.5 font-mono text-[10px] text-[var(--um-ink-muted)]">
+                                              {scope}
+                                            </code>
+                                            {!approved && (
+                                              <Badge
+                                                variant="secondary"
+                                                className="text-[10px]"
+                                              >
+                                                {t(
+                                                  "page.webmail.connected_apps.admin_approval_required",
+                                                )}
+                                              </Badge>
+                                            )}
+                                          </span>
+                                          {desc && (
+                                            <span className="block text-[11px] text-[var(--um-ink-muted)]">
+                                              {desc}
+                                            </span>
+                                          )}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                                {emptyDisallowed && (
+                                  <p className="text-[11px] text-[var(--um-danger-text)]">
+                                    {t(
+                                      "page.webmail.connected_apps.permissions_empty_hint",
+                                    )}
+                                  </p>
+                                )}
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 text-xs"
+                                    disabled={busyKey !== null}
+                                    onClick={() => {
+                                      setEditingLinkId(null);
+                                      setDraftScopes([]);
+                                    }}
+                                  >
+                                    {t("action.cancel")}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    disabled={
+                                      !scopesChanged ||
+                                      emptyDisallowed ||
+                                      busyKey !== null
+                                    }
+                                    onClick={() =>
+                                      void handleSaveLinkScopes(
+                                        link.id,
+                                        approvedScopes,
+                                      )
+                                    }
+                                  >
+                                    {saveBusy
+                                      ? t("state.loading")
+                                      : t(
+                                          "page.webmail.connected_apps.permissions_save",
+                                        )}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

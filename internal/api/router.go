@@ -669,6 +669,7 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxAuthed.GET("/connected-apps", mailboxConnectedApps.ListConnectedApps)
 			mailboxAuthed.POST("/connected-apps/:plugin_id/bind-token", mailboxConnectedApps.CreateBindToken)
+			mailboxAuthed.PATCH("/connected-apps/links/:id/scopes", mailboxConnectedApps.UpdateLinkScopes)
 			mailboxAuthed.DELETE("/connected-apps/links/:id", mailboxConnectedApps.RevokeLink)
 			// WEBMAIL-005 signature, display name, preferences, identities.
 			mailboxAuthed.GET("/settings", mailboxNative.GetSettings)

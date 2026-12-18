@@ -47,6 +47,7 @@ type connectedAppSummary struct {
 	Description     string               `json:"description,omitempty"`
 	ContentPolicy   string               `json:"content_policy,omitempty"`
 	DelegatedScopes []string             `json:"delegated_scopes"`
+	ApprovedScopes  []string             `json:"approved_scopes,omitempty"`
 	Links           []connectedAppLinkVM `json:"links"`
 }
 
@@ -114,7 +115,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	rows, err := h.PlatformPool.Pool.Query(ctx,
-		`SELECT id, COALESCE(NULLIF(active_version, ''), version), manifest, COALESCE(config_encrypted, '')
+		`SELECT id, COALESCE(NULLIF(active_version, ''), version), manifest, COALESCE(config_encrypted, ''), COALESCE(approved_scopes, '{}')
 		 FROM integration.plugins
 		 WHERE enabled = true
 		 ORDER BY id ASC`,
@@ -131,7 +132,8 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 	for rows.Next() {
 		var id, version, configEnc string
 		var manifestRaw []byte
-		if err := rows.Scan(&id, &version, &manifestRaw, &configEnc); err != nil {
+		var approved []string
+		if err := rows.Scan(&id, &version, &manifestRaw, &configEnc, &approved); err != nil {
 			authError(c, http.StatusInternalServerError, "DB_ERROR")
 			return
 		}
@@ -149,6 +151,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 		cfgMap := extractPluginConfigMap(h.ConfigPepper, configEnc)
 		policy := resolvePluginContentPolicy(manifest, cfgMap)
 		policyByID[id] = policy
+		approvedDelegated := intersectAllowedScopes(manifest.DelegatedScopes, approved)
 		apps = append(apps, connectedAppSummary{
 			PluginID:        id,
 			Name:            manifest.Name,
@@ -156,6 +159,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 			Description:     manifest.Description,
 			ContentPolicy:   policy,
 			DelegatedScopes: manifest.DelegatedScopes,
+			ApprovedScopes:  approvedDelegated,
 			Links:           []connectedAppLinkVM{},
 		})
 	}
@@ -541,4 +545,239 @@ func (h *MailboxConnectedAppsHandler) RevokeLink(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func intersectAllowedScopes(declared, approved []string) []string {
+	out := make([]string, 0, len(declared))
+	for _, s := range declared {
+		s = strings.TrimSpace(s)
+		if s != "" && slices.Contains(approved, s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func validateRequestedLinkScopes(declared, approved, requested []string) ([]string, bool) {
+	allowed := intersectAllowedScopes(declared, approved)
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, s := range allowed {
+		allowedSet[s] = struct{}{}
+	}
+	picked := make(map[string]struct{}, len(requested))
+	for _, raw := range requested {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if _, ok := allowedSet[s]; !ok {
+			return nil, false
+		}
+		picked[s] = struct{}{}
+	}
+	ordered := make([]string, 0, len(picked))
+	for _, s := range allowed {
+		if _, ok := picked[s]; ok {
+			ordered = append(ordered, s)
+		}
+	}
+	if len(declared) > 0 && len(ordered) == 0 {
+		return nil, false
+	}
+	return ordered, true
+}
+
+// UpdateLinkScopes updates the delegated_scopes of an active plugin account link
+// owned by the authenticated mailbox and synchronizes mailbox_plugin_grants so
+// the member can grant or revoke individual scopes directly from Connected Apps.
+func (h *MailboxConnectedAppsHandler) UpdateLinkScopes(c *gin.Context) {
+	session, ok := middleware.GetMailboxSession(c)
+	if !ok || session.TenantID <= 0 || session.MailboxID <= 0 {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	if h.AppPool == nil || h.PlatformPool == nil {
+		authError(c, http.StatusServiceUnavailable, "DB_UNAVAILABLE")
+		return
+	}
+	linkID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || linkID <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	var req struct {
+		DelegatedScopes []string `json:"delegated_scopes"`
+		Scopes          []string `json:"scopes"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	requested := req.DelegatedScopes
+	if requested == nil {
+		requested = req.Scopes
+	}
+	if requested == nil {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	ctx := c.Request.Context()
+	tx, err := h.AppPool.TenantTx(ctx, session.TenantID)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var pluginID string
+	err = tx.QueryRow(ctx,
+		`SELECT plugin_id
+		 FROM integration.plugin_account_links
+		 WHERE id = $1
+		   AND tenant_id = $2
+		   AND mailbox_id = $3
+		   AND revoked_at IS NULL
+		 FOR UPDATE`,
+		linkID, session.TenantID, session.MailboxID,
+	).Scan(&pluginID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		authError(c, http.StatusNotFound, "LINK_NOT_FOUND")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+
+	var approved []string
+	var manifestRaw []byte
+	err = h.PlatformPool.Pool.QueryRow(ctx,
+		`SELECT COALESCE(approved_scopes, '{}'), manifest FROM integration.plugins WHERE id = $1`,
+		pluginID,
+	).Scan(&approved, &manifestRaw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+
+	access := plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+	enabled, err := access.IsEnabled(ctx, plugin.AppPlugin, pluginID, session.TenantID, session.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	if !enabled {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
+		return
+	}
+
+	var manifest plugin.Manifest
+	_ = json.Unmarshal(manifestRaw, &manifest)
+	if manifest.ID == "" {
+		manifest.ID = pluginID
+	}
+	if !manifest.SupportsAccountLinking() {
+		authError(c, http.StatusBadRequest, "PLUGIN_ACCOUNT_LINKING_UNSUPPORTED")
+		return
+	}
+
+	nextScopes, valid := validateRequestedLinkScopes(manifest.DelegatedScopes, approved, requested)
+	if !valid {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.plugin_account_links
+		 SET delegated_scopes = $1
+		 WHERE id = $2
+		   AND tenant_id = $3
+		   AND mailbox_id = $4
+		   AND revoked_at IS NULL`,
+		nextScopes, linkID, session.TenantID, session.MailboxID,
+	); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+
+	// Recompute mailbox_plugin_grants.granted_scopes as the union of all active
+	// links' delegated_scopes for this (tenant, mailbox, plugin), ordered by the
+	// approved manifest scopes, so granting or revoking scopes takes effect
+	// immediately without requiring a separate re-bind or /workspace/apps grant.
+	linkScopeRows, err := tx.Query(ctx,
+		`SELECT COALESCE(delegated_scopes, '{}')
+		 FROM integration.plugin_account_links
+		 WHERE tenant_id = $1
+		   AND mailbox_id = $2
+		   AND plugin_id = $3
+		   AND revoked_at IS NULL`,
+		session.TenantID, session.MailboxID, pluginID,
+	)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	unionSet := make(map[string]struct{}, len(nextScopes))
+	for linkScopeRows.Next() {
+		var rowScopes []string
+		if err := linkScopeRows.Scan(&rowScopes); err != nil {
+			linkScopeRows.Close()
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return
+		}
+		for _, s := range rowScopes {
+			unionSet[strings.TrimSpace(s)] = struct{}{}
+		}
+	}
+	linkScopeRows.Close()
+	if err := linkScopeRows.Err(); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	grantScopes := make([]string, 0, len(unionSet))
+	for _, s := range intersectAllowedScopes(manifest.DelegatedScopes, approved) {
+		if _, ok := unionSet[s]; ok {
+			grantScopes = append(grantScopes, s)
+		}
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.mailbox_plugin_grants
+		     (tenant_id, mailbox_id, plugin_id, added_to_workspace, granted_scopes, granted_at, revoked_at, updated_at)
+		 VALUES ($1, $2, $3, true, $4, now(), NULL, now())
+		 ON CONFLICT (tenant_id, mailbox_id, plugin_id) DO UPDATE
+		 SET added_to_workspace = true,
+		     granted_scopes     = EXCLUDED.granted_scopes,
+		     granted_at         = now(),
+		     revoked_at         = NULL,
+		     updated_at         = now()`,
+		session.TenantID, session.MailboxID, pluginID, grantScopes,
+	); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+
+	recordPlatformAudit(c.Request.Context(), h.PlatformPool, c, session.TenantID, 0, "connected_app.link.scopes.update", "plugin", pluginID, gin.H{
+		"outcome":          "succeeded",
+		"mailbox_id":       session.MailboxID,
+		"link_id":          linkID,
+		"delegated_scopes": nextScopes,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"id":               linkID,
+		"plugin_id":        pluginID,
+		"delegated_scopes": nextScopes,
+	})
 }
