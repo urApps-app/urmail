@@ -181,10 +181,19 @@ function normalizeConnectedApps(
 
 export interface MailboxConnectedAppsSectionProps {
   hideHeader?: boolean;
+  /** Scope to a single plugin (used when embedded in that plugin's settings tab). */
+  pluginId?: string;
+  /** Render without outer card chrome so it fits cleanly inside an existing CardContent. */
+  embedded?: boolean;
+  /** Notify parent when links or delegated scopes change or are refreshed. */
+  onLinksChanged?: () => void;
 }
 
 export function MailboxConnectedAppsSection({
   hideHeader = false,
+  pluginId: filterPluginId,
+  embedded = false,
+  onLinksChanged,
 }: MailboxConnectedAppsSectionProps = {}) {
   const { t } = useTranslation();
   const [plugins, setPlugins] = useState<ConnectedAppPlugin[]>([]);
@@ -210,7 +219,7 @@ export function MailboxConnectedAppsSection({
   );
 
   const loadConnectedApps = useCallback(async () => {
-    if (!hasMailboxSession()) return;
+    if (!filterPluginId && !hasMailboxSession()) return;
     setLoading(true);
     setError(null);
     try {
@@ -225,7 +234,7 @@ export function MailboxConnectedAppsSection({
     } finally {
       setLoading(false);
     }
-  }, [formatErr]);
+  }, [filterPluginId, formatErr]);
 
   useEffect(() => {
     void loadConnectedApps();
@@ -297,6 +306,7 @@ export function MailboxConnectedAppsSection({
       setEditingLinkId(null);
       setDraftScopes([]);
       await loadConnectedApps();
+      onLinksChanged?.();
     } catch (err: unknown) {
       setError(
         formatErr(err, "page.webmail.connected_apps.permissions_save_failed"),
@@ -329,6 +339,7 @@ export function MailboxConnectedAppsSection({
       );
       toast.success(t("page.webmail.connected_apps.unbind_success"));
       await loadConnectedApps();
+      onLinksChanged?.();
     } catch (err: unknown) {
       setError(formatErr(err, "page.webmail.connected_apps.unbind_failed"));
     } finally {
@@ -370,14 +381,31 @@ export function MailboxConnectedAppsSection({
     }
   }
 
-  if (loading && plugins.length === 0 && links.length === 0) {
+  const visiblePlugins = filterPluginId
+    ? plugins.filter((p) => (p.plugin_id ?? p.id ?? "") === filterPluginId)
+    : plugins;
+  const visibleOrphanLinks = filterPluginId
+    ? orphanLinks.filter((l) => l.plugin_id === filterPluginId)
+    : orphanLinks;
+  const isSingleEmbedded = Boolean(embedded && filterPluginId);
+
+  if (
+    loading &&
+    visiblePlugins.length === 0 &&
+    visibleOrphanLinks.length === 0
+  ) {
     return (
       <p className="text-xs text-[var(--um-ink-muted)]">{t("state.loading")}</p>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      data-testid={
+        filterPluginId ? `connected-apps-embedded-${filterPluginId}` : undefined
+      }
+    >
       {error && (
         <p
           role="alert"
@@ -387,39 +415,49 @@ export function MailboxConnectedAppsSection({
         </p>
       )}
 
-      <div className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-5 shadow-[var(--um-shadow-card)]">
-        <div
-          className={
-            hideHeader
-              ? "flex items-center justify-end gap-2"
-              : "flex items-center justify-between gap-2"
-          }
-        >
-          {!hideHeader && (
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
-              <Plug className="h-4 w-4 text-[var(--um-ink-muted)]" />
-              {t("page.webmail.connected_apps.title")}
-            </h3>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={loading || busyKey !== null}
-            onClick={() => void loadConnectedApps()}
+      <div
+        className={
+          embedded
+            ? "space-y-3"
+            : "space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-5 shadow-[var(--um-shadow-card)]"
+        }
+      >
+        {(!isSingleEmbedded || visiblePlugins.length === 0) && (
+          <div
+            className={
+              hideHeader
+                ? "flex items-center justify-end gap-2"
+                : "flex items-center justify-between gap-2"
+            }
           >
-            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-            {t("page.webmail.connected_apps.refresh_status")}
-          </Button>
-        </div>
+            {!hideHeader && (
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+                <Plug className="h-4 w-4 text-[var(--um-ink-muted)]" />
+                {t("page.webmail.connected_apps.title")}
+              </h3>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={loading || busyKey !== null}
+              onClick={() => {
+                void loadConnectedApps().then(() => onLinksChanged?.());
+              }}
+            >
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              {t("page.webmail.connected_apps.refresh_status")}
+            </Button>
+          </div>
+        )}
 
-        {plugins.length === 0 && orphanLinks.length === 0 ? (
+        {visiblePlugins.length === 0 && visibleOrphanLinks.length === 0 ? (
           <p className="py-4 text-center text-xs text-[var(--um-ink-muted)]">
             {t("page.webmail.connected_apps.empty")}
           </p>
         ) : (
           <div className="divide-y divide-[var(--um-border)]">
-            {plugins.map((plugin) => {
+            {visiblePlugins.map((plugin) => {
               const pluginId = plugin.plugin_id ?? plugin.id ?? "";
               if (!pluginId) return null;
               const pluginLinks = linksByPluginId.get(pluginId) ?? [];
@@ -432,6 +470,8 @@ export function MailboxConnectedAppsSection({
                   : scopes;
               const approvedScopeSet = new Set(approvedScopes);
               const pluginDisabled = plugin.enabled === false;
+              const noApprovedScopes =
+                scopes.length > 0 && approvedScopes.length === 0;
               const copyValue = bindToken?.command || bindToken?.token || "";
               const localizedName = t(`plugin.${pluginId}.name`, {
                 defaultValue: plugin.name || pluginId,
@@ -443,22 +483,21 @@ export function MailboxConnectedAppsSection({
               return (
                 <div
                   key={pluginId}
-                  className="space-y-3 py-4 first:pt-1 last:pb-1"
+                  className={
+                    isSingleEmbedded
+                      ? "space-y-3"
+                      : "space-y-3 py-4 first:pt-1 last:pb-1"
+                  }
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">
-                          {localizedName}
+                    {isSingleEmbedded ? (
+                      <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1 text-xs text-[var(--um-ink-muted)]">
+                        <span>
+                          {t("page.webmail.connected_apps.content_policy")}:{" "}
+                          <span className="font-medium text-[var(--um-ink)]">
+                            {formatContentPolicy(plugin.content_policy)}
+                          </span>
                         </span>
-                        {plugin.version && (
-                          <Badge
-                            variant="outline"
-                            className="font-mono text-[11px]"
-                          >
-                            v{plugin.version}
-                          </Badge>
-                        )}
                         {pluginLinks.length > 0 && (
                           <Badge variant="success">
                             {t("page.webmail.connected_apps.bound_count", {
@@ -471,39 +510,103 @@ export function MailboxConnectedAppsSection({
                             {t("page.webmail.connected_apps.plugin_disabled")}
                           </Badge>
                         )}
+                        {noApprovedScopes && (
+                          <Badge variant="secondary">
+                            {t(
+                              "page.webmail.connected_apps.admin_approval_required",
+                            )}
+                          </Badge>
+                        )}
                       </div>
-                      {localizedDesc && (
-                        <p className="text-xs text-[var(--um-ink-muted)]">
-                          {localizedDesc}
-                        </p>
+                    ) : (
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">
+                            {localizedName}
+                          </span>
+                          {plugin.version && (
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-[11px]"
+                            >
+                              v{plugin.version}
+                            </Badge>
+                          )}
+                          {pluginLinks.length > 0 && (
+                            <Badge variant="success">
+                              {t("page.webmail.connected_apps.bound_count", {
+                                count: pluginLinks.length,
+                              })}
+                            </Badge>
+                          )}
+                          {pluginDisabled && (
+                            <Badge variant="secondary">
+                              {t("page.webmail.connected_apps.plugin_disabled")}
+                            </Badge>
+                          )}
+                          {noApprovedScopes && (
+                            <Badge variant="secondary">
+                              {t(
+                                "page.webmail.connected_apps.admin_approval_required",
+                              )}
+                            </Badge>
+                          )}
+                        </div>
+                        {localizedDesc && (
+                          <p className="text-xs text-[var(--um-ink-muted)]">
+                            {localizedDesc}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isSingleEmbedded && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={loading || busyKey !== null}
+                          onClick={() => {
+                            void loadConnectedApps().then(() =>
+                              onLinksChanged?.(),
+                            );
+                          }}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                          {t("page.webmail.connected_apps.refresh_status")}
+                        </Button>
                       )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={
+                          pluginDisabled || noApprovedScopes || busyKey !== null
+                        }
+                        onClick={() =>
+                          void handleGenerateBindToken(pluginId, approvedScopes)
+                        }
+                      >
+                        <Link2 className="h-3.5 w-3.5 mr-1.5" />
+                        {bindBusy
+                          ? t("state.loading")
+                          : pluginLinks.length > 0
+                            ? t("page.webmail.connected_apps.bind_new_account")
+                            : t("page.webmail.connected_apps.generate_token")}
+                      </Button>
                     </div>
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pluginDisabled || busyKey !== null}
-                      onClick={() =>
-                        void handleGenerateBindToken(pluginId, approvedScopes)
-                      }
-                    >
-                      <Link2 className="h-3.5 w-3.5 mr-1.5" />
-                      {bindBusy
-                        ? t("state.loading")
-                        : pluginLinks.length > 0
-                          ? t("page.webmail.connected_apps.bind_new_account")
-                          : t("page.webmail.connected_apps.generate_token")}
-                    </Button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-muted)]">
-                    <span>
-                      {t("page.webmail.connected_apps.content_policy")}:{" "}
-                      <span className="font-medium text-[var(--um-ink)]">
-                        {formatContentPolicy(plugin.content_policy)}
+                  {!isSingleEmbedded && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-muted)]">
+                      <span>
+                        {t("page.webmail.connected_apps.content_policy")}:{" "}
+                        <span className="font-medium text-[var(--um-ink)]">
+                          {formatContentPolicy(plugin.content_policy)}
+                        </span>
                       </span>
-                    </span>
-                  </div>
+                    </div>
+                  )}
 
                   {scopes.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -581,9 +684,13 @@ export function MailboxConnectedAppsSection({
                                   <Button
                                     type="button"
                                     size="sm"
-                                    variant={isEditing ? "secondary" : "outline"}
+                                    variant={
+                                      isEditing ? "secondary" : "outline"
+                                    }
                                     className="h-7 text-xs"
-                                    disabled={pluginDisabled || busyKey !== null}
+                                    disabled={
+                                      pluginDisabled || busyKey !== null
+                                    }
                                     onClick={() => handleOpenScopeEditor(link)}
                                   >
                                     <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
@@ -783,14 +890,14 @@ export function MailboxConnectedAppsSection({
               );
             })}
 
-            {orphanLinks.length > 0 && (
+            {visibleOrphanLinks.length > 0 && (
               <div className="space-y-2.5 pt-4">
                 <h4 className="text-xs font-medium text-[var(--um-ink-muted)] flex items-center gap-1.5">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {t("page.webmail.connected_apps.other_bound_title")}
                 </h4>
                 <div className="space-y-2">
-                  {orphanLinks.map((link) => {
+                  {visibleOrphanLinks.map((link) => {
                     const unbindBusy = busyKey === `unbind:${link.id}`;
                     const displayName = t(`plugin.${link.plugin_id}.name`, {
                       defaultValue: link.plugin_name || link.plugin_id,

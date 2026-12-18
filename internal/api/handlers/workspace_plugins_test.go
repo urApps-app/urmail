@@ -557,6 +557,7 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 
 func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	yes := true
 	catalog := &stubWorkspacePluginCatalogStore{
 		mailboxDomain: 10,
 		plugins: map[string]plugin.PluginRecord{
@@ -569,6 +570,7 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 					ID:                 "ext-app",
 					Name:               "Ext App",
 					Version:            "1.0.0",
+					AccountLinking:     &yes,
 					UserSettingsSchema: json.RawMessage(`{"type":"object"}`),
 					ConsoleMenus: []plugin.ConsoleMenuManifest{
 						{ID: "cm1", LabelKey: "k.cm1", Path: "/console/cm1"},
@@ -603,8 +605,8 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 		t.Fatalf("expected 1 app, got %d", len(resp.Apps))
 	}
 	app := resp.Apps[0]
-	if len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 {
-		t.Fatalf("expected user_settings_schema and console_menus in WorkspaceAppItem, got %+v", app)
+	if len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 || !app.AccountLinking {
+		t.Fatalf("expected user_settings_schema, console_menus, and account_linking in WorkspaceAppItem, got %+v", app)
 	}
 }
 

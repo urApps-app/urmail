@@ -45,6 +45,7 @@ type WorkspaceAppItem struct {
 	DelegatedScopes       []string                     `json:"delegated_scopes"`
 	GrantedScopes         []string                     `json:"granted_scopes"`
 	NeedsConsent          bool                         `json:"needs_consent"`
+	AccountLinking        bool                         `json:"account_linking,omitempty"`
 	SettingsTab           string                       `json:"settings_tab,omitempty"`
 	UserSettingsSchema    json.RawMessage              `json:"user_settings_schema,omitempty"`
 	RenderMode            string                       `json:"render_mode,omitempty"`
@@ -466,6 +467,7 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			DelegatedScopes:  delegated, AdminApprovalRequired: missing,
 			GrantedScopes:      grantedScopes,
 			NeedsConsent:       needsConsent,
+			AccountLinking:     rec.Manifest.SupportsAccountLinking(),
 			SettingsTab:        settingsTab,
 			UserSettingsSchema: rec.Manifest.UserSettingsSchema,
 			RenderMode:         renderMode,

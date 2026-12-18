@@ -54,6 +54,7 @@ import {
   PluginConsentDialog,
   type PluginConsentRequest,
 } from "@/features/workspace/apps/plugin-consent-dialog";
+import { MailboxConnectedAppsSection } from "@/features/mailbox/mailbox-connected-apps-section";
 
 const dangerSoft = wsBtnDangerOutline;
 
@@ -112,6 +113,7 @@ export interface PluginSchemaSettingsProps {
   pluginId: string;
   pluginName?: string;
   schema: Record<string, unknown>;
+  accountLinking?: boolean;
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
 }
 
@@ -349,6 +351,7 @@ export function PluginSchemaSettings({
   pluginId,
   pluginName,
   schema,
+  accountLinking = false,
   onAction,
 }: PluginSchemaSettingsProps) {
   const { t } = useTranslation();
@@ -1091,7 +1094,7 @@ export function PluginSchemaSettings({
       data-testid={`plugin-schema-settings-${pluginId}`}
       className="space-y-4"
     >
-      {statusPath && (
+      {(statusPath || accountLinking) && (
         <Card
           data-testid={`plugin-schema-status-${pluginId}`}
           className={vellumCard}
@@ -1110,125 +1113,144 @@ export function PluginSchemaSettings({
                   </CardDescription>
                 )}
               </div>
-              {statusQuery.isLoading ? (
-                <div className={cn(wsSkeleton, "h-5 w-20")} />
-              ) : (
-                <span
-                  className={isConfigured ? wsBadgeSuccess : wsBadgeNeutral}
-                  data-testid={`plugin-schema-status-badge-${pluginId}`}
-                >
-                  {isConfigured
-                    ? t("workspace.settings.plugin_status_configured", {
-                        defaultValue: "已配置运行中",
-                      })
-                    : t("workspace.settings.plugin_status_unconfigured", {
-                        defaultValue: "未配置",
-                      })}
-                </span>
-              )}
+              {statusPath &&
+                (statusQuery.isLoading ? (
+                  <div className={cn(wsSkeleton, "h-5 w-20")} />
+                ) : (
+                  <span
+                    className={isConfigured ? wsBadgeSuccess : wsBadgeNeutral}
+                    data-testid={`plugin-schema-status-badge-${pluginId}`}
+                  >
+                    {isConfigured
+                      ? t("workspace.settings.plugin_status_configured", {
+                          defaultValue: "已配置运行中",
+                        })
+                      : t("workspace.settings.plugin_status_unconfigured", {
+                          defaultValue: "未配置",
+                        })}
+                  </span>
+                ))}
             </div>
           </CardHeader>
-          {statusLinks.length > 0 && (
-            <CardContent className="space-y-2 pt-0">
-              <ul className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
-                {statusLinks.map((link, idx) => {
-                  const rawId = link.id ?? link.external_subject;
-                  const linkId =
-                    rawId !== undefined && rawId !== null ? String(rawId) : "";
-                  const rawUsername = link.username ?? link.external_username;
-                  const username =
-                    typeof rawUsername === "string" && rawUsername.trim()
-                      ? `@${rawUsername.trim().replace(/^@/, "")}`
-                      : "";
-                  const subjectId = link.external_subject ?? "";
-                  const fallbackIdLabel = linkId
-                    ? `${t("workspace.settings.plugin_status_title", {
-                        defaultValue: "Linked Account",
-                      })} #${linkId}`
-                    : `#${idx + 1}`;
-                  const displayLabel =
-                    username ||
-                    (typeof link.label === "string" && link.label.trim()) ||
-                    (typeof link.display_name === "string" &&
-                      link.display_name.trim()) ||
-                    (typeof link.name === "string" && link.name.trim()) ||
-                    subjectId ||
-                    fallbackIdLabel;
+          {accountLinking ? (
+            <CardContent className="border-t border-[var(--um-border)] px-5 pb-5 pt-4">
+              <MailboxConnectedAppsSection
+                pluginId={pluginId}
+                embedded
+                hideHeader
+                onLinksChanged={() => {
+                  invalidateSettingsAndStatus();
+                  dispatchPluginStateChanged(pluginId);
+                }}
+              />
+            </CardContent>
+          ) : (
+            statusLinks.length > 0 && (
+              <CardContent className="space-y-2 pt-0">
+                <ul className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
+                  {statusLinks.map((link, idx) => {
+                    const rawId = link.id ?? link.external_subject;
+                    const linkId =
+                      rawId !== undefined && rawId !== null
+                        ? String(rawId)
+                        : "";
+                    const rawUsername = link.username ?? link.external_username;
+                    const username =
+                      typeof rawUsername === "string" && rawUsername.trim()
+                        ? `@${rawUsername.trim().replace(/^@/, "")}`
+                        : "";
+                    const subjectId = link.external_subject ?? "";
+                    const fallbackIdLabel = linkId
+                      ? `${t("workspace.settings.plugin_status_title", {
+                          defaultValue: "Linked Account",
+                        })} #${linkId}`
+                      : `#${idx + 1}`;
+                    const displayLabel =
+                      username ||
+                      (typeof link.label === "string" && link.label.trim()) ||
+                      (typeof link.display_name === "string" &&
+                        link.display_name.trim()) ||
+                      (typeof link.name === "string" && link.name.trim()) ||
+                      subjectId ||
+                      fallbackIdLabel;
 
-                  return (
-                    <li
-                      key={linkId || idx}
-                      className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-[var(--um-ink)]">
-                          {displayLabel}
-                        </div>
-                        {username && subjectId && (
-                          <div className="truncate font-mono text-xs text-[var(--um-ink-muted)]">
-                            {subjectId}
+                    return (
+                      <li
+                        key={linkId || idx}
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-[var(--um-ink)]">
+                            {displayLabel}
                           </div>
-                        )}
-                      </div>
-                      {linkId &&
-                        (confirmUnlinkId === linkId ? (
-                          <div className="inline-flex items-center gap-1.5">
+                          {username && subjectId && (
+                            <div className="truncate font-mono text-xs text-[var(--um-ink-muted)]">
+                              {subjectId}
+                            </div>
+                          )}
+                        </div>
+                        {linkId &&
+                          (confirmUnlinkId === linkId ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="destructive"
+                                className={dangerSoft}
+                                disabled={unlinkingId === linkId}
+                                onClick={() => {
+                                  setConfirmUnlinkId(null);
+                                  void handleUnlink(linkId);
+                                }}
+                                data-testid={`plugin-schema-unlink-confirm-${linkId}`}
+                              >
+                                {unlinkingId === linkId ? (
+                                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                                )}
+                                {t("workspace.settings.plugin_confirm_unlink", {
+                                  defaultValue: "Confirm Unlink",
+                                })}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={unlinkingId === linkId}
+                                onClick={() => setConfirmUnlinkId(null)}
+                                data-testid={`plugin-schema-unlink-cancel-${linkId}`}
+                              >
+                                {t("common.cancel", {
+                                  defaultValue: "Cancel",
+                                })}
+                              </Button>
+                            </div>
+                          ) : (
                             <Button
                               type="button"
                               size="sm"
-                              variant="destructive"
-                              className={dangerSoft}
+                              variant="outline"
                               disabled={unlinkingId === linkId}
-                              onClick={() => {
-                                setConfirmUnlinkId(null);
-                                void handleUnlink(linkId);
-                              }}
-                              data-testid={`plugin-schema-unlink-confirm-${linkId}`}
+                              onClick={() => setConfirmUnlinkId(linkId)}
+                              data-testid={`plugin-schema-unlink-${linkId}`}
                             >
                               {unlinkingId === linkId ? (
                                 <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                               ) : (
                                 <Unlink className="mr-1.5 h-3.5 w-3.5" />
                               )}
-                              {t("workspace.settings.plugin_confirm_unlink", {
-                                defaultValue: "Confirm Unlink",
+                              {t("workspace.settings.plugin_unlink", {
+                                defaultValue: "Unlink",
                               })}
                             </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={unlinkingId === linkId}
-                              onClick={() => setConfirmUnlinkId(null)}
-                              data-testid={`plugin-schema-unlink-cancel-${linkId}`}
-                            >
-                              {t("common.cancel", { defaultValue: "Cancel" })}
-                            </Button>
-                          </div>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={unlinkingId === linkId}
-                            onClick={() => setConfirmUnlinkId(linkId)}
-                            data-testid={`plugin-schema-unlink-${linkId}`}
-                          >
-                            {unlinkingId === linkId ? (
-                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Unlink className="mr-1.5 h-3.5 w-3.5" />
-                            )}
-                            {t("workspace.settings.plugin_unlink", {
-                              defaultValue: "Unlink",
-                            })}
-                          </Button>
-                        ))}
-                    </li>
-                  );
-                })}
-              </ul>
-            </CardContent>
+                          ))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CardContent>
+            )
           )}
         </Card>
       )}

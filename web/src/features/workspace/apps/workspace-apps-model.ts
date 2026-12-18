@@ -17,6 +17,8 @@ export interface WorkspaceAppItem {
   connected?: boolean;
   added_to_workspace?: boolean;
   needs_consent?: boolean;
+  /** True when the plugin supports per-user external account linking & delegated scope management. */
+  account_linking?: boolean;
   /** Iframe entry (relative to the plugin UI root); absent for ESM plugins. */
   entry?: string;
   /**

@@ -756,6 +756,7 @@ export function WorkspaceSettingsPage() {
                     pluginId={activePluginApp.plugin_id}
                     pluginName={getLocalizedAppName(activePluginApp, t)}
                     schema={activePluginApp.user_settings_schema!}
+                    accountLinking={activePluginApp.account_linking}
                     onAction={handleFrameAction}
                   />
                 );

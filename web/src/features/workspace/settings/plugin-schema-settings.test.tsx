@@ -541,4 +541,51 @@ describe("PluginSchemaSettings", () => {
       );
     });
   });
+
+  it("embeds connected-apps account linking controls inside the status card when accountLinking is true", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/preferences") {
+        return { notify_new_mail: true };
+      }
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/status") {
+        return {
+          configured: true,
+          links: [{ id: 1, external_subject: "old" }],
+        };
+      }
+      return {};
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginSchemaSettings
+          pluginId="telegram-bot"
+          accountLinking
+          schema={{
+            type: "object",
+            "x-endpoint": "/preferences",
+            "x-status-endpoint": "/status",
+            properties: {
+              notify_new_mail: {
+                type: "boolean",
+                title: "Notify on new mail",
+              },
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId("plugin-schema-status-telegram-bot"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("connected-apps-embedded-telegram-bot"),
+    ).toBeTruthy();
+    // Legacy unlink-only status list must not be duplicated when accountLinking is embedded.
+    expect(screen.queryByTestId("plugin-schema-unlink-1")).toBeNull();
+  });
 });

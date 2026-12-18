@@ -216,4 +216,87 @@ describe("MailboxConnectedAppsSection", () => {
       );
     });
   });
+
+  it("filters to a single plugin in embedded mode and notifies onLinksChanged", async () => {
+    const onLinksChanged = vi.fn();
+    mockedRequest.mockResolvedValueOnce({
+      apps: [
+        {
+          plugin_id: "telegram-bot",
+          name: "Telegram Bot",
+          version: "4.6.3",
+          content_policy: "allow_send",
+          delegated_scopes: ["mail:read", "mail:send"],
+          approved_scopes: ["mail:read", "mail:send"],
+          links: [
+            {
+              id: 21,
+              plugin_id: "telegram-bot",
+              external_subject: "777001",
+              delegated_scopes: ["mail:read"],
+              created_at: "2026-12-18T10:00:00Z",
+            },
+          ],
+        },
+        {
+          plugin_id: "other-plugin",
+          name: "Other Plugin",
+          version: "1.0.0",
+          delegated_scopes: ["mail:read"],
+          approved_scopes: ["mail:read"],
+          links: [],
+        },
+      ],
+      links: [],
+    });
+
+    render(
+      <MailboxConnectedAppsSection
+        pluginId="telegram-bot"
+        embedded
+        hideHeader
+        onLinksChanged={onLinksChanged}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("connected-apps-embedded-telegram-bot"),
+      ).toBeTruthy();
+    });
+
+    expect(screen.getByText("777001")).toBeTruthy();
+    expect(screen.queryByText("Other Plugin")).toBeNull();
+    expect(
+      screen.getByText("page.webmail.connected_apps.bind_new_account"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("page.webmail.connected_apps.manage_permissions"),
+    ).toBeTruthy();
+
+    mockedRequest.mockResolvedValueOnce({ status: "ok" });
+    mockedRequest.mockResolvedValueOnce({
+      apps: [
+        {
+          plugin_id: "telegram-bot",
+          name: "Telegram Bot",
+          version: "4.6.3",
+          content_policy: "allow_send",
+          delegated_scopes: ["mail:read", "mail:send"],
+          approved_scopes: ["mail:read", "mail:send"],
+          links: [],
+        },
+      ],
+      links: [],
+    });
+
+    fireEvent.click(screen.getByText("page.webmail.connected_apps.unbind"));
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/connected-apps/links/21",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(onLinksChanged).toHaveBeenCalledTimes(1);
+    });
+  });
 });
