@@ -272,16 +272,13 @@ export function ShellQuickControls({
 
 export function ShellConsoleLink({
   variant,
-  onBeforeNavigate,
 }: {
   variant: "expanded" | "rail" | "sheet";
-  onBeforeNavigate?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
   const onClick = (e: ReactMouseEvent<HTMLAnchorElement>) => {
-    onBeforeNavigate?.();
     if (
       e.defaultPrevented ||
       e.button !== 0 ||
@@ -339,7 +336,7 @@ export function ShellConsoleLink({
   return (
     <Link
       to="/console"
-      onClick={onClick}
+      replace
       onMouseEnter={prefetchConsoleShell}
       onFocus={prefetchConsoleShell}
       className="flex min-h-11 items-center gap-2.5 rounded-[var(--um-radius-md)] border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] ws-press hover:bg-[var(--um-row-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"

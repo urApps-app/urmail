@@ -61,7 +61,7 @@ UPDATE mailbox_send_receipts SET lease_until=NULL,next_attempt_at=now()+make_int
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND claim_token=$4 AND status='accepted';
 
 -- name: PlatformDraftSendLocked :one
-SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND r.status IN('prepared','submitting','accepted','uncertain')) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND s.status IN('pending','preparing','submitting','uncertain','sent','held')) AS locked;
+SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND r.status IN('prepared','submitting','accepted','uncertain')) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND s.status IN('pending','preparing','review','submitting','uncertain','sent','held')) AS locked;
 
 -- name: PlatformAcknowledgeUncertainSend :execrows
 UPDATE mailbox_send_receipts SET draft_released=true,raw_secret='',smtp_secret='',updated_at=now()
@@ -76,7 +76,7 @@ WHERE NOT urmail_restore_quarantine_active() AND r.status='accepted' AND r.sent_
 AND NOT EXISTS(SELECT 1 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id WHERE m.tenant_id=r.tenant_id AND m.id=r.mailbox_id AND m.status='active' AND t.status='active' AND d.status='active' AND md5(m.password_hash)=r.smtp_password_version);
 
 -- name: PlatformDraftDeleteLocked :one
-SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND (r.status IN('prepared','submitting','uncertain') OR (r.status='accepted' AND r.sent_copy_state<>'complete'))) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND (s.status IN('pending','preparing','submitting','uncertain','held') OR (s.status='sent' AND s.sent_copy_state<>'complete'))) AS locked;
+SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND (r.status IN('prepared','submitting','uncertain') OR (r.status='accepted' AND r.sent_copy_state<>'complete'))) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND (s.status IN('pending','preparing','review','submitting','uncertain','held') OR (s.status='sent' AND s.sent_copy_state<>'complete'))) AS locked;
 
 -- name: PlatformGetSendReceiptsForDraft :many
 SELECT * FROM mailbox_send_receipts WHERE tenant_id=$1 AND mailbox_id=$2 AND draft_folder=$3 AND draft_uid=$4 AND draft_uidvalidity=$5 AND NOT draft_released AND status IN('prepared','submitting','accepted','uncertain') ORDER BY id DESC LIMIT 100;

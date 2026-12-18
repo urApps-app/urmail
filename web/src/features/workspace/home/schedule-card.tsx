@@ -16,6 +16,7 @@ import {
 
 export function makeScheduleWidget(input: {
   events: MailboxEvent[];
+  incomplete?: boolean;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
@@ -98,11 +99,16 @@ export function makeScheduleWidget(input: {
           linkTo="/workspace/calendar"
           linkLabel={t("workspace.home.view_all")}
         >
+          {input.incomplete && (
+            <p role="alert" className="text-xs text-[var(--um-danger-text)]">
+              {t("workspace.calendar.incomplete")}
+            </p>
+          )}
           {loading ? (
             <ListSkeleton rows={3} />
           ) : error ? (
             <SectionError testId="schedule-error" onRetry={onRetry} />
-          ) : items.length === 0 ? (
+          ) : items.length === 0 && !input.incomplete ? (
             <WidgetEmptyState
               icon={<Calendar className="h-5 w-5" />}
               title={t("workspace.home.empty_schedule")}
@@ -127,7 +133,7 @@ export function makeScheduleWidget(input: {
                   startMs < startOfTomorrow.getTime();
                 return (
                   <li
-                    key={ev.id}
+                    key={`${ev.id}:${ev.starts_at}`}
                     className="border-b border-[var(--um-border)] last:border-b-0"
                   >
                     <Link

@@ -371,6 +371,37 @@ func (q *Queries) ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]
 	return items, nil
 }
 
+const lockMailboxBatch = `-- name: LockMailboxBatch :many
+SELECT id FROM mailboxes
+WHERE tenant_id = $1 AND id = ANY($2::bigint[]) AND status <> 'deleted'
+ORDER BY id FOR UPDATE
+`
+
+type LockMailboxBatchParams struct {
+	TenantID   int64   `json:"tenant_id"`
+	MailboxIds []int64 `json:"mailbox_ids"`
+}
+
+func (q *Queries) LockMailboxBatch(ctx context.Context, arg LockMailboxBatchParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockMailboxBatch, arg.TenantID, arg.MailboxIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateMailboxPassword = `-- name: UpdateMailboxPassword :one
 UPDATE mailboxes
 SET password_hash = $3

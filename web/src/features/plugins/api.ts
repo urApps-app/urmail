@@ -254,21 +254,31 @@ export async function setPluginAutoUpdate(
 
 export async function getPluginConfig(
   pid: string,
+  signal?: AbortSignal,
 ): Promise<PluginConfigResponse> {
   return request<PluginConfigResponse>(
     `/api/open/v1/plugins/${encodeURIComponent(pid)}/config`,
-    { cache: "no-store" },
+    { cache: "no-store", signal },
   );
 }
 
 export async function savePluginConfig(
   pid: string,
   config: Record<string, unknown>,
-): Promise<void> {
-  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
-    method: "PUT",
-    body: config,
-  });
+  version: string,
+  intent?: "reset" | "clear",
+): Promise<PluginConfigResponse> {
+  return request<PluginConfigResponse>(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/config`,
+    {
+      method: "PUT",
+      body: config,
+      headers: {
+        "If-Match": version,
+        ...(intent ? { "X-UrMail-Config-Intent": intent } : {}),
+      },
+    },
+  );
 }
 
 export async function runPluginAction(

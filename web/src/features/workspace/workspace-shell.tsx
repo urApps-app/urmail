@@ -225,6 +225,8 @@ function WorkspaceShellDefault() {
   const tasksQuery = useQuery({
     queryKey: [...workspaceKeys.tasks(mailboxScope), "summary"],
     queryFn: () => taskSummary(),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: "always",
     staleTime: 30_000,
     retry: 1,
     enabled: queriesEnabled && builtinAccess.tasks,

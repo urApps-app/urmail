@@ -69,10 +69,12 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	RegisterMailboxSelectionRoutes(authRoutes, h, false)
 	authRoutes.POST("/scheduled-sends", h.CreateScheduledSend)
 	authRoutes.GET("/scheduled-sends", h.ListScheduledSends)
+	authRoutes.POST("/scheduled-sends/:id/review", h.ReviewScheduledSend)
 	authRoutes.DELETE("/scheduled-sends/:id", h.CancelScheduledSend)
 	server := httptest.NewServer(router)
 	defer server.Close()
 	token := ""
+	var proof string
 	request := func(method, path string, body any, key string) (int, []byte) {
 		t.Helper()
 		var encoded []byte
@@ -87,6 +89,9 @@ func TestMailboxNativeRuntime(t *testing.T) {
 			t.Fatal(e)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if proof != "" {
+			req.Header.Set(draftVersionHeader, proof)
+		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -98,6 +103,9 @@ func TestMailboxNativeRuntime(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if version := resp.Header.Get(draftVersionHeader); version != "" {
+			proof = version
+		}
 		raw, e := io.ReadAll(resp.Body)
 		if e != nil {
 			t.Fatal(e)
@@ -152,6 +160,10 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	sendAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	intention := map[string]any{"draft_uid": draft.UID, "draft_uidvalidity": draft.UIDValidity, "send_at": sendAt.Format(time.RFC3339)}
 	key := "native-runtime-request-0001"
+	t.Setenv("URMAIL_DOVECOT_MASTER_SECRET", "isolated-master-only")
+	h.WebScheduleGrants = true
+	savedVault := h.Vault
+	h.Vault = mailbox.NewMemoryVault()
 	status, raw = request(http.MethodPost, "/scheduled-sends", intention, key)
 	var scheduled struct {
 		ID     int64  `json:"id"`
@@ -180,12 +192,48 @@ func TestMailboxNativeRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A fresh worker with no memory credential vault proves durable seal recovery.
-	worker := mailboxschedule.NewWorker(mailboxschedule.Options{Pool: p, Secrets: box, Dialer: dialer, Submitter: submitter})
+	worker := mailboxschedule.NewWorker(mailboxschedule.Options{Pool: p, Secrets: box, Dialer: dialer, Submitter: submitter, Web: &mailboxschedule.WebTransport{IMAP: mailbox.MasterUserDialer{Addr: dialer.Addr, MasterUser: "urmail-master", MasterSecret: "isolated-master-only"}, SMTP: submitter}})
 	worked, err := worker.Step(ctx)
 	if err != nil || !worked {
 		t.Fatalf("worker worked=%v error=%v", worked, err)
 	}
 	var rowState, credential string
+	if err = p.QueryRow(ctx, "SELECT status,coalesce(last_error,'') FROM mailbox_scheduled_sends WHERE id=$1", scheduled.ID).Scan(&rowState, &credential); err != nil || rowState != "review" || credential != "SCHEDULE_BCC_REVIEW" {
+		t.Fatalf("expected Bcc review, got %s %s %v", rowState, credential, err)
+	}
+	reviewPath := fmt.Sprintf("/scheduled-sends/%d/review", scheduled.ID)
+	type preview struct {
+		Proof string
+		Old   []string `json:"old_bcc"`
+		Bcc   []string
+	}
+	var first, latest preview
+	status, raw = request(http.MethodPost, reviewPath, map[string]any{}, "")
+	if status != 200 || json.Unmarshal(raw, &first) != nil || len(first.Old) != 1 || len(first.Bcc) != 0 || first.Proof == "" {
+		t.Fatalf("expected previous and current Bcc, got %d", status)
+	}
+	identitySettings.ExpectedVersion = identityVersion
+	identitySettings.IdentityProfiles = frozenProfile
+	if _, err = h.SelfSettings.SaveSettings(ctx, identitySettings); err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(ticket string) int {
+		code, _ := request(http.MethodPost, reviewPath, map[string]any{"confirm": true, "proof": ticket, "send_at": sendAt.Format(time.RFC3339)}, "")
+		return code
+	}
+	if confirm(first.Proof) != 409 {
+		t.Fatal("stale recipient preview accepted")
+	}
+	status, raw = request(http.MethodPost, reviewPath, map[string]any{}, "")
+	if status != 200 || json.Unmarshal(raw, &latest) != nil || len(latest.Bcc) != 1 || confirm(latest.Proof) != 200 {
+		t.Fatalf("fresh web review failed: %d", status)
+	}
+	if _, err = p.Exec(ctx, "UPDATE mailbox_scheduled_sends SET next_attempt_at=now() WHERE id=$1", scheduled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err = worker.Step(ctx); err != nil || !worked {
+		t.Fatalf("master worker: %v %v", worked, err)
+	}
 	var original pgtype.Timestamptz
 	if err = p.QueryRow(ctx, `SELECT status,smtp_secret,send_at FROM mailbox_scheduled_sends WHERE tenant_id=$1 AND id=$2`, tenant, scheduled.ID).Scan(&rowState, &credential, &original); err != nil {
 		t.Fatal(err)
@@ -243,12 +291,8 @@ func TestMailboxNativeRuntime(t *testing.T) {
 	if status != http.StatusOK || !bytes.Contains(raw, []byte(`"status":"sent"`)) {
 		t.Fatal("terminal idempotency replay failed")
 	}
-	t.Log("PASS real HTTP folder read operation and scheduled Reply-To/Auto-BCC frozen before profile change")
-	identitySettings.ExpectedVersion = identityVersion
-	identitySettings.IdentityProfiles = frozenProfile
-	if _, err = h.SelfSettings.SaveSettings(ctx, identitySettings); err != nil {
-		t.Fatal(err)
-	}
+	t.Log("PASS real HTTP master scheduling without vault, Bcc review, stale proof refusal, single delivery and Sent copy")
+	h.Vault = savedVault
 	// Real immediate-send recovery shares the receipt key and never enters SMTP twice.
 	for _, loseAppendAck := range []bool{false, true} {
 		attemptKey := fmt.Sprintf("native-immediate-request-%t", loseAppendAck)

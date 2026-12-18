@@ -21,6 +21,8 @@ import (
 // ErrConflict rejects reuse of a request key with different content.
 var ErrConflict = errors.New("send request identity conflict")
 
+var errSuperseded = mailbox.ErrDraftChanged
+
 // ErrDraftLocked prevents another submission of an already submitted source.
 var ErrDraftLocked = errors.New("draft already submitted")
 
@@ -115,6 +117,13 @@ func (s Service) Prepare(ctx context.Context, tenant, mailbox int64, key, digest
 		}
 		if locked.Bool {
 			return existing, false, ErrDraftLocked
+		}
+		next, e := DraftSuccessor(ctx, q, tenant, mailbox, ref)
+		if e != nil {
+			return existing, false, e
+		}
+		if next != 0 {
+			return existing, false, errSuperseded
 		}
 		if s.ValidateDraft != nil {
 			if e := s.ValidateDraft(ctx, ref); e != nil {

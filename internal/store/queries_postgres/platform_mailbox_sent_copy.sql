@@ -13,11 +13,11 @@ WITH candidate AS (
  AND copy_pending_since>now()-interval '7 days' AND next_attempt_at<=now() AND (lease_until IS NULL OR lease_until<now())
  ORDER BY next_attempt_at,id FOR UPDATE SKIP LOCKED LIMIT 1
 )
-UPDATE mailbox_scheduled_sends s SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes',copy_attempts=copy_attempts+1
+UPDATE mailbox_scheduled_sends s SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes',manual_copy_lease=false,copy_attempts=copy_attempts+1
 FROM candidate c WHERE s.id=c.id RETURNING s.*;
 
 -- name: PlatformClaimOwnedScheduledSentCopy :one
-UPDATE mailbox_scheduled_sends SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes'
+UPDATE mailbox_scheduled_sends SET manual_copy_lease=true,claim_token=claim_token+1,lease_until=now()+interval '2 minutes'
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=sqlc.arg(tenant_id) AND mailbox_id=sqlc.arg(mailbox_id) AND id=sqlc.arg(id)
  AND status='sent' AND (sent_raw IS NOT NULL OR sent_raw_secret<>'') AND sent_copy_state IN('pending','unknown','held')
  AND (lease_until IS NULL OR lease_until<now()) RETURNING *;

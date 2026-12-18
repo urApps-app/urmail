@@ -218,12 +218,22 @@ function WorkspaceHomePageDefault() {
   const inboxFolderEnc = inboxFolder?.name_enc || "INBOX";
   const unreadMailCount = inboxFolder?.unseen ?? 0;
 
+  const partialSchedule = !!(
+    eventsQuery.data?.incomplete || eventsQuery.data?.next_cursor
+  );
   const sortedEvents = useMemo(() => {
     const raw = eventsQuery.data?.events ?? [];
-    return [...raw].sort(
-      (a, b) =>
-        new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
-    );
+    return raw
+      .flatMap(
+        (event) =>
+          event.instances?.map((instance) => ({ ...event, ...instance })) ?? [
+            event,
+          ],
+      )
+      .sort(
+        (a, b) =>
+          new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
+      );
   }, [eventsQuery.data]);
 
   const todayEventsCount = useMemo(() => {
@@ -274,7 +284,7 @@ function WorkspaceHomePageDefault() {
       makeKpiTodayEvents({
         count: todayEventsCount,
         loading: eventsQuery.isLoading,
-        error: eventsQuery.isError,
+        error: eventsQuery.isError || partialSchedule,
         t,
       }),
       makeKpiOpenTasks({
@@ -300,6 +310,7 @@ function WorkspaceHomePageDefault() {
       }),
       makeScheduleWidget({
         events: sortedEvents,
+        incomplete: partialSchedule,
         loading: eventsQuery.isLoading,
         error: eventsQuery.isError,
         onRetry: () => void refetchEvents(),
@@ -344,6 +355,7 @@ function WorkspaceHomePageDefault() {
       eventsQuery.isLoading,
       eventsQuery.isError,
       sortedEvents,
+      partialSchedule,
       startOfToday,
       startOfTomorrow,
       tasksQuery.isLoading,

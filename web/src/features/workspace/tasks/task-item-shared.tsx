@@ -40,27 +40,6 @@ export const STATUS_DOT_CLASS: Record<TaskStatus, string> = {
   archived: "bg-[var(--um-ink-disabled)]",
 };
 
-export function formatDueDate(iso?: string | null): string | null {
-  if (!iso) return null;
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
-  return match ? match[1] : iso;
-}
-
-function todayIso(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
-export function isOverdue(
-  dueLabel: string | null,
-  status: TaskStatus,
-): boolean {
-  if (!dueLabel || status === "done" || status === "archived") return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(dueLabel) && dueLabel < todayIso();
-}
-
 /** Animated checkmark path paired with `.ws-check-draw` stroke drawing. */
 export function TaskCheckMark({ animate = false }: { animate?: boolean }) {
   return (

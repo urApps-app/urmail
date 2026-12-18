@@ -1,3 +1,4 @@
+import { usePluginConfig } from "@/features/plugins/use-plugin-config";
 import {
   WorkspaceAIAdminPanel,
   type WorkspaceAIPolicy,
@@ -277,14 +278,21 @@ export function PluginsSection() {
 
   // Generic JSON Schema plugin config dialog
   const [configPlugin, setConfigPlugin] = useState<PluginRecord | null>(null);
-  const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
-  const [configSecrets, setConfigSecrets] = useState<Record<string, boolean>>(
-    {},
+  const config = usePluginConfig(
+    configPlugin ? getPluginId(configPlugin) : "",
+    canWritePlugins,
   );
-  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
-  const [configDecryptionResetRequired, setConfigDecryptionResetRequired] =
-    useState(false);
-  const [savingConfig, setSavingConfig] = useState(false);
+  const configDecryptionResetRequired = config.reset;
+  const closeConfig = () => {
+    if (config.allowDiscard()) setConfigPlugin(null);
+  };
+  const {
+    draft: configDraft,
+    change: setConfigDraft,
+    secrets: configSecrets,
+    error: configLoadError,
+  } = config;
+
   const [visibilityPlugin, setVisibilityPlugin] = useState<PluginRecord | null>(
     null,
   );
@@ -603,52 +611,16 @@ export function PluginsSection() {
     setStepUpAction({ kind: "enable", plugin });
   };
 
-  const openConfigDialog = async (plugin: PluginRecord) => {
-    const pid = getPluginId(plugin);
-    setConfigPlugin(plugin);
-    setConfigDraft(plugin.config ?? {});
-    setConfigSecrets({});
-    setConfigLoadError(null);
-    setConfigDecryptionResetRequired(false);
-    try {
-      const res = await request<{
-        config?: Record<string, unknown>;
-        configured_secrets?: Record<string, boolean>;
-        decryption_reset_required?: boolean;
-      }>(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
-        cache: "no-store",
-      });
-      if (res.config) {
-        setConfigDraft(res.config);
-      }
-      setConfigSecrets(res.configured_secrets ?? {});
-      if (res.decryption_reset_required) {
-        setConfigDecryptionResetRequired(true);
-      }
-    } catch (err: unknown) {
-      setConfigLoadError(
-        errorMessage(err) || t("page.open_platform.plugins.config_load_error"),
-      );
-    }
-  };
-
+  const openConfigDialog = (plugin: PluginRecord) => setConfigPlugin(plugin);
   const handleSavePluginConfig = async (e: FormEvent) => {
     e.preventDefault();
-    if (!configPlugin) return;
-    setSavingConfig(true);
     try {
-      const pid = getPluginId(configPlugin);
-      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
-        method: "PUT",
-        body: configDraft,
-      });
+      if (!(await config.save())) return;
       setConfigPlugin(null);
       toast.success(t("page.open_platform.plugins.config_saved"));
       await loadPlugins();
-    } catch (err: unknown) {
+    } catch (err) {
       toast.error(errorMessage(err));
-    } finally {
-      setSavingConfig(false);
     }
   };
 
@@ -2088,7 +2060,7 @@ export function PluginsSection() {
       <Dialog
         open={Boolean(configPlugin)}
         onOpenChange={(open) => {
-          if (!open) setConfigPlugin(null);
+          if (!open) closeConfig();
         }}
       >
         {(() => {
@@ -2111,6 +2083,11 @@ export function PluginsSection() {
                 className="space-y-4"
               >
                 {configLoadError && (
+                  <Button type="button" onClick={config.reload}>
+                    {t("console.config.retry")}
+                  </Button>
+                )}
+                {configLoadError && (
                   <div
                     role="alert"
                     className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
@@ -2132,24 +2109,31 @@ export function PluginsSection() {
                     </span>
                   </div>
                 )}
-                <JsonSchemaForm
-                  schema={configPlugin?.manifest?.config_schema}
-                  value={configDraft}
-                  configuredFields={configSecrets}
-                  i18nPrefix={
-                    configPlugin ? `plugin.${configPid}.config` : undefined
-                  }
-                  onChange={setConfigDraft}
-                />
+                {config.ready && (
+                  <fieldset
+                    disabled={!canWritePlugins || config.saving}
+                    className="min-w-0"
+                  >
+                    <JsonSchemaForm
+                      schema={configPlugin?.manifest?.config_schema}
+                      value={configDraft}
+                      configuredFields={configSecrets}
+                      i18nPrefix={
+                        configPlugin ? `plugin.${configPid}.config` : undefined
+                      }
+                      onChange={setConfigDraft}
+                    />
+                  </fieldset>
+                )}
                 <DialogFooter>
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setConfigPlugin(null)}
+                    onClick={() => closeConfig()}
                   >
                     {t("action.cancel")}
                   </Button>
-                  <Button type="submit" disabled={savingConfig}>
+                  <Button type="submit" disabled={!config.canSave}>
                     {t("action.save")}
                   </Button>
                 </DialogFooter>

@@ -1,3 +1,5 @@
+import { formatH23DateTime } from "@/lib/format-h23";
+import { localZone, taskDeadline } from "./deadline";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -59,7 +61,9 @@ export interface TaskFormValues {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
-  due_at: string;
+  due_at?: string;
+  due_date?: string;
+  due_timezone?: string;
   assignee_email: string;
   scope_type: TaskScopeType;
   source_folder?: string | null;
@@ -80,11 +84,10 @@ export interface TaskDrawerProps {
 
 export type TaskDialogProps = TaskDrawerProps;
 
-function toDateInputValue(iso?: string | null): string {
-  if (!iso) return "";
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
-  return match ? match[1] : "";
-}
+const zones =
+  (
+    Intl as typeof Intl & { supportedValuesOf?: (arg: "timeZone") => string[] }
+  ).supportedValuesOf?.("timeZone") ?? [];
 
 export function TaskDrawer({
   open,
@@ -103,6 +106,9 @@ export function TaskDrawer({
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [priority, setPriority] = useState<TaskPriority>("medium");
+  const [zone, setZone] = useState(localZone);
+  const [convert, setConvert] = useState(false);
+  const precise = !!editingTask?.due_at && !editingTask.due_date;
   const [dueAt, setDueAt] = useState("");
   const [assigneeEmail, setAssigneeEmail] = useState("");
   const [scopeId, setScopeId] = useState<number>();
@@ -135,6 +141,10 @@ export function TaskDrawer({
   useEffect(() => {
     if (!open) return;
     setValidationError(null);
+    setZone(
+      editingTask?.due_timezone || initialPrefill?.due_timezone || localZone(),
+    );
+    setConvert(false);
     setScopeId(editingTask?.scope_id ?? initialPrefill?.scope_id ?? undefined);
     setAssigneeChanged(!editingTask);
     if (editingTask) {
@@ -142,7 +152,7 @@ export function TaskDrawer({
       setDescription(editingTask.description ?? "");
       setStatus(editingTask.status);
       setPriority(editingTask.priority);
-      setDueAt(toDateInputValue(editingTask.due_at));
+      setDueAt(taskDeadline(editingTask).date);
       setAssigneeEmail(editingTask.assignee_email ?? "");
       setScopeType(editingTask.scope_type);
       setSourceSubject(editingTask.source_subject ?? null);
@@ -153,7 +163,9 @@ export function TaskDrawer({
       setDescription(initialPrefill?.description ?? "");
       setStatus(initialPrefill?.status ?? "todo");
       setPriority(initialPrefill?.priority ?? "medium");
-      setDueAt(initialPrefill?.due_at ?? "");
+      setDueAt(
+        initialPrefill?.due_date ?? initialPrefill?.due_at?.slice(0, 10) ?? "",
+      );
       setAssigneeEmail(initialPrefill?.assignee_email ?? "");
       setScopeType(initialPrefill?.scope_type ?? "personal");
       setSourceSubject(initialPrefill?.source_subject ?? null);
@@ -185,16 +197,29 @@ export function TaskDrawer({
       setValidationError(t("workspace.tasks.validation.invalid_assignee"));
       return;
     }
+    const changed = precise
+      ? convert
+      : dueAt !== (editingTask?.due_date ?? "") ||
+        (!!dueAt && zone !== (editingTask?.due_timezone ?? localZone()));
+    if (changed && dueAt) {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: zone });
+      } catch {
+        setValidationError(t("workspace.tasks.invalid_deadline"));
+        return;
+      }
+    }
     await onSubmit({
       scope_id: scopeId,
       assignee_mailbox_id: id ?? undefined,
       assigneeChanged,
-      dueChanged: dueAt !== toDateInputValue(editingTask?.due_at),
+      dueChanged: changed,
       title: trimmed,
       description: description.trim(),
       status,
       priority,
-      due_at: dueAt ? `${dueAt}T23:59:59Z` : "",
+      due_date: dueAt || undefined,
+      due_timezone: dueAt ? zone : undefined,
       assignee_email: assigneeEmail.trim(),
       scope_type: scopeType,
       source_folder: sourceFolder,
@@ -423,14 +448,74 @@ export function TaskDrawer({
                     <Label htmlFor="task-due-input" className={DRAWER_LABEL}>
                       {t("workspace.tasks.field.due_date")}
                     </Label>
+                    {precise && (
+                      <>
+                        <p className="text-xs text-[var(--um-ink-secondary)]">
+                          {t("workspace.tasks.exact_deadline")} ·{" "}
+                          {formatH23DateTime(editingTask!.due_at!)} (
+                          {localZone()})
+                        </p>
+                        <label className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={convert}
+                            onChange={(event) =>
+                              setConvert(event.target.checked)
+                            }
+                          />
+                          {t("workspace.tasks.convert_deadline")}
+                        </label>
+                      </>
+                    )}
                     <Input
                       id="task-due-input"
                       data-testid="task-due-input"
                       type="date"
+                      disabled={precise && !convert}
                       value={dueAt}
                       onChange={(e) => setDueAt(e.target.value)}
                       className={cn(DRAWER_INPUT, "tabular-nums")}
                     />
+                    {!!dueAt && (!precise || convert) && (
+                      <>
+                        <Label
+                          htmlFor="task-zone-input"
+                          className={DRAWER_LABEL}
+                        >
+                          {t("workspace.tasks.deadline_zone")}
+                        </Label>
+                        <Input
+                          id="task-zone-input"
+                          className={DRAWER_INPUT}
+                          list="task-zone-options"
+                          value={zone}
+                          onChange={(event) =>
+                            setZone(event.target.value.trim())
+                          }
+                          required
+                        />
+                        <datalist id="task-zone-options">
+                          {[...new Set(["UTC", localZone(), ...zones])].map(
+                            (item) => (
+                              <option key={item} value={item} />
+                            ),
+                          )}
+                        </datalist>
+                      </>
+                    )}
+                    {precise && convert && (
+                      <p
+                        role="status"
+                        className="text-xs text-[var(--um-ink-secondary)]"
+                      >
+                        {dueAt
+                          ? t("workspace.tasks.deadline_preview", {
+                              zone,
+                              date: dueAt,
+                            })
+                          : t("workspace.tasks.deadline_remove")}
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">

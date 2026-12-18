@@ -82,8 +82,8 @@ func (f *fakeStore) PlatformRequeueMailboxScheduledSend(_ context.Context, p sto
 	f.requeued = true
 	return f.row, nil
 }
-func (*fakeStore) CreateAuditLog(context.Context, store.CreateAuditLogParams) (store.AuditLogs, error) {
-	return store.AuditLogs{}, nil
+func (*fakeStore) PlatformDrainScheduledAudit(context.Context) (int64, error) {
+	return 0, nil
 }
 
 type fakeIMAP struct {

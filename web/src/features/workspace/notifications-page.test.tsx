@@ -253,18 +253,21 @@ it("marks all unread notifications as read and hides button when none are unread
 
   await waitFor(() => {
     expect(mailboxRequest).toHaveBeenCalledWith(
-      "/api/v1/workspace/notifications/11/read",
-      { method: "PATCH" },
-    );
-    expect(mailboxRequest).toHaveBeenCalledWith(
-      "/api/v1/workspace/notifications/12/read",
-      { method: "PATCH" },
+      "/api/v1/workspace/notifications/read-all",
+      {
+        method: "PATCH",
+        body: {
+          through_id: 13,
+          operation_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        },
+      },
     );
   });
-  expect(mailboxRequest).not.toHaveBeenCalledWith(
-    "/api/v1/workspace/notifications/13/read",
-    { method: "PATCH" },
-  );
+  expect(
+    vi
+      .mocked(mailboxRequest)
+      .mock.calls.filter(([, opts]) => opts?.method === "PATCH"),
+  ).toHaveLength(1);
 });
 
 it("resolves bare core notification type keys and non-prefixed source_app values", async () => {

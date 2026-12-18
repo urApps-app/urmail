@@ -447,9 +447,27 @@ type backupRunView struct {
 	Bytes        int64      `json:"bytes"`
 	DurationMs   int64      `json:"duration_ms"`
 	Error        string     `json:"error"`
-	ManifestName string     `json:"manifest_name"`
-	OffsiteURI   string     `json:"offsite_uri"`
 	OffsiteState string     `json:"offsite_state"`
+}
+
+// Do not return command output, local paths, credentials or destination
+// URIs, including those stored by earlier versions of the recorder.
+func backupRunReason(state, raw string) string {
+	text := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case text == "" && state != backupauto.StateFailed:
+		return ""
+	case strings.Contains(text, "timeout"), strings.Contains(text, "timed out"), strings.Contains(text, "deadline exceeded"):
+		return "timeout"
+	case strings.Contains(text, "no space left"), strings.Contains(text, "disk full"), strings.Contains(text, "quota exceeded"):
+		return "storage"
+	case strings.Contains(text, "access denied"), strings.Contains(text, "permission denied"), strings.Contains(text, "unauthorized"):
+		return "denied"
+	case strings.Contains(text, "connection refused"), strings.Contains(text, "no such host"), strings.Contains(text, "network is unreachable"):
+		return "network"
+	default:
+		return "other"
+	}
 }
 
 // ListRuns returns the latest 25 backup runs from PostgreSQL.
@@ -487,9 +505,7 @@ func (h *BackupOffsiteAdminHandler) ListRuns(c *gin.Context) {
 			FinishedAt:   finishedAt,
 			Bytes:        r.Bytes,
 			DurationMs:   r.DurationMs,
-			Error:        r.Error,
-			ManifestName: r.ManifestName,
-			OffsiteURI:   r.OffsiteUri,
+			Error:        backupRunReason(r.State, r.Error),
 			OffsiteState: r.OffsiteState,
 		})
 	}

@@ -1,3 +1,4 @@
+import { useConsoleTriggers } from "@/hooks/use-console-modal-focus";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -67,6 +68,7 @@ interface ConsoleThemeOverview {
 }
 
 export function ConsoleLayout({ children }: ConsoleLayoutProps) {
+  useConsoleTriggers();
   return (
     <ConsoleProvider>
       <ConsoleLayoutInner>{children}</ConsoleLayoutInner>

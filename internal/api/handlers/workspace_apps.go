@@ -157,6 +157,8 @@ type createTaskRequest struct {
 	Status            string     `json:"status"`
 	Priority          string     `json:"priority"`
 	DueAt             *time.Time `json:"due_at"`
+	DueDate           *string    `json:"due_date"`
+	DueTimezone       *string    `json:"due_timezone"`
 	Position          int        `json:"position"`
 	ScopeType         string     `json:"scope_type"`
 	ScopeID           *int64     `json:"scope_id"`
@@ -169,6 +171,8 @@ type createTaskFromEmailRequest struct {
 	Description       string     `json:"description"`
 	Priority          string     `json:"priority"`
 	DueAt             *time.Time `json:"due_at"`
+	DueDate           *string    `json:"due_date"`
+	DueTimezone       *string    `json:"due_timezone"`
 	ScopeType         string     `json:"scope_type"`
 	ScopeID           *int64     `json:"scope_id"`
 	AssigneeMailboxID *int64     `json:"assignee_mailbox_id"`
@@ -186,6 +190,8 @@ type updateTaskRequest struct {
 	Status            *string    `json:"status"`
 	Priority          *string    `json:"priority"`
 	DueAt             *time.Time `json:"due_at"`
+	DueDate           *string    `json:"due_date"`
+	DueTimezone       *string    `json:"due_timezone"`
 	ClearDueAt        bool       `json:"clear_due_at"`
 	Position          *int       `json:"position"`
 	AssigneeMailboxID *int64     `json:"assignee_mailbox_id"`
@@ -275,9 +281,10 @@ func (h *WorkspaceAppsHandler) CreateTask(c *gin.Context) {
 		Status:            req.Status,
 		Priority:          req.Priority,
 		DueAt:             req.DueAt,
-		Position:          req.Position,
-		ScopeType:         req.ScopeType,
-		ScopeID:           req.ScopeID,
+		DueDate:           req.DueDate, DueTimezone: req.DueTimezone,
+		Position:  req.Position,
+		ScopeType: req.ScopeType,
+		ScopeID:   req.ScopeID,
 	})
 	if err != nil {
 		writeWorkspaceError(c, err)
@@ -318,11 +325,12 @@ func (h *WorkspaceAppsHandler) CreateTaskFromEmail(c *gin.Context) {
 		Description:       req.Description,
 		Priority:          req.Priority,
 		DueAt:             req.DueAt,
-		ScopeType:         req.ScopeType,
-		ScopeID:           req.ScopeID,
-		SourceFolder:      req.SourceFolder,
-		SourceMessageUID:  req.SourceMessageUID,
-		SourceSubject:     req.SourceSubject,
+		DueDate:           req.DueDate, DueTimezone: req.DueTimezone,
+		ScopeType:        req.ScopeType,
+		ScopeID:          req.ScopeID,
+		SourceFolder:     req.SourceFolder,
+		SourceMessageUID: req.SourceMessageUID,
+		SourceSubject:    req.SourceSubject,
 	})
 	if err != nil {
 		writeWorkspaceError(c, err)
@@ -362,11 +370,12 @@ func (h *WorkspaceAppsHandler) UpdateTask(c *gin.Context) {
 		return
 	}
 	task, err := svc.UpdateTask(c.Request.Context(), sess.TenantID, sess.MailboxID, taskID, workspace.UpdateTaskInput{ScopeType: req.ScopeType, ScopeID: req.ScopeID, ExpectedUpdatedAt: req.ExpectedUpdatedAt,
-		Title:             req.Title,
-		Description:       req.Description,
-		Status:            req.Status,
-		Priority:          req.Priority,
-		DueAt:             req.DueAt,
+		Title:       req.Title,
+		Description: req.Description,
+		Status:      req.Status,
+		Priority:    req.Priority,
+		DueAt:       req.DueAt,
+		DueDate:     req.DueDate, DueTimezone: req.DueTimezone,
 		ClearDueAt:        req.ClearDueAt,
 		Position:          req.Position,
 		AssigneeMailboxID: req.AssigneeMailboxID,

@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SiteDetailPage } from "./site-detail-page";
@@ -97,6 +103,21 @@ function stubSiteFetch() {
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (url.endsWith("/dns-probe")) {
+      return Response.json({
+        matched_credential: {
+          id: 17,
+          provider: "cloudflare",
+          name: "DNS QA",
+          zone_id: "zone-1",
+          zone_name: "example.com",
+        },
+        proxy_allowed: true,
+        desired_records: [],
+      });
+    }
+    if (url.endsWith("/dns-check"))
+      return Response.json({ health_status: "healthy", checks: [] });
     if (url.includes("/dns") || url.includes("/credentials")) {
       return new Response(JSON.stringify({ credentials: [] }), {
         status: 200,
@@ -148,6 +169,27 @@ describe("SiteDetailPage", () => {
     expect(screen.getByRole("tab", { name: "日志与指令" })).toBeTruthy();
   });
 
+  it("offers the detected credential without a write or a second request pair", async () => {
+    const fetchMock = stubSiteFetch();
+    render(
+      <MemoryRouter initialEntries={["/console/sites/7?tab=dns"]}>
+        <Routes>
+          <Route path="/console/sites/:id" element={<SiteDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const apply = await screen.findByRole("button", {
+      name: "site_workbench.dns_apply_match",
+    });
+    expect(screen.queryByText("有未保存更改")).toBeNull();
+    fireEvent.click(apply);
+    await screen.findByText("有未保存更改");
+    await screen.findByRole("button", { name: "site_workbench.dns_sync_btn" });
+    const paths = fetchMock.mock.calls.map(([path]) => String(path));
+    for (const endpoint of ["/dns-probe", "/dns-check"])
+      expect(paths.filter((path) => path.endsWith(endpoint))).toHaveLength(1);
+    expect(paths.filter((path) => path.endsWith("/dns-sync"))).toHaveLength(0);
+  });
   it("deep-links ?tab=files, ?tab=dns, and ?tab=waf into their grouped sections", async () => {
     stubSiteFetch();
 

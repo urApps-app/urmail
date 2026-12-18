@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Download,
   RefreshCw,
-  Settings2,
   ShieldCheck,
   Store,
 } from "lucide-react";
@@ -255,14 +253,6 @@ export function PluginsCatalogPage() {
               defaultValue: "同步目录",
             })}
           </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/console/plugins/sources">
-              <Settings2 className="h-4 w-4 mr-1.5" />
-              {t("page.plugins.manage_sources", {
-                defaultValue: "Manage Sources",
-              })}
-            </Link>
-          </Button>
         </div>
       }
     >
@@ -343,15 +333,6 @@ export function PluginsCatalogPage() {
           description={t("page.plugins.catalog_empty_desc", {
             defaultValue: "Try adjusting your search or sync a catalog source.",
           })}
-          action={
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/console/plugins/sources">
-                {t("page.plugins.manage_sources", {
-                  defaultValue: "Manage Sources",
-                })}
-              </Link>
-            </Button>
-          }
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

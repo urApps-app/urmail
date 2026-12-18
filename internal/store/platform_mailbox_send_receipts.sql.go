@@ -331,7 +331,7 @@ func (q *Queries) PlatformDeferSendCopy(ctx context.Context, arg PlatformDeferSe
 }
 
 const platformDraftDeleteLocked = `-- name: PlatformDraftDeleteLocked :one
-SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND (r.status IN('prepared','submitting','uncertain') OR (r.status='accepted' AND r.sent_copy_state<>'complete'))) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND (s.status IN('pending','preparing','submitting','uncertain','held') OR (s.status='sent' AND s.sent_copy_state<>'complete'))) AS locked
+SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND (r.status IN('prepared','submitting','uncertain') OR (r.status='accepted' AND r.sent_copy_state<>'complete'))) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND (s.status IN('pending','preparing','review','submitting','uncertain','held') OR (s.status='sent' AND s.sent_copy_state<>'complete'))) AS locked
 `
 
 type PlatformDraftDeleteLockedParams struct {
@@ -356,7 +356,7 @@ func (q *Queries) PlatformDraftDeleteLocked(ctx context.Context, arg PlatformDra
 }
 
 const platformDraftSendLocked = `-- name: PlatformDraftSendLocked :one
-SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND r.status IN('prepared','submitting','accepted','uncertain')) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND s.status IN('pending','preparing','submitting','uncertain','sent','held')) AS locked
+SELECT EXISTS(SELECT 1 FROM mailbox_send_receipts r WHERE r.tenant_id=$1 AND r.mailbox_id=$2 AND r.draft_folder=$3 AND r.draft_uid=$4 AND r.draft_uidvalidity=$5 AND NOT r.draft_released AND r.status IN('prepared','submitting','accepted','uncertain')) OR EXISTS(SELECT 1 FROM mailbox_scheduled_sends s WHERE s.tenant_id=$1 AND s.mailbox_id=$2 AND s.draft_folder=$3 AND s.draft_uid=$4 AND s.draft_uidvalidity=$5 AND s.status IN('pending','preparing','review','submitting','uncertain','sent','held')) AS locked
 `
 
 type PlatformDraftSendLockedParams struct {

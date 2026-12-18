@@ -192,6 +192,7 @@ func (h *MailboxNativeHandler) mutateFolder(c *gin.Context, remove bool) {
 }
 
 type mailboxTransferRequest struct {
+	DraftEdit   bool     `json:"draft_edit,omitempty"`
 	UIDs        []uint32 `json:"uids"`
 	To          string   `json:"to"`
 	UIDValidity uint32   `json:"uid_validity"`
@@ -256,6 +257,16 @@ func (h *MailboxNativeHandler) transferMessages(c *gin.Context, operation string
 	if err != nil {
 		authError(c, 502, "IMAP_UNAVAILABLE")
 		return
+	}
+	if req.DraftEdit {
+		resolved, roleErr := resolveExistingDrafts(folders)
+		if roleErr != nil || operation != "trash" || len(req.UIDs) != 1 || folder != resolved {
+			authError(c, 409, "DRAFT_CHANGED")
+			return
+		}
+		if !h.verifyDraftVersion(c, session, folder, req.UIDs[0], req.UIDValidity) {
+			return
+		}
 	}
 	destination := req.To
 	switch operation {

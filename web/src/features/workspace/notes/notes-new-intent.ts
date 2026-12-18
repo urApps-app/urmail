@@ -1,29 +1,24 @@
-/**
- * In-app intent token for the `?new=1` notes deep link.
- *
- * In-app entry points (workspace home, command palette) record the intent
- * when the member actually clicks their "new note" action. The notes page
- * then honors `?new=1` only for that click. A bare cross-site or attacker
- * link that merely navigates the member to `/workspace/notes?new=1` has no
- * token and can no longer trigger the auto-create POST.
- * (F-5da20a7e1b)
- */
-const NOTES_NEW_INTENT_KEY = "urmail.notes.new_intent";
+import { getMailboxAddress } from "@/features/mailbox/mailbox-api";
 
-export function markNotesNewIntent(): void {
-  try {
-    sessionStorage.setItem(NOTES_NEW_INTENT_KEY, "1");
-  } catch {
-    // Storage unavailable: the deep link will not auto-create.
-  }
+// Keep the capability in this document only. A copied URL, history replay,
+// stale sessionStorage flag or reload must never create a note.
+let intent: { id: string; mailbox: string } | undefined;
+
+export function markNotesNewIntent() {
+  intent = {
+    id: crypto.randomUUID(),
+    mailbox: (getMailboxAddress() || "").toLowerCase(),
+  };
+  return { newNoteIntent: intent.id };
 }
 
-export function consumeNotesNewIntent(): boolean {
-  try {
-    if (sessionStorage.getItem(NOTES_NEW_INTENT_KEY) !== "1") return false;
-    sessionStorage.removeItem(NOTES_NEW_INTENT_KEY);
-    return true;
-  } catch {
-    return false;
-  }
+export function consumeNotesNewIntent(
+  state: unknown,
+  mailbox: string,
+): boolean {
+  const id = (state as { newNoteIntent?: unknown } | null)?.newNoteIntent;
+  if (!intent || id !== intent.id) return false;
+  const current = intent;
+  intent = undefined;
+  return current.mailbox === mailbox;
 }

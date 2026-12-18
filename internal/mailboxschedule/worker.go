@@ -3,11 +3,10 @@ package mailboxschedule
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,11 +41,12 @@ type Store interface {
 	PlatformBeginMailboxScheduledSendSubmission(context.Context, store.PlatformBeginMailboxScheduledSendSubmissionParams) (store.MailboxScheduledSends, error)
 	PlatformFinishMailboxScheduledSend(context.Context, store.PlatformFinishMailboxScheduledSendParams) (store.MailboxScheduledSends, error)
 	PlatformRequeueMailboxScheduledSend(context.Context, store.PlatformRequeueMailboxScheduledSendParams) (store.MailboxScheduledSends, error)
-	CreateAuditLog(context.Context, store.CreateAuditLogParams) (store.AuditLogs, error)
+	PlatformDrainScheduledAudit(context.Context) (int64, error)
 }
 
 // Options configures the process-local poller; durable state lives in PG.
 type Options struct {
+	Web       *WebTransport
 	Pool      *db.Pool
 	Store     Store
 	Secrets   SecretBox
@@ -90,6 +90,29 @@ func (w *Worker) enabled() bool {
 	return w != nil && w.opts.Store != nil && w.opts.Secrets != nil && w.opts.Dialer != nil && w.opts.Submitter != nil
 }
 
+// drainAudit runs independently of submission and IMAP work. The database
+// retains every unpublished receipt until the audit insert commits.
+func (w *Worker) drainAudit(ctx context.Context) {
+	ticker := time.NewTicker(w.opts.Interval)
+	defer ticker.Stop()
+	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	for ctx.Err() == nil {
+		batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+		n, err := w.opts.Store.PlatformDrainScheduledAudit(batch)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			w.opts.Logger.Warn("publish scheduled audit receipts", zap.Error(err))
+		} else if n == 100 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // Run polls until the caller cancels its context.
 func (w *Worker) Run(ctx context.Context) {
 	if !w.enabled() {
@@ -97,6 +120,12 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(w.opts.Interval)
 	defer ticker.Stop()
+	auditDone := make(chan struct{})
+	go func() {
+		defer close(auditDone)
+		w.drainAudit(ctx)
+	}()
+	defer func() { <-auditDone }()
 	var nextCleanup time.Time
 	for {
 		if reaper, ok := w.opts.Store.(interface{ PlatformReapDeliveryUploads(context.Context) error }); ok && !time.Now().Before(nextCleanup) {
@@ -162,7 +191,7 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 		if err != nil {
 			return true, deferSentCopy(taskCtx, w.opts.Store, copyRow, err)
 		}
-		client, err := w.opts.Dialer.Dial(taskCtx, address, credential.Password)
+		client, err := w.dial(taskCtx, copyRow, address, credential)
 		if err != nil {
 			return true, deferSentCopy(taskCtx, w.opts.Store, copyRow, err)
 		}
@@ -205,19 +234,31 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
 	}
 	credential, err := openCredential(w.opts.Secrets, row.SmtpSecret)
-	password := credential.Password
-	if err != nil || strings.TrimSpace(password) == "" {
+	web := credential.Grant != nil
+	if err != nil || (!web && strings.TrimSpace(credential.Password) == "") {
 		return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
 	}
 	address, err := w.opts.Store.PlatformGetMailboxScheduledSendAddress(ctx, store.PlatformGetMailboxScheduledSendAddressParams{TenantID: row.TenantID, MailboxID: row.MailboxID})
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_MAILBOX_UNAVAILABLE")
 	}
-	client, err := w.opts.Dialer.Dial(ctx, address, password)
+	if web && (w.opts.Pool == nil || w.opts.Web == nil || !credential.Grant.matches(row, address)) {
+		return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
+	}
+	client, err := w.dial(ctx, row, address, credential)
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_IMAP_UNAVAILABLE")
 	}
 	defer func() { _ = client.Close() }()
+	if web {
+		folders, e := client.ListFolders(ctx)
+		if e != nil {
+			return w.retry(ctx, row, "preparing", "SCHEDULE_IMAP_UNAVAILABLE")
+		}
+		if mailbox.ResolveDraftsFolder(folders) != row.DraftFolder {
+			return w.finish(ctx, row, "preparing", "failed", "DRAFT_CHANGED")
+		}
+	}
 	validity, err := client.FolderUIDValidity(ctx, row.DraftFolder)
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_IMAP_UNAVAILABLE")
@@ -249,6 +290,17 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 		}
 		if allowed != 1 {
 			return w.finish(ctx, row, "preparing", "failed", "MAILBOX_FROM_NOT_AUTHORIZED")
+		}
+	}
+	var settingsVersion int32
+	if web {
+		latest := credential.Identity
+		latest.AutoBcc, settingsVersion, err = CurrentAutoBcc(ctx, db.Queries(w.opts.Pool), row.TenantID, row.MailboxID, latest.Address)
+		if err != nil {
+			return w.retry(ctx, row, "preparing", "SCHEDULE_POLICY_UNAVAILABLE")
+		}
+		if !slices.Equal(EffectiveBcc(latest, outgoing), EffectiveBcc(credential.Identity, outgoing)) {
+			return w.pause(ctx, row, "SCHEDULE_BCC_REVIEW")
 		}
 	}
 	if credential.Identity.Address != "" {
@@ -306,13 +358,16 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	// Freeze the bytes and claim the SMTP boundary in one CAS. A crash or
 	// temporary authorization failure before this point must leave a first
 	// submission eligible for the latest compose policy on the next attempt.
-	if _, err = w.opts.Store.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: row.ClaimToken, RawSecret: row.SentRawSecret}); err != nil {
+	if _, err = w.opts.Store.PlatformBeginMailboxScheduledSendSubmission(ctx, store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: row.ID, ClaimToken: row.ClaimToken, RawSecret: row.SentRawSecret, WebGrant: web, WebSender: credential.Identity.Address, SettingsVersion: settingsVersion}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			if web {
+				return w.retry(ctx, row, "preparing", "SCHEDULE_POLICY_UNAVAILABLE")
+			}
 			return nil
 		}
 		return err
 	}
-	_, err = w.opts.Submitter.Send(ctx, address, password, outgoing)
+	err = w.submit(ctx, row, address, credential, outgoing)
 	if err != nil {
 		if errors.Is(err, mailbox.ErrSubmitUncertain) || !errors.Is(err, mailbox.ErrSubmitFailed) {
 			return w.finish(ctx, row, "submitting", "uncertain", "SCHEDULE_DELIVERY_UNCERTAIN")
@@ -328,7 +383,6 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	if err != nil {
 		return err
 	}
-	w.audit(finalCtx, accepted, "mailbox.scheduled_send.sent", "SENT_COPY_PENDING")
 	if w.opts.Vault != nil {
 		w.opts.Vault.DeleteSchedule(row.ID)
 	}
@@ -347,7 +401,6 @@ func (w *Worker) finish(ctx context.Context, row store.MailboxScheduledSends, ex
 	if w.opts.Vault != nil {
 		w.opts.Vault.DeleteSchedule(row.ID)
 	}
-	w.audit(finalCtx, row, "mailbox.scheduled_send."+status, code)
 	return nil
 }
 
@@ -364,18 +417,7 @@ func (w *Worker) retry(ctx context.Context, row store.MailboxScheduledSends, exp
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	if err == nil {
-		w.audit(finalCtx, row, "mailbox.scheduled_send.retry", code)
-	}
 	return err
-}
-
-func (w *Worker) audit(ctx context.Context, row store.MailboxScheduledSends, action, code string) {
-	raw, _ := json.Marshal(map[string]any{"actor_type": "system", "mailbox_id": row.MailboxID, "schedule_id": row.ID, "result_code": code})
-	_, err := w.opts.Store.CreateAuditLog(ctx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: row.TenantID, Valid: true}, Action: action, TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: fmt.Sprintf("%d", row.ID), Valid: true}, Detail: raw})
-	if err != nil {
-		w.opts.Logger.Warn("scheduled send audit", zap.String("action", action))
-	}
 }
 
 func (w *Worker) copyAuthority(row store.MailboxScheduledSends) func(context.Context) error {

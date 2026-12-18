@@ -1221,7 +1221,11 @@ paths:
             type: string
       responses:
         "200":
-          description: Masked plugin configuration
+          description: Masked plugin configuration with config_version and an optional decryption_reset_required flag.
+          headers:
+            ETag:
+              description: Strong version for the next conditional replacement. Keep the quotes intact.
+              schema: { type: string }
     put:
       operationId: updatePluginConfig
       summary: Save encrypted plugin configuration (platform admin)
@@ -1232,9 +1236,32 @@ paths:
           required: true
           schema:
             type: string
+        - name: If-Match
+          in: header
+          required: true
+          description: Exact ETag from the most recent successful GET. Wildcards are rejected.
+          schema: { type: string }
+        - name: X-UrMail-Config-Intent
+          in: header
+          description: Use clear to remove ordinary settings or reset to recover unreadable configuration with re-entered secrets.
+          schema: { type: string, enum: [clear, reset] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
       responses:
         "200":
-          description: Updated masked plugin configuration
+          description: Updated masked configuration with the new config_version.
+          headers:
+            ETag:
+              schema: { type: string }
+        "409":
+          description: Explicit clear or reset intent required.
+        "412":
+          description: Stale configuration. Review the current state before submitting again.
+        "428":
+          description: The required If-Match header was absent.
 
   /plugins/{id}/status:
     get:

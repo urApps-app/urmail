@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import {
   ChangeEvent,
   useCallback,
@@ -46,25 +48,11 @@ import {
 function hasAnyDraft(res: AppearanceSettingsResponse | null): boolean {
   if (!res) return false;
   const { settings, theme_options } = res;
-  if (
-    settings.draft_theme_id &&
-    settings.draft_theme_id !== settings.theme_id
-  ) {
-    return true;
-  }
-  if (
-    settings.identity_draft &&
-    Object.keys(settings.identity_draft).length > 0
-  ) {
-    return true;
-  }
-  if (
-    theme_options.options_draft &&
-    Object.keys(theme_options.options_draft).length > 0
-  ) {
-    return true;
-  }
-  return false;
+  return (
+    settings.draft_theme_id != null ||
+    settings.identity_draft != null ||
+    theme_options.options_draft != null
+  );
 }
 
 function mergeIdentity(
@@ -140,14 +128,6 @@ export function CustomizerPage() {
     () => consoleDomain?.selectedDomainId ?? null,
   );
 
-  useEffect(() => {
-    const next = consoleDomain?.selectedDomainId ?? null;
-    setSelectedDomainId(next);
-    if (!userOverrodeScopeRef.current && next != null) {
-      setScope("domain");
-    }
-  }, [consoleDomain?.selectedDomainId]);
-
   const domains = useMemo<DomainSummary[]>(() => {
     const raw = consoleDomain?.domains ?? [];
     const visible =
@@ -169,12 +149,52 @@ export function CustomizerPage() {
   const [identityDraft, setIdentityDraft] = useState<SiteIdentity>({});
   const [optionsDraft, setOptionsDraft] = useState<ThemeOptionsPayload>({});
 
-  const [isDirty, setIsDirty] = useState(false);
+  const [previewOnly, setPreviewOnly] = useState(false);
+  const savedIdentity =
+    settingsRes?.settings.identity_draft ??
+    settingsRes?.settings.identity ??
+    {};
+  const savedOptions =
+    settingsRes?.theme_options.options_draft ??
+    settingsRes?.theme_options.options ??
+    {};
+  const snapshot = (value: unknown) =>
+    JSON.stringify(value, (_key, v) => (v === "" ? undefined : v));
+  const isDirty =
+    !!settingsRes &&
+    snapshot([identityDraft, optionsDraft]) !==
+      snapshot([savedIdentity, savedOptions]);
+  const leaveMessage = t("console.changes.leave");
+  useUnsavedChanges(isDirty, leaveMessage);
+  const loadID = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const canSwitch = useCallback(
+    () =>
+      !saving &&
+      !publishing &&
+      !uploadingField &&
+      (!isDirty || window.confirm(leaveMessage)),
+    [isDirty, saving, publishing, uploadingField, leaveMessage],
+  );
+  const globalDomain = consoleDomain?.selectedDomainId ?? null;
+  const previousDomain = useRef(globalDomain);
+  useEffect(() => {
+    if (previousDomain.current === globalDomain) return;
+    previousDomain.current = globalDomain;
+    if (globalDomain === selectedDomainId) return;
+    if ((scope === "domain" || !userOverrodeScopeRef.current) && !canSwitch()) {
+      consoleDomain?.setSelectedDomainId(selectedDomainId);
+      return;
+    }
+    setSelectedDomainId(globalDomain);
+    if (!userOverrodeScopeRef.current && globalDomain != null)
+      setScope("domain");
+  }, [canSwitch, consoleDomain, globalDomain, scope, selectedDomainId]);
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     identity: true,
@@ -206,6 +226,11 @@ export function CustomizerPage() {
 
   const loadSettings = useCallback(
     async (targetScope: AppearanceScope, domainId: number | null) => {
+      const id = ++loadID.current;
+      setSettingsRes(null);
+      setIdentityDraft({});
+      setOptionsDraft({});
+      setActiveThemeTokens(undefined);
       if (targetScope === "domain" && !domainId) {
         setLoading(false);
         return;
@@ -214,6 +239,7 @@ export function CustomizerPage() {
       setLoadError(null);
       try {
         const res = await getAppearanceSettings(targetScope, domainId);
+        if (id !== loadID.current) return;
         setSettingsRes(res);
         setIdentityDraft(
           res.settings.identity_draft ?? res.settings.identity ?? {},
@@ -231,19 +257,23 @@ export function CustomizerPage() {
         } else {
           setActiveThemeTokens(undefined);
         }
-        setIsDirty(false);
       } catch (err) {
-        setLoadError(errorMessageRef.current(err));
+        if (id === loadID.current) setLoadError(errorMessageRef.current(err));
       } finally {
-        setLoading(false);
+        if (id === loadID.current) setLoading(false);
       }
     },
     [],
   );
 
+  const targetID = scope === "domain" ? selectedDomainId : null;
   useEffect(() => {
-    void loadSettings(scope, selectedDomainId);
-  }, [loadSettings, scope, selectedDomainId]);
+    void loadSettings(scope, targetID);
+    const active = loadID;
+    return () => {
+      active.current++;
+    };
+  }, [loadSettings, scope, targetID]);
 
   const effectiveIdentity = useMemo(() => {
     if (scope === "domain") {
@@ -330,7 +360,6 @@ export function CustomizerPage() {
     value: SiteIdentity[K],
   ) => {
     setIdentityDraft((prev) => ({ ...prev, [key]: value }));
-    setIsDirty(true);
   };
 
   const updateOptionsField = <K extends keyof ThemeOptionsPayload>(
@@ -338,7 +367,6 @@ export function CustomizerPage() {
     value: ThemeOptionsPayload[K],
   ) => {
     setOptionsDraft((prev) => ({ ...prev, [key]: value }));
-    setIsDirty(true);
   };
 
   const handleUploadAsset = async (
@@ -374,7 +402,6 @@ export function CustomizerPage() {
           },
         }));
       }
-      setIsDirty(true);
       toast({
         variant: "success",
         title: t("appearance.customizer.asset_uploaded", {
@@ -396,13 +423,17 @@ export function CustomizerPage() {
 
   const domainSelectionMissing = scope === "domain" && selectedDomainId == null;
 
-  const handleSaveDraft = async (): Promise<number | undefined> => {
+  const handleSaveDraft = async (): Promise<
+    AppearanceSettingsRecord | undefined
+  > => {
+    if (!settingsRes || saving || publishing) return;
     if (scope === "domain" && selectedDomainId == null) return undefined;
     setSaving(true);
     try {
       const savedRes = await saveAppearanceDraft({
         scope,
         domain_id: scope === "domain" ? selectedDomainId : null,
+        expected_updated_at: settingsRes.settings.updated_at,
         theme_id: BUILTIN_DEFAULT_THEME_ID,
         identity_draft: identityDraft,
         options_draft: currentOptions(optionsDraft),
@@ -418,7 +449,13 @@ export function CustomizerPage() {
         savedRes && typeof savedRes === "object" && "theme_options" in savedRes
           ? savedRes.theme_options
           : undefined;
-      setIsDirty(false);
+      setIdentityDraft(
+        savedSettings.identity_draft ?? savedSettings.identity ?? {},
+      );
+      if (savedThemeOptions)
+        setOptionsDraft(
+          savedThemeOptions.options_draft ?? savedThemeOptions.options ?? {},
+        );
       setSettingsRes((prev) =>
         prev
           ? {
@@ -436,7 +473,7 @@ export function CustomizerPage() {
           defaultValue: "Draft saved",
         }),
       });
-      return savedSettings.revision;
+      return savedSettings;
     } catch (err) {
       toast({
         variant: "destructive",
@@ -451,11 +488,9 @@ export function CustomizerPage() {
     }
   };
 
-  const executePublish = async (revisionOverride?: number) => {
+  const executePublish = async (baseline: AppearanceSettingsRecord) => {
     setPublishing(true);
     try {
-      const expectedRevision =
-        revisionOverride ?? settingsRes?.settings.revision;
       // Publishing a theme that carries code needs step-up; the backend
       // answers 403 STEP_UP_REQUIRED and we re-verify once, then retry.
       await withStepUp(
@@ -463,7 +498,8 @@ export function CustomizerPage() {
           publishAppearance({
             scope,
             domain_id: scope === "domain" ? selectedDomainId : null,
-            expected_revision: expectedRevision,
+            expected_revision: baseline.revision,
+            expected_updated_at: baseline.updated_at,
             step_up_token: token,
           }),
         {
@@ -499,7 +535,8 @@ export function CustomizerPage() {
 
   const handlePublishClick = async () => {
     if (scope === "domain" && selectedDomainId == null) return;
-    let nextRevision = settingsRes?.settings.revision;
+    if (!settingsRes || saving || publishing) return;
+    let nextRevision = settingsRes.settings;
     if (isDirty) {
       const savedRevision = await handleSaveDraft();
       if (savedRevision === undefined) {
@@ -512,9 +549,18 @@ export function CustomizerPage() {
   };
 
   const handleDiscardDraft = async () => {
+    if (!settingsRes || saving || publishing) return;
+    if (isDirty) {
+      if (!window.confirm(leaveMessage)) return;
+      setIdentityDraft(savedIdentity);
+      setOptionsDraft(savedOptions);
+      return;
+    }
+    if (!window.confirm(t("appearance.customizer.delete_confirm"))) return;
     setSaving(true);
     try {
       await discardAppearanceDraft({
+        expected_updated_at: settingsRes.settings.updated_at,
         scope,
         domain_id: scope === "domain" ? selectedDomainId : null,
       });
@@ -547,7 +593,6 @@ export function CustomizerPage() {
       }
       return next;
     });
-    setIsDirty(true);
   };
 
   const handleResetOptionField = (key: keyof ThemeOptionsPayload) => {
@@ -557,7 +602,6 @@ export function CustomizerPage() {
       delete next[key];
       return next;
     });
-    setIsDirty(true);
   };
 
   const handleSelectStyleVariation = (variation: ThemeStyleVariation) => {
@@ -568,11 +612,11 @@ export function CustomizerPage() {
         : {}),
       style_variation: variation.id,
     }));
-    setIsDirty(true);
   };
 
   const handleResetAllInheritance = async () => {
     if (scope !== "domain" || !selectedDomainId) return;
+    if (!canSwitch()) return;
     setSaving(true);
     try {
       await resetDomainInheritance({ domain_id: selectedDomainId });
@@ -617,9 +661,31 @@ export function CustomizerPage() {
   const platformBaselineIdentity = settingsRes?.platform_baseline?.identity;
 
   return (
-    <div className="h-screen min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--console-canvas,var(--background))]">
+    <div className="h-full flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--console-canvas,var(--background))]">
+      <div className="flex shrink-0 gap-1 border-b bg-background px-2 py-1 lg:hidden">
+        <Button
+          size="sm"
+          className="flex-1"
+          aria-pressed={!previewOnly}
+          variant={previewOnly ? "ghost" : "secondary"}
+          onClick={() => setPreviewOnly(false)}
+        >
+          {t("appearance.customizer.edit_view")}
+        </Button>
+        <Button
+          size="sm"
+          className="flex-1"
+          aria-pressed={previewOnly}
+          variant={previewOnly ? "secondary" : "ghost"}
+          onClick={() => setPreviewOnly(true)}
+        >
+          {t("appearance.customizer.preview_view")}
+        </Button>
+      </div>
       {/* Left Panel: 380px Control Rail */}
-      <div className="w-full lg:w-[380px] shrink-0 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] min-h-0">
+      <div
+        className={`${previewOnly ? "hidden lg:flex" : "flex"} overflow-y-auto lg:overflow-hidden flex-1 lg:flex-none w-full lg:w-[380px] lg:h-full flex-col border-b lg:border-b-0 lg:border-r border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] min-h-0`}
+      >
         <CustomizerToolbar
           saving={saving}
           publishing={publishing}
@@ -629,20 +695,29 @@ export function CustomizerPage() {
           domains={domains}
           selectedDomainId={selectedDomainId}
           showUnpublishedBadge={showUnpublishedBadge}
-          persistDisabled={domainSelectionMissing}
+          localDirty={isDirty}
+          onReload={() => {
+            if (canSwitch()) void loadSettings(scope, targetID);
+          }}
+          persistDisabled={
+            domainSelectionMissing || !settingsRes || !!uploadingField
+          }
           platformScopeUnavailable={!canManagePlatform}
           onNavigateBack={() => navigate("/console")}
           onSaveDraft={() => void handleSaveDraft()}
           onPublish={() => void handlePublishClick()}
           onSelectPlatformScope={() => {
+            if (scope === "platform" || !canSwitch()) return;
             userOverrodeScopeRef.current = true;
             setScope("platform");
           }}
           onSelectDomainScope={() => {
+            if (scope === "domain" || !canSwitch()) return;
             userOverrodeScopeRef.current = true;
             setScope("domain");
           }}
           onDomainChange={(val) => {
+            if (!canSwitch()) return;
             userOverrodeScopeRef.current = true;
             const next = Number(val);
             setSelectedDomainId(next);
@@ -651,29 +726,35 @@ export function CustomizerPage() {
           onDiscardDraft={() => void handleDiscardDraft()}
           onResetAllInheritance={() => void handleResetAllInheritance()}
         />
-        <CustomizerControls
-          loadError={loadError}
-          openSections={openSections}
-          toggleSection={toggleSection}
-          scope={scope}
-          isFieldInherited={isFieldInherited}
-          handleResetInheritanceField={handleResetInheritanceField}
-          identityDraft={identityDraft}
-          platformBaselineIdentity={platformBaselineIdentity}
-          updateIdentityField={updateIdentityField}
-          effectiveIdentity={effectiveIdentity}
-          uploadingField={uploadingField}
-          handleUploadAsset={handleUploadAsset}
-          styleVariations={styleVariations}
-          effectiveOptions={effectiveOptions}
-          isOptionInherited={isOptionInherited}
-          handleResetOptionField={handleResetOptionField}
-          updateOptionsField={updateOptionsField}
-          handleSelectStyleVariation={handleSelectStyleVariation}
-          optionsDraft={optionsDraft}
-        />
+        <div
+          className="contents"
+          inert={loading || saving || publishing || !settingsRes}
+        >
+          <CustomizerControls
+            loadError={loadError}
+            openSections={openSections}
+            toggleSection={toggleSection}
+            scope={scope}
+            isFieldInherited={isFieldInherited}
+            handleResetInheritanceField={handleResetInheritanceField}
+            identityDraft={identityDraft}
+            platformBaselineIdentity={platformBaselineIdentity}
+            updateIdentityField={updateIdentityField}
+            effectiveIdentity={effectiveIdentity}
+            uploadingField={uploadingField}
+            handleUploadAsset={handleUploadAsset}
+            styleVariations={styleVariations}
+            effectiveOptions={effectiveOptions}
+            isOptionInherited={isOptionInherited}
+            handleResetOptionField={handleResetOptionField}
+            updateOptionsField={updateOptionsField}
+            handleSelectStyleVariation={handleSelectStyleVariation}
+            optionsDraft={optionsDraft}
+          />
+        </div>
       </div>
       <CustomizerPreview
+        previewOnly={previewOnly}
         previewViewport={previewViewport}
         setPreviewViewport={setPreviewViewport}
         previewView={previewView}

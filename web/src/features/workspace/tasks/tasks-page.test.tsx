@@ -110,6 +110,53 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  it.each([true, false])(
+    "requires an explicit choice before converting legacy deadlines (%s)",
+    async (convert) => {
+      const task = SAMPLE_TASKS[0];
+      let body: Record<string, unknown> | undefined;
+      vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+        async (_url, options) => {
+          if (options?.method === "PATCH") {
+            body = options.body as Record<string, unknown>;
+            return { task };
+          }
+          return { tasks: [task] };
+        },
+      );
+      renderTasks();
+      fireEvent.click(await screen.findByTestId("task-edit-1"));
+      const field = screen.getByTestId("task-due-input") as HTMLInputElement;
+      expect(field.disabled).toBe(true);
+      if (convert) {
+        fireEvent.click(
+          screen.getByLabelText("workspace.tasks.convert_deadline"),
+        );
+        expect(field.disabled).toBe(false);
+        fireEvent.change(field, { target: { value: "2026-12-23" } });
+        fireEvent.change(
+          screen.getByLabelText("workspace.tasks.deadline_zone"),
+          { target: { value: "Europe/Paris" } },
+        );
+        expect(
+          screen.getByText("workspace.tasks.deadline_preview"),
+        ).toBeTruthy();
+      }
+      fireEvent.change(screen.getByTestId("task-title-input"), {
+        target: { value: "Reviewed" },
+      });
+      fireEvent.click(screen.getByTestId("task-dialog-submit"));
+      await waitFor(() => expect(body).toBeDefined());
+      expect(body?.expected_updated_at).toBe(task.updated_at);
+      expect(body).not.toHaveProperty("due_at");
+      if (convert)
+        expect(body).toMatchObject({
+          due_date: "2026-12-23",
+          due_timezone: "Europe/Paris",
+        });
+      else expect(body).not.toHaveProperty("due_date");
+    },
+  );
   it("renders tasks in list view with source email badge and switches to board view", async () => {
     vi.mocked(mailboxApi.mailboxRequest).mockResolvedValueOnce({
       tasks: SAMPLE_TASKS,
@@ -202,6 +249,12 @@ describe("TasksPage", () => {
     fireEvent.change(screen.getByTestId("task-description-input"), {
       target: { value: "Tasks and Notes UI" },
     });
+    fireEvent.change(screen.getByTestId("task-due-input"), {
+      target: { value: "2026-12-17" },
+    });
+    fireEvent.change(screen.getByLabelText("workspace.tasks.deadline_zone"), {
+      target: { value: "Asia/Shanghai" },
+    });
     fireEvent.click(screen.getByTestId("task-dialog-submit"));
 
     await waitFor(() => {
@@ -214,6 +267,8 @@ describe("TasksPage", () => {
         body: expect.objectContaining({
           title: "Ship W4 frontend",
           description: "Tasks and Notes UI",
+          due_date: "2026-12-17",
+          due_timezone: "Asia/Shanghai",
         }),
       }),
     );

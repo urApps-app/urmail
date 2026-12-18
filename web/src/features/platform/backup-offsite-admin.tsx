@@ -19,12 +19,6 @@ import {
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
   Card,
   CardContent,
   CardDescription,
@@ -42,9 +36,51 @@ interface BackupRun {
   bytes?: number | null;
   duration_ms?: number | null;
   error?: string | null;
-  manifest_name?: string | null;
-  offsite_uri?: string | null;
+
   offsite_state?: string | null;
+}
+
+function BackupReason({ run }: { run: BackupRun }) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const id = "backup-run-reason-" + run.id;
+  const message =
+    run.error === "timeout"
+      ? t("console.backup.failure_timeout")
+      : run.error === "storage"
+        ? t("console.backup.failure_storage")
+        : run.error === "denied"
+          ? t("console.backup.failure_denied")
+          : run.error === "network"
+            ? t("console.backup.failure_network")
+            : t("console.backup.failure_other");
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="min-h-10 px-2 text-xs"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        {expanded
+          ? t("console.backup.hide_reason")
+          : t("console.backup.show_reason")}
+      </Button>
+      <div
+        id={id}
+        hidden={!expanded}
+        className="w-44 whitespace-normal break-words text-xs"
+      >
+        <p>{message}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t("console.backup.run_id")} {run.id}
+        </p>
+      </div>
+    </div>
+  );
 }
 
 function formatRunBytes(bytes?: number | null): string {
@@ -1295,19 +1331,8 @@ export function BackupOffsiteAdmin({
                           <Badge variant={runStateBadgeVariant(run.state)}>
                             {runStateLabel(run.state, t)}
                           </Badge>
-                          {run.error && (
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span className="text-xs font-medium text-destructive underline cursor-help">
-                                    !
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-xs break-words">
-                                  {run.error}
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
+                          {(run.error || run.state === "failed") && (
+                            <BackupReason run={run} />
                           )}
                         </div>
                       </TableCell>

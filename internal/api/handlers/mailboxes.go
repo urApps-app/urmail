@@ -2,15 +2,15 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/timeutil"
-
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"go.uber.org/zap"
 
@@ -18,8 +18,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/timeutil"
 )
 
 // MailboxStore defines the tenant mail management contract.
@@ -71,14 +73,46 @@ func (h *MailboxHandler) callerMayManageBoundAdmins(c *gin.Context, mailboxID in
 	return true
 }
 
-func (h *MailboxHandler) revokeMailboxLifecycleAccess(c *gin.Context, mailboxID int64) bool {
-	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil || mailboxID <= 0 {
+// Persistent credentials are revoked by the mailbox status trigger. Never
+// open a second transaction here: it would wait on our own session row locks.
+func (h *MailboxHandler) evictMailboxAfterCommit(c *gin.Context, tenantID, mailboxID int64) {
+	if h.Vault != nil {
+		middleware.AfterCommit(c, func() { h.Vault.DeleteMailbox(tenantID, mailboxID) })
+	}
+}
+
+// Re-resolve authority after waiting for the tenant writer lock. The
+// original permission check alone cannot detect a concurrent revocation.
+func (h *MailboxHandler) checkBatchAuthority(c *gin.Context, tenantID int64, ids []int64) bool {
+	raw, ok := middleware.QueriesFromCtx(c)
+	if !ok {
 		return true
 	}
-	if err := revokeMailboxBoundAccess(c.Request.Context(), h.PlatformPool, mailboxID); err != nil {
-		zap.L().Error("revoke credentials bound to mailbox failed", zap.Int64("mailbox_id", mailboxID), zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+	queries, ok := raw.(*store.Queries)
+	if !ok {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return false
+	}
+	if _, err := queries.LockMailboxBatch(c.Request.Context(), store.LockMailboxBatchParams{TenantID: tenantID, MailboxIds: ids}); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return false
+	}
+	if current := middleware.GetAdminAccess(c); current != nil && h.PlatformPool != nil {
+		actor, ok := middleware.GetUserID(c)
+		if !ok || actor <= 0 || actor != current.UserID {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
+			return false
+		}
+		fresh, err := middleware.NewPGAdminAccessStore(h.PlatformPool).LoadAdminAccess(c.Request.Context(), actor)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return false
+		}
+		if fresh == nil || !rbac.HasPermission(fresh.IsSuperAdmin, fresh.Permissions, rbac.PermMailboxesWrite) {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
+			return false
+		}
+		c.Set(middleware.ContextAdminAccess, fresh)
 	}
 	return true
 }
@@ -503,9 +537,7 @@ func (h *MailboxHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DELETE_FAILED"}})
 		return
 	}
-	if !h.revokeMailboxLifecycleAccess(c, id) {
-		return
-	}
+	h.evictMailboxAfterCommit(c, tenantID, id)
 
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
@@ -591,8 +623,8 @@ func (h *MailboxHandler) UpdateSettings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
 	}
-	if status != "active" && !h.revokeMailboxLifecycleAccess(c, id) {
-		return
+	if status != "active" {
+		h.evictMailboxAfterCommit(c, tenantID, id)
 	}
 	if h.Reconcile != nil {
 		middleware.AfterCommit(c, h.Reconcile.Trigger)
@@ -637,6 +669,9 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 		return
 	}
 
+	if !h.checkBatchAuthority(c, tenantID, req.IDs) {
+		return
+	}
 	heldSet := map[int64]bool{}
 	if req.Action == "delete" {
 		heldIDs, err := q.ListMailboxesWithLegalHold(c.Request.Context(), tenantID)
@@ -652,6 +687,7 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 	}
 
 	var affected int
+	targets := make([]store.GetMailboxByIDRow, 0, len(req.IDs))
 	skippedIDs := make([]int64, 0)
 	seen := make(map[int64]bool, len(req.IDs))
 	for _, id := range req.IDs {
@@ -660,9 +696,13 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 		}
 		seen[id] = true
 		mb, err := q.GetMailboxByID(c.Request.Context(), store.GetMailboxByIDParams{TenantID: tenantID, ID: id})
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			skippedIDs = append(skippedIDs, id)
 			continue
+		}
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "DB_ERROR")
+			return
 		}
 		if !domainAllowed(c, mb.DomainID) {
 			c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "DOMAIN_SCOPE_FORBIDDEN", "message": "error.DOMAIN_SCOPE_FORBIDDEN"}})
@@ -673,6 +713,11 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 				return
 			}
 		}
+		targets = append(targets, mb)
+	}
+	// No side effects until every target has passed its scope and hierarchy checks.
+	for _, mb := range targets {
+		id := mb.ID
 		switch req.Action {
 		case "enable", "disable":
 			status := "active"
@@ -686,11 +731,11 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 				Status:      status,
 				SendEnabled: mb.SendEnabled,
 			}); err != nil {
-				skippedIDs = append(skippedIDs, id)
-				continue
-			}
-			if req.Action == "disable" && !h.revokeMailboxLifecycleAccess(c, id) {
+				authError(c, http.StatusInternalServerError, "DB_ERROR")
 				return
+			}
+			if req.Action == "disable" {
+				h.evictMailboxAfterCommit(c, tenantID, id)
 			}
 			affected++
 		case "set_quota":
@@ -699,8 +744,8 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 				ID:         id,
 				QuotaBytes: *req.QuotaBytes,
 			}); err != nil {
-				skippedIDs = append(skippedIDs, id)
-				continue
+				authError(c, http.StatusInternalServerError, "DB_ERROR")
+				return
 			}
 			affected++
 		case "delete":
@@ -712,15 +757,10 @@ func (h *MailboxHandler) Batch(c *gin.Context) {
 				TenantID: tenantID,
 				ID:       id,
 			}); err != nil {
-				skippedIDs = append(skippedIDs, id)
-				continue
-			}
-			if h.Vault != nil {
-				h.Vault.DeleteMailbox(tenantID, id)
-			}
-			if !h.revokeMailboxLifecycleAccess(c, id) {
+				authError(c, http.StatusInternalServerError, "DB_ERROR")
 				return
 			}
+			h.evictMailboxAfterCommit(c, tenantID, id)
 			affected++
 		}
 	}

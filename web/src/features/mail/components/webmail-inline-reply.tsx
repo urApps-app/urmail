@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  sendFailure,
   useScheduledDraft,
   useDirectDraftSend,
 } from "../hooks/use-scheduled-draft";
@@ -139,7 +140,10 @@ export function WebmailInlineReply({
   const [pendingScheduleId, setPendingScheduleId] = useState<number | null>(
     null,
   );
-  const scheduling = useScheduledDraft();
+  const scheduling = useScheduledDraft(
+    inReplyTo ? "inline:" + inReplyTo : undefined,
+  );
+  const { receiptSessionActive } = scheduling;
   const direct = useDirectDraftSend();
   const savedDraft = useRef<MessageRef | null>(null);
   const mounted = useRef(false);
@@ -178,17 +182,19 @@ export function WebmailInlineReply({
   useEffect(() => {
     if (pendingScheduleId == null || countdown <= 0) return;
     const timer = window.setTimeout(() => {
-      setCountdown((c) => {
-        if (c <= 1) {
-          setPendingScheduleId(null);
-          onSent();
-          return 0;
-        }
-        return c - 1;
-      });
+      if (!receiptSessionActive()) {
+        setCountdown(0);
+        setError(t("webmail_next.send_login"));
+        return;
+      }
+      if (countdown === 1) {
+        setPendingScheduleId(null);
+        setCountdown(0);
+        onSent();
+      } else setCountdown(countdown - 1);
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [pendingScheduleId, countdown, onSent]);
+  }, [pendingScheduleId, countdown, onSent, receiptSessionActive, t]);
 
   const handleSelectIdentity = (nextAddr: string) => {
     setFrom(nextAddr);
@@ -308,6 +314,7 @@ export function WebmailInlineReply({
           attachments: attachments.length > 0 ? attachments : undefined,
           in_reply_to: inReplyTo,
           uid: savedDraft.current?.uid,
+          folder_enc: savedDraft.current?.folder_enc,
           uid_validity: savedDraft.current?.uid_validity,
         });
         if (saved.saved && saved.uid && saved.uid_validity && saved.name_enc) {
@@ -348,6 +355,7 @@ export function WebmailInlineReply({
       const saved = await saveDraft({
         ...outgoingRef.current,
         uid: savedDraft.current?.uid,
+        folder_enc: savedDraft.current?.folder_enc,
         uid_validity: savedDraft.current?.uid_validity,
       });
       if (!saved.saved || !saved.uid || !saved.uid_validity || !saved.name_enc)
@@ -362,36 +370,39 @@ export function WebmailInlineReply({
 
   const handleSend = async () => {
     if (sending || pendingScheduleId != null) return;
-    const fields = recipientFields({
-      to: toRef.current?.commitPending() ?? to,
-      cc: ccRef.current?.commitPending() ?? cc,
-      bcc: bccRef.current?.commitPending() ?? bcc,
-    });
+    const checking = !!scheduling.attempt.current;
+    const fields = checking
+      ? { to: [], cc: [], bcc: [] }
+      : recipientFields({
+          to: toRef.current?.commitPending() ?? to,
+          cc: ccRef.current?.commitPending() ?? cc,
+          bcc: bccRef.current?.commitPending() ?? bcc,
+        });
     if (!fields) {
       setError(t("error.INVALID_RECIPIENT"));
       return;
     }
-    if (!fields.to.length) return;
-    outgoingRef.current = { ...outgoing, ...fields };
+    if (!checking && !fields.to.length) return;
+    if (!checking) outgoingRef.current = { ...outgoing, ...fields };
     setSending(true);
     setError(null);
     try {
       if (
-        !direct.attempt.current &&
-        (undoDelaySeconds > 0 || scheduling.attempt.current) &&
-        hasMailboxSession()
+        scheduling.attempt.current ||
+        (!direct.attempt.current && hasMailboxSession())
       ) {
         const scheduled = await scheduling.submit(async () => {
           const saved = await persistDraft();
           return {
             draft_uid: saved.uid,
+            draft_folder_enc: saved.folder_enc,
             draft_uidvalidity: saved.uid_validity,
-            undo_seconds: undoDelaySeconds,
+            ...(undoDelaySeconds
+              ? { undo_seconds: undoDelaySeconds }
+              : { immediate: true as const }),
           };
         });
         if (!mounted.current) return;
-        if (scheduled.status === "failed" || scheduled.status === "cancelled")
-          throw new Error(t("webmail_next.send_failed"));
         if (
           scheduled.status !== "pending" ||
           Date.parse(scheduled.send_at) <= Date.now()
@@ -416,13 +427,19 @@ export function WebmailInlineReply({
       if (mounted.current) onSent();
     } catch (err) {
       setError(
-        direct.attempt.current
-          ? t("error.MAILBOX_SEND_UNCERTAIN")
-          : scheduling.attempt.current
-            ? t("page.webmail.compose_schedule_uncertain")
-            : err instanceof Error
-              ? err.message
-              : t("webmail_next.send_failed", "Failed to send message"),
+        sendFailure(err)
+          ? t(sendFailure(err)!)
+          : direct.attempt.current
+            ? t("error.MAILBOX_SEND_UNCERTAIN")
+            : scheduling.attempt.current
+              ? t(
+                  scheduling.attempt.current.retry
+                    ? "webmail_next.schedule_no_receipt"
+                    : "page.webmail.compose_schedule_uncertain",
+                )
+              : err instanceof Error
+                ? err.message
+                : t("webmail_next.send_failed", "Failed to send message"),
       );
     } finally {
       setSending(false);
@@ -431,11 +448,14 @@ export function WebmailInlineReply({
 
   const handleUndo = async () => {
     if (pendingScheduleId == null) return;
+    if (!receiptSessionActive()) return setError(t("webmail_next.send_login"));
     try {
       setCountdown(0);
       if (!(await cancelScheduledSend(pendingScheduleId)).cancelled)
         throw new Error("Cancellation not confirmed");
     } catch {
+      if (!receiptSessionActive())
+        return setError(t("webmail_next.send_login"));
       let status = "";
       try {
         status =
@@ -445,12 +465,15 @@ export function WebmailInlineReply({
       } catch {
         /* Keep the schedule locked. */
       }
+      if (!receiptSessionActive())
+        return setError(t("webmail_next.send_login"));
       if (status !== "cancelled") {
         setCancelState(status);
         setError(t("page.webmail.scheduled_cancel_failed"));
         return;
       }
     }
+    if (!receiptSessionActive()) return setError(t("webmail_next.send_login"));
     setError(null);
     setPendingScheduleId(null);
     setCountdown(0);
@@ -770,14 +793,21 @@ export function WebmailInlineReply({
               type="button"
               size="sm"
               data-testid="inline-reply-send-button"
-              disabled={sending || to.length === 0}
+              disabled={
+                sending || (!scheduling.attempt.current && to.length === 0)
+              }
               onClick={() => void handleSend()}
               className={`${wsBtnPrimarySm} px-3.5 text-xs font-semibold`}
             >
               <Send className="w-3.5 h-3.5" />
               <span>
                 {direct.attempt.current || scheduling.attempt.current
-                  ? t("webmail_next.send_retry")
+                  ? t(
+                      scheduling.attempt.current &&
+                        !scheduling.attempt.current.retry
+                        ? "webmail_next.verify_send"
+                        : "webmail_next.send_retry",
+                    )
                   : t("webmail_next.send", "Send")}
               </span>
             </Button>

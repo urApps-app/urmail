@@ -268,13 +268,12 @@ function WebmailCalendarWorkspaceDefault({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     getNextPageParam: (last, _pages, cursor, cursors) =>
-      last.events.length > 0 &&
-      last.next_cursor > cursor &&
-      !cursors.includes(last.next_cursor)
+      last.next_cursor > cursor && !cursors.includes(last.next_cursor)
         ? last.next_cursor
         : undefined,
   });
 
+  const incomplete = eventsQuery.data?.pages.some((page) => page.incomplete);
   const hasNextPage = eventsQuery.hasNextPage && !eventsQuery.isError;
   const isFetchingNextPage = eventsQuery.isFetchingNextPage;
   const fetchNextPage = eventsQuery.fetchNextPage;
@@ -1036,6 +1035,17 @@ function WebmailCalendarWorkspaceDefault({
           }
         />
 
+        {incomplete && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 px-4 py-2 text-xs text-[var(--um-danger-text)]"
+          >
+            <span>{t("workspace.calendar.incomplete")}</span>
+            <Button type="button" onClick={() => void eventsQuery.refetch()}>
+              {t("action.retry")}
+            </Button>
+          </div>
+        )}
         {(error || eventsQuery.error || calendarsQuery.error || notice) && (
           <div
             data-testid="calendar-status-banner"

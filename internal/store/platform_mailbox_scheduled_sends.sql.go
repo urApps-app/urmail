@@ -13,7 +13,7 @@ import (
 
 const platformAcknowledgeUncertainScheduledSend = `-- name: PlatformAcknowledgeUncertainScheduledSend :one
 UPDATE mailbox_scheduled_sends SET status='cancelled',smtp_secret='',sent_raw=NULL,sent_raw_secret='',lease_until=NULL,claim_token=claim_token+1,last_error='SCHEDULE_UNCERTAIN_ACKNOWLEDGED',updated_at=now()
-WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('uncertain','held') RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('uncertain','held') RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformAcknowledgeUncertainScheduledSendParams struct {
@@ -51,6 +51,7 @@ func (q *Queries) PlatformAcknowledgeUncertainScheduledSend(ctx context.Context,
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -62,21 +63,41 @@ WHERE NOT urmail_restore_quarantine_active()
  AND s.id=$2 AND s.claim_token=$3
  AND $1::text<>'' AND (s.sent_raw_secret='' OR s.sent_raw_secret=$1)
  AND s.status='preparing' AND s.lease_until>now()
+ AND (NOT $4::boolean OR (
+    s.smtp_password_version=(SELECT md5(m.password_hash) FROM mailboxes m WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id AND m.send_enabled
+      AND (m.address=$5::text OR EXISTS (
+        SELECT 1 FROM mailbox_aliases a
+        JOIN domains ad ON ad.id=a.domain_id AND ad.tenant_id=a.tenant_id
+        WHERE a.tenant_id=m.tenant_id AND a.active AND ad.status='active' AND ad.provisioning_state='ready'
+          AND m.address=ANY(a.sender_logins) AND $5::text=a.local_part||'@'||ad.fqdn
+      )))
+    AND $6::int=COALESCE((SELECT ms.version FROM mailbox_settings ms WHERE ms.tenant_id=s.tenant_id AND ms.mailbox_id=s.mailbox_id),0)
+ ))
  AND EXISTS(SELECT 1 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id
   JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
   WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
    AND m.status='active' AND t.status='active' AND d.status='active')
-RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version
+RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version, s.manual_copy_lease
 `
 
 type PlatformBeginMailboxScheduledSendSubmissionParams struct {
-	RawSecret  string `json:"raw_secret"`
-	ID         int64  `json:"id"`
-	ClaimToken int64  `json:"claim_token"`
+	RawSecret       string `json:"raw_secret"`
+	ID              int64  `json:"id"`
+	ClaimToken      int64  `json:"claim_token"`
+	WebGrant        bool   `json:"web_grant"`
+	WebSender       string `json:"web_sender"`
+	SettingsVersion int32  `json:"settings_version"`
 }
 
 func (q *Queries) PlatformBeginMailboxScheduledSendSubmission(ctx context.Context, arg PlatformBeginMailboxScheduledSendSubmissionParams) (MailboxScheduledSends, error) {
-	row := q.db.QueryRow(ctx, platformBeginMailboxScheduledSendSubmission, arg.RawSecret, arg.ID, arg.ClaimToken)
+	row := q.db.QueryRow(ctx, platformBeginMailboxScheduledSendSubmission,
+		arg.RawSecret,
+		arg.ID,
+		arg.ClaimToken,
+		arg.WebGrant,
+		arg.WebSender,
+		arg.SettingsVersion,
+	)
 	var i MailboxScheduledSends
 	err := row.Scan(
 		&i.ID,
@@ -104,6 +125,7 @@ func (q *Queries) PlatformBeginMailboxScheduledSendSubmission(ctx context.Contex
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -112,8 +134,8 @@ const platformCancelMailboxScheduledSend = `-- name: PlatformCancelMailboxSchedu
 UPDATE mailbox_scheduled_sends
 SET status='cancelled',smtp_secret='',sent_raw_secret='',sent_raw=NULL,claim_token=claim_token+1,lease_until=NULL,
  updated_at=now(),last_error=NULL
-WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('pending','preparing','cancelled')
-RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('pending','preparing','review','cancelled')
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformCancelMailboxScheduledSendParams struct {
@@ -151,6 +173,7 @@ func (q *Queries) PlatformCancelMailboxScheduledSend(ctx context.Context, arg Pl
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -170,7 +193,7 @@ UPDATE mailbox_scheduled_sends s
 SET status='preparing',attempts=s.attempts+1,claim_token=s.claim_token+1,
  lease_until=now()+interval '5 minutes',updated_at=now()
 FROM candidate c WHERE s.id=c.id
-RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version
+RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version, s.manual_copy_lease
 `
 
 func (q *Queries) PlatformClaimMailboxScheduledSend(ctx context.Context) (MailboxScheduledSends, error) {
@@ -202,6 +225,72 @@ func (q *Queries) PlatformClaimMailboxScheduledSend(ctx context.Context) (Mailbo
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
+	)
+	return i, err
+}
+
+const platformConfirmWebSchedule = `-- name: PlatformConfirmWebSchedule :one
+UPDATE mailbox_scheduled_sends s SET status='pending', last_error=NULL, attempts=0,
+ send_at=$1,next_attempt_at=$1,smtp_secret=$2,
+ smtp_password_version=(SELECT md5(m.password_hash) FROM mailboxes m WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id),
+ claim_token=claim_token+1, sent_raw_secret='',sent_raw=NULL,updated_at=now()
+WHERE s.tenant_id=$3 AND s.mailbox_id=$4 AND s.id=$5
+ AND status='review' AND claim_token=$6
+ AND NOT starts_with(idempotency_key,'app.')
+ AND $1>now() AND NOT urmail_restore_quarantine_active()
+ AND $7::int=COALESCE((SELECT ms.version FROM mailbox_settings ms WHERE ms.tenant_id=s.tenant_id AND ms.mailbox_id=s.mailbox_id),0)
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
+`
+
+type PlatformConfirmWebScheduleParams struct {
+	SendAt          int64  `json:"send_at"`
+	GrantSecret     string `json:"grant_secret"`
+	TenantID        int64  `json:"tenant_id"`
+	MailboxID       int64  `json:"mailbox_id"`
+	ID              int64  `json:"id"`
+	ClaimToken      int64  `json:"claim_token"`
+	SettingsVersion int32  `json:"settings_version"`
+}
+
+func (q *Queries) PlatformConfirmWebSchedule(ctx context.Context, arg PlatformConfirmWebScheduleParams) (MailboxScheduledSends, error) {
+	row := q.db.QueryRow(ctx, platformConfirmWebSchedule,
+		arg.SendAt,
+		arg.GrantSecret,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.ClaimToken,
+		arg.SettingsVersion,
+	)
+	var i MailboxScheduledSends
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.DraftFolder,
+		&i.DraftUid,
+		&i.SendAt,
+		&i.Status,
+		&i.Attempts,
+		&i.LastError,
+		&i.SmtpSecret,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DraftUidvalidity,
+		&i.IdempotencyKey,
+		&i.RequestHash,
+		&i.ClaimToken,
+		&i.LeaseUntil,
+		&i.NextAttemptAt,
+		&i.SentAt,
+		&i.SentRaw,
+		&i.SentCopyState,
+		&i.SentRawSecret,
+		&i.CopyPendingSince,
+		&i.CopyAttempts,
+		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -215,7 +304,7 @@ INSERT INTO mailbox_scheduled_sends(
  $1,$2,$3,$4,
  $5,$6,$6,'pending',
  $7,$8,$9,(SELECT md5(m.password_hash) FROM mailboxes m WHERE m.tenant_id=$1 AND m.id=$2)
-) RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+) RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformCreateMailboxScheduledSendParams struct {
@@ -270,6 +359,7 @@ func (q *Queries) PlatformCreateMailboxScheduledSend(ctx context.Context, arg Pl
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -305,12 +395,34 @@ func (q *Queries) PlatformDelegatedScheduleCredential(ctx context.Context, arg P
 	return i, err
 }
 
+const platformDrainScheduledAudit = `-- name: PlatformDrainScheduledAudit :execrows
+WITH batch AS (
+ SELECT id FROM public.scheduled_audit_pending ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+), events AS (
+ DELETE FROM public.scheduled_audit_pending WHERE id IN (SELECT id FROM batch)
+ RETURNING id,tenant_id,schedule_id,action,detail,occurred_at
+)
+INSERT INTO public.audit_logs(tenant_id,action,target_type,target_id,detail,created_at)
+SELECT tenant_id,action,'mailbox_scheduled_send',schedule_id::text,detail,occurred_at
+FROM events ORDER BY id
+`
+
+// The delete and insert are atomic. A failed sink leaves the original
+// receipt in place and can never requeue SMTP or claim a copy lease.
+func (q *Queries) PlatformDrainScheduledAudit(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, platformDrainScheduledAudit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const platformFinishMailboxScheduledSend = `-- name: PlatformFinishMailboxScheduledSend :one
 UPDATE mailbox_scheduled_sends
 SET status=$1,smtp_secret='',sent_raw_secret=CASE WHEN $1::text='failed' THEN '' ELSE sent_raw_secret END,last_error=$2,
  lease_until=NULL,updated_at=now(),sent_at=CASE WHEN $1::text='sent' THEN now() ELSE sent_at END
 WHERE id=$3 AND claim_token=$4 AND status=$5
-RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformFinishMailboxScheduledSendParams struct {
@@ -356,12 +468,13 @@ func (q *Queries) PlatformFinishMailboxScheduledSend(ctx context.Context, arg Pl
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
 
 const platformGetMailboxScheduledSend = `-- name: PlatformGetMailboxScheduledSend :one
-SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends
+SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease FROM mailbox_scheduled_sends
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3
 `
 
@@ -400,6 +513,7 @@ func (q *Queries) PlatformGetMailboxScheduledSend(ctx context.Context, arg Platf
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -425,7 +539,7 @@ func (q *Queries) PlatformGetMailboxScheduledSendAddress(ctx context.Context, ar
 }
 
 const platformGetMailboxScheduledSendByKey = `-- name: PlatformGetMailboxScheduledSendByKey :one
-SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends
+SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease FROM mailbox_scheduled_sends
 WHERE tenant_id=$1 AND mailbox_id=$2 AND idempotency_key=$3
 `
 
@@ -464,6 +578,7 @@ func (q *Queries) PlatformGetMailboxScheduledSendByKey(ctx context.Context, arg 
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -533,7 +648,7 @@ func (q *Queries) PlatformListDelegatedSchedules(ctx context.Context, arg Platfo
 }
 
 const platformListMailboxScheduledSends = `-- name: PlatformListMailboxScheduledSends :many
-SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends
+SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease FROM mailbox_scheduled_sends
 WHERE tenant_id=$1 AND mailbox_id=$2
 ORDER BY created_at DESC,id DESC
 LIMIT $4 OFFSET $3
@@ -586,6 +701,7 @@ func (q *Queries) PlatformListMailboxScheduledSends(ctx context.Context, arg Pla
 			&i.CopyPendingSince,
 			&i.CopyAttempts,
 			&i.SmtpPasswordVersion,
+			&i.ManualCopyLease,
 		); err != nil {
 			return nil, err
 		}
@@ -610,7 +726,7 @@ LEFT JOIN mailbox_conversation_messages m
 WHERE s.tenant_id=$1 AND s.mailbox_id=$2
   AND ($3::bigint=0 OR s.id=$3)
   AND ($4::text='' OR
-       (s.status IN ('pending','preparing','submitting','uncertain','held'))=($4::text='active'))
+       (s.status IN ('pending','preparing','submitting','uncertain','held','review'))=($4::text='active'))
 ORDER BY CASE WHEN $4::text='active' THEN s.send_at END ASC,
          s.created_at DESC, s.id DESC
 LIMIT $6 OFFSET $5
@@ -688,6 +804,87 @@ func (q *Queries) PlatformListMailboxScheduledSendsEnriched(ctx context.Context,
 	return items, nil
 }
 
+const platformLockWebScheduleAuthority = `-- name: PlatformLockWebScheduleAuthority :one
+SELECT m.address FROM mailboxes m
+JOIN mailbox_sessions s ON s.tenant_id=m.tenant_id AND s.mailbox_id=m.id
+JOIN domains d ON d.id=m.domain_id AND d.tenant_id=m.tenant_id
+JOIN tenants t ON t.id=m.tenant_id
+WHERE m.tenant_id=$1 AND m.id=$2
+ AND s.token_hash=$3 AND s.revoked_at IS NULL AND s.expires_at>now()
+ AND m.send_enabled AND m.status='active' AND d.status='active' AND t.status='active'
+ AND s.password_version=md5(m.password_hash)
+FOR UPDATE OF m,s
+`
+
+type PlatformLockWebScheduleAuthorityParams struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	TokenHash string `json:"token_hash"`
+}
+
+func (q *Queries) PlatformLockWebScheduleAuthority(ctx context.Context, arg PlatformLockWebScheduleAuthorityParams) (string, error) {
+	row := q.db.QueryRow(ctx, platformLockWebScheduleAuthority, arg.TenantID, arg.MailboxID, arg.TokenHash)
+	var address string
+	err := row.Scan(&address)
+	return address, err
+}
+
+const platformPauseWebSchedule = `-- name: PlatformPauseWebSchedule :one
+UPDATE mailbox_scheduled_sends SET status='review',last_error=$1,
+ claim_token=claim_token+1,lease_until=NULL,updated_at=now()
+WHERE tenant_id=$2 AND mailbox_id=$3 AND id=$4
+ AND status='preparing' AND claim_token=$5
+ AND NOT starts_with(idempotency_key,'app.') RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
+`
+
+type PlatformPauseWebScheduleParams struct {
+	Reason     pgtype.Text `json:"reason"`
+	TenantID   int64       `json:"tenant_id"`
+	MailboxID  int64       `json:"mailbox_id"`
+	ID         int64       `json:"id"`
+	ClaimToken int64       `json:"claim_token"`
+}
+
+func (q *Queries) PlatformPauseWebSchedule(ctx context.Context, arg PlatformPauseWebScheduleParams) (MailboxScheduledSends, error) {
+	row := q.db.QueryRow(ctx, platformPauseWebSchedule,
+		arg.Reason,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ID,
+		arg.ClaimToken,
+	)
+	var i MailboxScheduledSends
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.MailboxID,
+		&i.DraftFolder,
+		&i.DraftUid,
+		&i.SendAt,
+		&i.Status,
+		&i.Attempts,
+		&i.LastError,
+		&i.SmtpSecret,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DraftUidvalidity,
+		&i.IdempotencyKey,
+		&i.RequestHash,
+		&i.ClaimToken,
+		&i.LeaseUntil,
+		&i.NextAttemptAt,
+		&i.SentAt,
+		&i.SentRaw,
+		&i.SentCopyState,
+		&i.SentRawSecret,
+		&i.CopyPendingSince,
+		&i.CopyAttempts,
+		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
+	)
+	return i, err
+}
+
 const platformRecoverStaleMailboxScheduledSends = `-- name: PlatformRecoverStaleMailboxScheduledSends :execrows
 UPDATE mailbox_scheduled_sends
 SET status=CASE WHEN status='preparing' THEN 'pending' ELSE 'uncertain' END,
@@ -708,10 +905,12 @@ func (q *Queries) PlatformRecoverStaleMailboxScheduledSends(ctx context.Context)
 
 const platformRequeueMailboxScheduledSend = `-- name: PlatformRequeueMailboxScheduledSend :one
 UPDATE mailbox_scheduled_sends
-SET status='pending',next_attempt_at=$1,last_error=$2,
+SET status=CASE WHEN smtp_password_version='' AND NOT starts_with(idempotency_key,'app.') THEN 'review' ELSE 'pending' END,
+ next_attempt_at=$1,
+ last_error=CASE WHEN smtp_password_version='' AND NOT starts_with(idempotency_key,'app.') THEN 'SCHEDULE_ACCESS_REVIEW' ELSE $2::text END,
  lease_until=NULL,updated_at=now()
 WHERE id=$3 AND claim_token=$4 AND status=$5
-RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformRequeueMailboxScheduledSendParams struct {
@@ -757,6 +956,7 @@ func (q *Queries) PlatformRequeueMailboxScheduledSend(ctx context.Context, arg P
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -770,7 +970,7 @@ WHERE tenant_id = $2
   AND mailbox_id = $3
   AND id = $4
   AND status = 'pending'
-RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformRescheduleMailboxScheduledSendParams struct {
@@ -814,6 +1014,7 @@ func (q *Queries) PlatformRescheduleMailboxScheduledSend(ctx context.Context, ar
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }

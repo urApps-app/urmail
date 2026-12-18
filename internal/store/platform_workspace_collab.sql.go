@@ -203,31 +203,37 @@ func (q *Queries) PlatformWorkspaceScopeOptions(ctx context.Context, arg Platfor
 }
 
 const platformWorkspaceTaskSummary = `-- name: PlatformWorkspaceTaskSummary :many
-WITH visible AS (
-    SELECT t.id,t.position,t.due_at,t.priority,t.updated_at,
-        count(*) OVER () AS total,
-        count(*) FILTER (WHERE t.due_at < $2::text::timestamptz) OVER () AS overdue,
-        count(*) FILTER (WHERE t.due_at < now()) OVER () > 0 AS past
+WITH deadlines AS (
+    SELECT t.id,t.position,t.priority,t.updated_at,
+        CASE WHEN t.due_date IS NOT NULL THEN
+            CASE WHEN t.due_date < (now() AT TIME ZONE t.due_timezone)::date THEN 0
+                 WHEN t.due_date = (now() AT TIME ZONE t.due_timezone)::date THEN 1 ELSE 2 END
+        WHEN t.due_at < $2::text::timestamptz THEN 0
+        WHEN t.due_at < $3::text::timestamptz THEN 1 ELSE 2 END AS bucket
     FROM workspace.tasks t
     WHERE t.tenant_id=$1 AND t.status NOT IN ('done','archived') AND CASE t.scope_type
-        WHEN 'personal' THEN t.creator_mailbox_id = $3::bigint
-        WHEN 'team' THEN EXISTS (SELECT 1 FROM public.mailboxes WHERE tenant_id=$1 AND id=$3 AND status='active')
+        WHEN 'personal' THEN t.creator_mailbox_id = $4::bigint
+        WHEN 'team' THEN EXISTS (SELECT 1 FROM public.mailboxes WHERE tenant_id=$1 AND id=$4 AND status='active')
         WHEN 'department' THEN t.scope_id IN (
             SELECT d.id FROM identity.departments d JOIN identity.department_members m ON d.id=m.department_id
-            WHERE d.tenant_id=$1 AND m.mailbox_id=$3)
+            WHERE d.tenant_id=$1 AND m.mailbox_id=$4)
         WHEN 'group' THEN t.scope_id IN (
             SELECT g.id FROM identity.groups g JOIN identity.group_members m ON g.id=m.group_id
-            WHERE g.tenant_id=$1 AND m.mailbox_id=$3)
+            WHERE g.tenant_id=$1 AND m.mailbox_id=$4)
         ELSE false
     END
+), visible AS (
+    SELECT d.id, d.position, d.priority, d.updated_at, d.bucket,count(*) OVER () AS total,
+        count(*) FILTER (WHERE d.bucket=0) OVER () AS overdue
+    FROM deadlines d
 ), ranked AS (
-    SELECT v.id,v.total,v.overdue,v.past,row_number() OVER (
-        ORDER BY CASE WHEN v.due_at < $2::text::timestamptz THEN 0 WHEN v.due_at < $4::text::timestamptz THEN 1 ELSE 2 END,
+    SELECT v.id,v.total,v.overdue,row_number() OVER (
+        ORDER BY v.bucket,
         CASE v.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
         v.updated_at DESC,v.position,v.id
     ) AS rank FROM visible v
 )
-SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, r.total::bigint AS total,r.overdue::bigint AS overdue,r.past::boolean AS past
+SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone, r.total::bigint AS total,r.overdue::bigint AS overdue,(r.overdue>0)::boolean AS past
 FROM ranked r JOIN workspace.tasks t ON t.id=r.id AND t.tenant_id=$1
 WHERE r.rank<=6 ORDER BY r.rank
 `
@@ -235,8 +241,8 @@ WHERE r.rank<=6 ORDER BY r.rank
 type PlatformWorkspaceTaskSummaryParams struct {
 	TenantID int64  `json:"tenant_id"`
 	DayStart string `json:"day_start"`
-	Viewer   int64  `json:"viewer"`
 	DayEnd   string `json:"day_end"`
+	Viewer   int64  `json:"viewer"`
 }
 
 type PlatformWorkspaceTaskSummaryRow struct {
@@ -250,8 +256,8 @@ func (q *Queries) PlatformWorkspaceTaskSummary(ctx context.Context, arg Platform
 	rows, err := q.db.Query(ctx, platformWorkspaceTaskSummary,
 		arg.TenantID,
 		arg.DayStart,
-		arg.Viewer,
 		arg.DayEnd,
+		arg.Viewer,
 	)
 	if err != nil {
 		return nil, err
@@ -278,6 +284,8 @@ func (q *Queries) PlatformWorkspaceTaskSummary(ctx context.Context, arg Platform
 			&i.WorkspaceTasks.SourceSubject,
 			&i.WorkspaceTasks.CreatedAt,
 			&i.WorkspaceTasks.UpdatedAt,
+			&i.WorkspaceTasks.DueDate,
+			&i.WorkspaceTasks.DueTimezone,
 			&i.Total,
 			&i.Overdue,
 			&i.Past,
@@ -343,7 +351,7 @@ func (q *Queries) PlatformWorkspaceVisibleSpaces(ctx context.Context, arg Platfo
 }
 
 const platformWorkspaceVisibleTasks = `-- name: PlatformWorkspaceVisibleTasks :many
-SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at FROM workspace.tasks t
+SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone FROM workspace.tasks t
 WHERE t.tenant_id=$1
     AND ($2::text='' OR t.status=$2)
     AND ($3::text='' OR t.scope_type=$3)
@@ -406,6 +414,8 @@ func (q *Queries) PlatformWorkspaceVisibleTasks(ctx context.Context, arg Platfor
 			&i.SourceSubject,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DueDate,
+			&i.DueTimezone,
 		); err != nil {
 			return nil, err
 		}

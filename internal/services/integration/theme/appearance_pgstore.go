@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -33,13 +35,24 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// AppearanceDraftChange groups fields stored together under the same version.
+type AppearanceDraftChange struct {
+	ThemeID            *string
+	Identity           *SiteIdentity
+	Options            *ThemeOptionsPayload
+	UserChoiceEnabled  *bool
+	UserChoiceThemeIDs []string
+	InheritUserChoice  bool
+	ExpectedUpdatedAt  *time.Time
+}
+
 // AppearanceStore defines persistence for appearance settings,
 // per-theme options, safe binary assets, and legacy brand migration reports.
 type AppearanceStore interface {
 	GetAppearanceSettings(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error)
-	SaveAppearanceDraft(ctx context.Context, scope string, domainID *int64, draftThemeID *string, identityDraft *SiteIdentity, userChoiceEnabled *bool, userChoiceThemeIDs []string, inheritUserChoice bool) (AppearanceSettingsRecord, error)
-	PublishAppearance(ctx context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64) (AppearanceSettingsRecord, error)
-	DiscardAppearanceDraft(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error)
+	SaveAppearanceChanges(ctx context.Context, scope string, domainID *int64, change AppearanceDraftChange) (AppearanceSettingsRecord, *ThemeOptionsRecord, error)
+	PublishAppearance(ctx context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64, expectedUpdatedAt *time.Time) (AppearanceSettingsRecord, error)
+	DiscardAppearanceDraft(ctx context.Context, scope string, domainID *int64, expectedUpdatedAt *time.Time) (AppearanceSettingsRecord, error)
 	ResetDomainInheritance(ctx context.Context, domainID int64, keys []string) error
 	GetThemeOptions(ctx context.Context, scope string, domainID *int64, themeID string) (ThemeOptionsRecord, error)
 	SaveThemeOptionsDraft(ctx context.Context, scope string, domainID *int64, themeID string, opts ThemeOptionsPayload) (ThemeOptionsRecord, error)
@@ -142,63 +155,82 @@ func (s *PGStore) GetAppearanceSettings(ctx context.Context, scope string, domai
 	return rec, err
 }
 
-// SaveAppearanceDraft upserts draft fields into integration.appearance_settings.
-func (s *PGStore) SaveAppearanceDraft(
-	ctx context.Context,
-	scope string,
-	domainID *int64,
-	draftThemeID *string,
-	identityDraft *SiteIdentity,
-	userChoiceEnabled *bool,
-	userChoiceThemeIDs []string,
-	inheritUserChoice bool,
-) (AppearanceSettingsRecord, error) {
+// Publication revisions do not change while editing. Compare the exact
+// timestamp read by the editor while holding the row lock through commit.
+func checkDraftVersion(ctx context.Context, tx pgx.Tx, scope string, domainID *int64, expected *time.Time) error {
+	if expected == nil {
+		return nil
+	}
+	var current time.Time
+	err := tx.QueryRow(ctx, `SELECT updated_at FROM integration.appearance_settings WHERE scope=$1 AND domain_id IS NOT DISTINCT FROM $2 FOR UPDATE`, scope, domainID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !current.Equal(*expected)) {
+		return ErrRevisionConflict
+	}
+	return err
+}
+
+// SaveAppearanceChanges commits the identity and options as one draft.
+func (s *PGStore) SaveAppearanceChanges(ctx context.Context, scope string, domainID *int64, change AppearanceDraftChange) (AppearanceSettingsRecord, *ThemeOptionsRecord, error) {
+	draftThemeID, identityDraft, userChoiceEnabled, userChoiceThemeIDs, inheritUserChoice := change.ThemeID, change.Identity, change.UserChoiceEnabled, change.UserChoiceThemeIDs, change.InheritUserChoice
 	if err := s.checkPool(); err != nil {
-		return AppearanceSettingsRecord{}, err
+		return AppearanceSettingsRecord{}, nil, err
 	}
 	if inheritUserChoice && (scope != ScopeDomain || userChoiceEnabled != nil || userChoiceThemeIDs != nil) {
-		return AppearanceSettingsRecord{}, ErrInvalidScope
+		return AppearanceSettingsRecord{}, nil, ErrInvalidScope
 	}
 	if err := validateAppearanceScope(scope, domainID); err != nil {
-		return AppearanceSettingsRecord{}, err
+		return AppearanceSettingsRecord{}, nil, err
 	}
 
 	var idDraftBytes []byte
 	if identityDraft != nil {
 		cleanID, err := ValidateSiteIdentity(*identityDraft)
 		if err != nil {
-			return AppearanceSettingsRecord{}, err
+			return AppearanceSettingsRecord{}, nil, err
 		}
 		idDraftBytes, err = json.Marshal(cleanID)
 		if err != nil {
-			return AppearanceSettingsRecord{}, err
+			return AppearanceSettingsRecord{}, nil, err
 		}
 	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return AppearanceSettingsRecord{}, err
+		return AppearanceSettingsRecord{}, nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Ensure target row exists.
+	// A zero timestamp represents a domain with no persisted overrides.
+	var inserted bool
 	if scope == ScopePlatform {
-		if _, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id)
 			 VALUES ('platform', NULL, $1)
-			 ON CONFLICT (scope) WHERE scope = 'platform' DO NOTHING`, BuiltinDefaultID); err != nil {
-			return AppearanceSettingsRecord{}, err
+			 ON CONFLICT (scope) WHERE scope = 'platform' DO NOTHING`, BuiltinDefaultID)
+		if err != nil {
+			return AppearanceSettingsRecord{}, nil, err
 		}
+		inserted = tag.RowsAffected() == 1
 	} else {
-		if _, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id, user_choice_enabled)
 			 VALUES ('domain', $1, $2, NULL)
 			 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL DO NOTHING`,
-			*domainID, BuiltinDefaultID); err != nil {
-			return AppearanceSettingsRecord{}, err
+			*domainID, BuiltinDefaultID)
+		if err != nil {
+			return AppearanceSettingsRecord{}, nil, err
 		}
+		inserted = tag.RowsAffected() == 1
 	}
 
+	if change.ExpectedUpdatedAt != nil && inserted != change.ExpectedUpdatedAt.IsZero() {
+		return AppearanceSettingsRecord{}, nil, ErrRevisionConflict
+	}
+	if !inserted {
+		if err := checkDraftVersion(ctx, tx, scope, domainID, change.ExpectedUpdatedAt); err != nil {
+			return AppearanceSettingsRecord{}, nil, err
+		}
+	}
 	whereClause := "scope = 'platform'"
 	args := []any{draftThemeID, idDraftBytes, userChoiceEnabled, userChoiceThemeIDs, inheritUserChoice}
 	if scope == ScopeDomain {
@@ -222,16 +254,31 @@ func (s *PGStore) SaveAppearanceDraft(
 
 	rec, err := scanAppearanceSettings(tx.QueryRow(ctx, query, args...))
 	if err != nil {
-		return AppearanceSettingsRecord{}, err
+		return AppearanceSettingsRecord{}, nil, err
+	}
+	var options *ThemeOptionsRecord
+	if change.Options != nil {
+		id := strings.TrimSpace(rec.ThemeID)
+		if rec.DraftThemeID != nil && strings.TrimSpace(*rec.DraftThemeID) != "" {
+			id = strings.TrimSpace(*rec.DraftThemeID)
+		}
+		if id == "" {
+			id = BuiltinDefaultID
+		}
+		saved, err := saveThemeOptionsDraft(ctx, tx, scope, domainID, id, *change.Options)
+		if err != nil {
+			return AppearanceSettingsRecord{}, nil, err
+		}
+		options = &saved
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return AppearanceSettingsRecord{}, err
+		return AppearanceSettingsRecord{}, nil, err
 	}
-	return rec, nil
+	return rec, options, nil
 }
 
 // PublishAppearance atomically promotes appearance_settings and theme_options drafts to published.
-func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64) (AppearanceSettingsRecord, error) {
+func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64, expectedUpdatedAt *time.Time) (AppearanceSettingsRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return AppearanceSettingsRecord{}, err
 	}
@@ -244,6 +291,9 @@ func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID 
 		return AppearanceSettingsRecord{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkDraftVersion(ctx, tx, scope, domainID, expectedUpdatedAt); err != nil {
+		return AppearanceSettingsRecord{}, err
+	}
 
 	var whereClause string
 	var args []any
@@ -315,7 +365,7 @@ func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID 
 }
 
 // DiscardAppearanceDraft clears unpublished drafts for appearance_settings and theme_options.
-func (s *PGStore) DiscardAppearanceDraft(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error) {
+func (s *PGStore) DiscardAppearanceDraft(ctx context.Context, scope string, domainID *int64, expectedUpdatedAt *time.Time) (AppearanceSettingsRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return AppearanceSettingsRecord{}, err
 	}
@@ -328,6 +378,9 @@ func (s *PGStore) DiscardAppearanceDraft(ctx context.Context, scope string, doma
 		return AppearanceSettingsRecord{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkDraftVersion(ctx, tx, scope, domainID, expectedUpdatedAt); err != nil {
+		return AppearanceSettingsRecord{}, err
+	}
 
 	var rec AppearanceSettingsRecord
 	if scope == ScopePlatform {
@@ -461,6 +514,12 @@ func (s *PGStore) SaveThemeOptionsDraft(ctx context.Context, scope string, domai
 	if err := validateAppearanceScope(scope, domainID); err != nil {
 		return ThemeOptionsRecord{}, err
 	}
+	return saveThemeOptionsDraft(ctx, s.pool, scope, domainID, themeID, opts)
+}
+
+func saveThemeOptionsDraft(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, scope string, domainID *int64, themeID string, opts ThemeOptionsPayload) (ThemeOptionsRecord, error) {
 	clean, err := ValidateThemeOptions(opts)
 	if err != nil {
 		return ThemeOptionsRecord{}, err
@@ -473,7 +532,7 @@ func (s *PGStore) SaveThemeOptionsDraft(ctx context.Context, scope string, domai
 	var rec ThemeOptionsRecord
 	var optsBytes, outDraftBytes []byte
 	if scope == ScopePlatform {
-		err = s.pool.QueryRow(ctx,
+		err = q.QueryRow(ctx,
 			`INSERT INTO integration.theme_options (scope, domain_id, theme_id, options_draft, updated_at)
 			 VALUES ('platform', NULL, $1, $2::jsonb, now())
 			 ON CONFLICT (scope, theme_id) WHERE scope = 'platform' DO UPDATE SET
@@ -484,7 +543,7 @@ func (s *PGStore) SaveThemeOptionsDraft(ctx context.Context, scope string, domai
 			&rec.ID, &rec.Scope, &rec.DomainID, &rec.ThemeID, &optsBytes, &outDraftBytes, &rec.Revision, &rec.UpdatedAt,
 		)
 	} else {
-		err = s.pool.QueryRow(ctx,
+		err = q.QueryRow(ctx,
 			`INSERT INTO integration.theme_options (scope, domain_id, theme_id, options_draft, updated_at)
 			 VALUES ('domain', $1, $2, $3::jsonb, now())
 			 ON CONFLICT (scope, domain_id, theme_id) WHERE scope = 'domain' AND domain_id IS NOT NULL DO UPDATE SET

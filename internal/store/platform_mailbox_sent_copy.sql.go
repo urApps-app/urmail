@@ -15,7 +15,7 @@ SET status='sent',sent_at=now(),sent_raw=NULL,sent_raw_secret=convert_from($1::b
  last_error='SENT_COPY_PENDING',updated_at=now(),lease_until=now()+interval '2 minutes'
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$2 AND mailbox_id=$3
  AND id=$4 AND claim_token=$5 AND status='submitting'
-RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformAcceptMailboxScheduledSendParams struct {
@@ -61,6 +61,7 @@ func (q *Queries) PlatformAcceptMailboxScheduledSend(ctx context.Context, arg Pl
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -93,10 +94,10 @@ func (q *Queries) PlatformAuthorizeScheduledCopy(ctx context.Context, arg Platfo
 }
 
 const platformClaimOwnedScheduledSentCopy = `-- name: PlatformClaimOwnedScheduledSentCopy :one
-UPDATE mailbox_scheduled_sends SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes'
+UPDATE mailbox_scheduled_sends SET manual_copy_lease=true,claim_token=claim_token+1,lease_until=now()+interval '2 minutes'
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3
  AND status='sent' AND (sent_raw IS NOT NULL OR sent_raw_secret<>'') AND sent_copy_state IN('pending','unknown','held')
- AND (lease_until IS NULL OR lease_until<now()) RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+ AND (lease_until IS NULL OR lease_until<now()) RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformClaimOwnedScheduledSentCopyParams struct {
@@ -134,6 +135,7 @@ func (q *Queries) PlatformClaimOwnedScheduledSentCopy(ctx context.Context, arg P
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -145,8 +147,8 @@ WITH candidate AS (
  AND copy_pending_since>now()-interval '7 days' AND next_attempt_at<=now() AND (lease_until IS NULL OR lease_until<now())
  ORDER BY next_attempt_at,id FOR UPDATE SKIP LOCKED LIMIT 1
 )
-UPDATE mailbox_scheduled_sends s SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes',copy_attempts=copy_attempts+1
-FROM candidate c WHERE s.id=c.id RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version
+UPDATE mailbox_scheduled_sends s SET claim_token=claim_token+1,lease_until=now()+interval '2 minutes',manual_copy_lease=false,copy_attempts=copy_attempts+1
+FROM candidate c WHERE s.id=c.id RETURNING s.id, s.tenant_id, s.mailbox_id, s.draft_folder, s.draft_uid, s.send_at, s.status, s.attempts, s.last_error, s.smtp_secret, s.created_at, s.updated_at, s.draft_uidvalidity, s.idempotency_key, s.request_hash, s.claim_token, s.lease_until, s.next_attempt_at, s.sent_at, s.sent_raw, s.sent_copy_state, s.sent_raw_secret, s.copy_pending_since, s.copy_attempts, s.smtp_password_version, s.manual_copy_lease
 `
 
 func (q *Queries) PlatformClaimScheduledSentCopy(ctx context.Context) (MailboxScheduledSends, error) {
@@ -178,6 +180,7 @@ func (q *Queries) PlatformClaimScheduledSentCopy(ctx context.Context) (MailboxSc
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -186,7 +189,7 @@ const platformCompleteScheduledSentCopy = `-- name: PlatformCompleteScheduledSen
 UPDATE mailbox_scheduled_sends SET sent_copy_state='complete',sent_raw=NULL,sent_raw_secret='',smtp_secret='',
  last_error=NULL,lease_until=NULL,updated_at=now()
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3
- AND claim_token=$4 AND lease_until>now() AND status='sent' AND (sent_raw IS NOT NULL OR sent_raw_secret<>'') RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+ AND claim_token=$4 AND lease_until>now() AND status='sent' AND (sent_raw IS NOT NULL OR sent_raw_secret<>'') RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformCompleteScheduledSentCopyParams struct {
@@ -230,6 +233,7 @@ func (q *Queries) PlatformCompleteScheduledSentCopy(ctx context.Context, arg Pla
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -259,7 +263,7 @@ func (q *Queries) PlatformDeferScheduledSentCopy(ctx context.Context, arg Platfo
 }
 
 const platformGetLegacyScheduledCopy = `-- name: PlatformGetLegacyScheduledCopy :one
-SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version FROM mailbox_scheduled_sends WHERE sent_raw IS NOT NULL ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+SELECT id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease FROM mailbox_scheduled_sends WHERE sent_raw IS NOT NULL ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
 `
 
 func (q *Queries) PlatformGetLegacyScheduledCopy(ctx context.Context) (MailboxScheduledSends, error) {
@@ -291,6 +295,7 @@ func (q *Queries) PlatformGetLegacyScheduledCopy(ctx context.Context) (MailboxSc
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }
@@ -326,7 +331,7 @@ const platformMarkScheduledSentCopyUnknown = `-- name: PlatformMarkScheduledSent
 UPDATE mailbox_scheduled_sends SET sent_copy_state='unknown',updated_at=now()
 WHERE NOT urmail_restore_quarantine_active() AND tenant_id=$1 AND mailbox_id=$2 AND id=$3
  AND claim_token=$4 AND status='sent' AND (sent_raw IS NOT NULL OR sent_raw_secret<>'')
- AND lease_until>now() RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version
+ AND lease_until>now() RETURNING id, tenant_id, mailbox_id, draft_folder, draft_uid, send_at, status, attempts, last_error, smtp_secret, created_at, updated_at, draft_uidvalidity, idempotency_key, request_hash, claim_token, lease_until, next_attempt_at, sent_at, sent_raw, sent_copy_state, sent_raw_secret, copy_pending_since, copy_attempts, smtp_password_version, manual_copy_lease
 `
 
 type PlatformMarkScheduledSentCopyUnknownParams struct {
@@ -370,6 +375,7 @@ func (q *Queries) PlatformMarkScheduledSentCopyUnknown(ctx context.Context, arg 
 		&i.CopyPendingSince,
 		&i.CopyAttempts,
 		&i.SmtpPasswordVersion,
+		&i.ManualCopyLease,
 	)
 	return i, err
 }

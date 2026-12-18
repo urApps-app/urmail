@@ -1,5 +1,6 @@
 import {
   useContext,
+  useLayoutEffect,
   useCallback,
   useEffect,
   useMemo,
@@ -9,7 +10,11 @@ import {
 import { ScopeField, useScopeOptions } from "../scope-field";
 import { NotesAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { UNSAFE_NavigationContext, useSearchParams } from "react-router-dom";
+import {
+  UNSAFE_NavigationContext,
+  useSearchParams,
+  useLocation,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, FileText, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -77,7 +82,23 @@ import type {
 } from "./types";
 import { useNoteEditor } from "./use-note-editor";
 
+// Keep only UI positions in memory. History stores a reference, never text.
+let taskReturn:
+  | {
+      key: string;
+      mailbox: string;
+      note: number;
+      version: number;
+      task: string;
+      list: number;
+      scroll: number;
+      start: number;
+      end: number;
+    }
+  | undefined;
+
 function NotesPageDefault() {
+  const pane = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
   const { toast } = useToast();
   const formatApiError = useApiErrorMessage();
@@ -87,6 +108,33 @@ function NotesPageDefault() {
   formatApiErrorRef.current = formatApiError;
 
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const replacingSelection = useRef(false);
+  const remember = useCallback(
+    (space: number | null, note?: number, returnKey?: string) => {
+      replacingSelection.current = true;
+      try {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete("new");
+            if (space) next.set("space", String(space));
+            else next.delete("space");
+            if (note) next.set("note", String(note));
+            else next.delete("note");
+            return next;
+          },
+          {
+            replace: true,
+            state: returnKey ? { taskReturn: returnKey } : undefined,
+          },
+        );
+      } finally {
+        replacingSelection.current = false;
+      }
+    },
+    [setSearchParams],
+  );
   const queryClient = useQueryClient();
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
 
@@ -176,9 +224,17 @@ function NotesPageDefault() {
     | null
   >(null);
 
-  const deepLinkSpaceConsumedRef = useRef(false);
-  const deepLinkNoteConsumedRef = useRef(false);
-  const newNoteParamConsumedRef = useRef(false);
+  const creation = useRef<symbol | null>(null);
+  const creationNavigation = useRef<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  const selectedSpaceRef = useRef(selectedSpaceId);
+  selectedSpaceRef.current = selectedSpaceId;
+  useEffect(
+    () => () => {
+      creation.current = null;
+    },
+    [mailboxScope],
+  );
   const syncedNoteIdRef = useRef<number | null>(null);
 
   // Preview markdown in strict (no-remote-image) mode unless this viewer
@@ -264,82 +320,138 @@ function NotesPageDefault() {
     loadRevisions,
   });
 
+  const targetSpace = searchParams.get("space");
+  const targetNote = searchParams.get("note");
+  const requestingNew = searchParams.get("new") === "1";
   useEffect(() => {
-    if (loadingSpaces) return;
-    const spaceParam = searchParams.get("space")?.trim() || "";
-    const targetSpaceId =
-      !deepLinkSpaceConsumedRef.current && /^\d+$/.test(spaceParam)
-        ? Number(spaceParam)
-        : null;
-    if (targetSpaceId && spaces.some((s) => s.id === targetSpaceId)) {
-      deepLinkSpaceConsumedRef.current = true;
-      setSelectedSpaceId(targetSpaceId);
-      return;
-    }
-    setSelectedSpaceId((prev) => {
-      if (prev && spaces.some((s) => s.id === prev)) return prev;
-      return spaces[0]?.id ?? null;
-    });
-  }, [spaces, loadingSpaces, searchParams]);
-
-  useEffect(() => {
-    if (selectedSpaceId == null) {
-      setSelectedNoteId(null);
-      syncDraftFromNote(null);
-      return;
-    }
-    if (notesQuery.isLoading) return;
-    const noteParam = searchParams.get("note")?.trim() || "";
-    const targetNoteId =
-      !deepLinkNoteConsumedRef.current && /^\d+$/.test(noteParam)
-        ? Number(noteParam)
-        : null;
-    if (targetNoteId) {
-      const matched = notes.find((n) => n.id === targetNoteId);
-      if (matched) {
-        deepLinkNoteConsumedRef.current = true;
+    if (loadingSpaces || spacesQuery.isError) return;
+    if (targetSpace) {
+      const space = spaces.find((item) => String(item.id) === targetSpace);
+      if (!space) {
+        setSelectedSpaceId(null);
+        setMissing(true);
         setMobileDetailOpen(true);
-        setSelectedNoteId(matched.id);
-        if (syncedNoteIdRef.current !== matched.id) {
-          syncedNoteIdRef.current = matched.id;
-          syncDraftFromNote(matched);
-        }
         return;
       }
-    }
-    const existing = notes.find((n) => n.id === selectedNoteId);
-    if (existing) {
-      if (syncedNoteIdRef.current !== existing.id) {
-        syncedNoteIdRef.current = existing.id;
-        syncDraftFromNote(existing);
-      }
+      setSelectedSpaceId(space.id);
       return;
     }
-    const first = notes[0] ?? null;
-    setSelectedNoteId(first?.id ?? null);
-    syncedNoteIdRef.current = first?.id ?? null;
-    syncDraftFromNote(first);
+    setSelectedSpaceId((prev) =>
+      spaces.some((space) => space.id === prev)
+        ? prev
+        : (spaces[0]?.id ?? null),
+    );
+  }, [spaces, loadingSpaces, spacesQuery.isError, targetSpace]);
+
+  useEffect(() => {
+    if (targetSpace && String(selectedSpaceId) !== targetSpace) return;
+    if (
+      !selectedSpaceId ||
+      notesQuery.isLoading ||
+      notesQuery.isError ||
+      requestingNew
+    )
+      return;
+    // Explicit history entries must resolve to this exact space and note.
+    if (
+      targetNote &&
+      notesQuery.isFetching &&
+      String(selectedNoteId) !== targetNote
+    )
+      return;
+    const matched = targetNote
+      ? notes.find(
+          (n) => String(n.id) === targetNote && n.space_id === selectedSpaceId,
+        )
+      : (notes.find((n) => n.id === selectedNoteId) ?? notes[0]);
+    const unavailable = !!targetNote && !matched;
+    setMissing(unavailable);
+    if (targetNote) setMobileDetailOpen(true);
+    if (isDirty && selectedNoteId && !matched) return;
+    setSelectedNoteId(matched?.id ?? null);
+    if (syncedNoteIdRef.current !== (matched?.id ?? null)) {
+      syncedNoteIdRef.current = matched?.id ?? null;
+      syncDraftFromNote(matched ?? null);
+    }
   }, [
     selectedSpaceId,
+    targetSpace,
+    targetNote,
+    requestingNew,
     notes,
     notesQuery.isLoading,
+    notesQuery.isError,
+    notesQuery.isFetching,
+    isDirty,
     selectedNoteId,
-    searchParams,
     syncDraftFromNote,
   ]);
 
+  useLayoutEffect(() => {
+    const point = taskReturn;
+    if (
+      !point ||
+      location.state?.taskReturn !== point.key ||
+      mailboxScope !== point.mailbox ||
+      selectedNote?.id !== point.note ||
+      notesQuery.isFetching ||
+      notesQuery.isError ||
+      spacesQuery.isError ||
+      missing ||
+      !mobileDetailOpen
+    )
+      return;
+    const frame = requestAnimationFrame(() => {
+      if (taskReturn !== point) return;
+      const link = pane.current?.querySelector<HTMLAnchorElement>(
+        `a[href="/workspace/tasks?task=${point.task}"]`,
+      );
+      const editor = textareaRef.current;
+      (link ?? editor)?.focus({ preventScroll: true });
+      const list = pane.current?.querySelector<HTMLElement>(
+        "[data-notes-scroll]",
+      );
+      if (list) list.scrollTop = point.list;
+      if (editor && selectedNote.version === point.version) {
+        editor.setSelectionRange(point.start, point.end);
+        editor.scrollTop = point.scroll;
+      }
+      taskReturn = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [
+    location.state,
+    mailboxScope,
+    selectedNote,
+    notesQuery.isFetching,
+    notesQuery.isError,
+    spacesQuery.isError,
+    missing,
+    mobileDetailOpen,
+    textareaRef,
+  ]);
+
+  const backToList = () => {
+    setMissing(false);
+    setMobileDetailOpen(false);
+    remember(selectedSpaceId);
+  };
   const applySelectNote = useCallback(
     (note: WorkspaceNote) => {
+      remember(note.space_id, note.id);
+      setMissing(false);
       syncedNoteIdRef.current = note.id;
       setSelectedNoteId(note.id);
       syncDraftFromNote(note);
       setMobileDetailOpen(true);
     },
-    [syncDraftFromNote],
+    [syncDraftFromNote, remember],
   );
 
   const handleSelectNote = (note: WorkspaceNote) => {
+    if (creation.current) return;
     if (note.id === selectedNoteId) {
+      remember(note.space_id, note.id);
       setMobileDetailOpen(true);
       return;
     }
@@ -359,11 +471,13 @@ function NotesPageDefault() {
   const untitledLabel = t("workspace.notes.untitled");
 
   const handleSelectSpace = (spaceId: number) => {
+    if (creation.current) return;
     if (spaceId === selectedSpaceId) return;
     if (isDirty) {
       setPendingSwitch({ type: "space", spaceId });
       return;
     }
+    remember(spaceId);
     setSelectedSpaceId(spaceId);
   };
 
@@ -376,6 +490,7 @@ function NotesPageDefault() {
     } else if (target.type === "note") {
       applySelectNote(target.note);
     } else {
+      remember(target.spaceId);
       setSelectedSpaceId(target.spaceId);
     }
   };
@@ -412,6 +527,7 @@ function NotesPageDefault() {
         created,
       ]);
       void queryClient.invalidateQueries({ queryKey: spacesQueryKey });
+      remember(created.id);
       setSelectedSpaceId(created.id);
       setNewSpaceName("");
       setSpaceDialogOpen(false);
@@ -461,6 +577,7 @@ function NotesPageDefault() {
         queryKey: workspaceKeys.recentNotes(mailboxScope),
       });
       if (selectedSpaceId === targetId) {
+        remember(remaining[0]?.id ?? null);
         setSelectedSpaceId(remaining[0]?.id ?? null);
       }
       setDeleteSpaceTarget(null);
@@ -482,7 +599,9 @@ function NotesPageDefault() {
         });
         return;
       }
-      if (!selectedSpaceId || creatingNote) return;
+      if (!selectedSpaceId || creation.current || creatingNote) return;
+      const token = Symbol();
+      creation.current = token;
       setCreatingNote(true);
       try {
         const created = await createNote({
@@ -500,6 +619,13 @@ function NotesPageDefault() {
         void queryClient.invalidateQueries({
           queryKey: workspaceKeys.recentNotes(mailboxScope),
         });
+        if (
+          creation.current !== token ||
+          selectedSpaceRef.current !== selectedSpaceId
+        )
+          return;
+        remember(selectedSpaceId, created.id);
+        setMissing(false);
         syncedNoteIdRef.current = created.id;
         setSelectedNoteId(created.id);
         syncDraftFromNote(created);
@@ -509,15 +635,28 @@ function NotesPageDefault() {
           title: t("workspace.notes.toast.note_created"),
         });
       } catch (err) {
-        toast({ variant: "destructive", title: formatApiError(err) });
+        if (creation.current === token) {
+          toast({
+            variant: "destructive",
+            title: formatApiError(err),
+            description: t("workspace.notes.create_unconfirmed"),
+          });
+          void queryClient.invalidateQueries({
+            queryKey: workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
+          });
+        }
       } finally {
-        setCreatingNote(false);
+        if (creation.current === token) {
+          creation.current = null;
+          setCreatingNote(false);
+        }
       }
     },
     [
       isDirty,
       selectedSpaceId,
       creatingNote,
+      remember,
       t,
       queryClient,
       mailboxScope,
@@ -529,30 +668,42 @@ function NotesPageDefault() {
 
   useEffect(() => {
     if (
-      newNoteParamConsumedRef.current ||
+      !requestingNew ||
       loadingSpaces ||
-      selectedSpaceId == null ||
-      searchParams.get("new") !== "1"
-    ) {
+      creationNavigation.current === location.key
+    )
       return;
-    }
-    newNoteParamConsumedRef.current = true;
-    const next = new URLSearchParams(searchParams);
-    next.delete("new");
-    setSearchParams(next, { replace: true });
-    if (!consumeNotesNewIntent()) {
-      // No in-app intent recorded: this is a bare deep link (possibly
-      // cross-site), so strip the parameter and do NOT create anything.
-      // (F-5da20a7e1b)
+    if (!selectedSpaceId && spaces.length && !spacesQuery.isError && !missing)
+      return;
+    creationNavigation.current = location.key;
+    const authorized = consumeNotesNewIntent(location.state, mailboxScope);
+    remember(selectedSpaceId, selectedNoteId ?? undefined);
+    if (!authorized) return;
+    if (
+      !selectedSpaceId ||
+      spacesQuery.isError ||
+      !spaces.some((space) => space.id === selectedSpaceId)
+    ) {
+      toastRef.current({
+        variant: "destructive",
+        title: t("workspace.notes.unavailable"),
+      });
       return;
     }
     void handleCreateNote();
   }, [
+    requestingNew,
+    missing,
     loadingSpaces,
+    location,
+    mailboxScope,
+    spaces,
+    spacesQuery.isError,
     selectedSpaceId,
-    searchParams,
-    setSearchParams,
+    selectedNoteId,
+    remember,
     handleCreateNote,
+    t,
   ]);
 
   const { navigator } = useContext(UNSAFE_NavigationContext);
@@ -565,6 +716,14 @@ function NotesPageDefault() {
     navigator.push = (...args) => {
       const [to, state] = args;
       if (
+        (state as { newNoteIntent?: unknown } | null)?.newNoteIntent &&
+        typeof to === "object" &&
+        to.pathname === "/workspace/notes"
+      ) {
+        push.apply(navigator, args);
+        return;
+      }
+      if (
         typeof to === "object" &&
         to.pathname === window.location.pathname &&
         (state as { workspaceMobileMenu?: string } | null)?.workspaceMobileMenu
@@ -574,8 +733,10 @@ function NotesPageDefault() {
       }
       guard(() => push.apply(navigator, args));
     };
-    navigator.replace = (...args) =>
-      guard(() => replace.apply(navigator, args));
+    navigator.replace = (...args) => {
+      if (replacingSelection.current) replace.apply(navigator, args);
+      else guard(() => replace.apply(navigator, args));
+    };
     const index = window.history.state?.idx;
     let replay = false,
       returning = false;
@@ -614,7 +775,7 @@ function NotesPageDefault() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        if (!selectedNote) return;
+        if (!selectedNote || creation.current) return;
         e.preventDefault();
         void handleSaveNote();
       }
@@ -636,6 +797,7 @@ function NotesPageDefault() {
       });
       setDeleteNoteTarget(null);
       const next = remaining[0] ?? null;
+      remember(selectedSpaceId, next?.id);
       syncedNoteIdRef.current = next?.id ?? null;
       setSelectedNoteId(next?.id ?? null);
       syncDraftFromNote(next);
@@ -704,6 +866,38 @@ function NotesPageDefault() {
       }}
     >
       <div
+        ref={pane}
+        onClickCapture={(event) => {
+          if (
+            !selectedNote ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey ||
+            !(event.target instanceof Element)
+          )
+            return;
+          const task = event.target
+            .closest("a")
+            ?.getAttribute("href")
+            ?.match(/^\/workspace\/tasks\?task=(\d+)$/)?.[1];
+          if (!task) return;
+          const editor = textareaRef.current;
+          taskReturn = {
+            key: crypto.randomUUID(),
+            mailbox: mailboxScope,
+            note: selectedNote.id,
+            version: selectedNote.version,
+            task,
+            list:
+              pane.current?.querySelector<HTMLElement>("[data-notes-scroll]")
+                ?.scrollTop ?? 0,
+            scroll: editor?.scrollTop ?? 0,
+            start: editor?.selectionStart ?? 0,
+            end: editor?.selectionEnd ?? 0,
+          };
+          remember(selectedNote.space_id, selectedNote.id, taskReturn.key);
+        }}
         data-testid="workspace-notes-page"
         className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
@@ -743,12 +937,37 @@ function NotesPageDefault() {
 
           {/* Paper editor pane (detail on mobile) */}
           <div
+            inert={creatingNote}
+            aria-busy={creatingNote}
             className={cn(
               "min-w-0 flex-1 flex-col overflow-hidden bg-[var(--um-surface)] md:flex",
               mobileDetailOpen ? "flex" : "hidden",
             )}
           >
-            {!selectedNote ? (
+            {missing || spacesQuery.isError || notesQuery.isError ? (
+              <div role="alert" className="p-4">
+                <p>
+                  {missing
+                    ? t("workspace.notes.unavailable")
+                    : formatApiError(spacesQuery.error || notesQuery.error)}
+                </p>
+                {missing ? (
+                  <Button onClick={backToList}>
+                    {t("workspace.notes.back_to_list")}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() =>
+                      void (
+                        spacesQuery.isError ? spacesQuery : notesQuery
+                      ).refetch()
+                    }
+                  >
+                    {t("action.retry")}
+                  </Button>
+                )}
+              </div>
+            ) : !selectedNote ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
                 <Button
                   type="button"
@@ -853,7 +1072,7 @@ function NotesPageDefault() {
                       prev === "comments" ? "none" : "comments",
                     )
                   }
-                  onBack={() => setMobileDetailOpen(false)}
+                  onBack={backToList}
                   onUploadImage={(event) => void handleUploadImage(event)}
                   onSave={() => void handleSaveNote()}
                   onDelete={() => setDeleteNoteTarget(selectedNote)}

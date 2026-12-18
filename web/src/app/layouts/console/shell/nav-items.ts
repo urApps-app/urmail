@@ -11,7 +11,6 @@ import {
   HardDriveDownload,
   Inbox,
   KeyRound,
-  Layers,
   LayoutDashboard,
   MailCheck,
   Palette,
@@ -236,24 +235,6 @@ export function buildConsoleNav({
       href: "/console/plugins/catalog",
       group: appsGroup,
       icon: Blocks,
-      permissions: pluginPermissions,
-    },
-    {
-      name: t("nav.plugins_sources_governance", {
-        defaultValue: "目录源与治理",
-      }),
-      href: "/console/plugins/sources",
-      group: appsGroup,
-      icon: Blocks,
-      permissions: pluginPermissions,
-    },
-    {
-      name: t("page.plugins.tab_capabilities_preflight", {
-        defaultValue: "能力与升级预检",
-      }),
-      href: "/console/plugins/governance",
-      group: appsGroup,
-      icon: Layers,
       permissions: pluginPermissions,
     },
     {

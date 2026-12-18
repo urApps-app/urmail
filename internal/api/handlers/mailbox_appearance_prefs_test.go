@@ -277,7 +277,7 @@ func TestMailboxAppearancePrefs_ColorModeLocked(t *testing.T) {
 		ColorModeDefault: "light",
 		ColorModeLocked:  &locked,
 	})
-	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1)
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1, nil)
 
 	r := newMailboxAppearanceRouter(prefsH, nil)
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance",

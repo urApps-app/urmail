@@ -317,20 +317,23 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     ).toBeTruthy();
   });
 
-  it("PluginsGovernanceTabs renders shared 2-tab navigation with active state", () => {
+  it("PluginsGovernanceTabs omits retired actions while keeping active app navigation", () => {
     render(
       <MemoryRouter initialEntries={["/console/plugins/sources"]}>
-        <PluginsGovernanceTabs active="sources" />
+        <PluginsGovernanceTabs active="installed" />
       </MemoryRouter>,
     );
 
-    const sourcesTab = screen.getByRole("tab", {
-      name: "Catalog Sources & Publishers",
-    });
-    const govTab = screen.getByRole("tab", {
-      name: "Capabilities & Upgrade Preflight",
-    });
-    expect(sourcesTab.getAttribute("aria-selected")).toBe("true");
-    expect(govTab.getAttribute("aria-selected")).toBe("false");
+    expect(
+      screen.queryByRole("tab", { name: "Catalog Sources & Publishers" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("tab", { name: "Capabilities & Upgrade Preflight" }),
+    ).toBeNull();
+    expect(
+      screen
+        .getByRole("tab", { name: "Installed apps" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
   });
 });

@@ -35,7 +35,7 @@ func (s *stubComposeHookInvoker) InvokeHook(_ context.Context, _ string, req plu
 func TestComposeBeforeSendHook(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	t.Run("rejects with 400 COMPOSE_HOOK_REJECTED and reason", func(t *testing.T) {
+	t.Run("rejects with 400 COMPOSE_HOOK_REJECTED and safe category", func(t *testing.T) {
 		invoker := &stubComposeHookInvoker{
 			resp: plugingo.HookPipelineResponse{
 				Action: "reject",
@@ -60,7 +60,7 @@ func TestComposeBeforeSendHook(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "COMPOSE_HOOK_REJECTED") || !strings.Contains(rec.Body.String(), "DLP policy blocked external recipient") {
+		if !strings.Contains(rec.Body.String(), "COMPOSE_HOOK_REJECTED") || strings.Contains(rec.Body.String(), "DLP policy blocked external recipient") || !strings.Contains(rec.Body.String(), `"category":"reject"`) {
 			t.Fatalf("unexpected error body: %s", rec.Body.String())
 		}
 		if len(invoker.calls) != 1 || invoker.calls[0].Stage != "mail.compose.before_send@1" {

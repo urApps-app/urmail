@@ -365,64 +365,6 @@ func countUniqueDomainIDs(ids []int64) int {
 	return len(seen)
 }
 
-// revokeMailboxBoundAccess revokes every principal credential derived from a
-// mailbox that is being disabled or deleted: bound administrators lose their
-// panel sessions and API keys, the mailbox loses its PATs, and every mailbox
-// session/ticket is invalidated.
-func revokeMailboxBoundAccess(ctx context.Context, pool *db.Pool, mailboxID int64) error {
-	if pool == nil || pool.Pool == nil || mailboxID <= 0 {
-		return nil
-	}
-	tx, err := pool.PlatformTx(platformScoped(ctx))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = tx.Exec(ctx, `
-		UPDATE public.users u
-		SET credential_version = u.credential_version + 1
-		WHERE u.id IN (
-			SELECT ap.user_id FROM identity.admin_profiles ap WHERE ap.mailbox_id = $1
-			UNION
-			SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
-		)`, mailboxID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `
-		DELETE FROM public.sessions
-		WHERE user_id IN (
-			SELECT ap.user_id FROM identity.admin_profiles ap WHERE ap.mailbox_id = $1
-			UNION
-			SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
-		)`, mailboxID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `
-		UPDATE identity.api_keys
-		SET revoked_at = COALESCE(revoked_at, now())
-		WHERE revoked_at IS NULL
-		  AND created_by_user_id IN (
-			SELECT ap.user_id FROM identity.admin_profiles ap WHERE ap.mailbox_id = $1
-			UNION
-			SELECT m.user_id FROM public.mailboxes m WHERE m.id = $1 AND m.user_id > 0
-		  )`, mailboxID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `
-		UPDATE identity.personal_access_tokens
-		SET revoked_at = COALESCE(revoked_at, now())
-		WHERE mailbox_id = $1 AND revoked_at IS NULL`, mailboxID); err != nil {
-		return err
-	}
-	if err = revokeMailboxOAuthTx(ctx, tx, mailboxID); err != nil {
-		return err
-	}
-	if err = revokeMailboxSessionsTx(ctx, tx, mailboxID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
 // revokeMailboxOAuthTx terminates OAuth grants bound to a mailbox (directly or
 // through its primary account profile) so tokens cannot become valid again if
 // the mailbox is later re-enabled or restored.
@@ -596,6 +538,15 @@ func revokeBoundMailboxSessionsForAdminTx(ctx context.Context, tx pgx.Tx, userID
 	}
 	for _, id := range ids {
 		if err := revokeMailboxSessionsTx(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE public.mailbox_scheduled_sends SET
+    status=CASE WHEN status='submitting' THEN status ELSE 'review' END,
+    claim_token=claim_token+CASE WHEN status='submitting' THEN 0 ELSE 1 END,
+    lease_until=CASE WHEN status='submitting' THEN lease_until END,
+    smtp_password_version='', updated_at=now(),
+    last_error=CASE WHEN status='submitting' THEN last_error ELSE 'SCHEDULE_ACCESS_REVIEW' END
+    WHERE mailbox_id=$1 AND NOT starts_with(idempotency_key,'app.') AND status IN ('pending','preparing','review','submitting')`, id); err != nil {
 			return err
 		}
 	}

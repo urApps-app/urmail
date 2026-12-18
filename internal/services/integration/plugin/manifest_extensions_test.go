@@ -343,8 +343,15 @@ func TestOfficialManifestsStillPass(t *testing.T) {
 			t.Fatalf("%s must not use providers.ext", name)
 		}
 		cores := []contracts.CoreContracts{
-			contracts.CurrentCoreContracts("2.12.0"),
-			contracts.CurrentContracts("2.12.0", contracts.ExtensionSnapshot{}),
+			contracts.CurrentCoreContracts("2.13.0"),
+			contracts.CurrentContracts("2.13.0", contracts.ExtensionSnapshot{}),
+		}
+		if name == "urmail-mcp" {
+			if evaluateManifestCompat(contracts.CurrentCoreContracts("2.12.0"), m).Compatible {
+				t.Fatal("date-aware MCP requires the task date API")
+			}
+		} else {
+			cores = append(cores, contracts.CurrentCoreContracts("2.12.0"))
 		}
 		if name == "urmail-ai" {
 			for _, v := range []string{"2.6.0", "2.7.0", "2.9.1"} {

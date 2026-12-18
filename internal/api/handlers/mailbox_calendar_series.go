@@ -76,6 +76,10 @@ func (h MailboxCalendarHandler) updateSeries(c *gin.Context, p appcollab.Princip
 	}
 	saved := store.MailboxEvents(changed)
 	if created != nil {
+		if _, readErr := formatEventRow(saved); readErr != nil {
+			authError(c, 503, "CALENDAR_UNAVAILABLE")
+			return
+		}
 		extra, err := svc.CreateEvent(ctx, p, row.CalendarID, created.UID, *created)
 		if err != nil {
 			h.writeUpdateEventError(c, err)

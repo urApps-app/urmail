@@ -3,18 +3,17 @@ package handlers
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/bushixiucai/urmail/internal/db"
-
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/mailbox"
-	"github.com/bushixiucai/urmail/internal/store"
 )
 
 // Draft API (S2 / W2) — IMAP \Drafts only. Scheduled send metadata is T2
@@ -84,7 +83,7 @@ func (h *MailboxNativeHandler) SaveDraft(c *gin.Context) {
 		To: to, Cc: cc, Bcc: bcc,
 		Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts,
 	})
-	if !saved {
+	if !saved || !h.issueDraftVersion(c, session, result.Folder, result.UID, result.UIDValidity) {
 		return
 	}
 
@@ -150,9 +149,13 @@ func (h *MailboxNativeHandler) DeleteDraft(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
-	folder, err := client.EnsureDraftsFolder(c.Request.Context())
+	folder, err := existingDrafts(c.Request.Context(), client)
+	if errors.Is(err, mailbox.ErrDraftChanged) {
+		authError(c, 409, "DRAFT_CHANGED")
+		return
+	}
 	if err != nil {
-		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
+		authError(c, 502, "IMAP_UNAVAILABLE")
 		return
 	}
 	tx, locked := h.lockDraftEdit(c, session, folder, uint32(uid), uint32(validity))
@@ -163,13 +166,15 @@ func (h *MailboxNativeHandler) DeleteDraft(c *gin.Context) {
 	if h.draftDeletionLocked(c, folder, uint32(uid), uint32(validity), db.Queries(tx)) {
 		return
 	}
-	pending, pendingErr := db.Queries(tx).PlatformDraftReplacementPending(platformCtx(c), store.PlatformDraftReplacementPendingParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PreviousUid: strconv.FormatUint(uid, 10), PreviousValidity: strconv.FormatUint(validity, 10)})
-	if pendingErr != nil {
-		authError(c, 503, "DB_ERROR")
+	if !h.verifyDraftVersion(c, session, folder, uint32(uid), uint32(validity)) {
 		return
 	}
-	if pending {
-		authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
+	if _, ok := currentDraft(c, db.Queries(tx), session, folder, uint32(uid), uint32(validity), false); !ok {
+		return
+	}
+	actual, roleErr := existingDrafts(c.Request.Context(), client)
+	if roleErr != nil || actual != folder {
+		authError(c, 409, "DRAFT_CHANGED")
 		return
 	}
 	currentValidity, err := client.FolderUIDValidity(c.Request.Context(), folder)

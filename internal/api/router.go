@@ -441,6 +441,7 @@ func New(opts Options) *gin.Engine {
 		handlers.StartMailboxSessionPruner(context.Background(), opts.PlatformPool)
 	}
 	mailboxNative := &handlers.MailboxNativeHandler{
+		WebScheduleGrants:   true,
 		MailHost:            opts.MyHostname,
 		StorageRoot:         opts.StorageRoot,
 		Enabled:             opts.WebmailNative && platformQueries != nil,
@@ -616,6 +617,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/search", mailboxNative.CrossFolderSearch)
 			mailboxAuthed.GET("/messages", mailboxNative.ListMessages)
 			mailboxAuthed.GET("/folders/:name/messages", mailboxNative.ListMessages)
+			mailboxAuthed.GET("/folders/:name/arrivals", mailboxNative.Arrivals)
 			mailboxAuthed.POST("/folders/:name/messages/flags", mailboxNative.FlagMessages)
 			mailboxAuthed.POST("/folders/:name/messages/move", mailboxNative.MoveMessages)
 			mailboxAuthed.POST("/folders/:name/messages/delete", mailboxNative.DeleteMessages)
@@ -630,6 +632,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/send-receipts", mailboxNative.ListSendReceipts)
 			mailboxAuthed.GET("/send-receipts/:id", mailboxNative.GetSendReceipt)
 			mailboxAuthed.POST("/send-receipts/:id/repair-sent-copy", mailboxNative.RepairSendReceiptCopy)
+			mailboxAuthed.POST("/scheduled-sends/:id/review", mailboxNative.ReviewScheduledSend)
 			mailboxAuthed.POST("/scheduled-sends/:id/acknowledge-uncertain", mailboxNative.AcknowledgeUncertainScheduledSend)
 			mailboxAuthed.PUT("/drafts", mailboxNative.SaveDraft)
 			mailboxAuthed.GET("/drafts", mailboxNative.ListDrafts)

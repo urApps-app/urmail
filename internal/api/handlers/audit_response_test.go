@@ -64,6 +64,10 @@ func TestTenantAndPlatformAuditHTTPReturnOutcomeObjects(t *testing.T) {
 	if _, err := q.CreateAuditLog(ctx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: tenant, Valid: true}, ActorUserID: pgtype.Int8{Int64: user, Valid: true}, Action: "VERIFY billing.calendar", TargetType: pgtype.Text{String: "tenants", Valid: true}, TargetID: pgtype.Text{String: "fixture", Valid: true}, Detail: []byte(`{"status":200,"outcome":"succeeded","phase":"transaction","private_payload":"DO_NOT_RETURN"}`)}); err != nil {
 		t.Fatal(err)
 	}
+	legacy := scheduleAuditRow("sent", "system", `,"result_code":"SENT_COPY_PENDING"`)
+	if _, err := q.CreateAuditLog(ctx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: tenant, Valid: true}, Action: legacy.Action, TargetType: legacy.TargetType, TargetID: legacy.TargetID, Detail: legacy.Detail}); err != nil {
+		t.Fatal(err)
+	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set(middleware.ContextTenantID, tenant); c.Set(middleware.ContextUserID, user) })
 	r.GET("/audit", middleware.RequireTenantTx(app, zap.NewNop()), NewAuditHandler(store.New(app.Pool)).List)
@@ -83,8 +87,11 @@ func TestTenantAndPlatformAuditHTTPReturnOutcomeObjects(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatalf("audit%s detail not JSON object: %v", path, err)
 		}
-		found := false
+		found, scheduled := false, false
 		for _, row := range response.Logs {
+			if row.Action == legacy.Action {
+				scheduled = row.Detail["outcome"] == "accepted_copy_pending" && row.Detail["phase"] == "submission" && row.Detail["status"] == nil
+			}
 			if row.Action == "VERIFY billing.calendar" {
 				found = true
 				if row.Detail["status"] != float64(200) || row.Detail["outcome"] != "succeeded" || row.Detail["phase"] != "transaction" {
@@ -92,7 +99,7 @@ func TestTenantAndPlatformAuditHTTPReturnOutcomeObjects(t *testing.T) {
 				}
 			}
 		}
-		if !found || strings.Contains(w.Body.String(), "DO_NOT_RETURN") || strings.Contains(w.Body.String(), "private_payload") {
+		if !found || !scheduled || strings.Contains(w.Body.String(), "DO_NOT_RETURN") || strings.Contains(w.Body.String(), "private_payload") {
 			t.Fatalf("audit%s exposed extras/lost row%s", path, w.Body)
 		}
 	}
@@ -157,7 +164,7 @@ func (s auditPermissionStore) RecordTenantAudit(context.Context, store.RecordTen
 
 func TestAuditExportImpliesListAndCannotWidenScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	storeStub := auditPermissionStore{rows: []store.AuditLogs{{ID: 4, Action: "domain.updated"}}}
+	storeStub := auditPermissionStore{rows: []store.AuditLogs{{ID: 4, Action: "domain.updated"}, scheduleAuditRow("sent", "system", `,"result_code":"SENT_COPY_PENDING"`), scheduleAuditRow("created", "mailbox", "")}}
 	auditH := NewAuditHandler(storeStub)
 	access := func(perms []string, scope string) gin.HandlerFunc {
 		return func(c *gin.Context) {
@@ -184,6 +191,10 @@ func TestAuditExportImpliesListAndCannotWidenScope(t *testing.T) {
 	}
 	exportRes := httptest.NewRecorder()
 	exportOnly.ServeHTTP(exportRes, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/audit/export", nil))
+	csv := exportRes.Body.String()
+	if !strings.Contains(csv, ",mailbox_scheduled_send,7,,accepted_copy_pending") || !strings.Contains(csv, ",mailbox_scheduled_send,7,,queued") || strings.Contains(csv, "DO_NOT_RETURN") {
+		t.Fatalf("unsafe audit CSV %q", csv)
+	}
 	if exportRes.Code != http.StatusOK || !strings.Contains(exportRes.Body.String(), "domain.updated") || strings.Contains(exportRes.Body.String(), "hidden.action") {
 		t.Fatalf("export body exceeded the store range: %d %s", exportRes.Code, exportRes.Body.String())
 	}
@@ -205,5 +216,64 @@ func TestAuditExportImpliesListAndCannotWidenScope(t *testing.T) {
 	auditH.Export(c)
 	if direct.Code != http.StatusForbidden {
 		t.Fatalf("direct export without audit:export: %d %s", direct.Code, direct.Body.String())
+	}
+}
+
+func scheduleAuditRow(action, actor, fields string) store.AuditLogs {
+	return store.AuditLogs{
+		ID:         18,
+		Action:     "mailbox.scheduled_send." + action,
+		TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true},
+		TargetID:   pgtype.Text{String: "7", Valid: true},
+		Detail:     []byte(`{"mailbox_id":9,"schedule_id":7,"actor_type":"` + actor + `","private_payload":"DO_NOT_RETURN"` + fields + `}`),
+	}
+}
+
+func TestScheduleLegacyAndCurrentAuditProjections(t *testing.T) {
+	for _, tc := range []struct{ action, actor, fields, want string }{
+		{"created", "mailbox", "", "queued"},
+		{"created", "delegated", `,"outcome":"queued","phase":"schedule"`, "queued"},
+		{"rescheduled", "mailbox", `,"send_at":"2032-06-01T12:00:00Z"`, "rescheduled"},
+		{scheduleCanceledAction, "mailbox", "", scheduleCanceledAction},
+		{"retry", "system", `,"result_code":"SCHEDULE_SMTP_REJECTED"`, "retrying"},
+		{"failed", "system", `,"result_code":"DRAFT_CHANGED"`, "stopped"},
+		{"failed", "system", `,"result_code":"DO_NOT_RETURN"`, ""},
+		{"uncertain", "system", `,"result_code":"SCHEDULE_DELIVERY_UNCERTAIN"`, "delivery_uncertain"},
+		{"sent", "system", `,"result_code":"SENT_COPY_PENDING"`, "accepted_copy_pending"},
+		{"sent", "system", `,"result_code":"SENT_COPY_PENDING","outcome":"accepted_copy_pending","phase":"submission"`, "accepted_copy_pending"},
+		{"sent_copy_saved", "system", `,"result":"complete","outcome":"copy_saved","phase":"sent_copy"`, "copy_saved"},
+		{"sent_copy_repaired", "mailbox", `,"result":"complete"`, "copy_repaired"},
+		{"sent_copy_repaired", "system", `,"result":"complete","outcome":"copy_repaired","phase":"sent_copy"`, "copy_repaired"},
+		{"review", "system", `,"phase":"schedule","outcome":"review_required"`, "review_required"},
+		{"reconfirmed", "mailbox", `,"phase":"schedule","outcome":"reconfirmed"`, "reconfirmed"},
+		{"acknowledged", "mailbox", `,"phase":"schedule","outcome":"acknowledged"`, "acknowledged"},
+		{"sent", "system", `,"result_code":"SENT_COPY_PENDING","outcome":"succeeded"`, "needs_review"},
+		{"sent", "system", `,"result_code":"SENT_COPY_PENDING","phase":"sent_copy"`, "needs_review"},
+		{"sent", "system", `,"status":709,"result_code":"SENT_COPY_PENDING"`, "needs_review"},
+		{"sent", "system", "", ""},
+		{"sent", "mailbox", `,"result_code":"SENT_COPY_PENDING"`, ""},
+		{"not_known", "system", `,"outcome":"DO_NOT_RETURN"`, ""},
+	} {
+		row := scheduleAuditRow(tc.action, tc.actor, tc.fields)
+		detail := safeAuditDetail(row)
+		if tc.want == "" {
+			if detail != nil {
+				t.Errorf("unsafe %s=%+v", tc.action, detail)
+			}
+		} else if detail == nil || detail.Outcome != tc.want || detail.Status != nil {
+			t.Errorf("%s expected %s, got %+v", tc.action, tc.want, detail)
+		}
+	}
+	row := scheduleAuditRow("created", "mailbox", "")
+	row.TargetType.String = "other"
+	if safeAuditDetail(row) != nil {
+		t.Fatal("unrelated target projected")
+	}
+	row.TargetType.String = "mailbox_scheduled_send"
+	for _, raw := range []string{"invalid", "{}", "[]", strings.Repeat("x", 5000)} {
+		row.Detail = []byte(raw)
+		if safeAuditDetail(row) != nil {
+			t.Fatal("malformed audit projected")
+		}
 	}
 }

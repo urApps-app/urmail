@@ -483,7 +483,10 @@ export function WorkspaceCommandPalette({
         onOpenChange(false);
         // Record the in-app intent before navigating: `?new=1` deep links
         // only auto-create for clicks made inside the app (F-5da20a7e1b).
-        if (item.to === "/workspace/notes?new=1") markNotesNewIntent();
+        if (item.to === "/workspace/notes?new=1") {
+          navigate(item.to, { state: markNotesNewIntent() });
+          return;
+        }
         navigate(item.to);
       }
     },

@@ -95,6 +95,10 @@ export function WebmailReauthModal({
         <Dialog.Overlay className="fixed inset-0 z-[110] bg-black/40" />
         <Dialog.Content
           data-testid="webmail-reauth-modal"
+          onEscapeKeyDown={(event) => {
+            event.stopPropagation();
+            if (busy || event.isComposing) event.preventDefault();
+          }}
           onPointerDownOutside={(event) => event.preventDefault()}
           className="fixed left-1/2 top-1/2 z-[110] -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] max-w-sm max-h-[calc(100dvh-2rem)] overflow-auto rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-5 space-y-4 shadow-[var(--elev-dock)]"
         >

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 interface FilterBarProps {
   search?: string;
+  onSearchInput?: (next: string) => void;
   onSearchChange?: (next: string) => void;
   searchPlaceholder?: string;
   debounceMs?: number;
@@ -21,6 +22,7 @@ interface FilterBarProps {
 
 export function FilterBar({
   search = "",
+  onSearchInput,
   onSearchChange,
   searchPlaceholder,
   debounceMs = 250,
@@ -61,7 +63,10 @@ export function FilterBar({
             <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                onSearchInput?.(e.target.value);
+              }}
               placeholder={
                 searchPlaceholder ??
                 t("action.search", { defaultValue: "搜索..." })
@@ -74,6 +79,7 @@ export function FilterBar({
                 aria-label={t("action.clear", { defaultValue: "清空" })}
                 onClick={() => {
                   setDraft("");
+                  onSearchInput?.("");
                   onSearchChange("");
                 }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"

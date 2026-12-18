@@ -30,6 +30,7 @@ vi.mock("@/features/mailbox/mailbox-api", async () => {
   >("@/features/mailbox/mailbox-api");
   return {
     ...actual,
+    getSendReceiptByRequestKey: vi.fn().mockResolvedValue(null),
     mailboxRequest: vi.fn().mockResolvedValue({ tasks: [] }),
     cancelScheduledSend: vi.fn(),
     scheduleSend: vi.fn(),
@@ -1001,8 +1002,8 @@ it("permits closing after a lost undo race without resending", async () => {
     status: "pending",
     send_at: new Date(Date.now() + 5000).toISOString(),
     draft_folder: "Drafts",
-    draft_uid: 42,
-    draft_uidvalidity: 7,
+    draft_uid: 999,
+    draft_uidvalidity: 1,
     attempts: 0,
     created_at: "",
     updated_at: "",
@@ -1031,4 +1032,137 @@ it("permits closing after a lost undo race without resending", async () => {
   fireEvent.click(screen.getByText("action.close"));
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it.each(["cancelled", "failed", "uncertain", "review", "held"])(
+  "checks a recovered timed %s receipt without closing, discarding or submitting the draft",
+  async (status) => {
+    const id = "recovered-timer";
+    const slot = "urmail.intent." + JSON.stringify(["reader@example.test", id]);
+    const key = crypto.randomUUID();
+    sessionStorage.setItem(
+      slot,
+      JSON.stringify({
+        key,
+        body: {
+          draft_uid: 8,
+          draft_uidvalidity: 3,
+          send_at: "2030-01-01T00:00:00Z",
+        },
+      }),
+    );
+    const request = vi
+      .mocked(mailboxRequest)
+      .mockImplementation(async (path) =>
+        path.includes("lookup=key")
+          ? { items: [{ id: 22, draft_uid: 8, draft_uidvalidity: 3, status }] }
+          : { tasks: [] },
+      );
+    const close = vi.fn();
+    vi.mocked(scheduleSend).mockClear();
+    render(
+      <WebmailComposeDock
+        isOpen
+        composerId={id}
+        onClose={close}
+        initialSubject="Retain this subject"
+      />,
+    );
+    fireEvent.click(await screen.findByTestId("send-retry-button"));
+    const stopped = status === "cancelled" || status === "failed";
+    await screen.findByText(
+      stopped
+        ? "webmail_next.schedule_stopped"
+        : status === "review"
+          ? "webmail_next.schedule_review_body"
+          : "webmail_next.schedule_check_unknown",
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledWith(
+      expect.stringContaining("lookup=key"),
+      expect.objectContaining({ idempotencyKey: key }),
+    );
+    expect(screen.getByDisplayValue("Retain this subject")).toBeTruthy();
+    expect(scheduleSend).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(slot) === null).toBe(stopped);
+    request.mockReset().mockResolvedValue({ tasks: [] });
+  },
+);
+
+it("checks the original immediate schedule even when the connection no longer offers server-managed undo", async () => {
+  const id = "existing-intent";
+  const key = crypto.randomUUID();
+  sessionStorage.setItem(
+    "urmail.intent." + JSON.stringify(["reader@example.test", id]),
+    JSON.stringify({
+      key,
+      body: { draft_uid: 8, draft_uidvalidity: 3, immediate: true },
+    }),
+  );
+  const request = vi.mocked(mailboxRequest).mockImplementation(async (path) =>
+    path.includes("lookup=key")
+      ? {
+          items: [
+            { id: 22, draft_uid: 8, draft_uidvalidity: 3, status: "review" },
+          ],
+        }
+      : { tasks: [] },
+  );
+  const close = vi.fn();
+  render(
+    <WebmailComposeDock
+      isOpen
+      composerId={id}
+      onClose={close}
+      initialTo={["alice@example.test"]}
+      serverManagedUndo={false}
+    />,
+  );
+  fireEvent.click(await screen.findByTestId("send-retry-button"));
+  await screen.findByText("webmail_next.schedule_review_body");
+  expect(close).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+  request.mockReset().mockResolvedValue({ tasks: [] });
+});
+
+it("does not undo an accepted schedule using a replacement login", async () => {
+  vi.mocked(cancelScheduledSend).mockClear();
+  vi.mocked(scheduleSend).mockResolvedValueOnce({
+    id: 29,
+    status: "pending",
+    attempts: 0,
+    created_at: "",
+    updated_at: "",
+    draft_folder: "Drafts",
+    draft_uid: 999,
+    draft_uidvalidity: 1,
+    send_at: new Date(Date.now() + 30000).toISOString(),
+  });
+  const close = vi.fn();
+  render(
+    <WebmailComposeDock
+      isOpen
+      initialTo={["to@example.test"]}
+      initialSubject="Keep this message"
+      onClose={close}
+      serverManagedUndo
+      undoDelaySeconds={30}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("compose-send-button"));
+  const undo = await screen.findByTestId("undo-send-button");
+  setMailboxSession(
+    {
+      token: "other",
+      address: "other@example.test",
+      expires_at: "2099-01-01T00:00:00Z",
+    },
+    false,
+  );
+  fireEvent.click(undo);
+  await screen.findByText("webmail_next.send_login");
+  expect(cancelScheduledSend).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("Keep this message")).toBeTruthy();
 });

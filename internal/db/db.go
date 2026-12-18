@@ -141,10 +141,14 @@ func (p *Pool) MailboxTx(ctx context.Context, tenantID, mailboxID int64) (pgx.Tx
 
 // scopedTx begins a transaction and publishes the request scope.
 func (p *Pool) scopedTx(ctx context.Context, tenantID, userID, mailboxID int64) (pgx.Tx, error) {
+	return p.scopedTxWithOptions(ctx, tenantID, userID, mailboxID, pgx.TxOptions{})
+}
+
+func (p *Pool) scopedTxWithOptions(ctx context.Context, tenantID, userID, mailboxID int64, opts pgx.TxOptions) (pgx.Tx, error) {
 	if tenantID <= 0 {
 		return nil, ErrNoTenant
 	}
-	tx, err := p.Begin(ctx)
+	tx, err := p.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("begin tenant transaction: %w", err)
 	}

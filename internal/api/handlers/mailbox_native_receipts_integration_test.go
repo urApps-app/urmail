@@ -155,6 +155,8 @@ func TestSubmittedDraftCannotAutosaveDiscardOrEnterAnotherSend(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, action.method, action.path, strings.NewReader(action.body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+token)
+			proof, _ := h.Secrets.EncryptString(draftVersionValue(session, "Drafts", 42, 9))
+			req.Header.Set(draftVersionHeader, proof)
 			req.Header.Set("Idempotency-Key", "locked-draft-new-0001")
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
@@ -190,6 +192,8 @@ func TestSubmittedDraftCannotAutosaveDiscardOrEnterAnotherSend(t *testing.T) {
 		t.Fatal("receipt history not recoverable")
 	}
 	req := httptest.NewRequestWithContext(ctx, "DELETE", "/api/v1/mailbox/drafts/42?uid_validity=9", nil)
+	proof, _ := h.Secrets.EncryptString(draftVersionValue(session, "Drafts", 42, 9))
+	req.Header.Set(draftVersionHeader, proof)
 	req.Header.Set("Authorization", "Bearer "+token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)

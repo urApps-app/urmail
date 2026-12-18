@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -40,13 +41,38 @@ export function SettingsEditor({
   const [timezone, setTimezone] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
-  const [edited, setEdited] = useState<Set<string>>(new Set());
-  const changed = (key: string) => setEdited((prev) => new Set([...prev, key]));
+  const [baseline, setBaseline] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const displayError = useRef(errorMessage);
+  displayError.current = errorMessage;
+  const draft = {
+    locale: locale || null,
+    business_timezone: timezone || null,
+    theme: primary ? { primary } : null,
+    mailbox_default_quota_bytes:
+      quotaValue.trim() === ""
+        ? null
+        : Math.round(
+            Number(quotaValue) * (quotaUnit === "GB" ? GB_BYTES : MB_BYTES),
+          ),
+  };
+  const changes = Object.fromEntries(
+    Object.entries(draft).filter(
+      ([key, value]) =>
+        baseline && JSON.stringify(value) !== JSON.stringify(baseline[key]),
+    ),
+  );
+  const dirty = Object.keys(changes).length > 0;
+  useUnsavedChanges(dirty, t("console.changes.leave"), {
+    allowSamePath: platform,
+  });
   const path = brandId
     ? `/api/v1/system/brands/${brandId}/settings`
     : "/api/v1/system/settings";
   useEffect(() => {
     const controller = new AbortController();
+    setBaseline(null);
     request<{ settings: Record<string, unknown> }>(path, {
       signal: controller.signal,
     })
@@ -75,39 +101,37 @@ export function SettingsEditor({
             ? settings.business_timezone
             : "",
         );
-        setEdited(new Set());
+        const quota = settings.mailbox_default_quota_bytes;
+        setBaseline({
+          locale: settings.locale || null,
+          business_timezone: settings.business_timezone || null,
+          theme: theme?.primary ? { primary: theme.primary } : null,
+          mailbox_default_quota_bytes:
+            typeof quota === "number"
+              ? Math.round(
+                  (Math.round((quota / MB_BYTES) * 100) / 100) * MB_BYTES,
+                )
+              : null,
+        });
       })
       .catch(
         (err: unknown) =>
-          !controller.signal.aborted && setNotice(errorMessage(err)),
+          !controller.signal.aborted && setNotice(displayError.current(err)),
       );
     return () => controller.abort();
-  }, [path, t, errorMessage]);
+  }, [path]);
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (pending) return;
+    if (pending || !dirty) return;
     setPending(true);
     try {
       await request(path, {
         method: "PATCH",
         body: {
-          settings: Object.fromEntries(
-            Object.entries({
-              locale: locale || null,
-              business_timezone: timezone || null,
-              theme: primary ? { primary } : null,
-              mailbox_default_quota_bytes:
-                quotaValue.trim() === ""
-                  ? null
-                  : Math.round(
-                      Number(quotaValue) *
-                        (quotaUnit === "GB" ? GB_BYTES : MB_BYTES),
-                    ),
-            }).filter(([key]) => edited.has(key)),
-          ),
+          settings: changes,
         },
       });
-      setEdited(new Set());
+      setBaseline(draft);
       setNotice(t("page.settings.saved"));
       toast.success(t("page.settings.saved"));
     } catch (err: unknown) {
@@ -134,14 +158,16 @@ export function SettingsEditor({
       </CardHeader>
       <CardContent>
         <form onSubmit={save} className="space-y-5">
-          <div className="grid gap-4 md:grid-cols-2">
+          <fieldset
+            disabled={pending || !baseline}
+            className="grid gap-4 md:grid-cols-2"
+          >
             <label className="grid gap-1.5 text-sm font-medium self-start">
               {t("page.settings.locale")}
               <Select
                 value={locale || "__inherit__"}
                 onValueChange={(val) => {
                   setLocale(val === "__inherit__" ? "" : val);
-                  changed("locale");
                 }}
               >
                 <SelectTrigger>
@@ -162,7 +188,6 @@ export function SettingsEditor({
                 value={primary}
                 onChange={(e) => {
                   setPrimary(e.target.value);
-                  changed("theme");
                 }}
                 placeholder="#rrggbb"
                 pattern="#[0-9a-fA-F]{6}"
@@ -189,16 +214,12 @@ export function SettingsEditor({
                   className="tabular-nums"
                   onChange={(e) => {
                     setQuotaValue(e.target.value);
-                    changed("mailbox_default_quota_bytes");
                   }}
                 />
                 <Select
                   value={quotaUnit}
                   onValueChange={(val: "MB" | "GB") => {
                     setQuotaUnit(val);
-                    if (quotaValue.trim() !== "") {
-                      changed("mailbox_default_quota_bytes");
-                    }
                   }}
                 >
                   <SelectTrigger className="w-24 shrink-0">
@@ -217,7 +238,6 @@ export function SettingsEditor({
                 value={timezone}
                 onChange={(e) => {
                   setTimezone(e.target.value);
-                  changed("business_timezone");
                 }}
                 placeholder="Asia/Shanghai"
                 maxLength={100}
@@ -226,13 +246,13 @@ export function SettingsEditor({
                 {t("page.settings.timezone_help")}
               </span>
             </label>
-          </div>
+          </fieldset>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button
               type="submit"
               size="sm"
               className="h-8 console-press"
-              disabled={pending || edited.size === 0}
+              disabled={pending || !dirty}
             >
               {t("action.save")}
             </Button>

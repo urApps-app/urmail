@@ -280,6 +280,7 @@ type Querier interface {
 	ListTenantNotifications(ctx context.Context, arg ListTenantNotificationsParams) ([]ListTenantNotificationsRow, error)
 	ListVisibleAnnouncements(ctx context.Context, tenantID int64) ([]Announcements, error)
 	LockEASSendCopy(ctx context.Context, arg LockEASSendCopyParams) (LockEASSendCopyRow, error)
+	LockMailboxBatch(ctx context.Context, arg LockMailboxBatchParams) ([]int64, error)
 	LockMailboxEASSync(ctx context.Context, arg LockMailboxEASSyncParams) error
 	LockMailboxImportJob(ctx context.Context, arg LockMailboxImportJobParams) (MailboxImportJobs, error)
 	LockMailboxImportOwner(ctx context.Context, arg LockMailboxImportOwnerParams) (LockMailboxImportOwnerRow, error)
@@ -374,6 +375,7 @@ type Querier interface {
 	PlatformCompleteScheduledSentCopy(ctx context.Context, arg PlatformCompleteScheduledSentCopyParams) (MailboxScheduledSends, error)
 	PlatformCompleteSendCopy(ctx context.Context, arg PlatformCompleteSendCopyParams) (MailboxSendReceipts, error)
 	PlatformConfirmDomainRecovery(ctx context.Context, arg PlatformConfirmDomainRecoveryParams) (int64, error)
+	PlatformConfirmWebSchedule(ctx context.Context, arg PlatformConfirmWebScheduleParams) (MailboxScheduledSends, error)
 	PlatformConsumeBrandHostChallenge(ctx context.Context, hostname string) (int64, error)
 	PlatformConsumeMailboxOperationTickets(ctx context.Context, arg PlatformConsumeMailboxOperationTicketsParams) (int64, error)
 	PlatformConsumeMailboxTicket(ctx context.Context, arg PlatformConsumeMailboxTicketParams) (PlatformConsumeMailboxTicketRow, error)
@@ -423,6 +425,10 @@ type Querier interface {
 	PlatformDraftDeleteLocked(ctx context.Context, arg PlatformDraftDeleteLockedParams) (pgtype.Bool, error)
 	PlatformDraftReplacementPending(ctx context.Context, arg PlatformDraftReplacementPendingParams) (bool, error)
 	PlatformDraftSendLocked(ctx context.Context, arg PlatformDraftSendLockedParams) (pgtype.Bool, error)
+	PlatformDraftSuccessor(ctx context.Context, arg PlatformDraftSuccessorParams) (PlatformDraftSuccessorRow, error)
+	// The delete and insert are atomic. A failed sink leaves the original
+	// receipt in place and can never requeue SMTP or claim a copy lease.
+	PlatformDrainScheduledAudit(ctx context.Context) (int64, error)
 	PlatformEncryptLegacyMFASecret(ctx context.Context, arg PlatformEncryptLegacyMFASecretParams) (int64, error)
 	PlatformEnqueueDNSOnboardingAlerts(ctx context.Context) error
 	PlatformEnqueueNotification(ctx context.Context, arg PlatformEnqueueNotificationParams) error
@@ -618,6 +624,7 @@ type Querier interface {
 	PlatformLockRecallMailbox(ctx context.Context, arg PlatformLockRecallMailboxParams) (string, error)
 	PlatformLockRecallTenant(ctx context.Context, dollar_1 int64) error
 	PlatformLockSendDraft(ctx context.Context, arg PlatformLockSendDraftParams) error
+	PlatformLockWebScheduleAuthority(ctx context.Context, arg PlatformLockWebScheduleAuthorityParams) (string, error)
 	PlatformMailboxAccessStates(ctx context.Context) ([]PlatformMailboxAccessStatesRow, error)
 	// Mailbox self-service is bound to the independently authenticated webmail session.
 	// Native webmail login: resolve an active mailbox by address for password verification.
@@ -638,6 +645,7 @@ type Querier interface {
 	PlatformOperationalStateCounts(ctx context.Context) ([]PlatformOperationalStateCountsRow, error)
 	// Platform administration queries (no tenant scope; platform role only).
 	PlatformOverview(ctx context.Context) (PlatformOverviewRow, error)
+	PlatformPauseWebSchedule(ctx context.Context, arg PlatformPauseWebScheduleParams) (MailboxScheduledSends, error)
 	PlatformPrepareOnboardingTenant(ctx context.Context, id int64) error
 	PlatformProvisioningCertificateAllowed(ctx context.Context, fqdn string) (bool, error)
 	PlatformPruneMailboxSessions(ctx context.Context) error
@@ -820,9 +828,14 @@ type Querier interface {
 	// sqllint:ignore-tenant
 	UpsertTenantSetting(ctx context.Context, arg UpsertTenantSettingParams) (Settings, error)
 	VerifyDomainChallenge(ctx context.Context, arg VerifyDomainChallengeParams) (VerifyDomainChallengeRow, error)
+	WorkspaceClaimReadReceipt(ctx context.Context, arg WorkspaceClaimReadReceiptParams) (int64, error)
+	WorkspaceCompleteReadReceipt(ctx context.Context, arg WorkspaceCompleteReadReceiptParams) error
 	WorkspaceCreateNotification(ctx context.Context, arg WorkspaceCreateNotificationParams) (int64, error)
+	WorkspaceExpireReadReceipts(ctx context.Context, arg WorkspaceExpireReadReceiptsParams) error
+	WorkspaceGetReadReceipt(ctx context.Context, arg WorkspaceGetReadReceiptParams) (WorkspaceGetReadReceiptRow, error)
 	WorkspaceListNotifications(ctx context.Context, arg WorkspaceListNotificationsParams) ([]WorkspaceListNotificationsRow, error)
 	WorkspaceMarkNotificationRead(ctx context.Context, arg WorkspaceMarkNotificationReadParams) (int64, error)
+	WorkspaceMarkVisibleRead(ctx context.Context, arg WorkspaceMarkVisibleReadParams) (int64, error)
 	WorkspaceNotificationPreferences(ctx context.Context, arg WorkspaceNotificationPreferencesParams) ([]WorkspaceNotificationPreferencesRow, error)
 	// sqllint:ignore-tenant
 	// Notification type definitions are platform-wide. Member preference rows are scoped separately.
@@ -835,6 +848,7 @@ type Querier interface {
 	// sqllint:ignore-tenant
 	WorkspaceSetNotificationPolicy(ctx context.Context, arg WorkspaceSetNotificationPolicyParams) (int64, error)
 	WorkspaceSetNotificationPreference(ctx context.Context, arg WorkspaceSetNotificationPreferenceParams) (int64, error)
+	WorkspaceUnreadCandidates(ctx context.Context, arg WorkspaceUnreadCandidatesParams) ([]WorkspaceUnreadCandidatesRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

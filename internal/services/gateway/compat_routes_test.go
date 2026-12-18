@@ -1844,3 +1844,27 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 		t.Fatalf("DELETE /plugins/inspect-plug?purge_data=true = %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func (m *compatMemPluginStore) ReadConfigSnapshot(ctx context.Context, id string) (plugin.ConfigSnapshot, error) {
+	rec, ok := m.plugins[id]
+	if !ok {
+		return plugin.ConfigSnapshot{}, plugin.ErrPluginNotFound
+	}
+	enc, err := m.GetConfigEncryptedV2(ctx, id)
+	revision := sha256.Sum256([]byte(id + enc))
+	return plugin.ConfigSnapshot{Revision: hex.EncodeToString(revision[:]), Encrypted: enc, Schema: rec.Manifest.ConfigSchema}, err
+}
+func (m *compatMemPluginStore) CompareAndSetConfig(ctx context.Context, id, version, sealed string) (string, error) {
+	cur, err := m.ReadConfigSnapshot(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if cur.Revision != version {
+		return "", plugin.ErrConfigChanged
+	}
+	if err = m.SetConfigEncryptedV2(ctx, id, sealed); err != nil {
+		return "", err
+	}
+	next, err := m.ReadConfigSnapshot(ctx, id)
+	return next.Revision, err
+}

@@ -70,8 +70,13 @@ function isPlainLeftClick(event: MailEntryClick): boolean {
 }
 
 /** In-app reading route (never carries `window=1`); used for hrefs/fallbacks. */
-export function mailReadEntryPath(folder: string, uid: number): string {
-  return popoutReadPath(folder, uid);
+export function mailReadEntryPath(
+  folder: string,
+  uid: number,
+  uidValidity?: number,
+  sourceScope?: string,
+): string {
+  return popoutReadPath(folder, uid, { uidValidity, sourceScope });
 }
 
 /** In-app composer route (never carries `window=1`). */
@@ -88,9 +93,11 @@ export function openMailReadEntry(
   folder: string,
   uid: number,
   navigate: MailEntryNavigate,
+  uidValidity?: number,
+  sourceScope?: string,
 ): MailEntryResult {
   if (!isPlainLeftClick(event)) return "passthrough";
-  const path = mailReadEntryPath(folder, uid);
+  const path = mailReadEntryPath(folder, uid, uidValidity, sourceScope);
   if (!prefersWindowPopout()) {
     event.preventDefault();
     navigate(path);
@@ -168,8 +175,21 @@ export function useMailEntry() {
   const navigate = useNavigate();
   return useMemo(
     () => ({
-      openRead: (event: MailEntryClick, folder: string, uid: number) =>
-        openMailReadEntry(event, folder, uid, navigate),
+      openRead: (
+        event: MailEntryClick,
+        folder: string,
+        uid: number,
+        uidValidity?: number,
+        sourceScope?: string,
+      ) =>
+        openMailReadEntry(
+          event,
+          folder,
+          uid,
+          navigate,
+          uidValidity,
+          sourceScope,
+        ),
       openCompose: (event: MailEntryClick, fields: MailComposeFields = {}) =>
         openMailComposeEntry(event, fields, navigate),
       composeTo: (fields: MailComposeFields) =>

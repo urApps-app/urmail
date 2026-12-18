@@ -413,14 +413,18 @@ export function previewCaddySite(body: CaddySiteInput) {
   });
 }
 
-export function probeCaddySiteDNS(body: {
-  domain: string;
-  aliases: string[];
-  dns_record_type: "a_aaaa" | "cname";
-  cloudflare_proxied: boolean;
-  platform_credential_id?: number | null;
-}) {
+export function probeCaddySiteDNS(
+  body: {
+    domain: string;
+    aliases: string[];
+    dns_record_type: "a_aaaa" | "cname";
+    cloudflare_proxied: boolean;
+    platform_credential_id?: number | null;
+  },
+  signal?: AbortSignal,
+) {
   return request<DNSProbeResponse>("/api/v1/system/caddy-sites/dns-probe", {
+    signal,
     method: "POST",
     body,
   });
@@ -435,11 +439,12 @@ export function syncCaddySiteDNS(id: number) {
   );
 }
 
-export function checkCaddySiteDNS(id: number) {
+export function checkCaddySiteDNS(id: number, signal?: AbortSignal) {
   return request<{
     health_status: string;
     checks: { host: string; status: string; proxied: boolean }[];
   }>(`/api/v1/system/caddy-sites/${id}/dns-check`, {
+    signal,
     method: "POST",
   });
 }

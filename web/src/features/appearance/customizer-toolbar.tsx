@@ -32,6 +32,8 @@ export function CustomizerToolbar({
   domains,
   selectedDomainId,
   showUnpublishedBadge,
+  localDirty,
+  onReload,
   onNavigateBack,
   onSaveDraft,
   onPublish,
@@ -51,6 +53,8 @@ export function CustomizerToolbar({
   domains: DomainSummary[];
   selectedDomainId: number | null;
   showUnpublishedBadge: boolean;
+  localDirty: boolean;
+  onReload: () => void;
   onNavigateBack: () => void;
   onSaveDraft: () => void;
   onPublish: () => void;
@@ -66,9 +70,9 @@ export function CustomizerToolbar({
   return (
     <div
       data-testid="customizer-sticky-topbar"
-      className="shrink-0 sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
+      className="shrink-0 lg:sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button
           type="button"
           size="sm"
@@ -206,9 +210,9 @@ export function CustomizerToolbar({
               aria-hidden="true"
               className="h-1.5 w-1.5 rounded-full bg-[var(--console-status-warn)]"
             />
-            {t("appearance.customizer.unpublished_changes", {
-              defaultValue: "Unpublished changes",
-            })}
+            {localDirty
+              ? t("appearance.customizer.local_dirty")
+              : t("appearance.customizer.server_draft")}
           </Badge>
         ) : (
           <Badge
@@ -225,8 +229,17 @@ export function CustomizerToolbar({
           </Badge>
         )}
 
+        <Button
+          variant="ghost"
+          size="sm"
+          className="px-2 text-xs"
+          disabled={saving || publishing || loading}
+          onClick={onReload}
+        >
+          {t("appearance.customizer.reload")}
+        </Button>
         {(showUnpublishedBadge || scope === "domain") && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {showUnpublishedBadge && (
               <Button
                 type="button"
@@ -237,9 +250,11 @@ export function CustomizerToolbar({
                 onClick={() => void onDiscardDraft()}
               >
                 <Trash2 className="mr-1 h-3 w-3" />
-                {t("appearance.customizer.discard_draft", {
-                  defaultValue: "Discard Draft",
-                })}
+                {localDirty
+                  ? t("appearance.customizer.local_revert")
+                  : t("appearance.customizer.discard_draft", {
+                      defaultValue: "Discard Draft",
+                    })}
               </Button>
             )}
             {scope === "domain" && (

@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,48 @@ export function IdentitiesSignaturesSection({
   const [signatureHtml, setSignatureHtml] = useState("");
   const [editorMode, setEditorMode] = useState<"visual" | "html">("visual");
 
+  const [baseline, setBaseline] = useState<MailboxSettingsView | null>(null);
+  function profileValues(data: MailboxSettingsView, address: string) {
+    const profile = data.identity_profiles?.[address];
+    return profile
+      ? [
+          profile.display_name || "",
+          profile.reply_to || "",
+          profile.auto_bcc || "",
+          profile.signature_text || "",
+          profile.signature_html || "",
+        ]
+      : [
+          data.display_name || "",
+          data.preferences?.reply_to_address || "",
+          data.preferences?.auto_bcc_address || "",
+          data.signature_text || "",
+          data.signature_html || "",
+        ];
+  }
+  const modified =
+    baseline &&
+    settings &&
+    Object.keys({ ...settings.identity_profiles, [currentAddress]: true }).some(
+      (address) => {
+        const current =
+          address === currentAddress
+            ? [displayName, replyTo, autoBcc, signatureText, signatureHtml]
+            : profileValues(settings, address);
+        return (
+          JSON.stringify(current) !==
+          JSON.stringify(profileValues(baseline, address))
+        );
+      },
+    );
+  useUnsavedChanges(
+    !!modified || saving,
+    t(
+      saving
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
   const loadData = async () => {
     try {
       setLoading(true);
@@ -77,6 +120,7 @@ export function IdentitiesSignaturesSection({
 
       setIdentities(identitiesRes.identities || []);
       setSettings(settingsRes);
+      setBaseline(settingsRes);
 
       // Default to primary or settings address
       const primary =
@@ -199,6 +243,11 @@ export function IdentitiesSignaturesSection({
         version: res.version,
         identity_profiles: updatedProfiles,
       });
+      setBaseline({
+        ...settings,
+        version: res.version,
+        identity_profiles: updatedProfiles,
+      });
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
     } catch (err: unknown) {
@@ -236,7 +285,7 @@ export function IdentitiesSignaturesSection({
           <div className={cn(wsSkeleton, "h-36 w-full")} />
         </div>
       ) : (
-        <form onSubmit={handleSave} className="space-y-5">
+        <form inert={saving} onSubmit={handleSave} className="space-y-5">
           {error && (
             <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />

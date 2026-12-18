@@ -40,6 +40,7 @@ import {
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
 import {
+  sendFailure,
   useScheduledDraft,
   useDirectDraftSend,
 } from "../hooks/use-scheduled-draft";
@@ -140,6 +141,11 @@ export interface WebmailComposeDockProps {
    * in one mailbox never restore or overwrite each other.
    */
   composerId?: string;
+  onDraftVersion?: (ref: {
+    uid: number;
+    uid_validity: number;
+    folder_enc: string;
+  }) => void;
   /**
    * Connection data supplied by ConnectedComposeDock. When absent the dock
    * loads identities/settings/snippets itself, so it stays usable standalone.
@@ -170,7 +176,11 @@ export interface WebmailComposeDockProps {
     inReplyTo?: string;
     aiSource?: MailboxAISource;
   }) => void;
-  onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
+  onTrashDraft?: (
+    uid: number,
+    validity: number,
+    folder?: string,
+  ) => Promise<boolean>;
   composeToolbarSlot?: React.ReactNode;
   insertTextRef?: React.MutableRefObject<((text: string) => void) | null>;
   externalAccounts?: SourceAccount[];
@@ -206,6 +216,7 @@ export function WebmailComposeDock({
   initialUidValidity,
   draftFolderEnc,
   composerId,
+  onDraftVersion,
   identities: identitiesProp,
   mailboxSettings: mailboxSettingsProp,
   snippets: snippetsProp,
@@ -288,18 +299,29 @@ export function WebmailComposeDock({
     | "unconfirmed"
     | "submissionUnconfirmed"
     | "cancelFailed";
-  const scheduling = useScheduledDraft();
+  const scheduling = useScheduledDraft(
+    composerId,
+    initialUid,
+    initialUidValidity,
+  );
   const direct = useDirectDraftSend();
   const submitting = useRef(false);
-  const timedRetry = useRef<string | null>(null);
+  const timedRetry = useRef<string | null>(
+    scheduling.restored?.body.send_at ?? null,
+  );
   const [preparing, setPreparing] = useState(false);
   const [undoToast, setUndoToast] = useState<{
     visible: boolean;
     countdown: number;
     phase: SendPhase;
+    failure?: string;
     requestKey?: string;
     scheduledId?: number;
-  }>({ visible: false, countdown: undoDelaySeconds, phase: "sending" });
+  }>(
+    scheduling.restored
+      ? { visible: true, countdown: 0, phase: "unconfirmed" }
+      : { visible: false, countdown: undoDelaySeconds, phase: "sending" },
+  );
 
   // ConnectedComposeDock already resolved settings/identities/snippets for
   // this mailbox; only a standalone dock (tests, legacy callers) fetches them.
@@ -373,7 +395,18 @@ export function WebmailComposeDock({
 
   const {
     draft,
+    conflict,
+    freezeConflict,
+    latestSummary,
+    sourceUnavailable,
+    recheckSource,
+    loadingLatest,
+    loadFailed,
+    resolveConflict,
+    cleanupPending,
     recovery,
+    localBranches,
+    copyLocalBranch,
     chooseRecovery,
     updateDraft,
     clearDraft,
@@ -396,6 +429,14 @@ export function WebmailComposeDock({
     onMailChanged,
     {
       composerId,
+      onVersion: onDraftVersion,
+      submissionActive:
+        preparing ||
+        Boolean(
+          undoToast.scheduledId ||
+          scheduling.attempt.current ||
+          direct.attempt.current,
+        ),
       // Lifecycle flushes stay inert while the dock is closed.
       active: isOpen,
       // R3: external source accounts have no server-side draft. Deciding from
@@ -490,7 +531,8 @@ export function WebmailComposeDock({
       undoToast.scheduledId ||
       scheduling.attempt.current ||
       direct.attempt.current ||
-      saveErrorCode === "DRAFT_CHANGED"
+      conflict ||
+      recovery
     )
       return;
     const dismiss = () => {
@@ -526,7 +568,7 @@ export function WebmailComposeDock({
   const didRestoreFlush = useRef(false);
   useEffect(() => {
     if (!isOpen || didRestoreFlush.current) return;
-    if (initialDraftProp || !restoredFromStash) return;
+    if (!restoredFromStash || conflict) return;
     didRestoreFlush.current = true;
     void retrySave();
     // Runs once per dock instance (remounted per open via composeKey).
@@ -571,7 +613,22 @@ export function WebmailComposeDock({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        event.keyCode === 229
+      )
+        return;
+      const dock = document.querySelector('[data-compose-dock="true"]');
+      const layers = document.querySelectorAll(
+        '[role="alertdialog"],[role="dialog"][data-state="open"]',
+      );
+      if (
+        Array.from(layers).some((layer) => !layer.contains(dock)) ||
+        dock?.querySelector('[data-testid="corporate-autocomplete-dropdown"]')
+      )
+        return;
       if (popoverOpenRef.current) {
         event.preventDefault();
         return;
@@ -710,7 +767,11 @@ export function WebmailComposeDock({
 
   const scheduleSource = async () => {
     const saved = await savedForSend();
-    return { draft_uid: saved.uid, draft_uidvalidity: saved.uid_validity };
+    return {
+      draft_uid: saved.uid,
+      draft_folder_enc: saved.folder_enc,
+      draft_uidvalidity: saved.uid_validity,
+    };
   };
 
   const commitRecipients = () => {
@@ -728,8 +789,35 @@ export function WebmailComposeDock({
     }
     return fields;
   };
+  const finishScheduled = () => {
+    // A restored intention can coexist with a newer, divergent local draft.
+    if (!(
+      scheduling.restored &&
+      (isDirty || conflict || recovery || sourceUnavailable || localOnly)
+    ))
+      clearDraft();
+    onClose();
+  };
+  const receiptSessionLost = () => {
+    setCancelState("");
+    setUndoToast((prev) => ({
+      ...prev,
+      visible: true,
+      countdown: 0,
+      phase: "cancelFailed",
+      failure: "webmail_next.send_login",
+    }));
+  };
   const handleScheduleAt = async (isoDate: string) => {
-    if (localOnly || recovery || !isoDate || !commitRecipients()?.to.length)
+    if (
+      !scheduling.attempt.current &&
+      (localOnly ||
+        conflict ||
+        sourceUnavailable ||
+        recovery ||
+        !isoDate ||
+        !commitRecipients()?.to.length)
+    )
       return;
     setScheduleOpen(false);
     if (submitting.current) return;
@@ -744,12 +832,16 @@ export function WebmailComposeDock({
       onMailChanged?.();
       if (!mounted.current) return;
       timedRetry.current = null;
-      clearDraft();
-      onClose();
-    } catch {
+      finishScheduled();
+    } catch (err) {
+      if (freezeConflict(err)) {
+        setUndoToast({ visible: false, countdown: 0, phase: "failed" });
+        return;
+      }
       setUndoToast({
         visible: true,
         countdown: 0,
+        failure: sendFailure(err),
         phase: scheduling.attempt.current ? "unconfirmed" : "failed",
       });
     } finally {
@@ -759,10 +851,25 @@ export function WebmailComposeDock({
   };
 
   const handleSend = async () => {
-    if (readingAttachments || discarding || recovery) return;
-    const recipients = commitRecipients();
-    if (!recipients?.to.length) return;
-    if (localOnly && (!selectedExternalAccount || !onSendExternal)) {
+    const checking = !!scheduling.attempt.current;
+    if (
+      !checking &&
+      (readingAttachments ||
+        discarding ||
+        conflict ||
+        sourceUnavailable ||
+        recovery)
+    )
+      return;
+    const recipients = checking
+      ? { to: [], cc: [], bcc: [] }
+      : commitRecipients();
+    if (!recipients || (!checking && !recipients.to.length)) return;
+    if (
+      !checking &&
+      localOnly &&
+      (!selectedExternalAccount || !onSendExternal)
+    ) {
       toast({
         description: t("webmail_next.source_unavailable"),
         variant: "destructive",
@@ -772,7 +879,7 @@ export function WebmailComposeDock({
 
     if (submitting.current || undoTimerRef.current) return;
 
-    if (selectedExternalAccount && onSendExternal) {
+    if (!checking && selectedExternalAccount && onSendExternal) {
       submitting.current = true;
       setPreparing(true);
       setUndoToast({ visible: true, countdown: 0, phase: "sending" });
@@ -804,18 +911,16 @@ export function WebmailComposeDock({
       return;
     }
 
-    if (
-      serverManagedUndo &&
-      !direct.attempt.current &&
-      (undoDelaySeconds > 0 || scheduling.attempt.current)
-    ) {
+    if (checking || (serverManagedUndo && !direct.attempt.current)) {
       if (submitting.current || undoToast.scheduledId) return;
       submitting.current = true;
       setPreparing(true);
       try {
         const sched = await scheduling.submit(async () => ({
           ...(await scheduleSource()),
-          undo_seconds: undoDelaySeconds,
+          ...(undoDelaySeconds
+            ? { undo_seconds: undoDelaySeconds }
+            : { immediate: true as const }),
         }));
         onMailChanged?.();
         if (!mounted.current) return;
@@ -823,25 +928,25 @@ export function WebmailComposeDock({
           sched.status !== "pending" ||
           !Number.isFinite(Date.parse(sched.send_at))
         ) {
-          if (sched.status === "cancelled" || sched.status === "failed") {
-            setUndoToast({ visible: true, countdown: 0, phase: "failed" });
-          } else {
-            clearDraft();
-            onClose();
-          }
+          finishScheduled();
           return;
         }
         // The server owns the accepted draft. Expiry of its undo window
         // confirms scheduling only; SMTP delivery is tracked in Scheduled.
         const due = Date.parse(sched.send_at);
         const tick = () => {
+          if (!scheduling.receiptSessionActive()) {
+            if (undoTimerRef.current) clearInterval(undoTimerRef.current);
+            undoTimerRef.current = null;
+            receiptSessionLost();
+            return;
+          }
           const remaining = Math.max(0, Math.ceil((due - Date.now()) / 1000));
           if (remaining === 0) {
             if (undoTimerRef.current) clearInterval(undoTimerRef.current);
             undoTimerRef.current = null;
             setUndoToast({ visible: false, countdown: 0, phase: "sending" });
-            clearDraft();
-            onClose();
+            finishScheduled();
             return;
           }
           setUndoToast({
@@ -853,10 +958,15 @@ export function WebmailComposeDock({
         };
         undoTimerRef.current = setInterval(tick, 1000);
         tick();
-      } catch {
+      } catch (err) {
+        if (freezeConflict(err)) {
+          setUndoToast({ visible: false, countdown: 0, phase: "failed" });
+          return;
+        }
         setUndoToast({
           visible: true,
           countdown: 0,
+          failure: sendFailure(err),
           phase: scheduling.attempt.current ? "unconfirmed" : "failed",
         });
       } finally {
@@ -923,12 +1033,17 @@ export function WebmailComposeDock({
         }, 3000);
         clearDraft();
         onClose();
-      } catch {
+      } catch (err) {
+        if (freezeConflict(err)) {
+          setUndoToast({ visible: false, countdown: 0, phase: "failed" });
+          return;
+        }
         // Send failed: the toast must not claim success. Keep the draft and
         // the dock open, surface the failure with an explicit retry entry.
         setUndoToast({
           visible: true,
           countdown: 0,
+          failure: sendFailure(err),
           phase: direct.attempt.current ? "submissionUnconfirmed" : "failed",
         });
       } finally {
@@ -962,12 +1077,15 @@ export function WebmailComposeDock({
     }
     if (undoToast.scheduledId != null) {
       if (submitting.current) return;
+      if (!scheduling.receiptSessionActive()) return receiptSessionLost();
       submitting.current = true;
       try {
         const result = await cancelScheduledSend(undoToast.scheduledId);
         if (!result.cancelled) throw new Error("Cancellation not confirmed");
+        if (!scheduling.receiptSessionActive()) return receiptSessionLost();
         onMailChanged?.();
       } catch {
+        if (!scheduling.receiptSessionActive()) return receiptSessionLost();
         const id = undoToast.scheduledId;
         let status = "";
         try {
@@ -978,6 +1096,7 @@ export function WebmailComposeDock({
         } catch {
           /* Keep the original schedule locked until confirmed. */
         }
+        if (!scheduling.receiptSessionActive()) return receiptSessionLost();
         onMailChanged?.();
         if (status !== "cancelled") {
           setCancelState(status);
@@ -1008,6 +1127,7 @@ export function WebmailComposeDock({
   const openPopoutWindow = () => {
     if (
       popoutPendingRef.current ||
+      conflict ||
       recovery ||
       (localOnly && hasComposeContent(draft))
     )
@@ -1082,6 +1202,86 @@ export function WebmailComposeDock({
 
   const surface = (
     <>
+      {sourceUnavailable && !conflict && (
+        <div
+          className="fixed z-[80] inset-x-2 top-8 mx-auto max-w-sm rounded-xl p-4 bg-[var(--um-surface)] text-sm shadow-lg"
+          role="alert"
+        >
+          {t("page.webmail.compose_draft_restore_failed")}{" "}
+          <Button onClick={recheckSource}>{t("action.retry")}</Button>
+        </div>
+      )}
+      {conflict && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          data-testid="draft-version-conflict"
+          aria-label={t("webmail_next.draft_collision")}
+          className="fixed z-[80] inset-x-2 top-8 mx-auto max-w-md max-h-[80dvh] overflow-auto rounded-xl p-4 bg-[var(--um-surface)] text-sm shadow-lg"
+        >
+          <p>
+            {t(
+              conflict === "DRAFT_SEND_LOCKED"
+                ? "webmail_next.draft_source_gone"
+                : "webmail_next.draft_collision",
+            )}
+          </p>
+          <div className="my-3 space-y-1 border-y p-2 [overflow-wrap:anywhere]">
+            <p>{draft.subject}</p>
+            <p>
+              {[...draft.to, ...(draft.cc ?? []), ...(draft.bcc ?? [])].join(
+                ", ",
+              )}
+            </p>
+            <p className="max-h-28 overflow-auto whitespace-pre-wrap">
+              {draft.text}
+            </p>
+            <p>{draft.attachments?.map((a) => a.filename).join(", ")}</p>
+          </div>
+          {latestSummary && (
+            <div
+              data-testid="draft-latest-summary"
+              className="my-3 max-h-36 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]"
+            >
+              <strong>{t("webmail_next.keep_server")}</strong>
+              <p>{latestSummary}</p>
+            </div>
+          )}
+          {loadFailed && (
+            <p role="alert">{t("page.webmail.compose_draft_restore_failed")}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {conflict !== "DRAFT_SEND_LOCKED" && (
+              <Button
+                type="button"
+                data-testid="draft-save-copy"
+                disabled={loadingLatest}
+                onClick={() => void resolveConflict(true)}
+              >
+                {t("webmail_next.draft_fork")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={loadingLatest}
+              data-testid="draft-load-latest"
+              onClick={() => void resolveConflict(false)}
+            >
+              {t("webmail_next.draft_load_latest")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={loadingLatest}
+              autoFocus
+              onClick={onClose}
+            >
+              {t("common.close")}
+            </Button>
+          </div>
+        </div>
+      )}
       {recovery && (
         <div
           role="alertdialog"
@@ -1132,7 +1332,7 @@ export function WebmailComposeDock({
               }
         }
         inert={
-          Boolean(recovery) ||
+          Boolean(recovery || conflict) ||
           discarding ||
           preparing ||
           Boolean(
@@ -1299,6 +1499,36 @@ export function WebmailComposeDock({
             {/* Left Column: Editor & Form Controls */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--um-surface)] rounded-b-xl">
               <div className="min-h-0 max-h-[55%] overflow-y-auto overscroll-contain shrink-0">
+                {localBranches.length > 0 && (
+                  <details
+                    className="px-4 py-2 text-sm text-[var(--um-ink-secondary)]"
+                    data-testid="draft-local-branches"
+                  >
+                    <summary className="cursor-pointer">
+                      {t("webmail_next.local_branches")}
+                    </summary>
+                    <p className="my-2">
+                      {t("webmail_next.local_branches_hint")}
+                    </p>
+                    {localBranches.map(({ key, preview }) => (
+                      <div
+                        className="flex items-center gap-2 border-t py-1"
+                        key={key}
+                      >
+                        <span className="min-w-0 flex-1 break-words">
+                          {preview}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => copyLocalBranch(key)}
+                        >
+                          {t("webmail_next.draft_copy_source")}
+                        </Button>
+                      </div>
+                    ))}
+                  </details>
+                )}
                 {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
                 <div className="px-4 pt-2 border-b border-[var(--um-border-subtle)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
                   {(identities.length > 0 || externalAccounts.length > 0) && (
@@ -1330,7 +1560,7 @@ export function WebmailComposeDock({
                       </div>
                     </div>
                   )}
-                  <div className="relative">
+                  <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1">
                     <WebmailRecipientChips
                       ref={toRef}
                       label={t("page.webmail.compose_to")}
@@ -1338,7 +1568,7 @@ export function WebmailComposeDock({
                       onChange={(to) => updateDraft({ to })}
                       testId="compose-to-input"
                     />
-                    <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
+                    <div className="flex shrink-0 items-center gap-1 py-1.5 text-xs text-[var(--um-ink-secondary)]">
                       {!ccVisible && (
                         <Button
                           type="button"
@@ -1509,6 +1739,7 @@ export function WebmailComposeDock({
                       size="sm"
                       onClick={handleSend}
                       disabled={
+                        Boolean(conflict || sourceUnavailable) ||
                         draft.to.length === 0 ||
                         Boolean(attachmentError) ||
                         (undoToast.visible && undoToast.phase === "sending")
@@ -1524,7 +1755,9 @@ export function WebmailComposeDock({
                         data-testid="compose-schedule-toggle"
                         type="button"
                         disabled={
-                          draft.to.length === 0 || Boolean(attachmentError)
+                          Boolean(conflict || sourceUnavailable) ||
+                          draft.to.length === 0 ||
+                          Boolean(attachmentError)
                         }
                         onClick={() => setScheduleOpen((o) => !o)}
                         className={`ml-1.5 ${wsBtnSecondarySm} px-2`}
@@ -1726,6 +1959,10 @@ export function WebmailComposeDock({
                     </span>
                   ) : discardError ? (
                     <span role="alert">{t(discardError)}</span>
+                  ) : cleanupPending && !lastSaveFailed && !isSaving ? (
+                    <span role="status">
+                      {t("page.webmail.compose_cleanup_pending")}
+                    </span>
                   ) : !lastSaveFailed &&
                     localOnly &&
                     hasComposeContent(draft) ? (
@@ -1818,7 +2055,9 @@ export function WebmailComposeDock({
                 }}
               />
             )}
-          {undoToast.phase === "submissionUnconfirmed" ? (
+          {undoToast.failure ? (
+            <span role="alert">{t(undoToast.failure)}</span>
+          ) : undoToast.phase === "submissionUnconfirmed" ? (
             <span data-testid="send-unconfirmed-toast" role="alert">
               {t("error.MAILBOX_SEND_UNCERTAIN")}
             </span>
@@ -1827,7 +2066,9 @@ export function WebmailComposeDock({
             <span role="alert">
               {t(
                 undoToast.phase === "unconfirmed"
-                  ? "page.webmail.compose_schedule_uncertain"
+                  ? scheduling.attempt.current?.retry
+                    ? "webmail_next.schedule_no_receipt"
+                    : "page.webmail.compose_schedule_uncertain"
                   : "page.webmail.scheduled_cancel_failed",
               )}
             </span>
@@ -1850,6 +2091,7 @@ export function WebmailComposeDock({
           )}
           {((undoToast.phase === "sending" && undoToast.countdown > 0) ||
             (undoToast.phase === "cancelFailed" &&
+              !undoToast.failure &&
               (!cancelState ||
                 cancelState === "preparing" ||
                 cancelState === "pending"))) && (
@@ -1875,18 +2117,17 @@ export function WebmailComposeDock({
                   )}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  clearDraft();
-                  onClose();
-                }}
-              >
+              <button type="button" onClick={onClose}>
                 {t("action.close")}
               </button>
             </>
           )}
-          {(undoToast.phase === "failed" ||
+          {scheduling.attempt.current?.receiptId && (
+            <button type="button" onClick={onClose}>
+              {t("action.close")}
+            </button>
+          )}
+          {((!undoToast.failure && undoToast.phase === "failed") ||
             undoToast.phase === "unconfirmed" ||
             undoToast.phase === "submissionUnconfirmed") && (
             <Button
@@ -1902,7 +2143,14 @@ export function WebmailComposeDock({
               className="h-auto flex items-center gap-1 px-2 py-0.5 bg-[var(--um-cta-foreground)]/20 hover:bg-[var(--um-cta-foreground)]/30 hover:text-[var(--um-cta-foreground)] text-[var(--um-cta-foreground)] rounded text-xs font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>{t("webmail_next.send_retry")}</span>
+              <span>
+                {t(
+                  undoToast.phase === "unconfirmed" &&
+                    !scheduling.attempt.current?.retry
+                    ? "webmail_next.verify_send"
+                    : "webmail_next.send_retry",
+                )}
+              </span>
             </Button>
           )}
         </div>

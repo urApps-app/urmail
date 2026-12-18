@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,24 @@ export function VacationSection({
   const [message, setMessage] = useState("");
   const [days, setDays] = useState(1);
 
+  const before = rulesView?.rules?.vacation;
+  const modified =
+    enabled !== (before?.enabled ?? false) ||
+    indefinite !== Boolean(before?.indefinite) ||
+    (!indefinite &&
+      (from !== isoToLocalDateInput(before?.from) ||
+        until !== isoToLocalDateInput(before?.until))) ||
+    subject !== (before?.subject ?? "") ||
+    message !== (before?.message ?? "") ||
+    days !== (before?.days || 1);
+  useUnsavedChanges(
+    !!modified || saving,
+    t(
+      saving
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
   const loadData = async () => {
     try {
       setLoading(true);
@@ -133,6 +152,7 @@ export function VacationSection({
 
       setRulesView({
         ...rulesView,
+        rules: { ...rulesView.rules, vacation: updatedVacation },
         version: res.version,
         state: res.state,
       });

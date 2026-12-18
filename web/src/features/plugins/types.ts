@@ -126,6 +126,7 @@ export interface DomainItem {
 }
 
 export interface PluginConfigResponse {
+  config_version?: string;
   config?: Record<string, unknown>;
   configured_secrets?: Record<string, boolean>;
   decryption_reset_required?: boolean;

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useOptionalAuth } from "@/app/auth-context";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, RefreshCw } from "lucide-react";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -32,8 +33,18 @@ interface Props {
   site: CaddySite;
   draft: CaddySiteInput;
   onChange: (updater: (prev: CaddySiteInput) => CaddySiteInput) => void;
-  onSaveFirst: () => Promise<void>;
+  onSaveFirst: () => Promise<boolean>;
   onReloadSite: () => Promise<void>;
+}
+
+function dnsKey(site: CaddySite | CaddySiteInput) {
+  return JSON.stringify({
+    domain: site.domain,
+    aliases: site.aliases ?? [],
+    dns_record_type: site.dns_record_type,
+    cloudflare_proxied: site.cloudflare_proxied,
+    platform_credential_id: site.platform_credential_id ?? null,
+  });
 }
 
 export function SiteTabDNS({
@@ -46,93 +57,89 @@ export function SiteTabDNS({
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
 
-  const [probe, setProbe] = useState<DNSProbeResponse | null>(null);
+  const [result, setResult] = useState<DNSProbeResponse | null>(null);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    void probeCaddySiteDNS({
-      domain: site.domain,
-      aliases: site.aliases,
-      dns_record_type: site.dns_record_type,
-      cloudflare_proxied: site.cloudflare_proxied,
-      platform_credential_id: site.platform_credential_id,
-    })
-      .then((resp) => {
-        if (!active) return;
-        setProbe(resp);
-        if (resp.matched_credential && !site.platform_credential_id) {
-          onChange((p) => ({
-            ...p,
-            dns_mode: "provider",
-            platform_credential_id: resp.matched_credential!.id,
-            dns_zone_name: resp.matched_credential!.zone_name,
-            dns_zone_id: resp.matched_credential!.zone_id,
-          }));
-        }
-      })
-      .catch(() => {});
-
-    void checkCaddySiteDNS(site.id)
+  const canManage = useOptionalAuth()?.hasPermission("system:manage") ?? true;
+  const savedKey = dnsKey(site);
+  const draftKey = dnsKey(draft);
+  const [source, setSource] = useState("");
+  const activeProbe = useRef<AbortController | null>(null);
+  const activeCheck = useRef<AbortController | null>(null);
+  const describe = useRef(errorMessage);
+  describe.current = errorMessage;
+  const probe = source === draftKey ? result : null;
+  function investigate(key: string) {
+    activeProbe.current?.abort();
+    const task = new AbortController();
+    activeProbe.current = task;
+    setResult(null);
+    void probeCaddySiteDNS(JSON.parse(key), task.signal)
       .then((res) => {
-        if (!active) return;
-        setCheckMsg(
-          `${res.health_status}: ${res.checks.map((c) => `${c.host}=${c.status}`).join(", ")}`,
-        );
+        if (task.signal.aborted) return;
+        setSource(key);
+        setResult(res);
       })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [
-    site.id,
-    site.domain,
-    site.aliases,
-    site.dns_record_type,
-    site.cloudflare_proxied,
-    site.platform_credential_id,
-    onChange,
-  ]);
-
-  const handleProbe = async () => {
-    setBusy(true);
-    setErrorText(null);
-    try {
-      const resp = await probeCaddySiteDNS({
-        domain: draft.domain,
-        aliases: draft.aliases,
-        dns_record_type: draft.dns_record_type,
-        cloudflare_proxied: draft.cloudflare_proxied,
-        platform_credential_id: draft.platform_credential_id,
+      .catch((err) => {
+        if (!task.signal.aborted) setErrorText(describe.current(err));
       });
-      setProbe(resp);
-      if (resp.matched_credential) {
-        onChange((p) => ({
-          ...p,
-          dns_mode: "provider",
-          platform_credential_id: resp.matched_credential!.id,
-          dns_zone_name: resp.matched_credential!.zone_name,
-          dns_zone_id: resp.matched_credential!.zone_id,
-        }));
-      }
-      if (!resp.proxy_allowed && draft.cloudflare_proxied) {
-        onChange((p) => ({ ...p, cloudflare_proxied: false }));
-      }
-    } catch (err) {
-      setErrorText(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+  }
+  function check(id: number) {
+    activeCheck.current?.abort();
+    const task = new AbortController();
+    activeCheck.current = task;
+    setCheckMsg(null);
+    void checkCaddySiteDNS(id, task.signal)
+      .then((res) => {
+        if (!task.signal.aborted)
+          setCheckMsg(
+            `${res.health_status}: ${res.checks.map((c) => `${c.host}=${c.status}`).join(", ")}`,
+          );
+      })
+      .catch((err) => {
+        if (!task.signal.aborted) setErrorText(describe.current(err));
+      });
+  }
+  useEffect(() => {
+    if (!canManage) return;
+    // Defer until the effect survives StrictMode's setup/cleanup cycle.
+    const start = window.setTimeout(() => {
+      investigate(savedKey);
+      check(site.id);
+    }, 0);
+    return () => {
+      window.clearTimeout(start);
+      activeProbe.current?.abort();
+      activeCheck.current?.abort();
+    };
+  }, [site.id, savedKey, canManage]);
+  const handleProbe = () => {
+    setErrorText(null);
+    investigate(draftKey);
   };
-
+  const applyMatch = () => {
+    const match = probe?.matched_credential;
+    if (!match || !canManage || source !== draftKey) return;
+    const adopt = (prev: CaddySiteInput): CaddySiteInput => ({
+      ...prev,
+      dns_mode: "provider",
+      platform_credential_id: match.id,
+      dns_zone_name: match.zone_name,
+      dns_zone_id: match.zone_id,
+      cloudflare_proxied: probe.proxy_allowed && prev.cloudflare_proxied,
+    });
+    // Accepting the matching credential changes the key, but does not
+    // invalidate the matching records or require a second provider request.
+    setSource(dnsKey(adopt(draft)));
+    onChange((prev) => (dnsKey(prev) === source ? adopt(prev) : prev));
+  };
   const handleSync = async () => {
     setBusy(true);
     setErrorText(null);
     try {
-      await onSaveFirst();
+      if (!(await onSaveFirst())) return;
       const res = await syncCaddySiteDNS(site.id);
       setCheckMsg(
         t("site_workbench.dns_synced_msg", {
@@ -148,20 +155,9 @@ export function SiteTabDNS({
     }
   };
 
-  const handleCheck = async () => {
-    setBusy(true);
+  const handleCheck = () => {
     setErrorText(null);
-    try {
-      const res = await checkCaddySiteDNS(site.id);
-      setCheckMsg(
-        `${res.health_status}: ${res.checks.map((c) => `${c.host}=${c.status}`).join(", ")}`,
-      );
-      await onReloadSite();
-    } catch (err) {
-      setErrorText(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    check(site.id);
   };
 
   return (
@@ -236,7 +232,7 @@ export function SiteTabDNS({
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            disabled={busy || !canManage}
             onClick={() => void handleProbe()}
           >
             <Globe className="mr-1.5 h-4 w-4" />
@@ -246,24 +242,41 @@ export function SiteTabDNS({
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            disabled={busy || !canManage}
             onClick={() => void handleCheck()}
           >
             <RefreshCw className="mr-1.5 h-4 w-4" />
             {t("caddy_sites.check_dns")}
           </Button>
-          {probe?.matched_credential && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => void handleSync()}
-            >
-              {t("site_workbench.dns_sync_btn")}
-            </Button>
-          )}
+          {probe?.matched_credential &&
+            draft.platform_credential_id === probe.matched_credential.id &&
+            draft.dns_mode === "provider" && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !canManage}
+                onClick={() => void handleSync()}
+              >
+                {t("site_workbench.dns_sync_btn")}
+              </Button>
+            )}
         </div>
 
+        {probe?.matched_credential &&
+          (draft.platform_credential_id !== probe.matched_credential.id ||
+            draft.dns_mode !== "provider") && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canManage || busy}
+                onClick={applyMatch}
+              >
+                {t("site_workbench.dns_apply_match")}
+              </Button>
+              {t("site_workbench.dns_preview_only")}
+            </div>
+          )}
         {probe && (
           <div className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3 space-y-2 text-xs">
             {probe.matched_credential ? (
@@ -292,7 +305,7 @@ export function SiteTabDNS({
 
         {checkMsg && (
           <div className="rounded-[var(--console-radius-md,6px)] border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-3 py-2 font-mono text-xs">
-            {checkMsg}
+            {t("site_workbench.dns_check_saved")} · {checkMsg}
           </div>
         )}
       </CardContent>

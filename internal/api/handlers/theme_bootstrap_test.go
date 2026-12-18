@@ -62,12 +62,12 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		StyleVariation: "warm-paper",
 		Radius:         "rounded",
 	})
-	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1)
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1, nil)
 
 	_, _ = aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, &theme.SiteIdentity{
 		SiteName: "Acme Mail",
 	}, nil, nil, false)
-	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 0, 1)
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 0, 1, nil)
 
 	h := &ThemeBootstrapHandler{
 		AppearanceStore: aStore,
@@ -144,7 +144,7 @@ func TestGetPublicLoginSkin(t *testing.T) {
 	_, _ = aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopeDomain, &dom10, theme.BuiltinDefaultID, theme.ThemeOptionsPayload{
 		LoginTagline: &theme.LoginTagline{En: "Welcome to Acme"},
 	})
-	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 0, 1)
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 0, 1, nil)
 
 	h := &ThemeBootstrapHandler{
 		AppearanceStore: aStore,

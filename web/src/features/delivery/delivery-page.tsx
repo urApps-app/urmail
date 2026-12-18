@@ -268,6 +268,7 @@ export function DeliveryPage() {
               size="sm"
               variant="ghost"
               className="h-8 w-8 p-0 console-press"
+              id={`delivery-view-${entry.queue_id}`}
               aria-label={t("action.view", { defaultValue: "详情" })}
               onClick={() => setSelectedEntry(entry)}
             >

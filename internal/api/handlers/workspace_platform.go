@@ -65,6 +65,7 @@ func (h *WorkspacePlatformHandler) RegisterMemberRoutes(r gin.IRouter) {
 	r.GET("/capabilities", h.Capabilities)
 	r.GET("/workspace/notifications", h.ListNotifications)
 	r.PATCH("/workspace/notifications/:id/read", h.MarkRead)
+	r.PATCH("/workspace/notifications/read-all", h.MarkAllRead)
 	r.GET("/workspace/notifications/preferences", h.Preferences)
 	r.PUT("/workspace/notifications/preferences", h.SetPreference)
 }
@@ -106,6 +107,28 @@ func (h *WorkspacePlatformHandler) ListNotifications(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+// MarkAllRead only updates notifications visible to this mailbox at the requested horizon.
+func (h *WorkspacePlatformHandler) MarkAllRead(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		ThroughID   int64  `json:"through_id"`
+		OperationID string `json:"operation_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ThroughID <= 0 {
+		writeWorkspaceError(c, workspace.ErrInvalidInput)
+		return
+	}
+	n, err := h.notifications().MarkAllRead(platformRequestContext(c), sess.TenantID, sess.MailboxID, req.ThroughID, req.OperationID)
+	if err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": n})
 }
 
 // MarkRead marks the requested notification as read.

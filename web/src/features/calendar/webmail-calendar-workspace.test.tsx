@@ -222,6 +222,23 @@ function mount(initialView?: "month" | "week" | "day" | "agenda") {
 }
 
 describe("WebmailCalendarWorkspace", () => {
+  it("continues after an incomplete empty page and names both calendars", async () => {
+    mocks.peopleEvents.mockResolvedValueOnce({
+      events: [],
+      incomplete: true,
+      next_cursor: 200,
+    });
+    const view = mount();
+    await view.findByText("Daily Standup");
+    expect(view.getByRole("alert").textContent).toContain(
+      "workspace.calendar.incomplete",
+    );
+    expect(
+      view.getByLabelText("workspace.calendar.main_next_month"),
+    ).toBeTruthy();
+    expect(view.getByLabelText("workspace.calendar.mini_next")).toBeTruthy();
+  });
+
   it("switches across Month, Week, Day, and Agenda views and returns to mail", async () => {
     const view = mount();
     await view.findByTestId("calendar-month-view");

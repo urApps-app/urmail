@@ -5,10 +5,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/bushixiucai/urmail/internal/db"
-
 	"github.com/gin-gonic/gin"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/mailbox"
 	"github.com/bushixiucai/urmail/internal/mailboxsend"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -56,7 +55,14 @@ func (h *MailboxNativeHandler) guardDraftMutation(c *gin.Context, client mailbox
 			release()
 			return func() {}, false
 		}
-		pending, pendingErr := q.PlatformDraftReplacementPending(platformCtx(c), store.PlatformDraftReplacementPendingParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PreviousUid: strconv.FormatUint(uint64(uid), 10), PreviousValidity: strconv.FormatUint(uint64(validity), 10)})
+		if deleting && c.GetHeader(draftVersionHeader) != "" {
+			if _, ok := currentDraft(c, q, session, folder, uid, validity, false); !ok {
+				release()
+				return func() {}, false
+			}
+			continue
+		}
+		pending, pendingErr := q.PlatformDraftReplacementPending(platformCtx(c), store.PlatformDraftReplacementPendingParams{Folder: folder, TenantID: session.TenantID, MailboxID: session.MailboxID, PreviousUid: strconv.FormatUint(uint64(uid), 10), PreviousValidity: strconv.FormatUint(uint64(validity), 10)})
 		if pendingErr != nil {
 			release()
 			authError(c, 503, "DB_ERROR")

@@ -43,6 +43,7 @@ export interface ThreadMembersState {
 }
 
 interface UseThreadMembersArgs {
+  mailboxScope?: string;
   originFolderEnc: string | null;
   /** Any known member uid of the thread (list row root uid works). */
   originUid: number | null;
@@ -86,6 +87,7 @@ export function useThreadMembers({
   conversationId,
   uidValidity,
   enabled = true,
+  mailboxScope,
 }: UseThreadMembersArgs): ThreadMembersState {
   const canLoad = enabled && originFolderEnc != null && originUid != null;
 
@@ -105,6 +107,7 @@ export function useThreadMembers({
     effectiveAnchor ?? null,
     conversationId ?? null,
     uidValidity ?? null,
+    mailboxScope,
   ] as const;
   const query = useInfiniteQuery({
     queryKey,

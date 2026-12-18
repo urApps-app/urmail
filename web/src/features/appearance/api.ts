@@ -30,6 +30,7 @@ export async function getAppearanceSettings(
 export async function saveAppearanceDraft(payload: {
   scope: AppearanceScope;
   domain_id?: number | null;
+  expected_updated_at?: string;
   theme_id?: string;
   identity_draft?: SiteIdentity;
   options_draft?: ThemeOptionsPayload;
@@ -49,6 +50,7 @@ export async function saveAppearanceDraft(payload: {
 export async function publishAppearance(payload: {
   scope: AppearanceScope;
   domain_id?: number | null;
+  expected_updated_at?: string;
   expected_revision?: number;
   step_up_token?: string;
 }): Promise<AppearanceSettingsRecord> {
@@ -61,6 +63,7 @@ export async function publishAppearance(payload: {
 export async function discardAppearanceDraft(payload: {
   scope: AppearanceScope;
   domain_id?: number | null;
+  expected_updated_at?: string;
 }): Promise<AppearanceSettingsRecord> {
   return request("/api/v1/console/appearance/discard", {
     method: "POST",

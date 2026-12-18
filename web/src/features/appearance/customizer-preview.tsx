@@ -25,6 +25,7 @@ export function CustomizerPreview({
   setPreviewView,
   previewColorMode,
   setPreviewColorMode,
+  previewOnly,
   iframeRef,
   postPreviewSnapshot,
 }: {
@@ -34,6 +35,7 @@ export function CustomizerPreview({
   setPreviewView: (next: PreviewView) => void;
   previewColorMode: "light" | "dark";
   setPreviewColorMode: (next: "light" | "dark") => void;
+  previewOnly: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
   postPreviewSnapshot: () => void;
 }) {
@@ -48,8 +50,13 @@ export function CustomizerPreview({
         : "text-muted-foreground hover:text-foreground hover:bg-transparent",
     );
   return (
-    <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--console-canvas,var(--muted))]">
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-2">
+    <div
+      className={cn(
+        "flex-1 min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--console-canvas,var(--muted))]",
+        previewOnly ? "flex" : "hidden lg:flex",
+      )}
+    >
+      <div className="shrink-0 max-h-[28dvh] overflow-y-auto lg:max-h-none lg:overflow-visible flex flex-wrap items-center justify-between gap-2 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-2">
         <div className={toolbarTrayClass}>
           <Button
             type="button"
@@ -204,9 +211,19 @@ export function CustomizerPreview({
             })}
           </Button>
         </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            const el = iframeRef.current;
+            el?.contentWindow?.location.reload();
+          }}
+        >
+          {t("appearance.customizer.retry_preview")}
+        </Button>
       </div>
 
-      <div className="flex-1 min-h-0 bg-[var(--console-canvas,var(--muted))] bg-[radial-gradient(var(--console-border)_1px,transparent_1px)] [background-size:16px_16px] p-4 flex flex-col items-center overflow-hidden">
+      <div className="flex-1 min-h-0 bg-[var(--console-canvas,var(--muted))] bg-[radial-gradient(var(--console-border)_1px,transparent_1px)] [background-size:16px_16px] p-1 lg:p-4 flex flex-col items-center overflow-hidden">
         <iframe
           ref={iframeRef}
           title={t("appearance.customizer.preview_iframe_title", {
@@ -215,7 +232,7 @@ export function CustomizerPreview({
           src="/console/appearance/preview-frame?embedded=1"
           onLoad={postPreviewSnapshot}
           className={cn(
-            "w-full flex-1 min-h-[480px] lg:min-h-0 rounded-lg border border-[var(--console-border,var(--border))] bg-background shadow-[var(--console-shadow-card,none)] transition-[max-width] duration-200",
+            "w-full flex-1 min-h-0 rounded-lg border border-[var(--console-border,var(--border))] bg-background shadow-[var(--console-shadow-card,none)] transition-[max-width] duration-200",
             previewViewport === "mobile" && "max-w-[420px]",
           )}
         />

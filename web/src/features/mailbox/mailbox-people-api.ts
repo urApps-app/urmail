@@ -308,6 +308,7 @@ export const peopleEvents = (
     start,
     end,
     cursor: String(cursor),
+    allow_partial: "true",
   });
   if (opts?.calendar_id && opts.calendar_id > 0) {
     params.set("calendar_id", String(opts.calendar_id));
@@ -315,10 +316,11 @@ export const peopleEvents = (
   if (opts?.q) {
     params.set("q", opts.q);
   }
-  return mailboxRequest<{ events: PeopleEvent[]; next_cursor: number }>(
-    `${root}/calendars/events?${params}`,
-    { signal: opts?.signal },
-  );
+  return mailboxRequest<{
+    events: PeopleEvent[];
+    next_cursor: number;
+    incomplete?: boolean;
+  }>(`${root}/calendars/events?${params}`, { signal: opts?.signal });
 };
 /**
  * 保存日程。含参会人的可写来源日程需要服务端强制的二次确认：

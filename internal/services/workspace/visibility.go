@@ -112,6 +112,10 @@ func visibleTask(row store.WorkspaceTasks, viewer int64) Task {
 	if row.SourceFolder.Valid {
 		task.SourceFolder = &row.SourceFolder.String
 	}
+	if row.DueDate.Valid && row.DueTimezone.Valid {
+		task.DueDate = row.DueDate.Time.Format(time.DateOnly)
+		task.DueTimezone = row.DueTimezone.String
+	}
 	if row.DueAt != 0 {
 		due := timeutil.FromMicro(row.DueAt).UTC()
 		task.DueAt = &due

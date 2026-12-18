@@ -65,6 +65,7 @@ type Address struct {
 
 // MessageSummary is the envelope row for a folder listing.
 type MessageSummary struct {
+	SourceScope string `json:"source_scope,omitempty"`
 	// UIDValidity belongs to the source mailbox, including cross-folder results.
 	UIDValidity    uint32    `json:"uid_validity"`
 	HasAttachments bool      `json:"has_attachments"`
@@ -112,6 +113,7 @@ type MessageSummary struct {
 
 // ListResult is a page of message summaries plus the folder UID total.
 type ListResult struct {
+	UIDNext     uint32           `json:"uid_next,omitempty"`
 	UIDValidity uint32           `json:"uid_validity"`
 	Messages    []MessageSummary `json:"messages"`
 	Total       int              `json:"total"`

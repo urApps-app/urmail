@@ -14,7 +14,6 @@ import {
   Eye,
   FileCode2,
   FileText,
-  Globe,
   History,
   Inbox,
   LayoutGrid,
@@ -240,6 +239,7 @@ export function PluginsInstalledPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
+  const retired = searchParams.get("retired");
   const rawFilterParam = searchParams.get("filter") ?? searchParams.get("cat");
   const categoryFilter: StoreFilter = parseStoreFilter(rawFilterParam);
 
@@ -1695,18 +1695,6 @@ export function PluginsInstalledPage() {
                       defaultValue: "导入自建应用 (JSON)",
                     })}
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    asChild
-                    data-testid="app-center-manage-sources"
-                  >
-                    <Link to="/console/plugins/sources">
-                      <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t("page.plugins.manage_sources", {
-                        defaultValue: "管理目录源",
-                      })}
-                    </Link>
-                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -1714,6 +1702,36 @@ export function PluginsInstalledPage() {
         }
       />
 
+      {(retired === "sources" || retired === "governance") && (
+        <aside
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-md border p-4 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60 break-words">
+            {auth && !auth.hasPermission("plugins:read")
+              ? t("console.retired.restricted")
+              : retired === "sources"
+                ? t("console.retired.sources")
+                : t("console.retired.governance")}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setSearchParams(
+                (prev) => {
+                  const p = new URLSearchParams(prev);
+                  p.delete("retired");
+                  return p;
+                },
+                { replace: true },
+              )
+            }
+          >
+            {t("action.close")}
+          </Button>
+        </aside>
+      )}
       {unackedSafeModes.length > 0 && (
         <div className="space-y-2">
           {unackedSafeModes.map((sm) => (

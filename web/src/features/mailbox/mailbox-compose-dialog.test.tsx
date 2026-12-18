@@ -947,7 +947,11 @@ it("allows explicit cleanup of a confirmed sent draft without enabling another s
     screen.getByRole("button", { name: "page.webmail.compose_discard" }),
   );
   await waitFor(() =>
-    expect(mailboxApi.deleteDraft).toHaveBeenCalledExactlyOnceWith(7, 9),
+    expect(mailboxApi.deleteDraft).toHaveBeenCalledExactlyOnceWith(
+      7,
+      9,
+      "drafts",
+    ),
   );
   expect(mailboxApi.sendMessage).not.toHaveBeenCalled();
   expect(onOpenChange).toHaveBeenCalledWith(false);

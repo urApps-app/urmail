@@ -86,15 +86,16 @@ export function MailOverlayCompose({
     setDraft(null);
     void (async () => {
       try {
+        if (!draftRef.uidValidity) throw new Error("DRAFT_CHANGED");
         const detail = await getMessage(draftRef.folder, draftRef.uid, {
           uidValidity: draftRef.uidValidity,
+          verify: "draft",
           loadImages: "auto",
         });
         if (!active) return;
         if (detail.uid !== draftRef.uid) throw new Error("MESSAGE_NOT_FOUND");
         if (
-          draftRef.uidValidity &&
-          detail.uid_validity &&
+          (detail.folder_enc && detail.folder_enc !== draftRef.folder) ||
           detail.uid_validity !== draftRef.uidValidity
         ) {
           throw new Error("DRAFT_CHANGED");

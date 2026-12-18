@@ -73,11 +73,13 @@ WHERE t.tenant_id=sqlc.arg(tenant_id)
 ORDER BY t.position, t.id;
 
 -- name: PlatformWorkspaceTaskSummary :many
-WITH visible AS (
-    SELECT t.id,t.position,t.due_at,t.priority,t.updated_at,
-        count(*) OVER () AS total,
-        count(*) FILTER (WHERE t.due_at < sqlc.arg(day_start)::text::timestamptz) OVER () AS overdue,
-        count(*) FILTER (WHERE t.due_at < now()) OVER () > 0 AS past
+WITH deadlines AS (
+    SELECT t.id,t.position,t.priority,t.updated_at,
+        CASE WHEN t.due_date IS NOT NULL THEN
+            CASE WHEN t.due_date < (now() AT TIME ZONE t.due_timezone)::date THEN 0
+                 WHEN t.due_date = (now() AT TIME ZONE t.due_timezone)::date THEN 1 ELSE 2 END
+        WHEN t.due_at < sqlc.arg(day_start)::text::timestamptz THEN 0
+        WHEN t.due_at < sqlc.arg(day_end)::text::timestamptz THEN 1 ELSE 2 END AS bucket
     FROM workspace.tasks t
     WHERE t.tenant_id=sqlc.arg(tenant_id) AND t.status NOT IN ('done','archived') AND CASE t.scope_type
         WHEN 'personal' THEN t.creator_mailbox_id = sqlc.arg(viewer)::bigint
@@ -90,13 +92,17 @@ WITH visible AS (
             WHERE g.tenant_id=sqlc.arg(tenant_id) AND m.mailbox_id=sqlc.arg(viewer))
         ELSE false
     END
+), visible AS (
+    SELECT d.*,count(*) OVER () AS total,
+        count(*) FILTER (WHERE d.bucket=0) OVER () AS overdue
+    FROM deadlines d
 ), ranked AS (
-    SELECT v.id,v.total,v.overdue,v.past,row_number() OVER (
-        ORDER BY CASE WHEN v.due_at < sqlc.arg(day_start)::text::timestamptz THEN 0 WHEN v.due_at < sqlc.arg(day_end)::text::timestamptz THEN 1 ELSE 2 END,
+    SELECT v.id,v.total,v.overdue,row_number() OVER (
+        ORDER BY v.bucket,
         CASE v.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
         v.updated_at DESC,v.position,v.id
     ) AS rank FROM visible v
 )
-SELECT sqlc.embed(t), r.total::bigint AS total,r.overdue::bigint AS overdue,r.past::boolean AS past
+SELECT sqlc.embed(t), r.total::bigint AS total,r.overdue::bigint AS overdue,(r.overdue>0)::boolean AS past
 FROM ranked r JOIN workspace.tasks t ON t.id=r.id AND t.tenant_id=sqlc.arg(tenant_id)
 WHERE r.rank<=6 ORDER BY r.rank;

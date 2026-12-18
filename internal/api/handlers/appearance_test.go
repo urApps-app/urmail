@@ -59,6 +59,25 @@ func (m *mockAppearanceStore) GetAppearanceSettings(_ context.Context, scope str
 	return rec, nil
 }
 
+func effectiveSettingsThemeID(rec theme.AppearanceSettingsRecord, fallback string) string {
+	if rec.DraftThemeID != nil && strings.TrimSpace(*rec.DraftThemeID) != "" {
+		return strings.TrimSpace(*rec.DraftThemeID)
+	}
+	if strings.TrimSpace(rec.ThemeID) != "" {
+		return strings.TrimSpace(rec.ThemeID)
+	}
+	return fallback
+}
+
+func (m *mockAppearanceStore) SaveAppearanceChanges(ctx context.Context, scope string, domainID *int64, c theme.AppearanceDraftChange) (theme.AppearanceSettingsRecord, *theme.ThemeOptionsRecord, error) {
+	saved, err := m.SaveAppearanceDraft(ctx, scope, domainID, c.ThemeID, c.Identity, c.UserChoiceEnabled, c.UserChoiceThemeIDs, c.InheritUserChoice)
+	if err != nil || c.Options == nil {
+		return saved, nil, err
+	}
+	opts, err := m.SaveThemeOptionsDraft(ctx, scope, domainID, effectiveSettingsThemeID(saved, theme.BuiltinDefaultID), *c.Options)
+	return saved, &opts, err
+}
+
 func (m *mockAppearanceStore) SaveAppearanceDraft(
 	_ context.Context,
 	scope string,
@@ -115,7 +134,7 @@ func (m *mockAppearanceStore) SaveAppearanceDraft(
 	return rec, nil
 }
 
-func (m *mockAppearanceStore) PublishAppearance(_ context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64) (theme.AppearanceSettingsRecord, error) {
+func (m *mockAppearanceStore) PublishAppearance(_ context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64, _ *time.Time) (theme.AppearanceSettingsRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := appearanceSettingsKey(scope, domainID)
@@ -154,7 +173,7 @@ func (m *mockAppearanceStore) PublishAppearance(_ context.Context, scope string,
 	return rec, nil
 }
 
-func (m *mockAppearanceStore) DiscardAppearanceDraft(_ context.Context, scope string, domainID *int64) (theme.AppearanceSettingsRecord, error) {
+func (m *mockAppearanceStore) DiscardAppearanceDraft(_ context.Context, scope string, domainID *int64, _ *time.Time) (theme.AppearanceSettingsRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := appearanceSettingsKey(scope, domainID)
@@ -570,7 +589,7 @@ func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
 		Radius:           "rounded",
 		FontStack:        "sans",
 	})
-	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1)
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1, nil)
 
 	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
 		IsSuperAdmin: true,

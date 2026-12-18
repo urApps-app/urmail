@@ -639,6 +639,10 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 	searchQ := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	ctx := platformCtx(c)
 	const pageLimit = 200
+	// Only clients that render an explicit incomplete state may opt into
+	// best-effort reads. Export and synchronization remain strict.
+	partial := c.Query("allow_partial") == "true"
+	incomplete := false
 	out := make([]calendarEventView, 0)
 	next := int64(0)
 
@@ -659,6 +663,10 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 			for _, row := range rows {
 				view, keep, buildErr := buildListedEventView(row, start, end, "")
 				if buildErr != nil {
+					if partial {
+						incomplete = true
+						continue
+					}
 					authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 					return
 				}
@@ -695,6 +703,11 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 					}
 					view, keep, buildErr := buildListedEventView(row, start, end, searchQ)
 					if buildErr != nil {
+						if partial {
+							incomplete = true
+							lastExamined = row.ID
+							continue
+						}
 						authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 						return
 					}
@@ -737,6 +750,10 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 			}
 			view, keep, buildErr := buildListedEventView(row, start, end, searchQ)
 			if buildErr != nil {
+				if partial {
+					incomplete = true
+					continue
+				}
 				authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 				return
 			}
@@ -753,7 +770,11 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 		return out[i].ID < out[j].ID
 	})
 	h.attachEventSync(c, out)
-	c.JSON(http.StatusOK, gin.H{"events": out, "next_cursor": next})
+	result := gin.H{"events": out, "next_cursor": next}
+	if incomplete {
+		result["incomplete"] = true
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func (h MailboxCalendarHandler) resolveTargetCalendar(ctx context.Context, p appcollab.Principal, calID int64, timezone string) (store.MailboxCalendars, int, string) {

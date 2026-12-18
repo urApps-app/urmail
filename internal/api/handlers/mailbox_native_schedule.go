@@ -17,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -33,6 +32,7 @@ type mailboxScheduleRequest struct {
 	DraftUID         uint32 `json:"draft_uid"`
 	DraftUIDValidity uint32 `json:"draft_uidvalidity"`
 	SendAt           string `json:"send_at"`
+	Immediate        bool   `json:"immediate,omitempty"`
 	UndoSeconds      int    `json:"undo_seconds,omitempty"`
 }
 
@@ -53,7 +53,7 @@ func validScheduleKey(key string) bool {
 
 func scheduleRequestHash(req mailboxScheduleRequest, at time.Time) string {
 	schedule := at.UTC().Format(time.RFC3339Nano)
-	if req.UndoSeconds != 0 {
+	if req.Immediate || req.UndoSeconds != 0 {
 		schedule = "undo:" + strconv.Itoa(req.UndoSeconds)
 	}
 	raw, _ := json.Marshal(struct {
@@ -90,8 +90,8 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		return
 	}
 	var sendAt time.Time
-	if req.UndoSeconds != 0 {
-		if req.SendAt != "" || (req.UndoSeconds != 5 && req.UndoSeconds != 10 && req.UndoSeconds != 30) {
+	if req.Immediate || req.UndoSeconds != 0 {
+		if req.SendAt != "" || (req.Immediate && req.UndoSeconds != 0) || (!req.Immediate && req.UndoSeconds != 5 && req.UndoSeconds != 10 && req.UndoSeconds != 30) {
 			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 			return
 		}
@@ -116,20 +116,46 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	if req.UndoSeconds == 0 && !sendAt.After(time.Now().UTC().Add(5*time.Second)) {
+	if !req.Immediate && req.UndoSeconds == 0 && !sendAt.After(time.Now().UTC().Add(5*time.Second)) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	password, ok := h.vaultPassword(c)
-	if !ok {
-		return
+	var password string
+	if h.WebScheduleGrants {
+		if h.resolveMasterDialer(session.Address) == nil {
+			authError(c, 503, "WEBMAIL_DISABLED")
+			return
+		}
+		if h.MaySend != nil {
+			allowed, e := h.MaySend(platformCtx(c), session.TenantID, session.MailboxID)
+			if e != nil {
+				authError(c, 503, "MAIL_POLICY_UNAVAILABLE")
+				return
+			}
+			if !allowed {
+				authError(c, 403, "MAIL_SENDING_SUSPENDED")
+				return
+			}
+		}
+	} else {
+		password, ok = h.vaultPassword(c)
+		if !ok {
+			return
+		}
 	}
 	client, _, ok := h.dialIMAP(c)
 	if !ok {
 		return
 	}
 	defer func() { _ = client.Close() }()
-	folder, err := client.EnsureDraftsFolder(c.Request.Context())
+	folder, err := existingDrafts(c.Request.Context(), client)
+	if errors.Is(err, mailbox.ErrDraftChanged) {
+		authError(c, 409, "DRAFT_CHANGED")
+		return
+	}
+	if err == nil && !h.verifyDraftVersion(c, session, folder, req.DraftUID, req.DraftUIDValidity) {
+		return
+	}
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
@@ -152,7 +178,12 @@ func (h *MailboxNativeHandler) CreateScheduledSend(c *gin.Context) {
 	if !ok {
 		return
 	}
-	sealed, err := mailboxschedule.SealCredential(h.Secrets, password, identity)
+	var sealed string
+	if h.WebScheduleGrants {
+		sealed, err = mailboxschedule.SealWebGrant(h.Secrets, session, folder, req.DraftUID, req.DraftUIDValidity, key, identity)
+	} else {
+		sealed, err = mailboxschedule.SealCredential(h.Secrets, password, identity)
+	}
 	if err != nil || sealed == "" {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return
@@ -205,6 +236,14 @@ func (h *MailboxNativeHandler) persistSchedule(c *gin.Context, session mailbox.S
 		authError(c, 409, "DRAFT_SEND_LOCKED")
 		return
 	}
+	if _, ok := currentDraft(c, lockedQ, session, folder, req.DraftUID, validity, false); !ok {
+		return
+	}
+	actual, roleErr := existingDrafts(c.Request.Context(), client)
+	if roleErr != nil || actual != folder {
+		authError(c, 409, "DRAFT_CHANGED")
+		return
+	}
 	// Autosave may have replaced the source while the first IMAP read was in flight.
 	if current, e := client.FolderUIDValidity(c.Request.Context(), folder); e != nil || current != validity {
 		authError(c, 409, "DRAFT_CHANGED")
@@ -214,9 +253,12 @@ func (h *MailboxNativeHandler) persistSchedule(c *gin.Context, session mailbox.S
 		authError(c, 409, "DRAFT_CHANGED")
 		return
 	}
+	if h.WebScheduleGrants && !strings.HasPrefix(key, "app.") && !lockWebSchedule(c, lockedQ, session) {
+		return
+	}
 	// Start the opt-in undo window after validating the draft, independent
 	// of the browser clock and the time spent downloading attachments.
-	if req.UndoSeconds != 0 {
+	if req.Immediate || req.UndoSeconds != 0 {
 		sendAt = time.Now().UTC().Add(time.Duration(req.UndoSeconds) * time.Second)
 	}
 	row, err := lockedQ.PlatformCreateMailboxScheduledSend(platformCtx(c), store.PlatformCreateMailboxScheduledSendParams{
@@ -248,10 +290,6 @@ func (h *MailboxNativeHandler) persistSchedule(c *gin.Context, session mailbox.S
 		authError(c, 503, "DB_ERROR")
 		return
 	}
-	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID})
-	if _, err = q.CreateAuditLog(c.Request.Context(), store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.created", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
-		middleware.RecordAuditFailure(true)
-	}
 	reply(row)
 }
 
@@ -280,6 +318,25 @@ func (h *MailboxNativeHandler) ListScheduledSends(c *gin.Context) {
 	session, ok := middleware.GetMailboxSession(c)
 	if !ok {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+	// Lookups never create an intention, even when a previous POST is in flight.
+	if key := c.GetHeader("Idempotency-Key"); key != "" {
+		c.Header("Cache-Control", "private, no-store")
+		if !validScheduleKey(key) {
+			authError(c, 400, "INVALID_PARAMS")
+			return
+		}
+		row, err := db.Queries(h.Pool).PlatformGetMailboxScheduledSendByKey(platformCtx(c), store.PlatformGetMailboxScheduledSendByKeyParams{TenantID: session.TenantID, MailboxID: session.MailboxID, IdempotencyKey: key})
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(200, gin.H{"items": []any{}})
+			return
+		}
+		if err != nil {
+			authError(c, 503, "DB_ERROR")
+			return
+		}
+		c.JSON(200, gin.H{"items": []gin.H{scheduledSendJSON(row)}})
 		return
 	}
 	view := c.Query("group")
@@ -402,10 +459,6 @@ func (h *MailboxNativeHandler) RescheduleScheduledSend(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID, "send_at": sendAt.Format(time.RFC3339Nano)})
-	if _, err = q.CreateAuditLog(ctx, store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.rescheduled", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
-		middleware.RecordAuditFailure(true)
-	}
 	if err = tx.Commit(ctx); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
@@ -451,10 +504,6 @@ func (h *MailboxNativeHandler) CancelScheduledSend(c *gin.Context) {
 	}
 	if sealer, ok := h.Vault.(mailbox.ScheduleSealer); ok {
 		sealer.DeleteSchedule(row.ID)
-	}
-	detail, _ := json.Marshal(gin.H{"actor_type": "mailbox", "mailbox_id": session.MailboxID, "schedule_id": row.ID})
-	if _, err = q.CreateAuditLog(c.Request.Context(), store.CreateAuditLogParams{TenantID: pgtype.Int8{Int64: session.TenantID, Valid: true}, Action: "mailbox.scheduled_send.cancelled", TargetType: pgtype.Text{String: "mailbox_scheduled_send", Valid: true}, TargetID: pgtype.Text{String: strconv.FormatInt(row.ID, 10), Valid: true}, Detail: detail}); err != nil {
-		middleware.RecordAuditFailure(true)
 	}
 	c.JSON(http.StatusOK, gin.H{"cancelled": true, "item": scheduledSendJSON(row)}) //nolint:misspell // Keep the existing API response key.
 }

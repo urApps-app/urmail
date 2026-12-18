@@ -114,7 +114,7 @@ type rowScanner interface {
 
 const taskSelectCols = `id, tenant_id, creator_mailbox_id, assignee_mailbox_id, title, description,
 	status, priority, due_at, position, scope_type, scope_id,
-	source_folder, source_message_uid, source_subject, created_at, updated_at`
+	source_folder, source_message_uid, source_subject, created_at, updated_at, COALESCE(to_char(due_date,'YYYY-MM-DD'),''),COALESCE(due_timezone,'')`
 
 func scanTask(row rowScanner) (*Task, error) {
 	var t Task
@@ -142,7 +142,7 @@ func scanTask(row rowScanner) (*Task, error) {
 		&srcUID,
 		&srcSubject,
 		&t.CreatedAt,
-		&t.UpdatedAt,
+		&t.UpdatedAt, &t.DueDate, &t.DueTimezone,
 	)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -182,8 +182,8 @@ func (s *PGStore) CreateTask(ctx context.Context, task Task) (*Task, error) {
 			`INSERT INTO workspace.tasks (
 				tenant_id, creator_mailbox_id, assignee_mailbox_id, title, description,
 				status, priority, due_at, position, scope_type, scope_id,
-				source_folder, source_message_uid, source_subject
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				source_folder, source_message_uid, source_subject,due_date,due_timezone
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15::text,'')::date,NULLIF($16::text,''))
 			RETURNING `+taskSelectCols,
 			task.TenantID,
 			task.CreatorMailboxID,
@@ -198,7 +198,7 @@ func (s *PGStore) CreateTask(ctx context.Context, task Task) (*Task, error) {
 			task.ScopeID,
 			task.SourceFolder,
 			task.SourceMessageUID,
-			task.SourceSubject,
+			task.SourceSubject, task.DueDate, task.DueTimezone,
 		)
 		var scanErr error
 		out, scanErr = scanTask(row)
@@ -280,7 +280,7 @@ func (s *PGStore) UpdateTask(ctx context.Context, task Task) (*Task, error) {
 				 description = $2,
 				 status = $3,
 				 priority = $4,
-				 due_at = $5,
+				 due_at = $5, due_date=NULLIF($12::text,'')::date,due_timezone=NULLIF($13::text,''),
 				 position = $6,
 				 assignee_mailbox_id = $7,scope_type=$10,scope_id=$11,
 				 updated_at = now()
@@ -294,7 +294,7 @@ func (s *PGStore) UpdateTask(ctx context.Context, task Task) (*Task, error) {
 			task.Position,
 			task.AssigneeMailboxID,
 			task.TenantID,
-			task.ID, task.ScopeType, task.ScopeID,
+			task.ID, task.ScopeType, task.ScopeID, task.DueDate, task.DueTimezone,
 		)
 		var scanErr error
 		out, scanErr = scanTask(row)

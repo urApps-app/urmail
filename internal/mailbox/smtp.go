@@ -73,6 +73,12 @@ func (s NetSubmitter) Send(ctx context.Context, address, password string, msg Ou
 // msg with MAIL FROM set to fromAddress. Non-loopback/non-private submission
 // addresses and cross-sender From mismatches are rejected before dialing.
 func (s NetSubmitter) SendAsMaster(ctx context.Context, fromAddress, masterUser, masterSecret string, msg Outgoing) (Submission, error) {
+	return s.SendApprovedIdentity(ctx, fromAddress, masterUser, masterSecret, fromAddress, msg)
+}
+
+// SendApprovedIdentity authenticates the owner while retaining a separately
+// authorized envelope identity. Only call after checking the live sender grant.
+func (s NetSubmitter) SendApprovedIdentity(ctx context.Context, fromAddress, masterUser, masterSecret, approved string, msg Outgoing) (Submission, error) {
 	addr := strings.TrimSpace(s.Addr)
 	if addr == "" {
 		addr = "127.0.0.1:587"
@@ -91,11 +97,15 @@ func (s NetSubmitter) SendAsMaster(ctx context.Context, fromAddress, masterUser,
 	if strings.ContainsAny(mu, "*:\r\n\t ") || masterSecret == "" {
 		return Submission{}, fmt.Errorf("%w: invalid master credentials configuration", ErrMasterSubmitDenied)
 	}
+	sender, err := parseBareEnvelopeAddress(approved)
+	if err != nil || strings.ContainsRune(sender, '*') {
+		return Submission{}, ErrMasterSubmitDenied
+	}
 	if strings.TrimSpace(msg.From) == "" {
-		msg.From = canonicalFrom
+		msg.From = sender
 	} else {
 		parsed, parseErr := mail.ParseAddress(msg.From)
-		if parseErr != nil || !strings.EqualFold(strings.TrimSpace(parsed.Address), canonicalFrom) {
+		if parseErr != nil || !strings.EqualFold(strings.TrimSpace(parsed.Address), sender) {
 			return Submission{}, fmt.Errorf("%w: message From does not match authenticated mailbox", ErrMasterSubmitDenied)
 		}
 	}

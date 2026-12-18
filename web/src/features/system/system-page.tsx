@@ -93,6 +93,12 @@ export function SystemPage() {
       ? requestedTab
       : "settings";
 
+  const [visitedSettings, setVisitedSettings] = useState(
+    activeTab === "settings",
+  );
+  useEffect(() => {
+    if (activeTab === "settings") setVisitedSettings(true);
+  }, [activeTab]);
   const setActiveTab = (tab: SystemTab) => {
     setSearchParams({ tab }, { replace: true });
   };
@@ -152,8 +158,8 @@ export function SystemPage() {
         wide
         ariaLabel={t("system.title", { defaultValue: "系统设置与诊断" })}
       >
-        {activeTab === "settings" && (
-          <div className="space-y-6">
+        {(visitedSettings || activeTab === "settings") && (
+          <div hidden={activeTab !== "settings"} className="space-y-6">
             <SettingsEditor platform />
 
             {canOpenDNSVault && (

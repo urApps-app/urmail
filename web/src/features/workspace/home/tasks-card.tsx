@@ -1,3 +1,4 @@
+import { taskDeadline } from "../tasks/deadline";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CheckSquare, Plus } from "lucide-react";
@@ -39,8 +40,6 @@ export function makeTasksWidget(input: {
     loading,
     error,
     onRetry,
-    startOfToday,
-    startOfTomorrow,
     quickTaskTitle,
     onQuickTaskTitleChange,
     onQuickTaskSubmit,
@@ -125,16 +124,11 @@ export function makeTasksWidget(input: {
           ) : (
             <ul>
               {items.map((task) => {
-                const dueMs = task.due_at
-                  ? new Date(task.due_at).getTime()
-                  : NaN;
-                const isOverdue =
-                  !Number.isNaN(dueMs) && dueMs < startOfToday.getTime();
-                const isDueToday =
-                  !Number.isNaN(dueMs) &&
-                  dueMs >= startOfToday.getTime() &&
-                  dueMs < startOfTomorrow.getTime();
-
+                const {
+                  overdue: isOverdue,
+                  today: isDueToday,
+                  zoneHint,
+                } = taskDeadline(task);
                 const isCompleting = completingTaskId === task.id;
 
                 return (
@@ -165,6 +159,11 @@ export function makeTasksWidget(input: {
                         )}
                       >
                         {task.title}
+                        {zoneHint && (
+                          <span className="ml-1 text-xs text-[var(--um-ink-muted)]">
+                            {zoneHint}
+                          </span>
+                        )}
                       </Link>
                     </div>
 

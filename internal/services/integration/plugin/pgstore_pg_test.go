@@ -365,3 +365,46 @@ func TestPGPublisherOwnershipAndPreservedData(t *testing.T) {
 		t.Fatalf("same publisher must get its config back, got %q err=%v", cfg, err)
 	}
 }
+
+func TestPGConfigVersionPreventsStaleReplacement(t *testing.T) {
+	f := newPGPluginFixture(t)
+	const id, pepper = "config-cas", "config-test-32-byte-pepper-value"
+	f.installEnabled(t, id, "partner-pub")
+	ctx := t.Context()
+	view, err := f.svc.VersionedConfig(ctx, id, pepper, nil, nil)
+	if err != nil || view.Version == "" {
+		t.Fatalf("read baseline: %v", err)
+	}
+	first, err := f.svc.VersionedConfig(ctx, id, pepper, nil, &ConfigEdit{IfMatch: view.Version, Body: []byte(`{"label":"saved"}`)})
+	if err != nil || first.Version == view.Version {
+		t.Fatalf("save: %v", err)
+	}
+	for _, tc := range []struct {
+		version, body string
+		want          error
+	}{
+		{view.Version, `{"label":"old"}`, ErrConfigChanged},
+		{first.Version, `{}`, ErrConfigIntentRequired},
+		{first.Version, `null`, ErrInvalidConfig},
+	} {
+		_, err = f.svc.VersionedConfig(ctx, id, pepper, nil, &ConfigEdit{IfMatch: tc.version, Body: []byte(tc.body)})
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("write: %v, want %v", err, tc.want)
+		}
+	}
+	encrypted, err := f.store.GetConfigEncryptedV2(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.svc.GetPluginConfigDecrypted(ctx, id, pepper)
+	if err != nil || string(current) != `{"label":"saved"}` {
+		t.Fatalf("lost stored config: %v", err)
+	}
+	if _, err = f.store.CompareAndSetConfig(ctx, id, view.Version[1:len(view.Version)-1], encrypted); !errors.Is(err, ErrConfigChanged) {
+		t.Fatalf("database accepted stale revision: %v", err)
+	}
+	cleared, err := f.svc.VersionedConfig(ctx, id, pepper, nil, &ConfigEdit{IfMatch: first.Version, Body: []byte("{}"), Intent: "clear"})
+	if err != nil || string(cleared.Config) != "{}" {
+		t.Fatalf("explicit clear: %v", err)
+	}
+}

@@ -197,7 +197,11 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 		if !ok {
 			return
 		}
-		drafts, e := client.EnsureDraftsFolder(c.Request.Context())
+		if !h.verifyDraftVersion(c, session, folder, ref.UID, ref.Validity) {
+			_ = client.Close()
+			return
+		}
+		drafts, e := existingDrafts(c.Request.Context(), client)
 		if e != nil || drafts != folder {
 			_ = client.Close()
 			authError(c, 409, "DRAFT_CHANGED")
@@ -230,7 +234,7 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 			return e
 		}
 		defer func() { _ = client.Close() }()
-		drafts, e := client.EnsureDraftsFolder(ctx)
+		drafts, e := existingDrafts(ctx, client)
 		if e != nil {
 			return e
 		}
@@ -253,6 +257,10 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	row, created, err := service.Prepare(c.Request.Context(), session.TenantID, session.MailboxID, key, digest, password, out, ref, req.AcknowledgedUncertainReceiptID)
 	if errors.Is(err, mailboxsend.ErrConflict) {
 		authError(c, 409, "IDEMPOTENCY_CONFLICT")
+		return
+	}
+	if errors.Is(err, mailboxsend.ErrReplacementPending) {
+		authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
 		return
 	}
 	if errors.Is(err, mailbox.ErrDraftChanged) {

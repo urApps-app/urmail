@@ -103,9 +103,11 @@ function renderOverlay() {
   );
 }
 
-async function openReadOverlay(uid = 7) {
+async function openReadOverlay(uid = 7, uidValidity = 3) {
   await act(async () => {
-    expect(openMailOverlayMessage({ folder: "INBOX", uid })).toBe(true);
+    expect(openMailOverlayMessage({ folder: "INBOX", uid, uidValidity })).toBe(
+      true,
+    );
   });
   return screen.findByTestId("workspace-mail-overlay");
 }
@@ -177,6 +179,9 @@ describe("workspace mail overlay", () => {
     expect(screen.queryByTestId("popout-read-route")).toBeNull();
     expect(mailboxApi.getMessage).toHaveBeenCalledWith("INBOX", 7, {
       uidValidity: 3,
+      verify: "source",
+      sourceScope: undefined,
+      signal: expect.any(AbortSignal),
       loadImages: "auto",
     });
   });
@@ -277,6 +282,7 @@ describe("workspace mail overlay", () => {
     expect(screen.getByTestId("workspace-app-iframe")).toBeTruthy();
     expect(mailboxApi.getMessage).toHaveBeenCalledWith("Drafts", 15, {
       uidValidity: 4,
+      verify: "draft",
       loadImages: "auto",
     });
   });
@@ -380,7 +386,7 @@ describe("workspace mail overlay", () => {
         message_id: uid === 7 ? "<first@x>" : "<second@x>",
       })) as never);
     renderOverlay();
-    await openReadOverlay(7);
+    await openReadOverlay(7, 17);
     expect(await screen.findByText("First subject")).toBeTruthy();
 
     // Leave per-message state behind: a failed reply shows a notice banner.
@@ -394,13 +400,18 @@ describe("workspace mail overlay", () => {
     // open: the reader must mount fresh instead of reusing the first instance
     // and carrying its state (the failed-reply banner) over.
     await act(async () => {
-      expect(openMailOverlayMessage({ folder: "INBOX", uid: 9 })).toBe(true);
+      expect(
+        openMailOverlayMessage({ folder: "INBOX", uid: 9, uidValidity: 19 }),
+      ).toBe(true);
     });
     expect(await screen.findByText("Second subject")).toBeTruthy();
     expect(screen.queryByText("First subject")).toBeNull();
     expect(screen.queryByTestId("mail-popout-reply-error")).toBeNull();
     expect(mailboxApi.getMessage).toHaveBeenLastCalledWith("INBOX", 9, {
-      uidValidity: undefined,
+      uidValidity: 19,
+      verify: "source",
+      sourceScope: undefined,
+      signal: expect.any(AbortSignal),
       loadImages: "auto",
     });
 

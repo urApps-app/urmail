@@ -343,7 +343,14 @@ export function CalendarToolbar({
               size="icon"
               variant="ghost"
               data-testid="btn-calendar-prev"
-              aria-label={t("page.webmail.prev_page")}
+              aria-label={
+                {
+                  day: t("workspace.calendar.main_prev_day"),
+                  week: t("workspace.calendar.main_prev_week"),
+                  month: t("workspace.calendar.main_prev_month"),
+                  agenda: t("workspace.calendar.main_prev_agenda"),
+                }[view]
+              }
               onClick={onPrevious}
               className={calIconBtn}
             >
@@ -354,7 +361,14 @@ export function CalendarToolbar({
               size="icon"
               variant="ghost"
               data-testid="btn-calendar-next"
-              aria-label={t("page.webmail.next_page")}
+              aria-label={
+                {
+                  day: t("workspace.calendar.main_next_day"),
+                  week: t("workspace.calendar.main_next_week"),
+                  month: t("workspace.calendar.main_next_month"),
+                  agenda: t("workspace.calendar.main_next_agenda"),
+                }[view]
+              }
               onClick={onNext}
               className={calIconBtn}
             >

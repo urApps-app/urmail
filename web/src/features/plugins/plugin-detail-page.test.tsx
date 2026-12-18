@@ -82,6 +82,7 @@ describe("PluginDetailPage", () => {
     } as never);
     vi.mocked(pluginsApi.listCatalogUpdates).mockResolvedValue([]);
     vi.mocked(pluginsApi.getPluginConfig).mockResolvedValue({
+      config_version: '"v1"',
       config: { sync_interval: "5m" },
       configured_secrets: {},
     });

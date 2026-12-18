@@ -489,9 +489,7 @@ export function MobileSheet({
                   </Link>
                 );
               })}
-              {isAdmin && (
-                <ShellConsoleLink variant="sheet" onBeforeNavigate={onClose} />
-              )}
+              {isAdmin && <ShellConsoleLink variant="sheet" />}
               <Link
                 to="/guides/clients"
                 data-testid="workspace-mobile-help"

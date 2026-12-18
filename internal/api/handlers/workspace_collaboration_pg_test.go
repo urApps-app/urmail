@@ -176,3 +176,62 @@ func TestWorkspaceExplicitInvitationVersion(t *testing.T) {
 		t.Fatalf("calls=%d", len(submit.calls))
 	}
 }
+
+func TestWorkspaceTaskDateAndReminderPG(t *testing.T) {
+	s := newSchedHTTP(t, "none")
+	svc := workspace.NewService(workspace.NewPGStore(s.f.pool.Pool))
+	ctx := t.Context()
+	zone := "Asia/Shanghai"
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(loc)
+	yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
+	today := now.Format(time.DateOnly)
+	first, err := svc.CreateTask(ctx, workspace.CreateTaskInput{TenantID: s.tenant, CreatorMailboxID: s.box, Title: "Task", DueDate: &yesterday, DueTimezone: &zone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.CreateTaskFromEmail(ctx, workspace.CreateTaskFromEmailInput{TenantID: s.tenant, CreatorMailboxID: s.box, SourceFolder: "INBOX", SourceMessageUID: 7, SourceSubject: "From email", DueDate: &today, DueTimezone: &zone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []*workspace.Task{first, second} {
+		var queued time.Time
+		if err := s.f.pool.QueryRow(ctx, `SELECT next_attempt_at FROM integration.outbox_events WHERE tenant_id=$1 AND event_type='workspace.notification.task_due' AND (payload->>'resource_id')::bigint=$2`, s.tenant, task.ID).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if task.DueAt == nil || !queued.Equal(*task.DueAt) || queued.In(loc).Format("2006-01-02 15:04:05") != task.DueDate+" 23:59:59" || task.DueTimezone != zone {
+			t.Fatalf("deadline %+v queued %s", task, queued)
+		}
+	}
+	// Changing the viewer's day boundaries does not move a zoned calendar date.
+	for _, offset := range []int{-12, 0, 8, 14} {
+		viewer := now.In(time.FixedZone("viewer", offset*3600))
+		start := time.Date(viewer.Year(), viewer.Month(), viewer.Day(), 0, 0, 0, 0, viewer.Location())
+		summary, err := svc.TaskSummary(ctx, s.tenant, s.box, start, start.AddDate(0, 0, 1))
+		if err != nil || summary.Open != 2 || summary.Overdue != 1 || !summary.PastDue || len(summary.Tasks) != 2 || summary.Tasks[0].ID != first.ID || summary.Tasks[1].DueDate != today {
+			t.Fatalf("viewer %d: %+v %v", offset, summary, err)
+		}
+	}
+	exact := time.Date(2026, 12, 18, 23, 59, 59, 0, time.UTC)
+	legacy, err := svc.UpdateTask(ctx, s.tenant, s.box, first.ID, workspace.UpdateTaskInput{DueAt: &exact})
+	if err != nil || legacy.DueDate != "" || legacy.DueTimezone != "" {
+		t.Fatalf("legacy: %+v %v", legacy, err)
+	}
+	title := "Only title"
+	changed, err := svc.UpdateTask(ctx, s.tenant, s.box, first.ID, workspace.UpdateTaskInput{Title: &title})
+	if err != nil || !changed.DueAt.Equal(exact) || changed.DueDate != "" {
+		t.Fatalf("preserve: %+v %v", changed, err)
+	}
+	if _, err := svc.UpdateTask(ctx, s.tenant, s.box, first.ID, workspace.UpdateTaskInput{ExpectedUpdatedAt: &legacy.UpdatedAt, DueDate: &today, DueTimezone: &zone}); !errors.Is(err, workspace.ErrConflict) {
+		t.Fatalf("stale conversion: %v", err)
+	}
+	if _, err := svc.UpdateTask(ctx, s.tenant, s.box, first.ID, workspace.UpdateTaskInput{ExpectedUpdatedAt: &changed.UpdatedAt, DueDate: &today, DueTimezone: &zone}); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := svc.UpdateTask(ctx, s.tenant, s.box, first.ID, workspace.UpdateTaskInput{ClearDueAt: true}); err != nil || task.DueAt != nil || task.DueDate != "" {
+		t.Fatalf("clear: %+v %v", task, err)
+	}
+}

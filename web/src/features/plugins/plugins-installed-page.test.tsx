@@ -431,7 +431,15 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
     ).toBeTruthy();
   });
 
-  it("surfaces catalog sync errors on Refresh and exposes Manage Sources in the more-actions menu", async () => {
+  it.each(["sources", "governance"])(
+    "explains a retired %s deep link without starting a sync",
+    async (name) => {
+      renderPage("/console/plugins?retired=" + name);
+      expect(await screen.findByText("console.retired." + name)).toBeTruthy();
+      expect(pluginsApi.syncAllCatalogSources).not.toHaveBeenCalled();
+    },
+  );
+  it("surfaces catalog sync errors on Refresh and omits the retired Manage Sources menu item", async () => {
     vi.mocked(pluginsApi.syncAllCatalogSources).mockResolvedValue({
       synced: 0,
       failed: 1,
@@ -455,11 +463,7 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
 
     const moreTrigger = screen.getByTestId("app-center-more-actions");
     fireEvent.keyDown(moreTrigger, { key: "Enter" });
-    const manageSourcesItem = await screen.findByTestId(
-      "app-center-manage-sources",
-    );
-    expect(manageSourcesItem.getAttribute("href")).toBe(
-      "/console/plugins/sources",
-    );
+    await screen.findByTestId("app-center-import-declarative");
+    expect(screen.queryByTestId("app-center-manage-sources")).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -227,16 +228,6 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 	})
 }
 
-func effectiveSettingsThemeID(rec theme.AppearanceSettingsRecord, fallback string) string {
-	if rec.DraftThemeID != nil && strings.TrimSpace(*rec.DraftThemeID) != "" {
-		return strings.TrimSpace(*rec.DraftThemeID)
-	}
-	if strings.TrimSpace(rec.ThemeID) != "" {
-		return strings.TrimSpace(rec.ThemeID)
-	}
-	return fallback
-}
-
 // SaveDraft handles PUT /api/v1/console/appearance/draft.
 func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 	aStore := h.appearanceStore()
@@ -246,6 +237,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 	}
 
 	var req struct {
+		ExpectedUpdatedAt  *time.Time                 `json:"expected_updated_at"`
 		Scope              string                     `json:"scope"`
 		DomainID           *int64                     `json:"domain_id"`
 		ThemeID            *string                    `json:"theme_id"`
@@ -328,7 +320,11 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 		validatedOpts = &cleanOpts
 	}
 
-	saved, err := aStore.SaveAppearanceDraft(ctx, scope, domainID, draftThemeID, validatedIdentity, req.UserChoiceEnabled, req.UserChoiceThemeIDs, req.InheritUserChoice)
+	saved, savedOpts, err := aStore.SaveAppearanceChanges(ctx, scope, domainID, theme.AppearanceDraftChange{ThemeID: draftThemeID, Identity: validatedIdentity, Options: validatedOpts, UserChoiceEnabled: req.UserChoiceEnabled, UserChoiceThemeIDs: req.UserChoiceThemeIDs, InheritUserChoice: req.InheritUserChoice, ExpectedUpdatedAt: req.ExpectedUpdatedAt})
+	if errors.Is(err, theme.ErrRevisionConflict) {
+		authError(c, http.StatusConflict, "APPEARANCE_REVISION_CONFLICT")
+		return
+	}
 	if err != nil {
 		if errors.Is(err, theme.ErrInvalidAppearance) || errors.Is(err, theme.ErrInvalidScope) {
 			authError(c, http.StatusBadRequest, "INVALID_APPEARANCE")
@@ -336,21 +332,6 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 		}
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
-	}
-
-	var savedOpts *theme.ThemeOptionsRecord
-	if validatedOpts != nil {
-		optThemeID := effectiveSettingsThemeID(saved, theme.BuiltinDefaultID)
-		optsRec, err := aStore.SaveThemeOptionsDraft(ctx, scope, domainID, optThemeID, *validatedOpts)
-		if err != nil {
-			if errors.Is(err, theme.ErrInvalidAppearance) {
-				authError(c, http.StatusBadRequest, "INVALID_APPEARANCE")
-				return
-			}
-			authError(c, http.StatusInternalServerError, "DB_ERROR")
-			return
-		}
-		savedOpts = &optsRec
 	}
 
 	resp := gin.H{"settings": saved}
@@ -369,10 +350,11 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 	}
 
 	var req struct {
-		Scope            string `json:"scope"`
-		DomainID         *int64 `json:"domain_id"`
-		ExpectedRevision int64  `json:"expected_revision"`
-		StepUpToken      string `json:"step_up_token"`
+		ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
+		Scope             string     `json:"scope"`
+		DomainID          *int64     `json:"domain_id"`
+		ExpectedRevision  int64      `json:"expected_revision"`
+		StepUpToken       string     `json:"step_up_token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
@@ -392,7 +374,7 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 		}
 	}
 
-	published, err := aStore.PublishAppearance(ctx, scope, domainID, req.ExpectedRevision, actorUserID)
+	published, err := aStore.PublishAppearance(ctx, scope, domainID, req.ExpectedRevision, actorUserID, req.ExpectedUpdatedAt)
 	if errors.Is(err, theme.ErrRevisionConflict) {
 		authError(c, http.StatusConflict, "APPEARANCE_REVISION_CONFLICT")
 		return
@@ -451,8 +433,9 @@ func (h *AppearanceHandler) DiscardDraft(c *gin.Context) {
 	}
 
 	var req struct {
-		Scope    string `json:"scope"`
-		DomainID *int64 `json:"domain_id"`
+		ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
+		Scope             string     `json:"scope"`
+		DomainID          *int64     `json:"domain_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
@@ -464,7 +447,11 @@ func (h *AppearanceHandler) DiscardDraft(c *gin.Context) {
 		return
 	}
 
-	rec, err := aStore.DiscardAppearanceDraft(h.platformCtx(c), scope, domainID)
+	rec, err := aStore.DiscardAppearanceDraft(h.platformCtx(c), scope, domainID, req.ExpectedUpdatedAt)
+	if errors.Is(err, theme.ErrRevisionConflict) {
+		authError(c, http.StatusConflict, "APPEARANCE_REVISION_CONFLICT")
+		return
+	}
 	if errors.Is(err, theme.ErrThemeNotFound) {
 		authError(c, http.StatusNotFound, "APPEARANCE_SETTINGS_NOT_FOUND")
 		return

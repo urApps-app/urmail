@@ -81,13 +81,15 @@ func (q *Queries) PlatformCompleteDraftSave(ctx context.Context, arg PlatformCom
 
 const platformDraftReplacementPending = `-- name: PlatformDraftReplacementPending :one
 SELECT EXISTS(SELECT 1 FROM mailbox_jobs WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='draft_save'
-AND status='uncertain' AND payload->>'previous_uid'=$3::text
-AND payload->>'previous_validity'=$4::text)
+AND status='uncertain' AND COALESCE(payload->>'previous_folder',$3::text)=$3::text
+AND payload->>'previous_uid'=$4::text
+AND payload->>'previous_validity'=$5::text)
 `
 
 type PlatformDraftReplacementPendingParams struct {
 	TenantID         int64  `json:"tenant_id"`
 	MailboxID        int64  `json:"mailbox_id"`
+	Folder           string `json:"folder"`
 	PreviousUid      string `json:"previous_uid"`
 	PreviousValidity string `json:"previous_validity"`
 }
@@ -96,12 +98,49 @@ func (q *Queries) PlatformDraftReplacementPending(ctx context.Context, arg Platf
 	row := q.db.QueryRow(ctx, platformDraftReplacementPending,
 		arg.TenantID,
 		arg.MailboxID,
+		arg.Folder,
 		arg.PreviousUid,
 		arg.PreviousValidity,
 	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const platformDraftSuccessor = `-- name: PlatformDraftSuccessor :one
+SELECT status,payload FROM mailbox_jobs
+WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='draft_save'
+AND payload->>'previous_uid'=$3::text
+AND payload->>'previous_validity'=$4::text
+AND COALESCE(NULLIF(payload->>'previous_folder',''), NULLIF(payload->'result'->>'folder',''), $5::text)=$5::text
+AND status IN ('uncertain','done')
+ORDER BY updated_at DESC, id DESC LIMIT 1
+`
+
+type PlatformDraftSuccessorParams struct {
+	TenantID         int64  `json:"tenant_id"`
+	MailboxID        int64  `json:"mailbox_id"`
+	PreviousUid      string `json:"previous_uid"`
+	PreviousValidity string `json:"previous_validity"`
+	Folder           string `json:"folder"`
+}
+
+type PlatformDraftSuccessorRow struct {
+	Status  string `json:"status"`
+	Payload []byte `json:"payload"`
+}
+
+func (q *Queries) PlatformDraftSuccessor(ctx context.Context, arg PlatformDraftSuccessorParams) (PlatformDraftSuccessorRow, error) {
+	row := q.db.QueryRow(ctx, platformDraftSuccessor,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.PreviousUid,
+		arg.PreviousValidity,
+		arg.Folder,
+	)
+	var i PlatformDraftSuccessorRow
+	err := row.Scan(&i.Status, &i.Payload)
+	return i, err
 }
 
 const platformReleaseDraftSessionLock = `-- name: PlatformReleaseDraftSessionLock :one

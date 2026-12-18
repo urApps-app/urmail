@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Blocks, FileJson, Layers, Settings2, Store } from "lucide-react";
+import { Blocks, FileJson, Store } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { ConsoleTabs, type ConsoleTabItem } from "@/components/console";
 
@@ -14,8 +14,8 @@ export interface PluginsGovernanceTabsProps {
 const TAB_ROUTES: Record<PluginsAppCenterTab, string> = {
   installed: "/console/plugins",
   catalog: "/console/plugins/catalog",
-  sources: "/console/plugins/sources",
-  governance: "/console/plugins/governance",
+  sources: "/console/plugins?retired=sources",
+  governance: "/console/plugins?retired=governance",
   declarative: "/console/plugins/declarative",
 };
 
@@ -42,22 +42,6 @@ export function PluginsGovernanceTabs({ active }: PluginsGovernanceTabsProps) {
         defaultValue: "App catalog",
       }),
       icon: Store,
-      hidden: !canAccessPlugins,
-    },
-    {
-      id: "sources",
-      label: t("page.plugins.tab_sources_publishers", {
-        defaultValue: "Catalog Sources & Publishers",
-      }),
-      icon: Settings2,
-      hidden: !canAccessPlugins,
-    },
-    {
-      id: "governance",
-      label: t("page.plugins.tab_capabilities_preflight", {
-        defaultValue: "Capabilities & Upgrade Preflight",
-      }),
-      icon: Layers,
       hidden: !canAccessPlugins,
     },
     {

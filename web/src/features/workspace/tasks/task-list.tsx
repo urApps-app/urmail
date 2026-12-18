@@ -1,3 +1,4 @@
+import { useTaskDeadline } from "./deadline";
 import { memo } from "react";
 import { Calendar, Edit3, Trash2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,9 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 import { TaskStatusSelect, type TaskStatusOption } from "./task-status-select";
 import {
-  formatDueDate,
   ICON_BTN,
-  isOverdue,
   PriorityTag,
   QUIET_SELECT,
   SELECT_CONTENT,
@@ -54,9 +53,9 @@ const TaskListRow = memo(function TaskListRow({
   onStatusChange,
   skipOffscreen,
 }: TaskListRowProps) {
-  const dueLabel = formatDueDate(task.due_at);
+  const { label: dueLabel, overdue } = useTaskDeadline(task);
   const isDone = task.status === "done";
-  const overdue = isOverdue(dueLabel, task.status);
+
   return (
     <div
       data-testid={`task-row-${task.id}`}

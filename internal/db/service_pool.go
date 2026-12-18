@@ -115,6 +115,18 @@ func NewServicePool(ctx context.Context, connString string, svc ServiceName) (*P
 // It enforces SET LOCAL urmail.tenant_id (and urmail.user_id / urmail.mailbox_id
 // when > 0) and commits on nil error or rolls back otherwise.
 func WithServiceTenantTx(ctx context.Context, pool *Pool, tenantID, userID, mailboxID int64, fn func(pgx.Tx) error) error {
+	return withServiceTx(ctx, pool, tenantID, userID, mailboxID, pgx.TxOptions{}, fn)
+}
+
+// WithMailboxSnapshot shares a repeatable snapshot across mailbox and resource checks.
+func WithMailboxSnapshot(ctx context.Context, pool *Pool, tenantID, mailboxID int64, fn func(pgx.Tx) error) error {
+	if mailboxID <= 0 {
+		return ErrNoMailbox
+	}
+	return withServiceTx(ctx, pool, tenantID, 0, mailboxID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, fn)
+}
+
+func withServiceTx(ctx context.Context, pool *Pool, tenantID, userID, mailboxID int64, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
 	if pool == nil || pool.Pool == nil {
 		return ErrNilPool
 	}
@@ -125,7 +137,7 @@ func WithServiceTenantTx(ctx context.Context, pool *Pool, tenantID, userID, mail
 		return ErrNoTenant
 	}
 
-	tx, err := pool.scopedTx(ctx, tenantID, userID, mailboxID)
+	tx, err := pool.scopedTxWithOptions(ctx, tenantID, userID, mailboxID, opts)
 	if err != nil {
 		return err
 	}

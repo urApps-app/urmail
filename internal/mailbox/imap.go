@@ -172,6 +172,7 @@ type imapConn struct {
 	tag                   int
 	timeout               time.Duration
 	validities            map[string]uint32
+	selectedUIDNext       uint32
 	selectedUIDValidity   uint32
 }
 

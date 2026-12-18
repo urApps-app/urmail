@@ -274,6 +274,73 @@ describe("MailboxListPage", () => {
     ).toBe(false);
   });
 
+  it("submits exactly the reviewed selection across pages", async () => {
+    const current = mockRequest.getMockImplementation()!;
+    mockRequest.mockImplementation(
+      (path: string, opts?: { method?: string }) => {
+        if (
+          path.startsWith("/api/v1/mailboxes?") &&
+          new URL(path, "https://example.test").searchParams.get("page") === "2"
+        )
+          return Promise.resolve({
+            mailboxes: [
+              {
+                id: 102,
+                domain_id: 7,
+                address: "bob@acme.test",
+                local_part: "bob",
+                status: "active",
+                quota_bytes: 0,
+              },
+            ],
+            total: 40,
+            page: 2,
+            page_size: 20,
+          });
+        return current(path, opts);
+      },
+    );
+    renderPage();
+    await screen.findByText("alice@acme.test");
+    fireEvent.click(screen.getByRole("button", { name: "批量选择" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择行" }));
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await screen.findByText("bob@acme.test");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择行" }));
+    expect(await screen.findByText("已选 2 项")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "action.delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("alice@acme.test");
+    expect(dialog.textContent).toContain("bob@acme.test");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "action.delete" }),
+    );
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith("/api/v1/mailboxes/batch", {
+        method: "POST",
+        body: { action: "delete", ids: [101, 102] },
+      }),
+    );
+  });
+  it("invalidates selections and confirmation when the domain changes", async () => {
+    const view = renderPage();
+    await screen.findByText("alice@acme.test");
+    fireEvent.click(screen.getByRole("button", { name: "批量选择" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择行" }));
+    fireEvent.click(screen.getByRole("button", { name: "action.delete" }));
+    await screen.findByRole("dialog");
+    consoleDomain.selectedDomainId = 42;
+    view.rerenderPage();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    consoleDomain.selectedDomainId = 7;
+    view.rerenderPage();
+    expect(screen.queryByText("已选 1 项")).toBeNull();
+    expect(
+      mockRequest.mock.calls.some(
+        ([path]) => path === "/api/v1/mailboxes/batch",
+      ),
+    ).toBe(false);
+  });
   it("submits create with the top-bar domain id when a domain is locked", async () => {
     consoleDomain.selectedDomainId = LOCKED_DOMAIN.id;
     renderPage();

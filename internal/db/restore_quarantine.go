@@ -26,7 +26,7 @@ var restoredWorkSpecs = []restoredWorkSpec{
 	{"subscription_renewal_attempts", "state", "uncertain", []string{"charging", "uncertain", "reconciling"}},
 	{"subscription_renewal_enrollments", "state", "needs_reauthorization", []string{"active"}},
 	{"marketing_flows", "status", "paused", []string{"active"}},
-	{"mailbox_scheduled_sends", "status", "held", []string{"pending", "sending", "preparing", "submitting", "uncertain", "held"}},
+	{"mailbox_scheduled_sends", "status", "held", []string{"pending", "sending", "preparing", "submitting", "uncertain", "held", "review"}},
 	{"refunds", "status", "uncertain", []string{"pending", "approved", "processing", "uncertain"}},
 	{"marketing_recipients", "status", "uncertain", []string{"queued", "claimed", "leased", "submitting", "uncertain"}},
 	{"marketing_campaigns", "status", "paused", []string{"scheduled", "running"}},

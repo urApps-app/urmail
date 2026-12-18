@@ -115,6 +115,8 @@ beforeEach(() => {
   });
   vi.mocked(mailboxApi.scheduleSend).mockResolvedValue({
     id: 21,
+    draft_uid: 5,
+    draft_uidvalidity: 2,
     status: "pending",
     send_at: new Date(Date.now() + 3_600_000).toISOString(),
   } as never);
@@ -167,7 +169,7 @@ describe("ConnectedComposeDock (F21 / Q5 A)", () => {
       expect(mailboxApi.mailboxTransfer).toHaveBeenCalledWith(
         "Drafts",
         "trash",
-        { uids: [5], uid_validity: 2 },
+        { draft_edit: true, uids: [5], uid_validity: 2 },
       ),
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -182,6 +184,7 @@ describe("ConnectedComposeDock (F21 / Q5 A)", () => {
     fireEvent.click(screen.getByTitle("page.webmail.compose_discard"));
     await waitFor(() => expect(mailboxApi.listFolders).toHaveBeenCalled());
     expect(mailboxApi.mailboxTransfer).toHaveBeenCalledWith("Drafts", "trash", {
+      draft_edit: true,
       uids: [5],
       uid_validity: 2,
     });

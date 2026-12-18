@@ -12,6 +12,8 @@ import { WebmailInlineReply } from "./webmail-inline-reply";
 const mocks = vi.hoisted(() => ({
   saveDraft: vi.fn(),
   sendMail: vi.fn(),
+  lookup: vi.fn(),
+  schedule: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -34,6 +36,8 @@ vi.mock("./webmail-editor-tiptap", () => ({
 vi.mock("@/features/mailbox/mailbox-api", async (original) => ({
   ...(await original<typeof import("@/features/mailbox/mailbox-api")>()),
   hasMailboxSession: () => true,
+  mailboxRequest: mocks.lookup,
+  scheduleSend: mocks.schedule,
   listMailboxIdentities: async () => [],
   listMailboxSnippets: async () => [],
   getMailboxSettings: async () => ({}),
@@ -201,4 +205,42 @@ it("serializes autosave and persistDraft so send reuses the saved draft uid", as
     uid: 42,
     uid_validity: 99,
   });
+});
+
+it("keeps inline mail pending when a read-only check finds a paused receipt", async () => {
+  const sent = vi.fn();
+  mocks.saveDraft.mockResolvedValue({
+    saved: true,
+    uid: 8,
+    uid_validity: 3,
+    name_enc: "Drafts",
+    folder: "Drafts",
+  });
+  mocks.schedule.mockRejectedValueOnce(new Error("lost"));
+  mocks.lookup.mockImplementation(async (path: string) =>
+    path.includes("lookup=key")
+      ? {
+          items: [
+            { id: 22, draft_uid: 8, draft_uidvalidity: 3, status: "review" },
+          ],
+        }
+      : { tasks: [] },
+  );
+  render(
+    <WebmailInlineReply
+      initialTo={["to@example.test"]}
+      initialSubject="Re: hello"
+      initialText="Keep this"
+      undoDelaySeconds={0}
+      onSent={sent}
+      onDiscard={vi.fn()}
+      onPopOutDock={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("inline-reply-send-button"));
+  await screen.findByText("webmail_next.verify_send");
+  fireEvent.click(screen.getByTestId("inline-reply-send-button"));
+  await screen.findByText("webmail_next.schedule_review_body");
+  expect(sent).not.toHaveBeenCalled();
+  expect(mocks.schedule).toHaveBeenCalledTimes(1);
 });

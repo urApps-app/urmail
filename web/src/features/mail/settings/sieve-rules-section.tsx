@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -173,6 +174,24 @@ export function SieveRulesSection({
     }
   }, [initialRuleDraft]);
 
+  const initialRule = createEmptyRule(initialRuleDraft);
+  const modified =
+    JSON.stringify(localRules) !==
+      JSON.stringify((rulesData?.rules?.rules ?? []).map(normalizeRule)) ||
+    (showNewForm &&
+      (JSON.stringify(draftRule) !== JSON.stringify(initialRule) ||
+        JSON.stringify(draftActions) !==
+          JSON.stringify([
+            { type: "fileinto", folder: initialRuleDraft?.folder || "INBOX" },
+          ])));
+  useUnsavedChanges(
+    !!modified || saving,
+    t(
+      saving
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
   const loadRules = async () => {
     try {
       setLoading(true);
@@ -268,6 +287,7 @@ export function SieveRulesSection({
         t("settings.rules.saved_success", "Filter rules saved and compiled!"),
       );
       setTimeout(() => setSuccess(null), 3000);
+      return true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(
@@ -419,11 +439,12 @@ export function SieveRulesSection({
     };
 
     const nextRules = [...localRules, nextRule];
-    setLocalRules(nextRules);
-    setShowNewForm(false);
-    setDraftRule(createEmptyRule(null));
-    setDraftActions([{ ...DEFAULT_ACTION }]);
-    void handleSaveRules(nextRules);
+    void handleSaveRules(nextRules).then((saved) => {
+      if (!saved) return;
+      setShowNewForm(false);
+      setDraftRule(createEmptyRule(null));
+      setDraftActions([{ ...DEFAULT_ACTION }]);
+    });
   };
 
   const handleDeleteRule = (idx: number) => {
@@ -707,6 +728,7 @@ export function SieveRulesSection({
           {/* New Rule Builder Form */}
           {showNewForm && !isLegacyReadOnly && (
             <form
+              inert={saving}
               data-testid="new-rule-form"
               onSubmit={handleAddRule}
               className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-4"

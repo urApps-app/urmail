@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useId, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -128,6 +128,7 @@ export function ContactsDetailPane({
   onBackMobile,
 }: ContactsDetailPaneProps) {
   const { t } = useTranslation();
+  const fieldId = useId();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [primaryMergeId, setPrimaryMergeId] = useState<number | null>(null);
@@ -324,10 +325,14 @@ export function ContactsDetailPane({
           {/* Core Identity */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-display-name"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("webmail_next.contacts_display_name")}
               </label>
               <Input
+                id={fieldId + "-display-name"}
                 data-testid="input-contact-display-name"
                 type="text"
                 value={draft.display_name}
@@ -341,10 +346,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-given-name"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("people.given_name")}
               </label>
               <Input
+                id={fieldId + "-given-name"}
                 data-testid="input-contact-given-name"
                 type="text"
                 value={draft.given_name}
@@ -358,10 +367,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-family-name"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("people.family_name")}
               </label>
               <Input
+                id={fieldId + "-family-name"}
                 data-testid="input-contact-family-name"
                 type="text"
                 value={draft.family_name}
@@ -375,10 +388,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-org"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("webmail_next.contacts_org")}
               </label>
               <Input
+                id={fieldId + "-org"}
                 data-testid="input-contact-org"
                 type="text"
                 value={draft.organization || ""}
@@ -392,10 +409,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-dept"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("webmail_next.contacts_dept")}
               </label>
               <Input
+                id={fieldId + "-dept"}
                 data-testid="input-contact-dept"
                 type="text"
                 value={draft.department || ""}
@@ -409,10 +430,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-job-title"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("webmail_next.contacts_job_title")}
               </label>
               <Input
+                id={fieldId + "-job-title"}
                 data-testid="input-contact-job-title"
                 type="text"
                 value={draft.job_title || ""}
@@ -426,10 +451,14 @@ export function ContactsDetailPane({
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+              <label
+                htmlFor={fieldId + "-birthday"}
+                className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+              >
                 {t("webmail_next.contacts_birthday")}
               </label>
               <Input
+                id={fieldId + "-birthday"}
                 data-testid="input-contact-birthday"
                 type="date"
                 value={draft.birthday || ""}
@@ -480,7 +509,10 @@ export function ContactsDetailPane({
                     }))
                   }
                 >
-                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none">
+                  <SelectTrigger
+                    aria-label={`${t("webmail_next.contacts_emails")} ${idx + 1}`}
+                    className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -496,6 +528,7 @@ export function ContactsDetailPane({
                   </SelectContent>
                 </Select>
                 <Input
+                  aria-label={`${t("webmail_next.contacts_emails")} ${idx + 1}`}
                   data-testid={`input-contact-email-${idx}`}
                   type="email"
                   value={item.address}
@@ -565,7 +598,10 @@ export function ContactsDetailPane({
                     }))
                   }
                 >
-                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none">
+                  <SelectTrigger
+                    aria-label={`${t("webmail_next.contacts_phones")} ${idx + 1}`}
+                    className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -584,6 +620,7 @@ export function ContactsDetailPane({
                   </SelectContent>
                 </Select>
                 <Input
+                  aria-label={`${t("webmail_next.contacts_phones")} ${idx + 1}`}
                   data-testid={`input-contact-phone-${idx}`}
                   type="tel"
                   value={item.number}
@@ -666,7 +703,10 @@ export function ContactsDetailPane({
                       }))
                     }
                   >
-                    <SelectTrigger className="h-7 w-24 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]">
+                    <SelectTrigger
+                      aria-label={`${t("webmail_next.contacts_addresses")} ${idx + 1}`}
+                      className="h-7 w-24 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -701,6 +741,7 @@ export function ContactsDetailPane({
                 </div>
                 <Input
                   type="text"
+                  aria-label={`${t("webmail_next.contacts_street")} ${idx + 1}`}
                   placeholder={t("webmail_next.contacts_street")}
                   value={addr.street || ""}
                   onChange={(e) =>
@@ -716,6 +757,7 @@ export function ContactsDetailPane({
                 <div className="grid grid-cols-2 gap-2">
                   <Input
                     type="text"
+                    aria-label={`${t("webmail_next.contacts_city")} ${idx + 1}`}
                     placeholder={t("webmail_next.contacts_city")}
                     value={addr.city || ""}
                     onChange={(e) =>
@@ -730,6 +772,7 @@ export function ContactsDetailPane({
                   />
                   <Input
                     type="text"
+                    aria-label={`${t("webmail_next.contacts_region")} ${idx + 1}`}
                     placeholder={t("webmail_next.contacts_region")}
                     value={addr.region || ""}
                     onChange={(e) =>
@@ -744,6 +787,7 @@ export function ContactsDetailPane({
                   />
                   <Input
                     type="text"
+                    aria-label={`${t("webmail_next.contacts_postal_code")} ${idx + 1}`}
                     placeholder={t("webmail_next.contacts_postal_code")}
                     value={addr.postal_code || ""}
                     onChange={(e) =>
@@ -758,6 +802,7 @@ export function ContactsDetailPane({
                   />
                   <Input
                     type="text"
+                    aria-label={`${t("webmail_next.contacts_country")} ${idx + 1}`}
                     placeholder={t("webmail_next.contacts_country")}
                     value={addr.country || ""}
                     onChange={(e) =>
@@ -819,10 +864,14 @@ export function ContactsDetailPane({
 
           {/* Note */}
           <div>
-            <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
+            <label
+              htmlFor={fieldId + "-note"}
+              className="block font-medium text-[var(--um-ink-secondary)] mb-1"
+            >
               {t("people.note")}
             </label>
             <textarea
+              id={fieldId + "-note"}
               data-testid="input-contact-note"
               rows={3}
               value={draft.note}

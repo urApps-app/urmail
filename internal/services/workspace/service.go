@@ -153,10 +153,12 @@ func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*Task, er
 		Description:       in.Description,
 		Status:            status,
 		Priority:          priority,
-		DueAt:             in.DueAt,
 		Position:          in.Position,
 		ScopeType:         scopeType,
 		ScopeID:           scopeID,
+	}
+	if err := task.setDeadline(in.DueAt, in.DueDate, in.DueTimezone, false); err != nil {
+		return nil, err
 	}
 	if err := s.validateAssignee(ctx, task); err != nil {
 		return nil, err
@@ -215,12 +217,14 @@ func (s *Service) CreateTaskFromEmail(ctx context.Context, in CreateTaskFromEmai
 		Description:       in.Description,
 		Status:            status,
 		Priority:          priority,
-		DueAt:             in.DueAt,
 		ScopeType:         scopeType,
 		ScopeID:           scopeID,
 		SourceFolder:      &folder,
 		SourceMessageUID:  &uid,
 		SourceSubject:     &subject,
+	}
+	if err := task.setDeadline(in.DueAt, in.DueDate, in.DueTimezone, false); err != nil {
+		return nil, err
 	}
 	if err := s.validateAssignee(ctx, task); err != nil {
 		return nil, err
@@ -330,10 +334,8 @@ func (s *Service) UpdateTask(ctx context.Context, tenantID, callerMailboxID, tas
 		}
 		task.Priority = pr
 	}
-	if in.ClearDueAt {
-		task.DueAt = nil
-	} else if in.DueAt != nil {
-		task.DueAt = in.DueAt
+	if err := task.setDeadline(in.DueAt, in.DueDate, in.DueTimezone, in.ClearDueAt); err != nil {
+		return nil, err
 	}
 	if in.Position != nil {
 		task.Position = *in.Position

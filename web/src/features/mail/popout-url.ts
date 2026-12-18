@@ -10,7 +10,12 @@ export const WORKSPACE_POPOUT_COMPOSE = "/workspace/popout/compose";
  */
 export const POPOUT_WINDOW_MODE_PARAM = "window";
 
-const READ_QUERY_KEYS = ["folder", "uid", "uid_validity"] as const;
+const READ_QUERY_KEYS = [
+  "folder",
+  "uid",
+  "uid_validity",
+  "source_scope",
+] as const;
 const COMPOSE_QUERY_KEYS = [
   "to",
   "cc",
@@ -62,11 +67,18 @@ export function splitComposeAddresses(
 export function popoutReadPath(
   folder: string,
   uid: number,
-  options?: { windowMode?: boolean },
+  options?: {
+    windowMode?: boolean;
+    uidValidity?: number;
+    sourceScope?: string;
+  },
 ): string {
   const params = new URLSearchParams();
   params.set("folder", folder);
   params.set("uid", String(uid));
+  if (options?.uidValidity)
+    params.set("uid_validity", String(options.uidValidity));
+  if (options?.sourceScope) params.set("source_scope", options.sourceScope);
   if (options?.windowMode) params.set(POPOUT_WINDOW_MODE_PARAM, "1");
   return `${WORKSPACE_POPOUT_READ}?${params.toString()}`;
 }

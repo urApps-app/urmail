@@ -100,11 +100,19 @@ export function MailboxListPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [batchMode, setBatchMode] = useState(false);
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [selected, setSelected] = useState<MailboxItem[]>([]);
+  const [searchInput, setSearchInput] = useState(search);
+  const [batchStatus, setBatchStatus] = useState<"enable" | "disable" | null>(
+    null,
+  );
+  const [skipped, setSkipped] = useState<MailboxItem[]>([]);
+  const rowSelection: RowSelectionState = Object.fromEntries(
+    selected.map((m) => [String(m.id), true]),
+  );
 
   const toggleBatchMode = () => {
     if (batchMode) {
-      setRowSelection({});
+      setSelected([]);
       setBatchMode(false);
     } else {
       setBatchMode(true);
@@ -147,6 +155,39 @@ export function MailboxListPage() {
   const [deleteTarget, setDeleteTarget] = useState<MailboxItem | null>(null);
   const [batchDeleteIds, setBatchDeleteIds] = useState<number[] | null>(null);
 
+  const scope = JSON.stringify([
+    selectedDomainId,
+    searchInput,
+    search,
+    statusFilter,
+    canWrite,
+    auth?.user?.id,
+    auth?.currentTenant?.id,
+    auth?.admin?.domain_scope,
+    auth?.admin?.allowed_domain_ids,
+  ]);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setSelected([]);
+    setBatchQuotaIds(null);
+    setBatchStatus(null);
+    setBatchDeleteIds(null);
+    setSkipped([]);
+  }
+  const pendingSearch = searchInput !== search;
+  const renderTargets = (items: MailboxItem[]) => (
+    <ul
+      aria-label={t("console.batch.review", { count: items.length })}
+      className="max-h-[30dvh] overflow-auto rounded-md border p-3 text-sm tabular-nums"
+    >
+      {items.map((item) => (
+        <li key={item.id} className="break-all">
+          {item.address}
+        </li>
+      ))}
+    </ul>
+  );
   const domains = consoleDomain?.domains ?? [];
   const domainsLoading = consoleDomain?.domainsLoading ?? false;
   const noDomains = !domainsLoading && domains.length === 0;
@@ -277,17 +318,33 @@ export function MailboxListPage() {
           body: payload,
         },
       ),
-    onSuccess: (res) => {
-      setRowSelection({});
-      setBatchMode(false);
-      setBatchQuotaIds(null);
-      setBatchDeleteIds(null);
-      toast.success(
-        t("console.batch.done", {
-          count: res.affected,
-          defaultValue: `已批量处理 ${res.affected} 项`,
-        }),
-      );
+    onMutate: () => ({ selected }),
+    onSuccess: (res, _payload, context) => {
+      const missed =
+        context?.selected.filter((row) => res.skipped_ids?.includes(row.id)) ??
+        [];
+      if (selected === context?.selected) {
+        setSelected([]);
+        setBatchMode(false);
+        setBatchQuotaIds(null);
+        setBatchStatus(null);
+        setBatchDeleteIds(null);
+        setSkipped(missed);
+      }
+      if (missed.length)
+        toast.error(
+          t("console.batch.skipped", {
+            affected: res.affected,
+            count: missed.length,
+          }),
+        );
+      else
+        toast.success(
+          t("console.batch.done", {
+            count: res.affected,
+            defaultValue: `已批量处理 ${res.affected} 项`,
+          }),
+        );
       invalidateAll();
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -368,6 +425,7 @@ export function MailboxListPage() {
           : Math.floor(value * (quotaUnit === "GB" ? GB_BYTES : MB_BYTES));
     }
     if (batchQuotaIds && batchQuotaIds.length > 0) {
+      if (!canWrite || batchMutation.isPending) return;
       batchMutation.mutate({
         action: "set_quota",
         ids: batchQuotaIds,
@@ -519,6 +577,7 @@ export function MailboxListPage() {
 
       <FilterBar
         search={search}
+        onSearchInput={setSearchInput}
         onSearchChange={(val) => {
           setSearch(val);
           setPage(1);
@@ -530,6 +589,7 @@ export function MailboxListPage() {
         hasActiveFilters={Boolean(search || statusFilter !== "all")}
         onReset={() => {
           setSearch("");
+          setSearchInput("");
           setStatusFilter("all");
           setPage(1);
         }}
@@ -587,6 +647,12 @@ export function MailboxListPage() {
         />
       )}
 
+      {skipped.length > 0 && (
+        <section role="status" className="space-y-2">
+          <p>{t("console.batch.skipped_list")}</p>
+          {renderTargets(skipped)}
+        </section>
+      )}
       <DataTable
         columns={columns}
         data={mailboxes}
@@ -594,11 +660,25 @@ export function MailboxListPage() {
         loading={isLoading}
         emptyIcon={<Mail className="h-5 w-5" />}
         emptyTitle={t("page.mailboxes.empty")}
-        enableRowSelection={canWrite && batchMode}
+        enableRowSelection={canWrite && batchMode && !pendingSearch}
+        selectedRecords={selected}
         rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
-        bulkActions={(selected) => {
-          const ids = selected.map((m) => m.id);
+        onRowSelectionChange={(next) => {
+          if (batchMutation.isPending || pendingSearch) return;
+          const rows = [
+            ...selected.filter(
+              (row) => next[row.id] && !mailboxes.some((x) => x.id === row.id),
+            ),
+            ...mailboxes.filter((row) => next[row.id]),
+          ];
+          if (rows.length > 100) {
+            toast.error(t("console.batch.limit"));
+            return;
+          }
+          setSelected(rows);
+        }}
+        bulkActions={(targets) => {
+          const ids = targets.map((m) => m.id);
           return (
             <>
               <Button
@@ -606,7 +686,7 @@ export function MailboxListPage() {
                 variant="outline"
                 className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
-                onClick={() => batchMutation.mutate({ action: "enable", ids })}
+                onClick={() => setBatchStatus("enable")}
               >
                 {t("page.mailboxes.enable")}
               </Button>
@@ -615,7 +695,7 @@ export function MailboxListPage() {
                 variant="outline"
                 className="h-8 text-xs console-press"
                 disabled={batchMutation.isPending}
-                onClick={() => batchMutation.mutate({ action: "disable", ids })}
+                onClick={() => setBatchStatus("disable")}
               >
                 {t("page.mailboxes.disable")}
               </Button>
@@ -642,6 +722,14 @@ export function MailboxListPage() {
                 onClick={() => setBatchDeleteIds(ids)}
               >
                 {t("action.delete")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={batchMutation.isPending}
+                onClick={() => setSelected([])}
+              >
+                {t("console.batch.clear")}
               </Button>
             </>
           );
@@ -827,6 +915,7 @@ export function MailboxListPage() {
                 : quotaTarget?.address}
             </DialogDescription>
           </DialogHeader>
+          {batchQuotaIds && renderTargets(selected)}
           <form onSubmit={handleQuotaSubmit} className="space-y-4">
             <div className="flex items-center gap-2">
               <Checkbox
@@ -911,6 +1000,27 @@ export function MailboxListPage() {
       />
 
       <ConfirmDialog
+        open={!!batchStatus}
+        onOpenChange={(open) => {
+          if (!open) setBatchStatus(null);
+        }}
+        title={
+          batchStatus === "disable"
+            ? t("page.mailboxes.disable")
+            : t("page.mailboxes.enable")
+        }
+        description={t("console.batch.review", { count: selected.length })}
+        onConfirm={() => {
+          if (canWrite && batchStatus && !batchMutation.isPending)
+            batchMutation.mutate({
+              action: batchStatus,
+              ids: selected.map((row) => row.id),
+            });
+        }}
+      >
+        {renderTargets(selected)}
+      </ConfirmDialog>
+      <ConfirmDialog
         open={batchDeleteIds !== null}
         onOpenChange={(open) => !open && setBatchDeleteIds(null)}
         title={t("page.mailboxes.delete_confirm_title")}
@@ -920,14 +1030,13 @@ export function MailboxListPage() {
         })}
         confirmLabel={t("action.delete")}
         destructive
-        onConfirm={() =>
-          batchDeleteIds
-            ? batchMutation
-                .mutateAsync({ action: "delete", ids: batchDeleteIds })
-                .then(() => undefined)
-            : Promise.resolve()
-        }
-      />
+        onConfirm={() => {
+          if (batchDeleteIds && canWrite && !batchMutation.isPending)
+            batchMutation.mutate({ action: "delete", ids: batchDeleteIds });
+        }}
+      >
+        {renderTargets(selected)}
+      </ConfirmDialog>
     </div>
   );
 }

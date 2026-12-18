@@ -118,7 +118,8 @@ func TruncateSeries(master collab.Event, rid time.Time) (collab.Event, error) {
 	}
 	trunc := master
 	trunc.RRule = parts.join(0, rid.UTC().Add(-time.Second).Format(splitStamp), keep)
-	trunc.Overrides = nil
+	// An explicit empty list clears moved exceptions. A nil patch preserves them.
+	trunc.Overrides = []collab.OccurrenceOverride{}
 	for _, o := range master.Overrides {
 		if o.RecurrenceID.Before(rid) {
 			trunc.Overrides = append(trunc.Overrides, o)

@@ -223,6 +223,9 @@ describe("WebmailContactsWorkspace", () => {
 
     // Create new contact
     fireEvent.click(screen.getByTestId("btn-new-contact"));
+    expect(screen.getByLabelText("webmail_next.contacts_display_name")).toBe(
+      screen.getByTestId("input-contact-display-name"),
+    );
     fireEvent.change(screen.getByTestId("input-contact-display-name"), {
       target: { value: "Dana White" },
     });

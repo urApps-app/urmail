@@ -180,3 +180,38 @@ it("removes redundant notifications/audit tabs, fixes action header, and support
     expect(params.get("target_id")).toBe("example.test");
   });
 });
+
+it.each([
+  "accepted_copy_pending",
+  "copy_repaired",
+  "delivery_uncertain",
+  "needs_review",
+])(
+  "shows the event-time %s label in the list and detail without a fake HTTP status",
+  async (outcome) => {
+    state.request.mockResolvedValue({
+      logs: [
+        {
+          id: 19,
+          action: "mailbox.scheduled_send.sent",
+          created_at: "2026-12-18T00:00:00Z",
+          detail: { outcome },
+        },
+      ],
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AuditPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const label = "page.audit.outcome_" + outcome;
+    expect(await view.findByText(label)).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "action.view" }));
+    await waitFor(() => expect(view.getAllByText(label)).toHaveLength(2));
+  },
+);

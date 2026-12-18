@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
@@ -83,12 +84,16 @@ function resolveSection(tab: string | null): SectionId {
 }
 
 export function SiteDetailPage() {
-  const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
+  return <SiteEditor key={id} siteId={Number(id)} />;
+}
+function SiteEditor({ siteId }: { siteId: number }) {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const errorMessage = useApiErrorMessage();
 
-  const siteId = Number(id);
+  const copy = useRef({ errorMessage, t });
+  copy.current = { errorMessage, t };
   const rawTab = searchParams.get("tab");
   const activeSection = resolveSection(rawTab);
   const activeRoutingSubTab: "routing" | "files" =
@@ -105,7 +110,12 @@ export function SiteDetailPage() {
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const dirty = Boolean(
+    site &&
+    draft &&
+    JSON.stringify(siteToInput(site)) !== JSON.stringify(draft),
+  );
+  useUnsavedChanges(dirty, t("console.changes.leave"), { allowSamePath: true });
   const [errorText, setErrorText] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -116,6 +126,7 @@ export function SiteDetailPage() {
   } | null>(null);
 
   const loadSite = useCallback(async () => {
+    const { t, errorMessage } = copy.current;
     if (!Number.isFinite(siteId) || siteId <= 0) {
       setErrorText(t("error.NOT_FOUND", { defaultValue: "无效的站点 ID" }));
       setLoading(false);
@@ -131,13 +142,12 @@ export function SiteDetailPage() {
       setSite(siteRes.site);
       setDraft(siteToInput(siteRes.site));
       setCapabilities(capRes);
-      setDirty(false);
     } catch (err) {
       setErrorText(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [siteId, errorMessage, t]);
+  }, [siteId]);
 
   useEffect(() => {
     void loadSite();
@@ -149,12 +159,11 @@ export function SiteDetailPage() {
 
   const patchDraft = (updater: (prev: CaddySiteInput) => CaddySiteInput) => {
     setDraft((prev) => (prev ? updater(prev) : prev));
-    setDirty(true);
     setFeedback(null);
   };
 
   const handleSave = async () => {
-    if (!draft || !site) return;
+    if (saving || !draft || !site) return false;
     setSaving(true);
     setErrorText(null);
     setFeedback(null);
@@ -162,14 +171,16 @@ export function SiteDetailPage() {
       const res = await updateCaddySite(site.id, draft);
       setSite(res.site);
       setDraft(siteToInput(res.site));
-      setDirty(false);
+
       setFeedback(
         t("site_workbench.saved_reconciled", {
           defaultValue: "配置已保存并触发 Caddy 重载。",
         }),
       );
+      return true;
     } catch (err) {
       setErrorText(errorMessage(err));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -459,6 +470,7 @@ export function SiteDetailPage() {
               />
             ) : (
               <SiteTabDNS
+                key={site.id}
                 site={site}
                 draft={draft}
                 onChange={patchDraft}

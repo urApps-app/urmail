@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,19 @@ export function SnippetsSection({
   const [shortcut, setShortcut] = useState("");
   const [content, setContent] = useState("");
 
+  const before = snippets.find((item) => item.id === editingId);
+  const modified =
+    title !== (before?.title ?? "") ||
+    content !== (before?.content ?? "") ||
+    shortcut !== (before?.shortcut ?? "");
+  useUnsavedChanges(
+    !!modified || saving,
+    t(
+      saving
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
   const loadSnippets = async () => {
     try {
       setLoading(true);
@@ -151,7 +165,11 @@ export function SnippetsSection({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className={cn(vellumCard, "space-y-3 p-5")}>
+      <form
+        inert={saving}
+        onSubmit={handleSubmit}
+        className={cn(vellumCard, "space-y-3 p-5")}
+      >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold text-[var(--um-ink-emphasis)]">
@@ -283,6 +301,14 @@ export function SnippetsSection({
                   size="icon"
                   variant="ghost"
                   onClick={() => {
+                    if (
+                      saving ||
+                      (modified &&
+                        !window.confirm(
+                          t("workspace.settings.discard_changes"),
+                        ))
+                    )
+                      return;
                     setEditingId(item.id);
                     setTitle(item.title);
                     setShortcut(item.shortcut || "");

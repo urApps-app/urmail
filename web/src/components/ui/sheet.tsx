@@ -1,3 +1,4 @@
+import { useConsoleModalFocus } from "@/hooks/use-console-modal-focus";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -49,6 +50,7 @@ const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   SheetContentProps
 >(({ side = "left", className, children, ...props }, ref) => {
+  const modalFocus = useConsoleModalFocus(props);
   const { t } = useTranslation();
   return (
     <SheetPortal>
@@ -57,6 +59,7 @@ const SheetContent = React.forwardRef<
         ref={ref}
         className={cn(sheetVariants({ side }), className)}
         {...props}
+        {...modalFocus}
       >
         {children}
         <DialogPrimitive.Close className="absolute right-4 top-4 z-20 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground opacity-80 ring-offset-background transition-colors hover:bg-[var(--console-surface-hover,var(--accent))] hover:text-foreground hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">

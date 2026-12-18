@@ -956,7 +956,9 @@ export function App() {
                   />
                   <Route
                     path="plugins/sources"
-                    element={<Navigate to="/console/plugins" replace />}
+                    element={
+                      <Navigate to="/console/plugins?retired=sources" replace />
+                    }
                   />
                   <Route
                     path="plugins/declarative"
@@ -969,7 +971,12 @@ export function App() {
                   />
                   <Route
                     path="plugins/governance"
-                    element={<Navigate to="/console/plugins" replace />}
+                    element={
+                      <Navigate
+                        to="/console/plugins?retired=governance"
+                        replace
+                      />
+                    }
                   />
                   <Route
                     path="plugins/:pluginId"

@@ -479,10 +479,10 @@ export const WebmailRecipientChips = forwardRef<
   return (
     <div
       ref={containerRef}
-      className="relative flex flex-wrap items-center gap-1.5 py-1.5 text-[13px] border-b border-[var(--um-border)]"
+      className="relative min-w-0 flex flex-wrap items-center gap-1.5 py-1.5 text-[13px] border-b border-[var(--um-border)]"
     >
       <span className="w-12 text-[var(--um-ink-muted)] shrink-0">{label}:</span>
-      <div className="flex-1 flex flex-wrap items-center gap-1 relative">
+      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1 relative">
         {recipients.map((email) => {
           const valid = isValidRecipientEmail(email);
           return (
@@ -493,18 +493,19 @@ export const WebmailRecipientChips = forwardRef<
               title={
                 !valid ? t("webmail_next.invalid_email_format") : undefined
               }
-              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs border ${
+              className={`flex max-w-full min-w-0 items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs border ${
                 valid
                   ? "bg-[var(--um-surface-muted)] text-[var(--um-ink)] border-transparent"
                   : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] border-[var(--um-danger-border)]"
               }`}
             >
               {!valid && <AlertCircle className="w-3 h-3 shrink-0" />}
-              <span>{email}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{email}</span>
               <button
                 type="button"
+                aria-label={t("webmail_next.remove_recipient", { email })}
                 onClick={() => handleRemove(email)}
-                className={`p-0.5 rounded-full ${
+                className={`inline-flex shrink-0 size-11 items-center justify-center rounded-full md:size-6 ${
                   valid
                     ? "hover:bg-[var(--um-border)] text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]"
                     : "hover:bg-[var(--um-danger-border)]/20 text-[var(--um-danger-text)]"
@@ -534,14 +535,14 @@ export const WebmailRecipientChips = forwardRef<
               ? (placeholder ?? t("compose.recipient_placeholder"))
               : ""
           }
-          className="flex-1 min-w-[120px] bg-transparent outline-none text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] py-0.5"
+          className="flex-1 w-full min-w-[min(120px,100%)] bg-transparent outline-none text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] py-0.5"
         />
 
         {/* Autocomplete Dropdown Card */}
         {isDropdownOpen && suggestions.length > 0 && (
           <div
             data-testid="corporate-autocomplete-dropdown"
-            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl shadow-[var(--elev-dock)] z-50 p-1"
+            className="absolute left-0 top-full mt-1 w-80 max-w-[calc(100vw-8rem)] max-h-64 overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl shadow-[var(--elev-dock)] z-50 p-1"
           >
             {suggestions.map((item, idx) => {
               const isSelected = idx === selectedIndex;

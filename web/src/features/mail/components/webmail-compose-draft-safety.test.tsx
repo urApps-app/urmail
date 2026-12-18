@@ -58,6 +58,53 @@ function beforeUnloadEvent() {
 }
 
 describe("draft safety (F4 / Q4 A)", () => {
+  it("offers other unsynced windows only as explicit account-scoped copies", async () => {
+    vi.useFakeTimers();
+    const key = BASE + ":draft:77:9:main-closed";
+    const branch = {
+      subject: "Unfinished subject",
+      text: "Private edits",
+      to: ["member@x.test"],
+      uid: 77,
+      uid_validity: 9,
+      _sync: { version: 3, confirmed: 2, conflict: "DRAFT_CHANGED" },
+    };
+    localStorage.setItem(key, JSON.stringify(branch));
+    localStorage.setItem(
+      key.replace("reader@", "other@"),
+      JSON.stringify({ ...branch, subject: "Another account" }),
+    );
+    localStorage.setItem(
+      key + "-clean",
+      JSON.stringify({
+        ...branch,
+        subject: "Already saved",
+        _sync: { version: 3, confirmed: 3 },
+      }),
+    );
+    render(
+      <WebmailComposeDock
+        isOpen
+        onClose={vi.fn()}
+        composerId="main-new-window"
+      />,
+    );
+    const options = screen.getByTestId("draft-local-branches");
+    expect(options.textContent).toContain("Unfinished subject");
+    expect(options.textContent).not.toContain("Another account");
+    expect(options.textContent).not.toContain("Already saved");
+    expect(saveDraft).not.toHaveBeenCalled();
+    fireEvent.click(options.querySelector("button")!);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    const body = vi.mocked(saveDraft).mock.calls[0][0];
+    expect(body.uid).toBeUndefined();
+    expect(body.subject).toBe("Unfinished subject");
+    expect(localStorage.getItem(key)).toBe(JSON.stringify(branch));
+  });
+
   it("warns before unload only while edits are unsaved", async () => {
     vi.useFakeTimers();
     render(

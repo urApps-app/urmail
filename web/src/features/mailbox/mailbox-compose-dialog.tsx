@@ -874,7 +874,12 @@ function MailboxComposeEditor({
     blocked: Boolean(editingLocked || composing || readingAttachments),
     save: async (value, previous, key) => {
       const result = await saveDraft(
-        { ...value, uid: previous?.uid, uid_validity: previous?.uid_validity },
+        {
+          ...value,
+          uid: previous?.uid,
+          uid_validity: previous?.uid_validity,
+          folder_enc: previous?.name_enc,
+        },
         key,
       );
       if (!result.uid || !result.uid_validity)
@@ -893,7 +898,8 @@ function MailboxComposeEditor({
       setSavedHint(true);
       return result;
     },
-    remove: (previous) => deleteDraft(previous.uid!, previous.uid_validity!),
+    remove: (previous) =>
+      deleteDraft(previous.uid!, previous.uid_validity!, previous.name_enc),
     uncertain: (cause) =>
       !(cause instanceof ApiRequestError) ||
       cause.code === "DRAFT_SAVE_UNCERTAIN" ||
@@ -1186,6 +1192,7 @@ function MailboxComposeEditor({
           key: crypto.randomUUID(),
           body: {
             draft_uid: saved.uid,
+            draft_folder_enc: saved.name_enc,
             draft_uidvalidity: saved.uid_validity,
             send_at: new Date(sendLaterAt).toISOString(),
           },
@@ -1257,7 +1264,7 @@ function MailboxComposeEditor({
       const saved = persistence.currentResult();
       if (!saved?.uid || !saved.uid_validity) return;
       try {
-        await deleteDraft(saved.uid, saved.uid_validity);
+        await deleteDraft(saved.uid, saved.uid_validity, saved.name_enc);
         onOpenChange(false);
       } catch {
         setError(t("page.webmail.compose_draft_failed"));

@@ -1347,12 +1347,15 @@ func (h *CaddySitesHandler) DNSCheck(c *gin.Context) {
 	}
 
 	detailJSON, _ := json.Marshal(map[string]any{"checks": checks})
-	_ = q.UpdateCaddySiteDNSHealth(c.Request.Context(), store.UpdateCaddySiteDNSHealthParams{
+	if err := q.UpdateCaddySiteDNSHealth(c.Request.Context(), store.UpdateCaddySiteDNSHealthParams{
 		TenantID:        tenant,
 		ID:              site.ID,
 		DnsHealthStatus: status,
 		DnsHealthDetail: detailJSON,
-	})
+	}); err != nil {
+		authError(c, http.StatusInternalServerError, "DNS_HEALTH_WRITE_FAILED")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"health_status": status, "checks": checks})
 }
 

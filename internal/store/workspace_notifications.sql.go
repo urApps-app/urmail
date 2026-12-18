@@ -9,6 +9,54 @@ import (
 	"context"
 )
 
+const workspaceClaimReadReceipt = `-- name: WorkspaceClaimReadReceipt :execrows
+INSERT INTO workspace.notification_read_receipts(tenant_id,mailbox_id,operation_id,through_id)
+VALUES($1,$2,$4::text::uuid,$3)
+ON CONFLICT DO NOTHING
+`
+
+type WorkspaceClaimReadReceiptParams struct {
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	ThroughID   int64  `json:"through_id"`
+	OperationID string `json:"operation_id"`
+}
+
+func (q *Queries) WorkspaceClaimReadReceipt(ctx context.Context, arg WorkspaceClaimReadReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, workspaceClaimReadReceipt,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.ThroughID,
+		arg.OperationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const workspaceCompleteReadReceipt = `-- name: WorkspaceCompleteReadReceipt :exec
+UPDATE workspace.notification_read_receipts SET affected=$3
+ WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$4::text::uuid
+`
+
+type WorkspaceCompleteReadReceiptParams struct {
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	Affected    int64  `json:"affected"`
+	OperationID string `json:"operation_id"`
+}
+
+func (q *Queries) WorkspaceCompleteReadReceipt(ctx context.Context, arg WorkspaceCompleteReadReceiptParams) error {
+	_, err := q.db.Exec(ctx, workspaceCompleteReadReceipt,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.Affected,
+		arg.OperationID,
+	)
+	return err
+}
+
 const workspaceCreateNotification = `-- name: WorkspaceCreateNotification :one
 INSERT INTO workspace.notifications (tenant_id, mailbox_id, source_app, type_id, event_key, title_key, body_key, params, link, inapp, expires_at)
 SELECT $1::bigint, $2::bigint, t.source_app, t.type_id, $3::text,
@@ -52,6 +100,43 @@ func (q *Queries) WorkspaceCreateNotification(ctx context.Context, arg Workspace
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const workspaceExpireReadReceipts = `-- name: WorkspaceExpireReadReceipts :exec
+DELETE FROM workspace.notification_read_receipts WHERE tenant_id=$1 AND mailbox_id=$2 AND expires_at<=now()
+`
+
+type WorkspaceExpireReadReceiptsParams struct {
+	TenantID  int64 `json:"tenant_id"`
+	MailboxID int64 `json:"mailbox_id"`
+}
+
+func (q *Queries) WorkspaceExpireReadReceipts(ctx context.Context, arg WorkspaceExpireReadReceiptsParams) error {
+	_, err := q.db.Exec(ctx, workspaceExpireReadReceipts, arg.TenantID, arg.MailboxID)
+	return err
+}
+
+const workspaceGetReadReceipt = `-- name: WorkspaceGetReadReceipt :one
+SELECT through_id,affected FROM workspace.notification_read_receipts
+ WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3::text::uuid AND expires_at>now()
+`
+
+type WorkspaceGetReadReceiptParams struct {
+	TenantID    int64  `json:"tenant_id"`
+	MailboxID   int64  `json:"mailbox_id"`
+	OperationID string `json:"operation_id"`
+}
+
+type WorkspaceGetReadReceiptRow struct {
+	ThroughID int64 `json:"through_id"`
+	Affected  int64 `json:"affected"`
+}
+
+func (q *Queries) WorkspaceGetReadReceipt(ctx context.Context, arg WorkspaceGetReadReceiptParams) (WorkspaceGetReadReceiptRow, error) {
+	row := q.db.QueryRow(ctx, workspaceGetReadReceipt, arg.TenantID, arg.MailboxID, arg.OperationID)
+	var i WorkspaceGetReadReceiptRow
+	err := row.Scan(&i.ThroughID, &i.Affected)
+	return i, err
 }
 
 const workspaceListNotifications = `-- name: WorkspaceListNotifications :many
@@ -142,6 +227,33 @@ func (q *Queries) WorkspaceMarkNotificationRead(ctx context.Context, arg Workspa
 		arg.MailboxID,
 		arg.ID,
 		arg.AllowedSources,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const workspaceMarkVisibleRead = `-- name: WorkspaceMarkVisibleRead :execrows
+UPDATE workspace.notifications SET read_at=now()
+WHERE tenant_id=$1 AND mailbox_id=$2
+  AND inapp AND read_at IS NULL AND source_app=ANY($3::text[])
+  AND id=ANY($4::bigint[]) AND (expires_at IS NULL OR expires_at>now())
+`
+
+type WorkspaceMarkVisibleReadParams struct {
+	TenantID       int64    `json:"tenant_id"`
+	MailboxID      int64    `json:"mailbox_id"`
+	AllowedSources []string `json:"allowed_sources"`
+	CandidateIds   []int64  `json:"candidate_ids"`
+}
+
+func (q *Queries) WorkspaceMarkVisibleRead(ctx context.Context, arg WorkspaceMarkVisibleReadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, workspaceMarkVisibleRead,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.AllowedSources,
+		arg.CandidateIds,
 	)
 	if err != nil {
 		return 0, err
@@ -300,4 +412,57 @@ func (q *Queries) WorkspaceSetNotificationPreference(ctx context.Context, arg Wo
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const workspaceUnreadCandidates = `-- name: WorkspaceUnreadCandidates :many
+SELECT id, source_app, type_id, params
+FROM workspace.notifications
+WHERE tenant_id=$1 AND mailbox_id=$2
+    AND inapp AND read_at IS NULL AND source_app=ANY($3::text[])
+    AND id<=$4::bigint AND (expires_at IS NULL OR expires_at>now())
+ORDER BY id DESC
+`
+
+type WorkspaceUnreadCandidatesParams struct {
+	TenantID       int64    `json:"tenant_id"`
+	MailboxID      int64    `json:"mailbox_id"`
+	AllowedSources []string `json:"allowed_sources"`
+	ThroughID      int64    `json:"through_id"`
+}
+
+type WorkspaceUnreadCandidatesRow struct {
+	ID        int64  `json:"id"`
+	SourceApp string `json:"source_app"`
+	TypeID    string `json:"type_id"`
+	Params    []byte `json:"params"`
+}
+
+func (q *Queries) WorkspaceUnreadCandidates(ctx context.Context, arg WorkspaceUnreadCandidatesParams) ([]WorkspaceUnreadCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, workspaceUnreadCandidates,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.AllowedSources,
+		arg.ThroughID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkspaceUnreadCandidatesRow{}
+	for rows.Next() {
+		var i WorkspaceUnreadCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SourceApp,
+			&i.TypeID,
+			&i.Params,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

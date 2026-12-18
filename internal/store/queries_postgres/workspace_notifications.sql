@@ -59,3 +59,33 @@ WHERE source_app=sqlc.arg(source_app) AND type_id=sqlc.arg(type_id);
 -- sqllint:ignore-tenant
 INSERT INTO workspace.notification_types (source_app,type_id,default_inapp)
 VALUES ($1,$2,$3) ON CONFLICT (source_app,type_id) DO NOTHING;
+
+-- name: WorkspaceUnreadCandidates :many
+SELECT id, source_app, type_id, params
+FROM workspace.notifications
+WHERE tenant_id=sqlc.arg(tenant_id) AND mailbox_id=sqlc.arg(mailbox_id)
+    AND inapp AND read_at IS NULL AND source_app=ANY(sqlc.arg(allowed_sources)::text[])
+    AND id<=sqlc.arg(through_id)::bigint AND (expires_at IS NULL OR expires_at>now())
+ORDER BY id DESC;
+
+-- name: WorkspaceMarkVisibleRead :execrows
+UPDATE workspace.notifications SET read_at=now()
+WHERE tenant_id=sqlc.arg(tenant_id) AND mailbox_id=sqlc.arg(mailbox_id)
+  AND inapp AND read_at IS NULL AND source_app=ANY(sqlc.arg(allowed_sources)::text[])
+  AND id=ANY(sqlc.arg(candidate_ids)::bigint[]) AND (expires_at IS NULL OR expires_at>now());
+
+-- name: WorkspaceExpireReadReceipts :exec
+DELETE FROM workspace.notification_read_receipts WHERE tenant_id=$1 AND mailbox_id=$2 AND expires_at<=now();
+
+-- name: WorkspaceClaimReadReceipt :execrows
+INSERT INTO workspace.notification_read_receipts(tenant_id,mailbox_id,operation_id,through_id)
+VALUES($1,$2,sqlc.arg(operation_id)::text::uuid,$3)
+ON CONFLICT DO NOTHING;
+
+-- name: WorkspaceGetReadReceipt :one
+SELECT through_id,affected FROM workspace.notification_read_receipts
+ WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=sqlc.arg(operation_id)::text::uuid AND expires_at>now();
+
+-- name: WorkspaceCompleteReadReceipt :exec
+UPDATE workspace.notification_read_receipts SET affected=$3
+ WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=sqlc.arg(operation_id)::text::uuid;

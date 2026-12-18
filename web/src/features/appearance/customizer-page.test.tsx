@@ -266,6 +266,7 @@ describe("CustomizerPage", () => {
       expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
         scope: "platform",
         domain_id: null,
+        expected_updated_at: "2026-12-07T00:00:00Z",
         expected_revision: 3,
         step_up_token: undefined,
       });
@@ -397,12 +398,56 @@ describe("CustomizerPage", () => {
       expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
         scope: "platform",
         domain_id: null,
+        expected_updated_at: "2026-12-07T00:00:00Z",
         expected_revision: 4,
         step_up_token: undefined,
       });
     });
   });
 
+  it("retains edits across mobile panes and reverts locally without deleting the saved draft", async () => {
+    const baseline = makeSettingsResponse();
+    baseline.settings.identity_draft = { site_name: "Saved draft" };
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValueOnce(
+      baseline,
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(
+        <MemoryRouter>
+          <CustomizerPage />
+        </MemoryRouter>,
+      );
+      const input = (await screen.findByDisplayValue(
+        "Saved draft",
+      )) as HTMLInputElement;
+      const frame = screen.getByTitle("Appearance Preview");
+      fireEvent.change(input, { target: { value: "Local edit" } });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "appearance.customizer.preview_view",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "appearance.customizer.edit_view" }),
+      );
+      expect(input.value).toBe("Local edit");
+      expect(screen.getByTitle("Appearance Preview")).toBe(frame);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "appearance.customizer.local_revert",
+        }),
+      );
+      expect(input.value).toBe("Saved draft");
+      expect(
+        screen.getByText("appearance.customizer.server_draft"),
+      ).toBeTruthy();
+      expect(appearanceApi.discardAppearanceDraft).not.toHaveBeenCalled();
+      expect(appearanceApi.saveAppearanceDraft).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it("renders Left Panel and Right Panel as direct siblings inside the lg:flex-row root container", async () => {
     const { container } = render(
       <MemoryRouter>

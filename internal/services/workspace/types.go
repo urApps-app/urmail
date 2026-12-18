@@ -55,6 +55,8 @@ type Task struct {
 	Status            string     `json:"status"`
 	Priority          string     `json:"priority"`
 	DueAt             *time.Time `json:"due_at,omitempty"`
+	DueDate           string     `json:"due_date,omitempty"`
+	DueTimezone       string     `json:"due_timezone,omitempty"`
 	Position          int        `json:"position"`
 	ScopeType         string     `json:"scope_type"`
 	ScopeID           *int64     `json:"scope_id,omitempty"`
@@ -75,6 +77,8 @@ type CreateTaskInput struct {
 	Status            string
 	Priority          string
 	DueAt             *time.Time
+	DueDate           *string
+	DueTimezone       *string
 	Position          int
 	ScopeType         string
 	ScopeID           *int64
@@ -90,6 +94,8 @@ type CreateTaskFromEmailInput struct {
 	Description       string
 	Priority          string
 	DueAt             *time.Time
+	DueDate           *string
+	DueTimezone       *string
 	ScopeType         string
 	ScopeID           *int64
 	SourceFolder      string
@@ -115,6 +121,8 @@ type UpdateTaskInput struct {
 	Status            *string
 	Priority          *string
 	DueAt             *time.Time
+	DueDate           *string
+	DueTimezone       *string
 	ClearDueAt        bool
 	Position          *int
 	AssigneeMailboxID *int64

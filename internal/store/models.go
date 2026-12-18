@@ -1412,6 +1412,7 @@ type IntegrationPlugins struct {
 	HookApprovalRecorded       bool        `json:"hook_approval_recorded"`
 	LegacyEsmSnapshot          []byte      `json:"legacy_esm_snapshot"`
 	OwnerMailboxID             pgtype.Int8 `json:"owner_mailbox_id"`
+	ConfigRevision             pgtype.UUID `json:"config_revision"`
 }
 
 type IntegrationThemeOptions struct {
@@ -1983,6 +1984,7 @@ type MailboxScheduledSends struct {
 	CopyPendingSince    int64       `json:"copy_pending_since"`
 	CopyAttempts        int32       `json:"copy_attempts"`
 	SmtpPasswordVersion string      `json:"smtp_password_version"`
+	ManualCopyLease     bool        `json:"manual_copy_lease"`
 }
 
 type MailboxSendReceipts struct {
@@ -2632,6 +2634,15 @@ type RoundcubeBridgeRequests struct {
 	ExpiresAt int64  `json:"expires_at"`
 }
 
+type ScheduledAuditPending struct {
+	ID         int64       `json:"id"`
+	TenantID   pgtype.Int8 `json:"tenant_id"`
+	ScheduleID int64       `json:"schedule_id"`
+	Action     string      `json:"action"`
+	Detail     []byte      `json:"detail"`
+	OccurredAt int64       `json:"occurred_at"`
+}
+
 type Sessions struct {
 	ID                string      `json:"id"`
 	UserID            int64       `json:"user_id"`
@@ -3033,6 +3044,15 @@ type WorkspaceNotificationPreferences struct {
 	Enabled   bool   `json:"enabled"`
 }
 
+type WorkspaceNotificationReadReceipts struct {
+	TenantID    int64       `json:"tenant_id"`
+	MailboxID   int64       `json:"mailbox_id"`
+	OperationID pgtype.UUID `json:"operation_id"`
+	ThroughID   int64       `json:"through_id"`
+	Affected    int64       `json:"affected"`
+	ExpiresAt   int64       `json:"expires_at"`
+}
+
 type WorkspaceNotificationTypes struct {
 	SourceApp      string `json:"source_app"`
 	TypeID         string `json:"type_id"`
@@ -3220,4 +3240,6 @@ type WorkspaceTasks struct {
 	SourceSubject     pgtype.Text `json:"source_subject"`
 	CreatedAt         int64       `json:"created_at"`
 	UpdatedAt         int64       `json:"updated_at"`
+	DueDate           pgtype.Date `json:"due_date"`
+	DueTimezone       pgtype.Text `json:"due_timezone"`
 }

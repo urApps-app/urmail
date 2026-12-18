@@ -155,6 +155,12 @@ func (s *Service) applyTx(ctx context.Context, tx pgx.Tx, sess Session, token st
 			}
 			return nil, nil, wrapInternal(werr)
 		}
+		if e.scope == ScopeThisAndFuture {
+			// Both halves must be readable before scheduling notifications or committing.
+			if _, _, readErr := appcollab.EventFromRow(row); readErr != nil {
+				return nil, nil, wrapInternal(readErr)
+			}
+		}
 		ur := UnitResult{Op: e.op, Scope: e.scope, RecurrenceID: e.rid, Row: row}
 		if e.required && e.op == OpResend {
 			resends = append(resends, resendJob{eval: e, confirm: it.ConfirmID, cred: extra.SealedCredential})

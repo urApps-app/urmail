@@ -2118,80 +2118,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			})
 		})
 
-		authed.GET("/plugins/:id/config", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:read") {
-				writeForbidden(c)
-				return
-			}
-			pluginID := strings.TrimSpace(c.Param("id"))
-			if pluginID == "" {
-				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
-				return
-			}
-			rec, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			plainCfg, decErr := deps.Plugins.GetPluginConfigDecrypted(c.Request.Context(), pluginID, deps.PluginConfigPepper)
-			if decErr != nil {
-				plainCfg = json.RawMessage(`{}`)
-				if deps.PluginHost != nil && deps.PluginHost.Store != nil {
-					if selfCfg, sErr := deps.PluginHost.Store.GetPluginConfig(c.Request.Context(), pluginID); sErr == nil && selfCfg.Config != nil {
-						if raw, mErr := json.Marshal(selfCfg.Config); mErr == nil {
-							plainCfg = raw
-							decErr = nil
-						}
-					}
-				}
-			}
-			masked, configured, err := plugin.MaskConfigSecrets(rec.Manifest.ConfigSchema, plainCfg)
-			if err != nil {
-				masked = json.RawMessage(`{}`)
-				configured = map[string]bool{}
-			}
-			resp := gin.H{
-				"plugin_id":          pluginID,
-				"config":             masked,
-				"configured_secrets": configured,
-			}
-			if decErr != nil {
-				resp["decryption_reset_required"] = true
-			}
-			c.JSON(http.StatusOK, resp)
-		})
-
-		authed.PUT("/plugins/:id/config", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
-				return
-			}
-			pluginID := strings.TrimSpace(c.Param("id"))
-			if pluginID == "" {
-				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
-				return
-			}
-			rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
-			if err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			masked, configured, err := deps.Plugins.UpdatePluginConfig(c.Request.Context(), pluginID, deps.PluginConfigPepper, rawBody)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "config_update", pluginID, "", "", "")
-			}
-			c.JSON(http.StatusOK, gin.H{
-				"plugin_id":          pluginID,
-				"config":             masked,
-				"configured_secrets": configured,
-			})
-		})
+		authed.GET("/plugins/:id/config", pluginConfigHandler(deps, false))
+		authed.PUT("/plugins/:id/config", pluginConfigHandler(deps, true))
 
 		authed.POST("/plugins/:id/actions/:action_id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -3956,4 +3884,57 @@ func autoEnableInstalledPlugin(
 		deps.PluginAuditor.LogPluginAction(ctx, p.UserID, p.TenantID, "enable", rec.ID, rec.ActiveVersion, authMethod, "")
 	}
 	return rec, true, ""
+}
+
+func pluginConfigHandler(deps *OpenAPIDeps, write bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		p, _ := principal.FromContext(c.Request.Context())
+		if !isAdminRole(p) || !p.HasScope("plugins:read") || (write && !p.HasScope("plugins:write")) {
+			writeForbidden(c)
+			return
+		}
+		id := strings.TrimSpace(c.Param("id"))
+		if id == "" {
+			problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
+			return
+		}
+		var edit *plugin.ConfigEdit
+		if write {
+			match := strings.TrimSpace(c.GetHeader("If-Match"))
+			if match == "" {
+				problem.Write(c, problem.New(http.StatusPreconditionRequired, "PLUGIN_CONFIG_VERSION_REQUIRED", "Precondition Required", "read configuration before saving"))
+				return
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
+			if err != nil {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid request body"))
+				return
+			}
+			edit = &plugin.ConfigEdit{IfMatch: match, Intent: c.GetHeader("X-UrMail-Config-Intent"), Body: body}
+		}
+		var legacy func(string) ([]byte, error)
+		if deps.PluginHost != nil {
+			if host, ok := deps.PluginHost.Store.(*pgPluginHostStore); ok && host.cipher != nil {
+				legacy = func(enc string) ([]byte, error) { v, err := host.cipher.Decrypt(enc); return v, err }
+			}
+		}
+		view, err := deps.Plugins.VersionedConfig(c.Request.Context(), id, deps.PluginConfigPepper, legacy, edit)
+		switch {
+		case errors.Is(err, plugin.ErrConfigChanged):
+			problem.Write(c, problem.New(http.StatusPreconditionFailed, "PLUGIN_CONFIG_CHANGED", "Precondition Failed", "reload the configuration and review changes"))
+			return
+		case errors.Is(err, plugin.ErrConfigIntentRequired):
+			problem.Write(c, problem.New(http.StatusConflict, "PLUGIN_CONFIG_INTENT_REQUIRED", "Conflict", "confirm clearing or resetting the configuration"))
+			return
+		case err != nil:
+			writeDomainError(c, err)
+			return
+		}
+		if write && deps.PluginAuditor != nil {
+			deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "config_update", id, "", "", "")
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Header("ETag", view.Version)
+		c.JSON(http.StatusOK, view)
+	}
 }

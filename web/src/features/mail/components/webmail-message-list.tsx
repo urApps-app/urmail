@@ -1,3 +1,7 @@
+import {
+  useInboxArrivals,
+  type ArrivalMonitor,
+} from "../hooks/use-inbox-arrivals";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -110,6 +114,8 @@ interface MoveFolder {
 
 interface WebmailMessageListProps {
   folderName: string;
+  mailboxScope?: string;
+  arrivals?: ArrivalMonitor;
   /** Encoded browsing folder — disambiguates same-uid rows in cross-folder
    * result sets (selection is folder-scoped). */
   activeFolderEnc?: string;
@@ -263,6 +269,8 @@ function groupItemClusters(list: WebmailItem[]): WebmailItem[][] {
 
 export function WebmailMessageList({
   folderName,
+  mailboxScope,
+  arrivals,
   activeFolderEnc,
   readingFolderEnc,
   cursorFolderEnc,
@@ -401,7 +409,65 @@ export function WebmailMessageList({
       : !isForeignRow({ folderEnc: m.folder_enc }, activeFolderEnc));
   const candidates = messages.filter(usable);
 
+  const parentRef = useRef<HTMLDivElement>(null);
+  const incoming = useInboxArrivals(
+    arrivals,
+    messages,
+    activeUid != null,
+    parentRef,
+  );
+  // Remember only the initial placement. Flags, counts and message data stay live.
+  const [reading, setReading] = useState<{
+    uid: number;
+    unread: boolean;
+    row: WebmailItem;
+    index: number;
+  } | null>(null);
+  const readingIndex = items.findIndex(
+    (m) =>
+      m.uid === activeUid &&
+      !isForeignRow(m, readingFolderEnc ?? activeFolderEnc),
+  );
+  if (
+    (reading?.uid ?? null) !== activeUid &&
+    (activeUid == null || readingIndex >= 0)
+  ) {
+    const row = items[readingIndex];
+    setReading(
+      row
+        ? {
+            uid: row.uid,
+            unread: row.isUnread && !row.isStarred,
+            row,
+            index: readingIndex,
+          }
+        : null,
+    );
+  }
+  const heldUnread =
+    reading?.uid === activeUid && reading?.unread ? reading.uid : null;
   const filteredItems = useMemo(() => {
+    if (
+      quickFilter === "unread" &&
+      isServerQuickFilter &&
+      reading &&
+      reading.uid === activeUid &&
+      readingIndex < 0 &&
+      !folderUnavailable &&
+      !loadError &&
+      !isCrossFolder &&
+      !isSearchView &&
+      !reading.row.isThreadChild
+    ) {
+      const result = items.slice();
+      result.splice(reading.index, 0, {
+        ...reading.row,
+        isUnread: false,
+        unreadCount: 0,
+        flags: [...(reading.row.flags ?? []), "\\Seen"],
+      });
+      return result;
+    }
     if (isServerQuickFilter || quickFilter === "all") return items;
     const clusters = groupItemClusters(items);
     const out: WebmailItem[] = [];
@@ -409,14 +475,26 @@ export function WebmailMessageList({
       const head = cluster[0];
       const matches =
         quickFilter === "unread"
-          ? head.isUnread
+          ? head.isUnread || head.uid === heldUnread
           : quickFilter === "pinned"
             ? head.isStarred
             : head.hasAttachments;
       if (matches) out.push(...cluster);
     }
     return out;
-  }, [items, quickFilter, isServerQuickFilter]);
+  }, [
+    items,
+    quickFilter,
+    isServerQuickFilter,
+    heldUnread,
+    reading,
+    readingIndex,
+    activeUid,
+    isCrossFolder,
+    isSearchView,
+    folderUnavailable,
+    loadError,
+  ]);
 
   const triageGroupingActive =
     isInbox &&
@@ -438,7 +516,7 @@ export function WebmailMessageList({
     for (const cluster of clusters) {
       const head = cluster[0];
       if (head.isStarred) pinned.push(cluster);
-      else if (head.isUnread) unread.push(cluster);
+      else if (head.isUnread || head.uid === heldUnread) unread.push(cluster);
       else read.push(cluster);
     }
     const nonEmptyBuckets = [pinned, unread, read].filter(
@@ -459,7 +537,12 @@ export function WebmailMessageList({
         kind: "section",
         id,
         label,
-        count: bucket.length,
+        count:
+          id === "unread"
+            ? bucket.filter(([m]) => m.isUnread).length
+            : id === "read"
+              ? bucket.length + unread.filter(([m]) => !m.isUnread).length
+              : bucket.length,
         hasMore: id === "read" && Boolean(hasMore),
         collapsed,
       });
@@ -472,10 +555,23 @@ export function WebmailMessageList({
       }
     };
     pushSection("pinned", t("webmail_next.section_pinned", "Pinned"), pinned);
-    pushSection("unread", t("webmail_next.section_unread", "Unread"), unread);
+    pushSection(
+      "unread",
+      unread.length === 1 && !unread[0][0].isUnread
+        ? t("webmail_next.section_unread_reading")
+        : t("webmail_next.section_unread", "Unread"),
+      unread,
+    );
     pushSection("read", t("webmail_next.section_read", "Read"), read);
     return entries;
-  }, [triageGroupingActive, filteredItems, collapsedSections, hasMore, t]);
+  }, [
+    triageGroupingActive,
+    filteredItems,
+    collapsedSections,
+    hasMore,
+    t,
+    heldUnread,
+  ]);
 
   // Order selectable candidates by visible list order so Select All and Shift+Click
   // strictly match what is on screen (skipping filtered-out rows and collapsed sections).
@@ -818,7 +914,6 @@ export function WebmailMessageList({
   // cross-folder list can still be fully deselected (QA sequence ④).
   const isAllSelected =
     !!snapshot || (keys.length > 0 && selectedRows.length === keys.length);
-  const parentRef = useRef<HTMLDivElement>(null);
   const rowHeight =
     density === "comfortable" ? 94 : density === "list_only" ? 34 : 58;
   // B2-2 防闪：in-flight >300ms 才渲染骨架（<300ms 直接空→内容）。
@@ -844,7 +939,28 @@ export function WebmailMessageList({
         ? m.flags?.includes("\\Seen")
         : m.conversation_unread === 0,
     );
+  // Keep the key function bound to an immutable projection. A stable callback
+  // reading a mutable ref leaves TanStack's same-length measurements stale.
+  const layout = useMemo(() => {
+    const offsets: number[] = [];
+    let start = 0;
+    const ids = virtualEntries.map((entry) => {
+      offsets.push(start);
+      start += entry.kind === "section" ? SECTION_HEADER_HEIGHT : rowHeight;
+      if (entry.kind === "section") return "header:" + entry.id;
+      const m = entry.item;
+      return JSON.stringify([
+        mailboxScope,
+        mailboxKey(m.folderEnc ?? activeFolderEnc ?? ""),
+        m.uid_validity ?? uidValidity,
+        m.isThreadChild ? "member" : "row",
+        m.conversationId ?? m.uid,
+      ]);
+    });
+    return { ids, offsets, key: (i: number) => ids[i] };
+  }, [virtualEntries, rowHeight, mailboxScope, activeFolderEnc, uidValidity]);
   const virtualizer = useVirtualizer({
+    getItemKey: layout.key,
     count: virtualEntries.length,
     getScrollElement: () => parentRef.current,
     estimateSize: (index) =>
@@ -876,25 +992,59 @@ export function WebmailMessageList({
   ]);
   // Never let a refreshed projection widen an existing selection. Preserve the
   // first visible conversation and its scroll offset when it still exists.
-  const previousView = useRef({ revision: conversationRevision, items });
+  const previousView = useRef({
+    revision: conversationRevision,
+    layout,
+    collapsedSections,
+    cursorUid,
+  });
   useLayoutEffect(() => {
-    const previous = previousView.current;
-    previousView.current = { revision: conversationRevision, items };
-    if (previous.revision === conversationRevision) return;
-    setSelected(new Set());
-    setSnapshot(undefined);
-    setMenuState(null);
-    const scroller = parentRef.current;
-    if (!scroller) return;
-    const id =
-      previous.items[Math.floor(scroller.scrollTop / rowHeight)]
-        ?.conversationId;
-    const index = id
-      ? items.findIndex((item) => item.conversationId === id)
-      : -1;
-    scroller.scrollTop =
-      index < 0 ? 0 : index * rowHeight + (scroller.scrollTop % rowHeight);
-  }, [conversationRevision, items, rowHeight, setSelected]);
+    const prev = previousView.current;
+    previousView.current = {
+      revision: conversationRevision,
+      layout,
+      collapsedSections,
+      cursorUid,
+    };
+    if (prev.revision !== conversationRevision) {
+      setSelected(new Set());
+      setSnapshot(undefined);
+      setMenuState(null);
+    }
+    const el = parentRef.current;
+    if (
+      !el ||
+      prev.layout === layout ||
+      prev.collapsedSections !== collapsedSections ||
+      (cursorUid != null && prev.cursorUid !== cursorUid) ||
+      (el.scrollTop <= 1 && activeUid == null)
+    )
+      return;
+    const old = prev.layout;
+    const top = el.scrollTop;
+    const first = old.offsets.findIndex(
+      (_, i) =>
+        (old.offsets[i + 1] ?? Infinity) > top &&
+        !old.ids[i].startsWith("header:"),
+    );
+    if (first < 0) return;
+    const index = new Map(layout.ids.map((id, i) => [id, i]));
+    for (let i = first; i < old.ids.length; i++) {
+      if (old.ids[i].startsWith("header:")) continue;
+      const current = index.get(old.ids[i]);
+      if (current == null) continue;
+      const shift = layout.offsets[current] - old.offsets[i];
+      if (shift) el.scrollTop = top + shift;
+      break;
+    }
+  }, [
+    layout,
+    conversationRevision,
+    collapsedSections,
+    cursorUid,
+    activeUid,
+    setSelected,
+  ]);
   const virtualItems = virtualizer.getVirtualItems();
   const virtualizerRef = useRef(virtualizer);
   virtualizerRef.current = virtualizer;
@@ -915,8 +1065,18 @@ export function WebmailMessageList({
     onVisibleEntriesChange?.(visibleEntries);
   }, [virtualEntries, onLoadedUids, onVisibleEntriesChange]);
 
+  const lastCursor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (cursorUid == null) return;
+    if (cursorUid == null) {
+      lastCursor.current = undefined;
+      return;
+    }
+    const identity = JSON.stringify([
+      cursorUid,
+      cursorFolderEnc,
+      activeFolderEnc,
+    ]);
+    if (lastCursor.current === identity) return;
     const index = virtualEntries.findIndex(
       (entry) =>
         entry.kind === "message" &&
@@ -928,6 +1088,7 @@ export function WebmailMessageList({
           )),
     );
     if (index >= 0) {
+      lastCursor.current = identity;
       virtualizerRef.current.scrollToIndex(index, { align: "auto" });
     }
   }, [cursorUid, cursorFolderEnc, activeFolderEnc, virtualEntries]);
@@ -949,9 +1110,20 @@ export function WebmailMessageList({
   // folder's scroll offset so returning after re-login lands where the user
   // was. Throttled writes; keyed per folder; search views are excluded.
   const scrollScope =
-    sort === "date" && order === "desc"
+    !mailboxScope &&
+    !uidValidity &&
+    sort === "date" &&
+    order === "desc" &&
+    quickFilter === "all"
       ? activeFolderEnc
-      : `${activeFolderEnc}:${sort}:${order}`;
+      : JSON.stringify([
+          mailboxScope,
+          activeFolderEnc,
+          uidValidity,
+          quickFilter,
+          sort,
+          order,
+        ]);
   const savedScrollFolderRef = useRef<string | null>(null);
   useEffect(() => {
     const element = parentRef.current;
@@ -1747,6 +1919,7 @@ export function WebmailMessageList({
             </span>
             <span
               data-testid="loaded-range"
+              hidden={incoming.count > 0}
               title={loadedLabel || undefined}
               className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums"
             >
@@ -1757,6 +1930,18 @@ export function WebmailMessageList({
                 {loadedLabelShort}
               </span>
             </span>
+            {incoming.count > 0 && (
+              <button
+                type="button"
+                data-testid="new-mail-notice"
+                aria-live="polite"
+                disabled={incoming.loading}
+                onClick={() => void incoming.reveal()}
+                className="min-w-0 truncate rounded-full px-2 h-7 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-medium focus-visible:outline-offset-2"
+              >
+                {t("webmail_next.new_arrivals", { count: incoming.count })}
+              </button>
+            )}
           </div>
 
           <div className="ml-auto flex items-center gap-1 shrink-0">
@@ -2010,7 +2195,7 @@ export function WebmailMessageList({
         className="flex-1 overflow-y-auto contain-strict will-change-scroll max-md:pb-24"
         style={{ contain: "layout paint" }}
       >
-        {items.length === 0 ? (
+        {filteredItems.length === 0 && items.length === 0 ? (
           showInitialSkeleton ? (
             <div key="list-skeleton">
               <MailListSkeleton
@@ -2137,7 +2322,7 @@ export function WebmailMessageList({
               if (entry.kind === "section") {
                 return (
                   <div
-                    key={`section:${entry.id}`}
+                    key={virtualRow.key}
                     style={{
                       position: "absolute",
                       top: 0,
@@ -2181,7 +2366,7 @@ export function WebmailMessageList({
                 !selected.has(itemKey(nextEntry.item));
               return (
                 <div
-                  key={rowKey(entry.item)}
+                  key={virtualRow.key}
                   style={{
                     position: "absolute",
                     top: 0,

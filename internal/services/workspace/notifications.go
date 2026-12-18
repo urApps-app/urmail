@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
@@ -213,7 +214,7 @@ func (s Notifications) List(ctx context.Context, tenantID, mailboxID, before int
 func (s Notifications) noticeVisible(ctx context.Context, tenantID, mailboxID int64, n Notification) (bool, error) {
 	// Mail arrival alerts remain external-only, including legacy rows.
 	if n.SourceApp == "core:mail" {
-		return n.TypeID == "mail.schedule_failed", nil
+		return n.TypeID == "mail.schedule_failed" || n.TypeID == "mail.schedule_review", nil
 	}
 	if strings.HasPrefix(n.SourceApp, "plugin:") {
 		on, err := s.sourceTypeAllowed(ctx, tenantID, mailboxID, n.SourceApp, n.TypeID)
@@ -222,6 +223,113 @@ func (s Notifications) noticeVisible(ctx context.Context, tenantID, mailboxID in
 		}
 	}
 	return s.resourceVisible(ctx, tenantID, mailboxID, n)
+}
+
+// MarkAllRead fixes the unread set before checking external plugin policies.
+// Recheck resources and app access before writing, never expanding that set.
+// A receipt and the update commit together, even when no rows are visible.
+func (s Notifications) MarkAllRead(ctx context.Context, tenantID, mailboxID, through int64, operation string) (int64, error) {
+	if through <= 0 || len(operation) != 36 || uuid.Validate(operation) != nil {
+		return 0, ErrInvalidInput
+	}
+	sources, err := s.visibleSources(ctx, tenantID, mailboxID)
+	if err != nil {
+		return 0, err
+	}
+	lookup := store.WorkspaceGetReadReceiptParams{TenantID: tenantID, MailboxID: mailboxID, OperationID: operation}
+	var candidates []Notification
+	var updated int64
+	var replay bool
+	readReceipt := func(q *store.Queries) error {
+		r, e := q.WorkspaceGetReadReceipt(ctx, lookup)
+		if e != nil {
+			return e
+		}
+		if r.ThroughID != through {
+			return ErrInvalidInput
+		}
+		updated, replay = r.Affected, true
+		return nil
+	}
+	err = db.WithMailboxSnapshot(ctx, s.Pool, tenantID, mailboxID, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if e := readReceipt(q); !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		rows, e := q.WorkspaceUnreadCandidates(ctx, store.WorkspaceUnreadCandidatesParams{TenantID: tenantID, MailboxID: mailboxID, AllowedSources: sources, ThroughID: through})
+		if e != nil {
+			return e
+		}
+		st := &PGStore{pool: s.Pool.Pool, tx: tx}
+		for _, r := range rows {
+			item := Notification{ID: r.ID, SourceApp: r.SourceApp, TypeID: r.TypeID, Params: r.Params}
+			visible, checkErr := notificationResourceVisible(ctx, st, tenantID, mailboxID, item)
+			if checkErr != nil {
+				return checkErr
+			}
+			if visible {
+				candidates = append(candidates, item)
+			}
+		}
+		return nil
+	})
+	if err != nil || replay {
+		return updated, err
+	}
+	// Application policy lookups may acquire a separate pool connection.
+	types := make(map[[2]string]bool)
+	for _, item := range candidates {
+		if item.SourceApp == "core:tasks" || item.SourceApp == "core:notes" {
+			continue
+		}
+		key := [2]string{item.SourceApp, item.TypeID}
+		if _, known := types[key]; !known {
+			types[key], err = s.noticeVisible(ctx, tenantID, mailboxID, item)
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	sources, err = s.visibleSources(ctx, tenantID, mailboxID)
+	if err != nil {
+		return 0, err
+	}
+	err = db.WithServiceTenantTx(ctx, s.Pool, tenantID, 0, mailboxID, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if e := q.WorkspaceExpireReadReceipts(ctx, store.WorkspaceExpireReadReceiptsParams{TenantID: tenantID, MailboxID: mailboxID}); e != nil {
+			return e
+		}
+		claimed, e := q.WorkspaceClaimReadReceipt(ctx, store.WorkspaceClaimReadReceiptParams{TenantID: tenantID, MailboxID: mailboxID, ThroughID: through, OperationID: operation})
+		if e != nil {
+			return e
+		}
+		if claimed == 0 {
+			return readReceipt(q)
+		}
+		ids := make([]int64, 0, len(candidates))
+		st := &PGStore{pool: s.Pool.Pool, tx: tx}
+		for _, item := range candidates {
+			on, known := types[[2]string{item.SourceApp, item.TypeID}]
+			if !known {
+				on, e = notificationResourceVisible(ctx, st, tenantID, mailboxID, item)
+				if e != nil {
+					return e
+				}
+			}
+			if on {
+				ids = append(ids, item.ID)
+			}
+		}
+		updated, e = q.WorkspaceMarkVisibleRead(ctx, store.WorkspaceMarkVisibleReadParams{TenantID: tenantID, MailboxID: mailboxID, AllowedSources: sources, CandidateIds: ids})
+		if e != nil {
+			return e
+		}
+		return q.WorkspaceCompleteReadReceipt(ctx, store.WorkspaceCompleteReadReceiptParams{TenantID: tenantID, MailboxID: mailboxID, OperationID: operation, Affected: updated})
+	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, nil
 }
 
 // MarkRead marks a visible notification as read for its recipient.

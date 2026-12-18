@@ -1,11 +1,14 @@
 // web/src/features/mail/hooks/use-debounced-draft.ts
 import { useState, useEffect, useRef, useCallback } from "react";
+import { observeDraft } from "../lib/draft-events";
+import { loadOutgoingAttachments } from "../popout-draft";
 import { recipientFields } from "../lib/recipient-address";
 import { ApiRequestError } from "@/lib/api/client";
 import {
   flushDraftOnPageHide,
   getExpiredMailboxSession,
   getMailboxAddress,
+  getMessage,
   saveDraft,
   serializeDraftForKeepalive,
   type DraftSaveBody,
@@ -60,7 +63,12 @@ export function draftStorageKey(
   draft: { uid?: number; uid_validity?: number },
   composerId?: string,
 ): string {
+  if (composerId && !composerId.startsWith("main-"))
+    return `${prefix}:new:${composerId}`;
   if (draft.uid != null) {
+    if (composerId)
+      return `${prefix}:draft:${draft.uid}:${draft.uid_validity}:${composerId}`;
+
     return draft.uid_validity != null
       ? `${prefix}:draft:${draft.uid}:${draft.uid_validity}`
       : `${prefix}:draft:${draft.uid}`;
@@ -109,6 +117,12 @@ export function clearStoredDraftForUids(
       }
     }
     for (const key of keys) {
+      const sync = readStoredDraft(key)?._sync;
+      if (
+        sync &&
+        (sync.conflict || sync.pending || sync.version > sync.confirmed)
+      )
+        continue;
       const identity = parseKeyIdentity(key, prefix);
       if (identity.uid != null) {
         if (matches(identity.uid, identity.validity)) {
@@ -143,7 +157,12 @@ function hasDraftContent(draft: DraftPayload | Partial<DraftPayload>): boolean {
 
 type DraftAttempt = { key: string; version: number; body: DraftSaveBody };
 type StoredDraft = DraftPayload & {
-  _sync?: { version: number; confirmed: number; pending?: DraftAttempt };
+  _sync?: {
+    version: number;
+    confirmed: number;
+    pending?: DraftAttempt;
+    conflict?: string;
+  };
 };
 function readStoredDraft(key: string | null): StoredDraft | null {
   if (!key) return null;
@@ -153,6 +172,64 @@ function readStoredDraft(key: string | null): StoredDraft | null {
   } catch {
     return null;
   }
+}
+
+// Other windows can still own these slots. Offer an explicit detached copy
+// only, never adopt their pending request key or remove their local edits.
+function listLocalBranches(prefix: string) {
+  const branches: { key: string; preview: string }[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (
+        !key ||
+        !(
+          key.startsWith(prefix + ":new:") || key.startsWith(prefix + ":draft:")
+        )
+      )
+        continue;
+      const item = readStoredDraft(key);
+      if (!item || !Array.isArray(item.to) || !hasDraftContent(item)) continue;
+      const sync = item._sync;
+      if (
+        sync &&
+        !sync.pending &&
+        !sync.conflict &&
+        sync.version <= sync.confirmed
+      )
+        continue;
+      branches.push({
+        key,
+        preview: [
+          item.subject,
+          item.to.join(", "),
+          item.text,
+          item.attachments?.map((a) => a.filename).join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+          .slice(0, 180),
+      });
+    }
+  } catch {
+    // A blocked storage area must not prevent composing.
+  }
+  return branches;
+}
+
+export function recoverComposerBranch(composerId: string) {
+  const address = getExpiredMailboxSession()?.address || getMailboxAddress();
+  if (!address) return null;
+  const local = readStoredDraft(
+    draftStorageKey(mailboxPrefix(address), {}, composerId),
+  );
+  return local &&
+    local._sync &&
+    (local._sync.pending ||
+      local._sync.conflict ||
+      local._sync.version > local._sync.confirmed)
+    ? local
+    : null;
 }
 
 function writeStoredDraft(key: string | null, draft: StoredDraft): boolean {
@@ -190,6 +267,11 @@ export interface UseDebouncedDraftOptions {
    * it (one `:new` slot); each popout passes its own id.
    */
   composerId?: string;
+  onVersion?: (ref: {
+    uid: number;
+    uid_validity: number;
+    folder_enc: string;
+  }) => void;
   /**
    * R3 short-term strategy: an external source account is not a mailbox
    * identity (`source:<plugin>:<source>:<account>:` is not a valid From), so
@@ -203,6 +285,7 @@ export interface UseDebouncedDraftOptions {
   serverDraftDisabled?: boolean | ((from: string | undefined) => boolean);
   /** The composer is open; page-lifecycle flushes stay inert while closed. */
   active?: boolean;
+  submissionActive?: boolean;
 }
 
 type InitialStash = {
@@ -227,7 +310,14 @@ function readInitialStash(
   candidates.push({ key: writeKey as string, legacy: false });
   // The pre-F13 shared slot is only claimed by the single workbench composer;
   // a popout must never adopt (and later overwrite) the workbench draft.
-  if (!composerId) candidates.push({ key: prefix, legacy: true });
+  if (!composerId || composerId.startsWith("main-")) {
+    if (composerId)
+      candidates.push({
+        key: draftStorageKey(prefix, initialDraft ?? {}),
+        legacy: true,
+      });
+    candidates.push({ key: prefix, legacy: true });
+  }
   for (const candidate of candidates) {
     const stored = readStoredDraft(candidate.key);
     if (
@@ -248,7 +338,11 @@ function readInitialStash(
 export function useDebouncedDraft(
   initialDraft?: Partial<DraftPayload>,
   defaultFrom?: string,
-  trashSavedDraft?: (uid: number, validity: number) => Promise<boolean>,
+  trashSavedDraft?: (
+    uid: number,
+    validity: number,
+    folder?: string,
+  ) => Promise<boolean>,
   onDraftSaved?: () => void,
   options?: UseDebouncedDraftOptions,
 ) {
@@ -267,8 +361,28 @@ export function useDebouncedDraft(
   }
   const initialStash = initialStashRef.current;
   const local = initialStash.draft;
+  const independent = Boolean(composerId && !composerId.startsWith("main-"));
+  const restoreOwn = Boolean(
+    local &&
+    (independent || !initialDraft || local._sync?.conflict) &&
+    (!local._sync ||
+      local._sync.pending ||
+      local._sync.conflict ||
+      local._sync.version > local._sync.confirmed),
+  );
+  const conflictRef = useRef(local?._sync?.conflict);
+  const [conflict, setConflict] = useState(conflictRef.current);
+  const [loadingLatest, setLoadingLatest] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [latestSummary, setLatestSummary] = useState<string>();
+  const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [checkRevision, setCheckRevision] = useState(0);
+  const [cleanupPending, setCleanupPending] = useState(false);
+  const onVersion = useRef(options?.onVersion);
+  onVersion.current = options?.onVersion;
   const [recovery, setRecovery] = useState<DraftPayload | null>(() => {
-    if (!initialDraft?.uid || !local) return null;
+    if (!initialDraft?.uid || !local || restoreOwn || local._sync?.conflict)
+      return null;
     const { _sync, ...copy } = local;
     if (_sync && _sync.version <= _sync.confirmed && !_sync.pending)
       return null;
@@ -285,15 +399,13 @@ export function useDebouncedDraft(
   });
   const storageKeyRef = useRef<string | null>(initialStash.key);
   const legacyKeyRef = useRef<string | null>(
-    initialStash.legacy && prefix ? prefix : null,
+    initialStash.legacy ? initialStash.key : null,
   );
   // A composer opened with explicit startup data (a saved draft being resumed)
   // is already backed by the server; only a stash-restored one is unsaved.
-  const restoredFromStashRef = useRef(
-    Boolean(initialStash.draft) && !initialDraft,
-  );
+  const restoredFromStashRef = useRef(restoreOwn);
   const [draft, setDraftState] = useState<DraftPayload>(() => {
-    if (initialDraft) {
+    if (initialDraft && !restoreOwn) {
       return {
         from: initialDraft.from,
         to: initialDraft.to || [],
@@ -321,6 +433,14 @@ export function useDebouncedDraft(
   /** True when this composer mounted from the local stash, not fresh input. */
   const restoredFromStash = restoredFromStashRef.current;
 
+  const [branches] = useState(() =>
+    composerId?.startsWith("main-") &&
+    prefix &&
+    !draft.uid &&
+    !hasDraftContent(draft)
+      ? listLocalBranches(prefix)
+      : [],
+  );
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -354,7 +474,7 @@ export function useDebouncedDraft(
   );
   const confirmed = useRef(local?._sync?.confirmed ?? 0);
   const pending = useRef<DraftAttempt | undefined>(
-    !initialDraft ? local?._sync?.pending : undefined,
+    restoreOwn ? local?._sync?.pending : undefined,
   );
   const generation = useRef(0);
 
@@ -396,6 +516,7 @@ export function useDebouncedDraft(
           version: editVersionRef.current,
           confirmed: confirmed.current,
           pending: pending.current,
+          conflict: conflictRef.current,
         },
       });
 
@@ -413,12 +534,149 @@ export function useDebouncedDraft(
     [composerId, prefix, sameOwner],
   );
 
+  const freezeConflict = useCallback(
+    (cause: unknown) => {
+      if (
+        !(cause instanceof ApiRequestError) ||
+        !sameOwner() ||
+        !draftRef.current.uid
+      )
+        return false;
+      if (
+        ![
+          "DRAFT_CHANGED",
+          "AI_SOURCE_CHANGED",
+          "MESSAGE_NOT_FOUND",
+          "DRAFT_SEND_LOCKED",
+        ].includes(cause.code)
+      )
+        return false;
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+      pending.current = undefined;
+      conflictRef.current = cause.code;
+      setConflict(cause.code);
+      setLastSaveFailed(true);
+      setSaveErrorCode(cause.code);
+      syncStorageKey(draftRef.current);
+      return true;
+    },
+    [sameOwner, syncStorageKey],
+  );
+
+  const { uid, uid_validity: validity, folder_enc: folder } = draft;
+  const engaged = options?.submissionActive;
+  useEffect(() => {
+    if (
+      !active ||
+      !uid ||
+      !validity ||
+      !folder ||
+      engaged ||
+      serverDraftDisabled ||
+      recovery
+    )
+      return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    if (conflict) {
+      setLatestSummary(undefined);
+      void getMessage(folder, uid, {
+        uidValidity: validity,
+        verify: "draft",
+        latest: true,
+        signal,
+      })
+        .then((remote) => {
+          if (
+            signal.aborted ||
+            !sameOwner() ||
+            remote.uid_validity !== validity ||
+            !remote.uid ||
+            (remote.folder_enc && remote.folder_enc !== folder)
+          )
+            return;
+          setLatestSummary(
+            [
+              remote.subject,
+              [
+                ...(remote.to ?? []),
+                ...(remote.cc ?? []),
+                ...(remote.bcc ?? []),
+              ]
+                .map((x) => x.email)
+                .join(", "),
+              remote.text?.slice(0, 240),
+              remote.attachments?.map((x) => x.filename).join(", "),
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          );
+        })
+        .catch(() => {});
+      return () => controller.abort();
+    }
+    const recheck = () => {
+      if (
+        dirtyRef.current ||
+        pending.current ||
+        inFlight.current ||
+        discarding.current ||
+        !sameOwner()
+      )
+        return;
+      void getMessage(folder, uid, {
+        uidValidity: validity,
+        verify: "presence",
+        signal,
+      })
+        .then((ref) => {
+          if (!signal.aborted)
+            setSourceUnavailable(
+              ref.uid !== uid || ref.uid_validity !== validity,
+            );
+        })
+        .catch((error) => {
+          if (
+            signal.aborted ||
+            dirtyRef.current ||
+            pending.current ||
+            inFlight.current ||
+            discarding.current
+          )
+            return;
+          if (!freezeConflict(error)) setSourceUnavailable(true);
+        });
+    };
+    const unsubscribe = observeDraft(folder, uid, validity, recheck);
+    if (checkRevision) recheck();
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, [
+    active,
+    uid,
+    validity,
+    folder,
+    engaged,
+    conflict,
+    sameOwner,
+    freezeConflict,
+    recovery,
+    serverDraftDisabled,
+    checkRevision,
+  ]);
   const saveToServer = useCallback(
     async (currentDraft: DraftPayload): Promise<boolean> => {
-      if (recovery || !sameOwner()) return false;
+      if (recovery || conflictRef.current || !sameOwner()) return false;
       const epoch = generation.current;
       // Only save if there is content to save
-      if (!hasDraftContent(currentDraft)) {
+      if (
+        !hasDraftContent(currentDraft) &&
+        !pending.current &&
+        !currentDraft.uid
+      ) {
         dirtyRef.current = false;
         setIsDirty(false);
         return true;
@@ -466,6 +724,7 @@ export function useDebouncedDraft(
             in_reply_to: currentDraft.in_reply_to,
             reply_source: currentDraft.reply_source,
             uid: currentDraft.uid,
+            folder_enc: currentDraft.uid ? currentDraft.folder_enc : undefined,
             uid_validity: currentDraft.uid_validity,
           },
         };
@@ -485,7 +744,21 @@ export function useDebouncedDraft(
           };
           draftRef.current = saved;
           setDraftState(saved);
-          syncStorageKey(saved);
+          setCleanupPending(Boolean(res.cleanup_pending));
+          setSourceUnavailable(false);
+          const durable = syncStorageKey(saved);
+          if (saved.folder_enc)
+            onVersion.current?.({ ...saved, folder_enc: saved.folder_enc });
+          if (!durable && editVersionRef.current !== attempt.version) {
+            setLastSaveFailed(true);
+            setSaveErrorCode("DRAFT_STORAGE_FAILURE");
+          }
+          if (
+            independent &&
+            durable &&
+            editVersionRef.current === attempt.version
+          )
+            removeStoredDraft(storageKeyRef.current);
 
           // A save that covered every edit clears the dirty flag; edits that
           // landed during the flight keep it set for the next save.
@@ -514,6 +787,7 @@ export function useDebouncedDraft(
       } catch (error) {
         if (epoch !== generation.current || !sameOwner()) return false;
         if (error instanceof ApiRequestError) {
+          if (freezeConflict(error)) return false;
           if (
             error.status >= 400 &&
             error.status < 500 &&
@@ -533,7 +807,15 @@ export function useDebouncedDraft(
         setIsSaving(false);
       }
     },
-    [defaultFrom, onDraftSaved, syncStorageKey, recovery, sameOwner],
+    [
+      defaultFrom,
+      onDraftSaved,
+      syncStorageKey,
+      recovery,
+      sameOwner,
+      independent,
+      freezeConflict,
+    ],
   );
 
   const saveLatest = useCallback(async (): Promise<boolean> => {
@@ -561,7 +843,8 @@ export function useDebouncedDraft(
 
   const updateDraft = useCallback(
     (updates: Partial<DraftPayload>) => {
-      if (discarding.current || recovery || !sameOwner()) return;
+      if (discarding.current || recovery || conflictRef.current || !sameOwner())
+        return;
       setDiscardError(null);
       const next = { ...draftRef.current, ...updates };
       const disabled =
@@ -636,6 +919,7 @@ export function useDebouncedDraft(
   const flushOnPageHide = useCallback((): boolean => {
     if (
       pageHideFlushedRef.current ||
+      conflictRef.current ||
       recovery ||
       !sameOwner() ||
       pending.current
@@ -659,6 +943,7 @@ export function useDebouncedDraft(
       // Reusing the saved identity updates that draft instead of appending a
       // second copy (the response cannot be read while the page unloads).
       uid: current.uid,
+      folder_enc: current.uid ? current.folder_enc : undefined,
       uid_validity: current.uid_validity,
     });
     // Oversized payloads (attachments are base64) cannot ride a keepalive
@@ -707,7 +992,7 @@ export function useDebouncedDraft(
   // Flush only unsaved edits, including input that landed during an APPEND.
   const flushLatest = useCallback(async (): Promise<boolean> => {
     cancelDebounce();
-    if (recovery || !sameOwner()) return false;
+    if (recovery || conflictRef.current || !sameOwner()) return false;
     if (inFlight.current && !(await inFlight.current)) return false;
     if ((dirtyRef.current || !draftRef.current.uid) && !(await saveLatest()))
       return false;
@@ -732,12 +1017,13 @@ export function useDebouncedDraft(
   }, [cancelDebounce]);
 
   const discardDraft = useCallback(async (): Promise<boolean> => {
-    if (discarding.current) return false;
+    if (discarding.current || conflictRef.current) return false;
     discarding.current = true;
     setDiscardError(null);
     cancelDebounce();
     try {
       if (inFlight.current) await inFlight.current;
+      if (conflictRef.current || pending.current) return false;
       const { uid, uid_validity: validity } = draftRef.current;
       if (
         // R3: a local-only external-account draft has no server copy, so
@@ -746,7 +1032,7 @@ export function useDebouncedDraft(
         uid &&
         (!validity ||
           !trashSavedDraft ||
-          !(await trashSavedDraft(uid, validity)))
+          !(await trashSavedDraft(uid, validity, draftRef.current.folder_enc)))
       ) {
         setDiscardError("page.webmail.draft_trash_failed");
         return false;
@@ -773,9 +1059,128 @@ export function useDebouncedDraft(
     };
   }, []);
 
+  const resolveConflict = async (fork: boolean) => {
+    if (!conflictRef.current || loadingLatest || !sameOwner()) return;
+    const local = draftRef.current;
+    const epoch = generation.current;
+    setLoadFailed(false);
+    setLoadingLatest(true);
+    try {
+      let replacement: DraftPayload;
+      if (fork) {
+        replacement = {
+          ...local,
+          uid: undefined,
+          uid_validity: undefined,
+          folder_enc: undefined,
+        };
+      } else {
+        const { uid, uid_validity: validity, folder_enc: folder } = local;
+        if (!uid || !validity || !folder)
+          throw new Error("Missing draft identity");
+        const detail = await getMessage(folder, uid, {
+          uidValidity: validity,
+          verify: "draft",
+          latest: true,
+        });
+        if (
+          detail.uid_validity !== validity ||
+          !detail.uid ||
+          (detail.folder_enc && detail.folder_enc !== folder)
+        )
+          throw new Error("Draft identity changed");
+        const attachments = await loadOutgoingAttachments(
+          folder,
+          detail.uid,
+          detail,
+        );
+        if (epoch !== generation.current || !sameOwner()) return;
+        replacement = {
+          from: detail.from?.[0]?.email,
+          to: (detail.to ?? []).map((x) => x.email),
+          cc: (detail.cc ?? []).map((x) => x.email),
+          bcc: (detail.bcc ?? []).map((x) => x.email),
+          subject: detail.subject ?? "",
+          html: detail.html ?? "",
+          text: detail.text ?? "",
+          attachments,
+          uid: detail.uid,
+          uid_validity: validity,
+          folder_enc: folder,
+          in_reply_to: detail.in_reply_to,
+          reply_source: detail.reply_source,
+        };
+      }
+      cancelDebounce();
+      generation.current++;
+      editVersionRef.current++;
+      if (!fork) confirmed.current = editVersionRef.current;
+      pending.current = undefined;
+      conflictRef.current = undefined;
+      setConflict(undefined);
+      setSourceUnavailable(false);
+      draftRef.current = replacement;
+      setDraftState(replacement);
+      dirtyRef.current = fork;
+      setIsDirty(fork);
+      setSaveErrorCode(null);
+      setLastSaveFailed(false);
+      setLastSavedAt(null);
+      if (fork) {
+        syncStorageKey(replacement);
+        onVersion.current?.({ uid: 0, uid_validity: 0, folder_enc: "" });
+        await saveLatest();
+      } else {
+        removeStoredDraft(storageKeyRef.current);
+        if (
+          replacement.uid &&
+          replacement.uid_validity &&
+          replacement.folder_enc
+        )
+          onVersion.current?.({
+            uid: replacement.uid,
+            uid_validity: replacement.uid_validity,
+            folder_enc: replacement.folder_enc,
+          });
+      }
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoadingLatest(false);
+    }
+  };
+
   return {
     draft,
+    conflict,
+    freezeConflict,
+    resolveConflict,
+    loadingLatest,
+    loadFailed,
+    cleanupPending,
+    sourceUnavailable,
+    recheckSource: () => setCheckRevision((value) => value + 1),
+    latestSummary,
     recovery,
+    localBranches:
+      !draft.uid && !hasDraftContent(draft) && sameOwner() ? branches : [],
+    copyLocalBranch: (key: string) => {
+      if (
+        !sameOwner() ||
+        !branches.some((b) => b.key === key) ||
+        draftRef.current.uid ||
+        hasDraftContent(draftRef.current)
+      )
+        return;
+      const item = readStoredDraft(key);
+      if (!item || !Array.isArray(item.to)) return;
+      const copy = { ...EMPTY_DRAFT, ...item };
+      delete copy._sync;
+      delete copy.folder_enc;
+      delete copy.uid;
+      delete copy.uid_validity;
+      updateDraft(copy);
+    },
     chooseRecovery: (restore: boolean) => {
       if (!recovery || !sameOwner()) return;
       if (restore) {

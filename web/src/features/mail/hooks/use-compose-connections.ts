@@ -83,7 +83,11 @@ export interface ComposeConnections {
       aiSource?: MailboxAISource;
     },
   ) => Promise<void>;
-  onTrashDraft: (uid: number, validity: number) => Promise<boolean>;
+  onTrashDraft: (
+    uid: number,
+    validity: number,
+    folder?: string,
+  ) => Promise<boolean>;
   onMailChanged: () => void;
 }
 
@@ -152,9 +156,13 @@ export function useComposeConnections(
   }, [queryClient, mailboxScope]);
 
   const onTrashDraft = useCallback(
-    async (uid: number, validity: number): Promise<boolean> => {
+    async (
+      uid: number,
+      validity: number,
+      originalFolder?: string,
+    ): Promise<boolean> => {
       if (!hasMailboxSession()) return false;
-      let source = draftFolderEnc;
+      let source = originalFolder ?? draftFolderEnc;
       if (!source) {
         const folders = await listFolders({ withCounts: false }).catch(
           () => null,
@@ -167,6 +175,7 @@ export function useComposeConnections(
       }
       if (!source) return false;
       const result = await mailboxTransfer(source, "trash", {
+        draft_edit: true,
         uids: [uid],
         uid_validity: validity,
       });

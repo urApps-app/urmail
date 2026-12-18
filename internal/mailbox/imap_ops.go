@@ -211,7 +211,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 		}
 	}
 	if len(page) == 0 {
-		return ListResult{UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, NextCursor: next, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset, Truncated: attachmentTruncated}, nil
+		return ListResult{UIDNext: c.selectedUIDNext, UIDValidity: c.selectedUIDValidity, Messages: []MessageSummary{}, NextCursor: next, Total: total, Sort: opts.SortBy, ServerSorted: serverSorted, CursorReset: cursorReset, Truncated: attachmentTruncated}, nil
 	}
 	// Establish the risk before fetching the page: if counting fails, a
 	// successful subsequent page FETCH is required before degrading safely.
@@ -329,6 +329,7 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	}
 
 	return ListResult{
+		UIDNext:      c.selectedUIDNext,
 		UIDValidity:  c.selectedUIDValidity,
 		Messages:     summaries,
 		Total:        total,
@@ -726,13 +727,19 @@ func (c *imapConn) selectMailbox(ctx context.Context, folder string, required bo
 	if _, err := io.WriteString(c.conn, tag+" SELECT "+quoteIMAP(encodeMailboxWire(folder))+"\r\n"); err != nil {
 		return 0, err
 	}
-	var validity uint32
+	var validity, next uint32
 	for {
 		line, err := c.r.ReadString('\n')
 		if err != nil {
 			return 0, err
 		}
 		upper := strings.ToUpper(line)
+		if strings.HasPrefix(upper, "* OK [UIDNEXT ") {
+			field, _, _ := strings.Cut(strings.TrimPrefix(upper, "* OK [UIDNEXT "), "]")
+			if n, e := strconv.ParseUint(field, 10, 32); e == nil {
+				next = uint32(n)
+			}
+		}
 		if i := strings.Index(upper, "[UIDVALIDITY "); i >= 0 {
 			field := strings.SplitN(upper[i+len("[UIDVALIDITY "):], "]", 2)[0]
 			n, parseErr := strconv.ParseUint(strings.TrimSpace(field), 10, 32)
@@ -748,6 +755,7 @@ func (c *imapConn) selectMailbox(ctx context.Context, folder string, required bo
 			if expected != 0 && validity != expected {
 				return 0, ErrDraftChanged
 			}
+			c.selectedUIDNext = next
 			return validity, nil
 		}
 		if strings.HasPrefix(line, tag+" ") {

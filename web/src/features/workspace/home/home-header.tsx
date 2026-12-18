@@ -19,7 +19,7 @@ import {
 } from "@/features/workspace/components/vellum";
 import { toast } from "@/components/ui/toast";
 import { useDismissable } from "@/hooks/use-dismissable";
-import { markNotesNewIntent } from "@/features/workspace/notes/notes-new-intent";
+import { NewNoteLink } from "../notes/new-note-link";
 import { cn } from "@/lib/utils";
 import { POPOUT_BLOCKED_COMPOSE_KEY, useMailEntry } from "../popout-entry";
 
@@ -114,19 +114,17 @@ export function HomeHeader({
               </Link>
             )}
             {canNewNote && (
-              <Link
-                to="/workspace/notes?new=1"
+              <NewNoteLink
                 role="menuitem"
                 data-testid="quick-action-note"
                 className="flex items-center gap-2 rounded-[var(--um-radius-sm)] px-2.5 py-2 text-[13px] text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 onClick={() => {
-                  markNotesNewIntent();
                   setNewOpen(false);
                 }}
               >
                 <FileText className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
                 {t("workspace.home.quick_new_note")}
-              </Link>
+              </NewNoteLink>
             )}
             <Link
               to="/workspace/calendar?new=1"

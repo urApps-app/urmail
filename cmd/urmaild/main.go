@@ -484,6 +484,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		composeHooks := handlers.NewHTTPPluginHookInvoker(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginsecret.Hook(os.Getenv, nil))
 		handlers.StartStagePolicyRefresh(ctx, composeHooks, &handlers.PGStagePolicySource{Pool: backgroundPool})
 		schedWorker := mailboxschedule.NewWorker(mailboxschedule.Options{
+			Web: &mailboxschedule.WebTransport{
+				IMAP: mailbox.MasterUserDialer{Addr: cfg.IMAPAddr, MasterUser: strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")), MasterSecret: deriveDovecotMasterSecret(secretBox)},
+				SMTP: mailbox.NetSubmitter{Addr: smtpAddr},
+			},
 			DelegatedAllowed: handlers.DelegatedMailAllowed,
 			BeforeSend: func(task context.Context, owner mailbox.Session, msg *mailbox.Outgoing) (bool, bool) {
 				status, _ := handlers.CheckCompose(task, composeHooks, owner, "", msg, true)

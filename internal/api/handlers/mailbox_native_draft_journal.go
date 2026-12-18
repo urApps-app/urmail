@@ -25,6 +25,7 @@ type draftSaveReceipt struct {
 	Digest           string                  `json:"digest"`
 	MessageID        string                  `json:"message_id"`
 	RawDigest        string                  `json:"raw_digest"`
+	PreviousFolder   string                  `json:"previous_folder"`
 	PreviousUID      uint32                  `json:"previous_uid"`
 	PreviousValidity uint32                  `json:"previous_validity"`
 	Result           mailbox.DraftSaveResult `json:"result"`
@@ -110,12 +111,26 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 		authError(c, 503, "IMAP_UNAVAILABLE")
 		return mailbox.DraftSaveResult{}, false
 	}
-	folder, err := client.EnsureDraftsFolder(c.Request.Context())
+	var folder string
+	var err error
+	if req.UID != 0 {
+		folder, err = existingDrafts(c.Request.Context(), client)
+		if errors.Is(err, mailbox.ErrDraftChanged) {
+			authError(c, 409, "DRAFT_CHANGED")
+			return mailbox.DraftSaveResult{}, false
+		}
+	} else {
+		folder, err = client.EnsureDraftsFolder(c.Request.Context())
+	}
 	if err != nil {
 		authError(c, 502, "IMAP_UNAVAILABLE")
 		return mailbox.DraftSaveResult{}, false
 	}
 	if h.Pool == nil && h.SendLedger != nil {
+		if req.UID != 0 {
+			authError(c, 409, "DRAFT_CHANGED")
+			return mailbox.DraftSaveResult{}, false
+		}
 		return h.saveDraftJournalSlice(c, appender, client, session, req, out, folder)
 	}
 	conn, release, ok := h.acquireDraftJournal(c, session, folder, req.UID, req.UIDValidity)
@@ -137,13 +152,11 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 		}
 	}()
 	q := db.Queries(tx)
-	if req.UID != 0 && h.draftSubmissionLocked(c, folder, req.UID, req.UIDValidity, q) {
-		return mailbox.DraftSaveResult{}, false
-	}
 	ctx := platformCtx(c)
 
 	row, err := q.PlatformGetDataImportReceipt(ctx, store.PlatformGetDataImportReceiptParams{TenantID: session.TenantID, MailboxID: session.MailboxID, Kind: "draft_save", IdempotencyKey: key})
 	var receipt draftSaveReceipt
+	deferCleanup := false
 	if err == nil {
 		if json.Unmarshal(row.Payload, &receipt) != nil {
 			authError(c, 503, "DB_ERROR")
@@ -153,8 +166,25 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 			authError(c, 409, "IDEMPOTENCY_CONFLICT")
 			return mailbox.DraftSaveResult{}, false
 		}
+		if receipt.PreviousFolder != "" && receipt.PreviousFolder != folder || receipt.Result.Folder != "" && receipt.Result.Folder != folder {
+			authError(c, 409, "DRAFT_CHANGED")
+			return mailbox.DraftSaveResult{}, false
+		}
 		if row.Status == "done" && !receipt.Result.CleanupPending {
 			return receipt.Result, true
+		}
+		// The original authorized intent can be reconciled after a reload,
+		// even though the new document has no in-memory proof. Without proof
+		// this replay may confirm the new copy but cannot delete its predecessor.
+		if req.UID != 0 {
+			if receipt.PreviousFolder == "" {
+				authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
+				return mailbox.DraftSaveResult{}, false
+			}
+			deferCleanup = c.GetHeader(draftVersionHeader) == ""
+			if !deferCleanup && !h.verifyDraftVersion(c, session, folder, req.UID, req.UIDValidity) {
+				return mailbox.DraftSaveResult{}, false
+			}
 		}
 		result, found, findErr := appender.FindDraftCopy(ctx, folder, receipt.MessageID, receipt.RawDigest)
 		if findErr != nil || !found {
@@ -168,22 +198,27 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 			return mailbox.DraftSaveResult{}, false
 		}
 		if req.UID != 0 {
-			pending, pendingErr := q.PlatformDraftReplacementPending(ctx, store.PlatformDraftReplacementPendingParams{TenantID: session.TenantID, MailboxID: session.MailboxID, PreviousUid: strconv.FormatUint(uint64(req.UID), 10), PreviousValidity: strconv.FormatUint(uint64(req.UIDValidity), 10)})
-			if pendingErr != nil {
-				authError(c, 503, "DB_ERROR")
+			if h.draftSubmissionLocked(c, folder, req.UID, req.UIDValidity, q) || !h.verifyDraftVersion(c, session, folder, req.UID, req.UIDValidity) {
 				return mailbox.DraftSaveResult{}, false
 			}
-			if pending {
-				authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
+			if _, ok := currentDraft(c, q, session, folder, req.UID, req.UIDValidity, false); !ok {
 				return mailbox.DraftSaveResult{}, false
 			}
-			accessor, hasRaw := client.(mailbox.RawMessageAccessor)
-			if !hasRaw {
-				authError(c, 503, "IMAP_UNAVAILABLE")
+			actual, e := existingDrafts(ctx, client)
+			if e != nil && !errors.Is(e, mailbox.ErrDraftChanged) {
+				authError(c, 502, "IMAP_UNAVAILABLE")
 				return mailbox.DraftSaveResult{}, false
 			}
-			_, validity, readErr := accessor.GetRawMessage(ctx, folder, req.UID)
-			if readErr != nil || validity != req.UIDValidity {
+			if e != nil || actual != folder {
+				authError(c, 409, "DRAFT_CHANGED")
+				return mailbox.DraftSaveResult{}, false
+			}
+			exists, readErr := draftSourceExists(ctx, client, folder, req.UID, req.UIDValidity)
+			if readErr != nil {
+				authError(c, 502, "IMAP_UNAVAILABLE")
+				return mailbox.DraftSaveResult{}, false
+			}
+			if !exists {
 				authError(c, 409, "DRAFT_CHANGED")
 				return mailbox.DraftSaveResult{}, false
 			}
@@ -196,7 +231,7 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 		out.MessageID = fmt.Sprintf("<draft.%x@urmail.invalid>", random)
 		raw := []byte(mailbox.BuildDraftMIME(out.From, out))
 		rawSum := sha256.Sum256(raw)
-		receipt = draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
+		receipt = draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousFolder: folder, PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
 		data, _ := json.Marshal(receipt)
 		// Commit intent on the same connection before APPEND. The session lock
 		// remains held, so no second pool connection or lock gap is needed.
@@ -223,11 +258,14 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 		receipt.Result = result
 	}
 	if receipt.PreviousUID != 0 {
-		if receipt.Result.UIDValidity != receipt.PreviousValidity {
+		if receipt.Result.UID <= receipt.PreviousUID || receipt.Result.Folder != folder || receipt.Result.UIDValidity != receipt.PreviousValidity {
 			authError(c, 409, "DRAFT_SAVE_UNCERTAIN")
 			return receipt.Result, false
 		}
-		receipt.Result.CleanupPending = client.DeleteMessages(ctx, folder, []uint32{receipt.PreviousUID}, true) != nil
+		current, checkErr := client.FolderUIDValidity(ctx, folder)
+		role, roleErr := existingDrafts(ctx, client)
+		receipt.Result.CleanupPending = deferCleanup || checkErr != nil || current != receipt.PreviousValidity || roleErr != nil || role != folder || client.DeleteMessages(ctx, folder, []uint32{receipt.PreviousUID}, true) != nil
+		h.RenderCache.InvalidateMessage(session.MailboxID, folder, req.UID, req.UIDValidity)
 	}
 	// Finish independently of the response lifetime after APPEND is known.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

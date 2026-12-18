@@ -344,6 +344,7 @@ func (h *MailboxNativeHandler) saveDraftJournalSlice(c *gin.Context, appender ma
 	}
 	out.MessageID = "<draft." + hex.EncodeToString(random) + "@urmail.invalid>"
 	raw := []byte(mailbox.BuildDraftMIME(out.From, out))
+	out.Raw = raw
 	rawSum := sha256.Sum256(raw)
 	receipt := draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
 

@@ -17,6 +17,8 @@ export interface WorkspaceTask {
   status: TaskStatus;
   priority: TaskPriority;
   due_at?: string | null;
+  due_date?: string;
+  due_timezone?: string;
   position?: number;
   scope_type: TaskScopeType;
   scope_id?: number | null;
@@ -41,6 +43,8 @@ export interface TaskCreateInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   due_at?: string | null;
+  due_date?: string;
+  due_timezone?: string;
   assignee_email?: string | null;
   assignee_mailbox_id?: number | null;
   scope_type?: TaskScopeType;
@@ -57,6 +61,8 @@ export interface TaskFromEmailInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   due_at?: string | null;
+  due_date?: string;
+  due_timezone?: string;
   assignee_email?: string | null;
   scope_type?: TaskScopeType;
   scope_id?: number | null;
@@ -74,6 +80,8 @@ export interface TaskUpdateInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   due_at?: string | null;
+  due_date?: string;
+  due_timezone?: string;
   position?: number;
   assignee_email?: string | null;
   assignee_mailbox_id?: number | null;

@@ -32,7 +32,7 @@ func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
 		HTML:           "<p>original</p>",
 	}
 	sessions := &fakeMailboxSessions{}
-	imap := &fakeIMAPClient{message: msg}
+	imap := &liveGenerationFixture{fakeIMAPClient: &fakeIMAPClient{message: msg}, generation: 42}
 	h := &MailboxNativeHandler{
 		Enabled:     true,
 		Auth:        fakeMailboxAuth{tenantID: 7, mailboxID: 9, address: "alice@example.test", hash: hash},
@@ -102,4 +102,35 @@ func TestGetMessageCacheHitsWithoutUIDValidity(t *testing.T) {
 	if subject != "original render" {
 		t.Fatalf("mobile UA class should reuse canonical cached render, got %q", subject)
 	}
+
+	// A verified read must not use either render-cache shortcut.
+	expected := path + "?uid_validity=42&verify=source"
+	if get(path+"?verify=source", "").Code != 400 {
+		t.Fatal("missing generation accepted")
+	}
+	if get(expected+"&source_scope=another", "").Code != 409 {
+		t.Fatal("foreign source accepted")
+	}
+	imap.message = nil
+	if get(expected, "").Code != 404 {
+		t.Fatal("hot cache resurrected deleted mail")
+	}
+	imap.message = &changed
+	imap.generation = 43
+	changed.UIDValidity = 43
+	if get(expected, "").Code != 409 {
+		t.Fatal("hot cache masked UID generation change")
+	}
+	if got, v := decode(get(path+"?uid_validity=43&verify=source", "")); got != "changed render" || v != 43 {
+		t.Fatal("failed valid live read")
+	}
+}
+
+type liveGenerationFixture struct {
+	*fakeIMAPClient
+	generation uint32
+}
+
+func (f *liveGenerationFixture) FolderUIDValidity(context.Context, string) (uint32, error) {
+	return f.generation, nil
 }

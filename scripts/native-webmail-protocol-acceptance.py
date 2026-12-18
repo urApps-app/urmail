@@ -66,8 +66,10 @@ def main():
               "tls_scope": "self-signed fixture CA explicitly trusted by IMAP test; not public PKI",
               "source_files_sha256": {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
                   for path in sorted([*root.glob("internal/mailbox/*.go"), *root.glob("internal/api/handlers/mailbox_native*.go"),
+                                      root / "internal/api/handlers/mailbox_schedule_review.go",
+                                      root / "internal/api/handlers/mailbox_arrivals.go",
                                       *root.glob("internal/mailboxschedule/*.go"), *root.glob("internal/mailboxsend/*.go"),
-                                      *root.glob("internal/mailauth/*.go"), *root.glob("internal/store/queries/platform_mailbox*.sql"),
+                                      *root.glob("internal/mailauth/*.go"), *root.glob("internal/store/queries_postgres/platform_mailbox*.sql"),
                                       *root.glob("internal/store/platform_mailbox*.sql.go"), *root.glob("migrations/*.sql"),
                                       *root.glob("internal/mail/frombind/*.go"),
                                       *root.glob("internal/mail/frommilter/*.go"), *root.glob("internal/api/middleware/*.go"),
@@ -97,7 +99,8 @@ chown -R 2000:2000 "$root/mail"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=runtime.example.test -addext subjectAltName=DNS:runtime.example.test -keyout "$root/key.pem" -out "$root/cert.pem" >/dev/null 2>&1
 chmod 0600 "$root/key.pem"
 printf '%s\n' 'alice@example.test:{PLAIN}isolated-fixture-password' 'bob@example.test:{PLAIN}isolated-fixture-password' 'hidden@example.test:{PLAIN}isolated-fixture-password' > "$root/users"
-chmod 0644 "$root/users"
+printf '%s\n' 'urmail-master:{PLAIN}isolated-master-only' > "$root/master-users"
+chmod 0644 "$root/users" "$root/master-users"
 cat > "$root/dovecot.conf" <<'CONF'
 protocols = imap lmtp
 listen = 127.0.0.1
@@ -114,6 +117,12 @@ mail_location = maildir:~/Maildir
 mail_uid = 2000
 mail_gid = 2000
 first_valid_uid = 2000
+auth_master_user_separator = *
+passdb {
+ driver = passwd-file
+ args = username_format=%u /tmp/native-mail-runtime/master-users
+ master = yes
+}
 passdb {
  driver = passwd-file
  args = username_format=%u /tmp/native-mail-runtime/users

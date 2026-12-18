@@ -648,3 +648,36 @@ it("hides write controls when backup:manage permission is absent", async () => {
     state.permissions = new Set(["backup:manage"]);
   }
 });
+
+it("exposes an accessible, redacted reason for failed runs", async () => {
+  state.getStatus = () => ({
+    ...baseStatus(),
+    runs: [
+      {
+        id: 321,
+        state: "failed",
+        scope: "all",
+        started_at: "2026-12-17T00:00:00Z",
+        error: "private@example.test/hidden?key=unsafe",
+      },
+    ],
+  });
+  const view = await setup();
+  const trigger = view.getByRole("button", {
+    name: "console.backup.show_reason",
+  });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(view.container.textContent).not.toContain("unsafe");
+  const detail = document.getElementById(
+    trigger.getAttribute("aria-controls")!,
+  );
+  expect(detail?.hidden).toBe(false);
+  expect(detail?.textContent).toContain("321");
+  expect(detail?.textContent).toContain("console.backup.failure_other");
+  fireEvent.click(trigger);
+  expect(detail?.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+});

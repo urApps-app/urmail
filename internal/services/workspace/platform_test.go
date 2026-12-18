@@ -90,6 +90,7 @@ func TestWorkspaceMemberNotificationsPG(t *testing.T) {
 	access.disabled["tasks"] = false
 	exerciseNotificationQueue(t, s)
 	exerciseCoreNotificationEvents(t, s)
+	exerciseReadAll(t, s, access)
 
 }
 
@@ -353,5 +354,72 @@ func TestWorkspaceTelegramExplicitPreferenceMigrationPG(t *testing.T) {
 	err = pool.QueryRow(ctx, `SELECT count(*) FROM integration.plugin_kv`).Scan(&count)
 	if err != nil || count != 6 {
 		t.Fatalf("rollback v4 data: %d %v", count, err)
+	}
+}
+
+func exerciseReadAll(t *testing.T, s Notifications, access platformAccess) {
+	t.Helper()
+	ctx := t.Context()
+	event := NewNotification{SourceApp: "core:security", TypeID: "security.alert", TitleKey: "alert"}
+	const first = "72516f53-3b87-43af-b8ea-8ac27a66c941"
+	const second = "34a299ba-a617-41e1-96d8-2c01ad75e076"
+	late, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = late.Rollback(ctx) }()
+	if _, err = late.Exec(ctx, `INSERT INTO workspace.notifications(tenant_id,mailbox_id,source_app,type_id,event_key,title_key,inapp) VALUES(1,2,'core:security','security.alert','read-all-late','alert',true)`); err != nil {
+		t.Fatal(err)
+	}
+	var through int64
+	for i := range 36 {
+		event.EventKey = fmt.Sprintf("read-all-%d", i)
+		id, err := s.Create(ctx, 1, 2, event)
+		if err != nil || id == 0 {
+			t.Fatalf("create %d: %v", i, err)
+		}
+		if i == 34 {
+			through = id
+		}
+	}
+	access.disabled["mail"] = true
+	initial, err := s.MarkAllRead(ctx, 1, 2, through, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access.disabled["mail"] = false
+	count := func() int {
+		var n int
+		if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM workspace.notifications WHERE tenant_id=1 AND mailbox_id=2 AND event_key LIKE 'read-all-%' AND read_at IS NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n, err := s.MarkAllRead(ctx, 1, 2, through, first); err != nil || n != initial {
+		t.Fatalf("replay after grant: %d %v", n, err)
+	}
+	if count() != 36 {
+		t.Fatal("read inaccessible notifications")
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE workspace.notifications SET source_app='core:tasks',type_id='task.assigned',params='{"resource_id":"broken"}' WHERE tenant_id=1 AND mailbox_id=2 AND event_key='read-all-17' `); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkAllRead(ctx, 1, 2, through, second); err == nil || count() != 36 {
+		t.Fatalf("partial read: %v", err)
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE workspace.notifications SET source_app='core:security',type_id='security.alert',params='{}' WHERE tenant_id=1 AND mailbox_id=2 AND event_key='read-all-17' `); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.MarkAllRead(ctx, 1, 2, through, second); err != nil || n < 35 || count() != 1 {
+		t.Fatalf("read %d: %v", n, err)
+	}
+	if err = late.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.MarkAllRead(ctx, 1, 2, through+1, second); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("reused operation changed horizon: %v", err)
+	}
+	if n, err := s.MarkAllRead(ctx, 1, 2, through, second); err != nil || n < 35 || count() != 2 {
+		t.Fatalf("replay %d: %v", n, err)
 	}
 }

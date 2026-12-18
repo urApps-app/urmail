@@ -42,6 +42,7 @@ interface DataTableProps<TData> {
   pagination?: DataTablePagination;
   enableRowSelection?: boolean;
   rowSelection?: RowSelectionState;
+  selectedRecords?: TData[];
   onRowSelectionChange?: (next: RowSelectionState) => void;
   bulkActions?: (selectedRows: TData[], clear: () => void) => ReactNode;
   onRowClick?: (row: TData) => void;
@@ -61,6 +62,7 @@ export function DataTable<TData>({
   pagination,
   enableRowSelection = false,
   rowSelection = {},
+  selectedRecords,
   onRowSelectionChange,
   bulkActions,
   onRowClick,
@@ -119,9 +121,9 @@ export function DataTable<TData>({
     manualPagination: true,
   });
 
-  const selectedRows = table
-    .getSelectedRowModel()
-    .rows.map((row) => row.original);
+  const selectedRows =
+    selectedRecords ??
+    table.getSelectedRowModel().rows.map((row) => row.original);
 
   const totalPages = pagination
     ? Math.max(

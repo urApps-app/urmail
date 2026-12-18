@@ -63,6 +63,8 @@ type taskWriteFields struct {
 	Status            *string `json:"status"`
 	Priority          *string `json:"priority"`
 	DueAt             *string `json:"due_at"`
+	DueDate           *string `json:"due_date"`
+	DueTimezone       *string `json:"due_timezone"`
 	AssigneeMailboxID *int64  `json:"assignee_mailbox_id"`
 }
 
@@ -199,7 +201,7 @@ func createTaskFrom(ctx context.Context, a *API, s *subject, f taskWriteFields, 
 	}
 	in := workspace.CreateTaskInput{
 		TenantID: s.caller.TenantID, CreatorMailboxID: s.viewer, AssigneeMailboxID: f.AssigneeMailboxID,
-		DueAt: due, ScopeType: scopeType, ScopeID: scopeID,
+		DueAt: due, DueDate: f.DueDate, DueTimezone: f.DueTimezone, ScopeType: scopeType, ScopeID: scopeID,
 	}
 	if f.Title != nil {
 		in.Title = *f.Title
@@ -248,7 +250,7 @@ func execTasksUpdate(ctx context.Context, a *API, s *subject, raw json.RawMessag
 	}
 	t, err := a.d.Workspace.UpdateTask(ctx, s.caller.TenantID, s.viewer, in.ID, workspace.UpdateTaskInput{
 		Title: in.Title, Description: in.Description, Status: in.Status, Priority: in.Priority,
-		DueAt: due, ClearDueAt: in.ClearDueAt, AssigneeMailboxID: in.AssigneeMailboxID, ClearAssignee: in.ClearAssignee,
+		DueAt: due, DueDate: in.DueDate, DueTimezone: in.DueTimezone, ClearDueAt: in.ClearDueAt, AssigneeMailboxID: in.AssigneeMailboxID, ClearAssignee: in.ClearAssignee,
 	})
 	if err != nil {
 		return nil, resourceRef{}, err

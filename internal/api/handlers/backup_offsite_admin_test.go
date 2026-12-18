@@ -277,3 +277,18 @@ func TestEnvOffsiteBackupStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestBackupRunReasonOnlyReturnsKnownCodes(t *testing.T) {
+	for raw, want := range map[string]string{
+		"": "other", "unknown://user:secret@host/path?token=fixture": "other",
+		"connection refused: hidden-host": "network", "permission denied /tmp/secret": "denied",
+		"timeout " + offsiteTestSecret: "timeout", "no space left on device: /tmp/secret": "storage",
+	} {
+		if got := backupRunReason("failed", raw); got != want {
+			t.Errorf("reason=%q, want %q", got, want)
+		}
+	}
+	if backupRunReason("success", "") != "" {
+		t.Fatal("success should not show a warning")
+	}
+}

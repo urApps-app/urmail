@@ -17,6 +17,7 @@ func TestMailTransferDurableReplayAndUnknownPG(t *testing.T) {
 	vault := mailbox.NewMemoryVault()
 	vault.Put("token", "password") //nolint:staticcheck // test adapter seeding, Put exists for this
 	h := &MailboxNativeHandler{Enabled: true, Pool: fixture.pool, Auth: fakeMailboxAuth{}, Sessions: &fakeMailboxSessions{}, Vault: vault, Dialer: &fakeDialer{wantAddress: fixture.principal.Address, client: f}}
+	source, proof := "INBOX", ""
 	request := func(action, key, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		// Recreate the router and handler wrapper for every retry.
@@ -28,9 +29,10 @@ func TestMailTransferDurableReplayAndUnknownPG(t *testing.T) {
 		router.POST("/folders/:name/messages/copy", h.CopyMessages)
 		router.POST("/folders/:name/messages/trash", h.TrashMessages)
 		router.POST("/folders/:name/messages/restore", h.RestoreMessages)
-		r := httptest.NewRequestWithContext(t.Context(), "POST", "/folders/INBOX/messages/"+action, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/folders/"+source+"/messages/"+action, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", key)
+		r.Header.Set(draftVersionHeader, proof)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != status {
@@ -55,5 +57,29 @@ func TestMailTransferDurableReplayAndUnknownPG(t *testing.T) {
 	stale := request("trash", "stale-generation-refused", `{"uids":[1],"uid_validity":8}`, 409)
 	if !strings.Contains(stale.Body.String(), "DRAFT_CHANGED") || f.mutations != 2 {
 		t.Fatal("stale generation changed mailbox")
+	}
+
+	h.Secrets = testDraftSecrets(t)
+	source = "Drafts"
+	f.folders = append(f.folders, mailbox.Folder{Name: source, Flags: []string{`\Drafts`}})
+	const discard = `{"uids":[1],"uid_validity":9,"draft_edit":true}`
+	request("trash", "discard-proof-missing", discard, 409)
+	session := mailbox.Session{TenantID: fixture.principal.TenantID, MailboxID: fixture.principal.MailboxID}
+	proof, _ = h.Secrets.EncryptString(draftVersionValue(session, source, 1, 9))
+	f.folders[3].Flags = nil
+	f.folders = append(f.folders, mailbox.Folder{Name: "Replacement", Flags: []string{`\Drafts`}})
+	request("trash", "discard-former-folder", discard, 409)
+	source = "Replacement"
+	request("trash", "discard-other-folder", discard, 409)
+	if f.mutations != 2 {
+		t.Fatal("composer moved a draft without verifying its original folder and version")
+	}
+	source = "Drafts"
+	f.folders = f.folders[:4]
+	f.folders[3].Flags = []string{`\Drafts`}
+	request("trash", "discard-verified-draft", discard, 200)
+	request("trash", "discard-verified-draft", discard, 200)
+	if f.mutations != 3 {
+		t.Fatal("verified discard must move exactly one draft")
 	}
 }

@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -378,7 +379,8 @@ export function PluginSchemaSettings({
   const [formValues, setFormValues] = useState<Record<string, unknown>>(() => ({
     ...defaults,
   }));
-  const [dirty, setDirty] = useState(false);
+  const [baseline, setBaseline] = useState(formValues);
+  const dirty = JSON.stringify(baseline) !== JSON.stringify(formValues);
   const [consentRequest, setConsentRequest] =
     useState<PluginConsentRequest | null>(null);
   const [actionResult, setActionResult] = useState<ActionResultState | null>(
@@ -457,12 +459,13 @@ export function PluginSchemaSettings({
 
   useEffect(() => {
     if (settingsQuery.data) {
-      setFormValues({
-        ...defaults,
-        ...settingsQuery.data,
-      });
-      setDirty(false);
+      const next = { ...defaults, ...settingsQuery.data };
+      // A background refresh must never replace edits in progress.
+      setFormValues((current) => (current === baseline ? next : current));
+      setBaseline((current) => (current === formValues ? next : current));
     }
+    // Only a new server snapshot may reinitialize the editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsQuery.data, defaults]);
 
   const aiCloudConsentField = useMemo(() => {
@@ -495,13 +498,14 @@ export function PluginSchemaSettings({
     },
     onSuccess: (res, submittedValues) => {
       const unwrapped = unwrapSettingsPayload(res, props);
-      if (Object.keys(unwrapped).length > 0) {
-        setFormValues({
-          ...defaults,
-          ...unwrapped,
-        });
-      }
-      setDirty(false);
+      const next =
+        Object.keys(unwrapped).length > 0
+          ? { ...defaults, ...unwrapped }
+          : submittedValues;
+      setBaseline(next);
+      setFormValues((current) =>
+        current === submittedValues ? next : current,
+      );
       invalidateSettingsAndStatus();
       dispatchPluginStateChanged(pluginId);
       if (
@@ -546,6 +550,14 @@ export function PluginSchemaSettings({
       );
     },
   });
+  useUnsavedChanges(
+    !!dirty || saveMutation.isPending,
+    t(
+      saveMutation.isPending
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
 
   const executeAction = useCallback(
     async (action: SchemaActionDef) => {
@@ -813,7 +825,6 @@ export function PluginSchemaSettings({
               disabled={Boolean(prop.readOnly)}
               onCheckedChange={(checked) => {
                 setFormValues((prev) => ({ ...prev, [key]: checked }));
-                setDirty(true);
               }}
               data-testid={`plugin-schema-field-${key}`}
             />
@@ -849,7 +860,6 @@ export function PluginSchemaSettings({
                 ...prev,
                 [key]: fromSelectValue(next),
               }));
-              setDirty(true);
             }}
           >
             <SelectTrigger
@@ -928,7 +938,6 @@ export function PluginSchemaSettings({
               parsed = raw === "" ? undefined : Number(raw);
             }
             setFormValues((prev) => ({ ...prev, [key]: parsed }));
-            setDirty(true);
           }}
           data-testid={`plugin-schema-field-${key}`}
           className={wsInput}

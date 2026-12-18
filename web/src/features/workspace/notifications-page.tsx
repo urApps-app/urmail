@@ -218,21 +218,37 @@ export function NotificationsPage() {
       ]),
   });
 
+  const latestUnread = useQuery({
+    queryKey: ["workspace", "notification-unread", scope],
+    queryFn: ({ signal }) =>
+      mailboxRequest<{ items: { id: number }[] }>(
+        base + "?unread=true&limit=1",
+        { signal },
+      ),
+    enabled: !prefs,
+    staleTime: 30_000,
+  });
   const markAll = useMutation({
-    mutationFn: async (ids: number[]) => {
-      await Promise.all(
-        ids.map((id) =>
-          mailboxRequest(base + `/${id}/read`, { method: "PATCH" }),
-        ),
-      );
-    },
-    onSuccess: () =>
+    mutationFn: ({
+      through,
+      operation,
+    }: {
+      through: number;
+      mailbox: string;
+      operation: string;
+    }) =>
+      mailboxRequest(base + "/read-all", {
+        method: "PATCH",
+        body: { through_id: through, operation_id: operation },
+      }),
+    retry: false,
+    onSettled: (_data, _error, { mailbox }) =>
       Promise.all([
         client.invalidateQueries({
-          queryKey: ["workspace", "notification-feed", scope],
+          queryKey: ["workspace", "notification-feed", mailbox],
         }),
         client.invalidateQueries({
-          queryKey: ["workspace", "notification-unread", scope],
+          queryKey: ["workspace", "notification-unread", mailbox],
         }),
       ]),
   });
@@ -277,6 +293,8 @@ export function NotificationsPage() {
     () => items.filter((item) => !item.read_unix),
     [items],
   );
+  const latestID = latestUnread.data?.items?.[0]?.id ?? 0;
+  const horizon = items.reduce((max, item) => Math.max(max, item.id), latestID);
   const error =
     (prefs ? preferences.error : inbox.error) ||
     mark.error ||
@@ -320,7 +338,7 @@ export function NotificationsPage() {
                   {t("workspace.notifications.only_unread")}
                 </label>
               </div>
-              {unreadItems.length > 0 && (
+              {(unreadItems.length > 0 || latestID > 0) && (
                 <Button
                   type="button"
                   variant="outline"
@@ -328,7 +346,11 @@ export function NotificationsPage() {
                   className={wsBtnSecondarySm}
                   disabled={markAll.isPending || mark.isPending}
                   onClick={() =>
-                    markAll.mutate(unreadItems.map((item) => item.id))
+                    markAll.mutate({
+                      through: horizon,
+                      mailbox: scope,
+                      operation: crypto.randomUUID(),
+                    })
                   }
                   data-testid="notifications-mark-all-read"
                 >

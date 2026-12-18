@@ -16,6 +16,7 @@ import (
 const identityMarker = "\x00urmail-scheduled-identity-v1\x00"
 
 type scheduledCredential struct {
+	Grant    *WebGrant
 	Password string
 	Identity mailbox.DeliveryIdentity
 }
@@ -36,6 +37,13 @@ func openCredential(box SecretBox, sealed string) (scheduledCredential, error) {
 	plain, err := box.DecryptString(sealed)
 	if err != nil {
 		return scheduledCredential{}, err
+	}
+	if raw, ok := strings.CutPrefix(plain, webMarker); ok {
+		var grant WebGrant
+		if err = json.Unmarshal([]byte(raw), &grant); err != nil {
+			return scheduledCredential{}, err
+		}
+		return scheduledCredential{Identity: grant.Identity, Grant: &grant}, nil
 	}
 	body, ok := strings.CutPrefix(plain, identityMarker)
 	if !ok {

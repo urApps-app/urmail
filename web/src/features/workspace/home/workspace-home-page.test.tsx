@@ -330,12 +330,14 @@ describe("WorkspaceHomePage", () => {
       expect(firstMail.textContent).toContain("Bob");
       expect(firstMail.textContent).not.toContain("<bob@acme.test>");
       expect(firstMail.getAttribute("href")).toBe(
-        "/workspace/popout/read?folder=INBOX&uid=101",
+        "/workspace/popout/read?folder=INBOX&uid=101&uid_validity=7",
       );
 
       fireEvent.click(firstMail);
       expect(window.open).toHaveBeenCalledWith(
-        expect.stringContaining("/workspace/popout/read?folder=INBOX&uid=101"),
+        expect.stringContaining(
+          "/workspace/popout/read?folder=INBOX&uid=101&uid_validity=7",
+        ),
         "urmail-mail-popout-read",
         expect.stringContaining("width=1024"),
       );

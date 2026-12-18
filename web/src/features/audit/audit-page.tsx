@@ -65,6 +65,71 @@ const ADVANCED_FILTER_KEYS: (keyof typeof emptyFilters)[] = [
   "to",
 ];
 
+function AuditResult({ detail }: { detail: AuditLog["detail"] }) {
+  const { t } = useTranslation();
+  const outcome = detail?.outcome;
+  const label = () => {
+    switch (outcome) {
+      case "queued":
+        return t("page.audit.outcome_queued");
+      case "rescheduled":
+        return t("page.audit.outcome_rescheduled");
+      case "cancelled":
+        return t("page.audit.outcome_cancelled");
+      case "reconfirmed":
+        return t("page.audit.outcome_reconfirmed");
+      case "acknowledged":
+        return t("page.audit.outcome_acknowledged");
+      case "held":
+        return t("page.audit.outcome_held");
+      case "review_required":
+        return t("page.audit.outcome_review_required");
+      case "retrying":
+        return t("page.audit.outcome_retrying");
+      case "stopped":
+        return t("page.audit.outcome_stopped");
+      case "delivery_uncertain":
+        return t("page.audit.outcome_delivery_uncertain");
+      case "accepted_copy_pending":
+        return t("page.audit.outcome_accepted_copy_pending");
+      case "copy_saved":
+        return t("page.audit.outcome_copy_saved");
+      case "copy_repaired":
+        return t("page.audit.outcome_copy_repaired");
+      case "copy_held":
+        return t("page.audit.outcome_copy_held");
+      case "needs_review":
+        return t("page.audit.outcome_needs_review");
+      case "failed":
+        return t("page.audit.outcome_failed");
+      case "succeeded":
+        return t("page.audit.outcome_succeeded");
+      default:
+        return outcome || t("page.audit.outcome_unknown");
+    }
+  };
+  const variant =
+    outcome === "succeeded" ||
+    outcome === "copy_saved" ||
+    outcome === "copy_repaired"
+      ? "success"
+      : outcome === "failed" ||
+          outcome === "stopped" ||
+          outcome === "delivery_uncertain" ||
+          outcome === "needs_review"
+        ? "destructive"
+        : "secondary";
+  return (
+    <Badge
+      variant={variant}
+      className="max-w-full whitespace-normal break-words text-left"
+    >
+      {label()}
+      {detail?.status ? " " + detail.status : ""}
+    </Badge>
+  );
+}
+
 export function AuditPage() {
   const { t, i18n } = useTranslation();
   const isZh = (i18n?.language ?? "zh-CN").toLowerCase().startsWith("zh");
@@ -195,25 +260,7 @@ export function AuditPage() {
     {
       id: "outcome",
       header: t("page.dashboard.status", { defaultValue: "结果" }),
-      cell: ({ row }) => {
-        const outcome = row.original.detail?.outcome;
-        return (
-          <Badge
-            variant={
-              outcome === "succeeded"
-                ? "success"
-                : outcome === "failed"
-                  ? "destructive"
-                  : "secondary"
-            }
-          >
-            {outcome
-              ? t(`page.audit.outcome_${outcome}`, { defaultValue: outcome })
-              : t("page.audit.outcome_unknown")}{" "}
-            {row.original.detail?.status ?? ""}
-          </Badge>
-        );
-      },
+      cell: ({ row }) => <AuditResult detail={row.original.detail} />,
     },
     {
       id: "actor",
@@ -251,6 +298,7 @@ export function AuditPage() {
             size="sm"
             variant="ghost"
             className="h-8 w-8 p-0 console-press"
+            id={`audit-view-${row.original.id}`}
             aria-label={t("action.view", { defaultValue: "详情" })}
             onClick={(e) => {
               e.stopPropagation();
@@ -263,8 +311,6 @@ export function AuditPage() {
       ),
     },
   ];
-
-  const selectedOutcome = selectedLog?.detail?.outcome;
 
   return (
     <div className="space-y-6 console-view-enter">
@@ -499,22 +545,7 @@ export function AuditPage() {
                   {t("page.dashboard.status", { defaultValue: "结果" })}
                 </dt>
                 <dd>
-                  <Badge
-                    variant={
-                      selectedOutcome === "succeeded"
-                        ? "success"
-                        : selectedOutcome === "failed"
-                          ? "destructive"
-                          : "secondary"
-                    }
-                  >
-                    {selectedOutcome
-                      ? t(`page.audit.outcome_${selectedOutcome}`, {
-                          defaultValue: selectedOutcome,
-                        })
-                      : t("page.audit.outcome_unknown")}{" "}
-                    {selectedLog.detail?.status ?? ""}
-                  </Badge>
+                  <AuditResult detail={selectedLog.detail} />
                 </dd>
               </div>
               <div className="space-y-1">

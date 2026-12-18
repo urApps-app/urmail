@@ -221,7 +221,7 @@ export function CalendarSidebar({
                 type="button"
                 size="icon"
                 variant="ghost"
-                aria-label={t("page.webmail.prev_page")}
+                aria-label={t("workspace.calendar.mini_prev")}
                 onClick={() => setMiniMonth((m) => addMonthsLocal(m, -1))}
                 className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
@@ -231,7 +231,7 @@ export function CalendarSidebar({
                 type="button"
                 size="icon"
                 variant="ghost"
-                aria-label={t("page.webmail.next_page")}
+                aria-label={t("workspace.calendar.mini_next")}
                 onClick={() => setMiniMonth((m) => addMonthsLocal(m, 1))}
                 className="ws-press h-6 w-6 rounded-[var(--um-radius-sm)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >

@@ -118,6 +118,7 @@ export interface MailReadSurfaceProps {
   folder: string;
   uid: number;
   uidValidity?: number;
+  sourceScope?: string;
   /** A real browser window (`window=1`): the reader fills the tab. */
   windowMode?: boolean;
   /** Overlay: fill the host dialog and never touch history or windows. */
@@ -134,6 +135,7 @@ export function MailReadSurface({
   folder,
   uid,
   uidValidity,
+  sourceScope,
   windowMode = false,
   embedded = false,
   onClose,
@@ -141,7 +143,15 @@ export function MailReadSurface({
 }: MailReadSurfaceProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const valid = Boolean(folder) && Number.isSafeInteger(uid) && uid > 0;
+  const valid =
+    Boolean(folder) &&
+    Number.isSafeInteger(uid) &&
+    uid > 0 &&
+    uid <= 0xffffffff &&
+    Number.isSafeInteger(uidValidity) &&
+    !!uidValidity &&
+    uidValidity > 0 &&
+    uidValidity <= 0xffffffff;
 
   const [message, setMessage] = useState<MessageDetail | null>(null);
   const [loading, setLoading] = useState(valid);
@@ -164,10 +174,21 @@ export function MailReadSurface({
     setLoading(true);
     setError(null);
     setMessage(null);
-    getMessage(folder, uid, { uidValidity, loadImages: "auto" })
+    const controller = new AbortController();
+    getMessage(folder, uid, {
+      uidValidity,
+      loadImages: "auto",
+      verify: "source",
+      sourceScope,
+      signal: controller.signal,
+    })
       .then((msg) => {
         if (!active) return;
-        if (msg.uid !== uid) {
+        if (
+          msg.uid !== uid ||
+          msg.uid_validity !== uidValidity ||
+          (msg.folder_enc && msg.folder_enc !== folder)
+        ) {
           setMessage(null);
           setError(new Error("MESSAGE_NOT_FOUND"));
           return;
@@ -184,8 +205,9 @@ export function MailReadSurface({
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [attempt, folder, uid, uidValidity, valid]);
+  }, [attempt, folder, uid, uidValidity, valid, sourceScope]);
 
   const openReply = (mode: MailReplyMode) => {
     if (!message) return;
@@ -267,6 +289,14 @@ export function MailReadSurface({
       data-embedded={embedded ? "true" : "false"}
       className={`flex ${rootClass} flex-col bg-[var(--um-surface)] text-[var(--um-ink)]`}
     >
+      {!valid && (
+        <div role="alert" className="p-4">
+          {t("webmail_next.source_reselect")}{" "}
+          <button type="button" onClick={onClose}>
+            {t("common.close")}
+          </button>
+        </div>
+      )}
       {replyError ? (
         <p
           role="alert"
@@ -276,20 +306,22 @@ export function MailReadSurface({
           {replyError}
         </p>
       ) : null}
-      <WebmailReadingPane
-        message={message}
-        folderEnc={folder}
-        isLoading={loading}
-        isError={Boolean(error)}
-        loadError={error}
-        onRetry={() => setAttempt((n) => n + 1)}
-        onReply={() => openReply("reply")}
-        onReplyAll={() => openReply("reply-all")}
-        onForward={() => openReply("forward")}
-        // Window mode closes the tab, the in-app route pops history, and the
-        // overlay closes its dialog; all three land back where reading began.
-        onBack={onClose}
-      />
+      {valid && (
+        <WebmailReadingPane
+          message={message}
+          folderEnc={folder}
+          isLoading={loading}
+          isError={Boolean(error)}
+          loadError={error}
+          onRetry={() => setAttempt((n) => n + 1)}
+          onReply={() => openReply("reply")}
+          onReplyAll={() => openReply("reply-all")}
+          onForward={() => openReply("forward")}
+          // Window mode closes the tab, the in-app route pops history, and the
+          // overlay closes its dialog; all three land back where reading began.
+          onBack={onClose}
+        />
+      )}
     </div>
   );
 }
@@ -308,6 +340,7 @@ export function MailPopoutRead() {
       folder={folder}
       uid={uid}
       uidValidity={uidValidity}
+      sourceScope={params.get("source_scope") || undefined}
       windowMode={windowMode}
       // Window mode closes the tab; in-app pops history back to the source.
       onClose={() => closeMailPopout(navigate, { windowMode })}

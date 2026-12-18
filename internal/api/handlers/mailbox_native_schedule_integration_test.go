@@ -63,12 +63,17 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	a.Use(middleware.RequireMailboxAuth(sessions))
 	a.POST("/scheduled-sends", h.CreateScheduledSend)
 	a.GET("/scheduled-sends", h.ListScheduledSends)
+	a.POST("/scheduled-sends/:id/review", h.ReviewScheduledSend)
 	a.DELETE("/scheduled-sends/:id", h.CancelScheduledSend)
 	a.POST("/scheduled-sends/:id/repair-sent-copy", h.RepairScheduledSentCopy)
+	proof, _ := h.Secrets.EncryptString(draftVersionValue(mailbox.Session{TenantID: tenant, MailboxID: mailboxID}, "Drafts", 42, 9))
 	request := func(method, path, key string, body []byte) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
+		if key != "missing-version-0001" {
+			req.Header.Set(draftVersionHeader, proof)
+		}
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
 		}
@@ -80,6 +85,9 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	body := []byte(fmt.Sprintf(`{"draft_uid":42,"draft_uidvalidity":9,"send_at":%q}`, sendAt))
 	if w := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", "", body); w.Code != http.StatusBadRequest {
 		t.Fatalf("missing key %d", w.Code)
+	}
+	if w := request(http.MethodPost, "/api/v1/mailbox/scheduled-sends", "missing-version-0001", body); w.Code != 409 {
+		t.Fatalf("missing draft proof: %d", w.Code)
 	}
 	key := "schedule-request-0001"
 	var wg sync.WaitGroup
@@ -209,6 +217,104 @@ func TestScheduleHTTPIdempotencyCancellationAndIsolation(t *testing.T) {
 	if w = request(http.MethodPost, repairPath, "", nil); w.Code != 200 {
 		t.Fatalf("completed repair replay %d", w.Code)
 	}
+	// Production web scheduling must work without a vault or a reusable password.
+	h.WebScheduleGrants = true
+	h.Vault = mailbox.NewMemoryVault()
+	imap, _ := scheduleHTTPDialer{}.Dial(ctx, "", "")
+	imap.(*fakeIMAPClient).message.UID = 43
+	proof, _ = h.Secrets.EncryptString(draftVersionValue(sessions.byHash[hash], "Drafts", 43, 9))
+	body = bytes.Replace(body, []byte("42,"), []byte("43,"), 1)
+	h.MasterDialer = &fakeMasterDialer{client: imap}
+	h.SelfSettings = StoreMailboxSelfSettings{Pool: p}
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		if _, e := p.Exec(ctx, sql, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	login := func() {
+		mustExec(`INSERT INTO mailbox_sessions(token_hash, tenant_id,mailbox_id,password_version,expires_at)
+ SELECT $1,tenant_id,id,md5(password_hash),now()+interval '1 hour' FROM mailboxes WHERE id=$2
+ ON CONFLICT(token_hash) DO UPDATE SET password_version=excluded.password_version, revoked_at=NULL`, hash, mailboxID)
+	}
+	login()
+	webKey := "http-master-grant-0001"
+	const endpoint = "/api/v1/mailbox/scheduled-sends"
+	w = request(http.MethodPost, endpoint, webKey, body)
+	if w.Code != 200 {
+		t.Fatalf("web queue %d %s", w.Code, w.Body.String())
+	}
+	var webID int64
+	if err = p.QueryRow(ctx, "SELECT id FROM mailbox_scheduled_sends WHERE idempotency_key=$1", webKey).Scan(&webID); err != nil {
+		t.Fatal(err)
+	}
+	requireState := func(state string) {
+		t.Helper()
+		var got string
+		if e := p.QueryRow(ctx, "SELECT status FROM mailbox_scheduled_sends WHERE id=$1", webID).Scan(&got); e != nil || got != state {
+			t.Fatalf("expected %s got %s %v", state, got, e)
+		}
+	}
+	mustExec("UPDATE mailbox_sessions SET revoked_at=now() WHERE token_hash=$1", hash)
+	requireState("pending")
+	mustExec("UPDATE mailboxes SET password_hash='changed' WHERE id=$1", mailboxID)
+	requireState("review")
+	login()
+	reviewPath := endpoint + "/" + strconv.FormatInt(webID, 10) + "/review"
+	preview := func() string {
+		t.Helper()
+		r := request(http.MethodPost, reviewPath, "", []byte("{}"))
+		var view struct {
+			Proof string `json:"proof"`
+		}
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &view) != nil || view.Proof == "" {
+			t.Fatalf("preview %d %s", r.Code, r.Body.String())
+		}
+		return view.Proof
+	}
+	confirm := func(proof, when string, want int) {
+		t.Helper()
+		w := request(http.MethodPost, reviewPath, "", []byte(fmt.Sprintf(`{"confirm":true,"proof":%q,"send_at":%q}`, proof, when)))
+		if w.Code != want {
+			t.Fatalf("confirm %d %s", w.Code, w.Body.String())
+		}
+	}
+	ticket := preview()
+	confirm(ticket, time.Now().UTC().Format(time.RFC3339), 400)
+	mustExec("UPDATE mailboxes SET mfa_enabled=true WHERE id=$1", mailboxID)
+	confirm(ticket, sendAt, 409)
+	login()
+	ticket = preview()
+	confirm(ticket, sendAt, 200)
+	requireState("pending")
+	confirm(ticket, sendAt, 409)
+	// A slow policy check can overlap removal of an authorized alias.
+	mustExec("UPDATE domains SET provisioning_state='ready' WHERE id=$1", domain)
+	mustExec("INSERT INTO mailbox_aliases(tenant_id,domain_id,local_part,target,kind,active,sender_logins) VALUES($1,$2,'team',$3,'alias',true,ARRAY[$3]::text[])", tenant, domain, sessions.byHash[hash].Address)
+	mustExec("UPDATE mailbox_scheduled_sends SET next_attempt_at=now() WHERE id=$1", webID)
+	preparing, e := q.PlatformClaimMailboxScheduledSend(ctx)
+	if e != nil || preparing.ID != webID {
+		t.Fatal("missing web claim", e)
+	}
+	mustExec("UPDATE mailbox_aliases SET active=false WHERE domain_id=$1", domain)
+	params := store.PlatformBeginMailboxScheduledSendSubmissionParams{ID: webID, ClaimToken: preparing.ClaimToken, WebGrant: true, WebSender: "team@schedule.example.test", RawSecret: "enc:fixture-only"}
+	if _, e = q.PlatformBeginMailboxScheduledSendSubmission(ctx, params); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("revoked alias bypassed submission check", e)
+	}
+	params.WebSender = sessions.byHash[hash].Address
+	if _, e = q.PlatformBeginMailboxScheduledSendSubmission(ctx, params); e != nil {
+		t.Fatal("owner submission", e)
+	}
+	mustExec("UPDATE mailboxes SET mfa_enabled=false WHERE id=$1", mailboxID)
+	requireState("submitting")
+	if _, e = q.PlatformRequeueMailboxScheduledSend(ctx, store.PlatformRequeueMailboxScheduledSendParams{ID: webID, ClaimToken: preparing.ClaimToken, ExpectedStatus: "submitting", NextAttemptAt: time.Now().UnixMicro()}); e != nil {
+		t.Fatal(e)
+	}
+	requireState("review")
+	if w = request(http.MethodDelete, endpoint+"/"+strconv.FormatInt(webID, 10), "", nil); w.Code != 200 {
+		t.Fatalf("cancel review %d %s", w.Code, w.Body.String())
+	}
+	requireState(canceledScheduleStatus)
 	// Mailbox authentication still requires exact tenant/mailbox scope.
 	sessions.byHash[hash] = mailbox.Session{TokenHash: hash, TenantID: tenant + 1, MailboxID: mailboxID, Address: "other@schedule.example.test", ExpiresAt: time.Now().Add(time.Hour)}
 	if w = request(http.MethodPost, repairPath, "", nil); w.Code != http.StatusNotFound {

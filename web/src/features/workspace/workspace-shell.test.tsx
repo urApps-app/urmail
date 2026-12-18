@@ -1519,6 +1519,7 @@ describe("mobile workspace navigation", () => {
     renderWithQuery(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/console" element={<div data-testid="console-page" />} />
           <Route path="/workspace" element={<WorkspaceShell />}>
             <Route path="*" element={<Page />} />
           </Route>
@@ -1528,6 +1529,17 @@ describe("mobile workspace navigation", () => {
     );
     return () => act(() => back());
   };
+  it("replaces the open menu with the console and returns to the original workspace page", async () => {
+    authState.isAdmin = true;
+    const back = mountMobile("/workspace/settings");
+    fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
+    const menu = await screen.findByTestId("workspace-mobile-menu");
+    fireEvent.click(menu.querySelector('a[href="/console"]')!);
+    expect(await screen.findByTestId("console-page")).toBeTruthy();
+    back();
+    expect(await screen.findByTestId("mobile-destination")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-mobile-menu")).toBeNull();
+  });
   it("keeps focus in the modal and returns it to the actual trigger on Escape, backdrop and Back", async () => {
     const back = mountMobile("/workspace/mail");
     const header = screen.getByTestId("workspace-mobile-header-menu-btn");

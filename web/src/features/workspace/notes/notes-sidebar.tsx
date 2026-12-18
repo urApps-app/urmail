@@ -229,6 +229,7 @@ export function NotesSidebar({
       </div>
 
       <div
+        data-notes-scroll=""
         data-testid="notes-list"
         className="flex-1 space-y-1 overflow-auto px-2 pb-4 pt-1"
       >

@@ -168,6 +168,7 @@ async function composeBrowserFixture(context: BrowserContext) {
   const draftsFolder = "b64.RHJhZnRz";
   const drafts = new Map<number, BrowserDraft>();
   const saves: BrowserDraft[] = [];
+  const successors = new Map<number, number>();
   const rejectedSaves: BrowserDraft[] = [];
   const trashFolder = "b64.VHJhc2g";
   const trash = new Map<number, BrowserDraft>();
@@ -270,6 +271,10 @@ async function composeBrowserFixture(context: BrowserContext) {
     else if (path.endsWith("/mailbox/send-receipts")) payload = { items: [] };
     else if (path.endsWith("/mailbox/drafts") && method === "PUT") {
       const body = route.request().postDataJSON() as BrowserDraft;
+      if (body.uid)
+        expect(route.request().headers()["x-draft-version"]).toBe(
+          "fixture-" + body.uid,
+        );
       if (body.uid && (!drafts.has(body.uid) || body.uid_validity !== 9)) {
         rejectedSaves.push(body);
         status = 409;
@@ -279,6 +284,7 @@ async function composeBrowserFixture(context: BrowserContext) {
       } else {
         if (body.uid) drafts.delete(body.uid);
         const uid = ++nextUID;
+        if (body.uid) successors.set(body.uid, uid);
         drafts.set(uid, body);
         saves.push(body);
         payload = {
@@ -299,6 +305,12 @@ async function composeBrowserFixture(context: BrowserContext) {
       expect(route.request().headers()["idempotency-key"]).toBeTruthy();
       expect(uid_validity).toBe(9);
       if (restoring) expect(to).toBe(draftsFolder);
+      else {
+        expect(route.request().postDataJSON().draft_edit).toBe(true);
+        expect(route.request().headers()["x-draft-version"]).toBe(
+          "fixture-" + uids[0],
+        );
+      }
       const [from, dest] = restoring ? [trash, drafts] : [drafts, trash];
       const results = uids.map((uid: number) => {
         const item = from.get(uid);
@@ -332,7 +344,9 @@ async function composeBrowserFixture(context: BrowserContext) {
       });
     } else if (message) {
       const folder = decodeURIComponent(message[1]);
-      const uid = Number(message[2]);
+      let uid = Number(message[2]);
+      if (url.searchParams.get("latest") === "1")
+        while (successors.has(uid)) uid = successors.get(uid)!;
       if (folder === inbox && uid === 1) payload = source;
       else {
         const draft = drafts.get(uid);
@@ -371,6 +385,12 @@ async function composeBrowserFixture(context: BrowserContext) {
     }
     return route.fulfill({
       status,
+      headers:
+        status === 200 &&
+        (url.searchParams.get("verify") === "draft" ||
+          (path.endsWith("/mailbox/drafts") && method === "PUT"))
+          ? { "X-Draft-Version": "fixture-" + (payload as { uid: number }).uid }
+          : {},
       contentType: "application/json",
       body: JSON.stringify(payload),
     });
@@ -500,50 +520,93 @@ test("browser inline expansion and pending attachment preserve one draft through
   await expect(page.getByTestId(`mail-row-${restoredUid}`)).toBeVisible();
 });
 
-test("browser stale tab cannot replace a draft saved by another tab", async ({
-  page,
-  context,
-}) => {
-  const fixture = await composeBrowserFixture(context);
-  fixture.drafts.set(80, {
-    from: "team@example.test",
-    subject: "Shared draft conflict",
-    text: "Original shared draft",
-    to: ["recipient@example.test"],
-  });
-  async function resume(tab: Page) {
-    await tab.goto("/workspace/mail");
-    await tab.getByRole("button", { name: "Drafts", exact: true }).click();
-    await tab.getByTestId("mail-row-80").click();
-    await expect(tab.getByTestId("compose-from-select")).toHaveValue(
-      "team@example.test",
+for (const choice of ["copy", "latest"] as const) {
+  test(`browser stale tab cannot replace a draft saved by another tab (${choice})`, async ({
+    page,
+    context,
+  }) => {
+    const fixture = await composeBrowserFixture(context);
+    fixture.drafts.set(80, {
+      from: "team@example.test",
+      subject: "Shared draft conflict",
+      text: "Original shared draft",
+      to: ["recipient@example.test"],
+    });
+    async function resume(tab: Page) {
+      await tab.goto("/workspace/mail");
+      await tab.getByRole("button", { name: "Drafts", exact: true }).click();
+      await tab.getByTestId("mail-row-80").click();
+      await expect(tab.getByTestId("compose-from-select")).toHaveValue(
+        "team@example.test",
+      );
+    }
+    await resume(page);
+    const second = await context.newPage();
+    await resume(second);
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    await page.route("**/mailbox/drafts", async (route) => {
+      await held;
+      return route.fallback();
+    });
+    const submitted = page.waitForRequest(
+      (req) => req.method() === "PUT" && req.url().endsWith("/drafts"),
     );
-  }
-  await resume(page);
-  const second = await context.newPage();
-  await resume(second);
-  const firstDock = page.getByTestId("webmail-compose-dock");
-  await firstDock
-    .getByTestId("tiptap-editor")
-    .locator("[contenteditable]")
-    .fill("First tab saved content");
-  await expect
-    .poll(() => fixture.saves.at(-1)?.text)
-    .toContain("First tab saved content");
-  const stale = second.getByTestId("webmail-compose-dock");
-  const staleEditor = stale
-    .getByTestId("tiptap-editor")
-    .locator("[contenteditable]");
-  await staleEditor.fill("Second tab unsaved content");
-  await expect(stale.getByTestId("draft-save-error-notice")).toContainText(
-    fixture.t["error.DRAFT_CHANGED"],
-  );
-  await stale.getByTitle("Close", { exact: true }).click();
-  await expect(stale).toBeVisible();
-  await expect(staleEditor).toContainText("Second tab unsaved content");
-  expect([...fixture.drafts.values()][0]?.text).toContain(
-    "First tab saved content",
-  );
-  expect(fixture.rejectedSaves.length).toBeGreaterThan(0);
-  await second.close();
-});
+    const firstDock = page.getByTestId("webmail-compose-dock");
+    await firstDock
+      .getByTestId("tiptap-editor")
+      .locator("[contenteditable]")
+      .fill("First tab saved content");
+    await submitted;
+    const stale = second.getByTestId("webmail-compose-dock");
+    const staleEditor = stale
+      .getByTestId("tiptap-editor")
+      .locator("[contenteditable]");
+    await staleEditor.fill("Second tab unsaved content");
+    release();
+    await expect
+      .poll(() => fixture.saves.at(-1)?.text)
+      .toContain("First tab saved content");
+    await expect(stale.getByTestId("draft-save-error-notice")).toContainText(
+      fixture.t["error.DRAFT_CHANGED"],
+    );
+    const dialog = second.getByTestId("draft-version-conflict");
+    await expect(dialog).toBeVisible();
+    await expect(second.getByTestId("draft-latest-summary")).toContainText(
+      "First tab saved content",
+    );
+    await expect(stale.getByTestId("compose-send-button")).toBeDisabled();
+    await expect(stale.getByTestId("compose-schedule-toggle")).toBeDisabled();
+    await second.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(stale).toBeVisible();
+    await expect(staleEditor).toContainText("Second tab unsaved content");
+    expect([...fixture.drafts.values()][0]?.text).toContain(
+      "First tab saved content",
+    );
+    expect(fixture.rejectedSaves.length).toBeGreaterThan(0);
+    if (choice === "latest") {
+      const uid = [...fixture.drafts.keys()][0];
+      const writes = fixture.saves.length;
+      await second.getByTestId("draft-load-latest").click();
+      await expect(dialog).toBeHidden();
+      await expect(staleEditor).toContainText("First tab saved content");
+      expect(fixture.saves.length).toBe(writes);
+      await staleEditor.fill("Edited after loading latest");
+      await expect
+        .poll(() => fixture.saves.at(-1)?.text)
+        .toContain("Edited after loading latest");
+      expect(fixture.saves.at(-1)?.uid).toBe(uid);
+      expect(fixture.drafts.size).toBe(1);
+      await second.close();
+      return;
+    }
+    await second.getByTestId("draft-save-copy").click();
+    await expect.poll(() => fixture.drafts.size).toBe(2);
+    expect(fixture.saves.at(-1)?.uid).toBeUndefined();
+    expect(fixture.saves.at(-1)?.text).toContain("Second tab unsaved content");
+    await second.close();
+  });
+}

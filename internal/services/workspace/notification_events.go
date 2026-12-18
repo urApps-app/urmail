@@ -41,6 +41,10 @@ type notificationResource struct {
 }
 
 func (s Notifications) resourceVisible(ctx context.Context, tenantID, mailboxID int64, n Notification) (bool, error) {
+	return notificationResourceVisible(ctx, NewPGStore(s.Pool.Pool), tenantID, mailboxID, n)
+}
+
+func notificationResourceVisible(ctx context.Context, st *PGStore, tenantID, mailboxID int64, n Notification) (bool, error) {
 	if n.SourceApp != "core:tasks" && n.SourceApp != "core:notes" {
 		return true, nil
 	}
@@ -51,7 +55,6 @@ func (s Notifications) resourceVisible(ctx context.Context, tenantID, mailboxID 
 	if resource.ResourceID == 0 {
 		return true, nil
 	}
-	st := NewPGStore(s.Pool.Pool)
 	svc := NewService(st)
 	var err error
 	switch n.SourceApp {

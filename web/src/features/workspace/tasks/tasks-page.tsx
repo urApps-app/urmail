@@ -373,8 +373,8 @@ export function TasksPageDefault() {
           priority: values.priority,
           expected_updated_at: editingTask.updated_at,
           ...(values.dueChanged
-            ? values.due_at
-              ? { due_at: values.due_at }
+            ? values.due_date
+              ? { due_date: values.due_date, due_timezone: values.due_timezone }
               : { clear_due_at: true }
             : {}),
           ...(values.assigneeChanged
@@ -402,7 +402,8 @@ export function TasksPageDefault() {
           description: values.description,
           status: values.status,
           priority: values.priority,
-          due_at: values.due_at || null,
+          due_date: values.due_date,
+          due_timezone: values.due_timezone,
           assignee_mailbox_id: values.assignee_mailbox_id,
           scope_id: values.scope_id,
           scope_type: values.scope_type,
@@ -425,7 +426,8 @@ export function TasksPageDefault() {
           description: values.description,
           status: values.status,
           priority: values.priority,
-          due_at: values.due_at || null,
+          due_date: values.due_date,
+          due_timezone: values.due_timezone,
           assignee_mailbox_id: values.assignee_mailbox_id,
           scope_id: values.scope_id,
           scope_type: values.scope_type,

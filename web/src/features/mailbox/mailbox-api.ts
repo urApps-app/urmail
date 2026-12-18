@@ -1,3 +1,4 @@
+import { announceDraftChange } from "../mail/lib/draft-events";
 import {
   ApiRequestError,
   composeAbortSignal,
@@ -65,6 +66,7 @@ export interface MessageRef {
 }
 
 export interface MessageSummary {
+  source_scope?: string;
   uid: number;
   uid_validity?: number;
   has_attachments?: boolean;
@@ -106,6 +108,7 @@ export type MailboxSortKey =
   "date" | "arrival" | "subject" | "from" | "size" | "";
 
 export interface MailboxListResponse {
+  uid_next?: number;
   conversation_mode?: "indexed" | "individual";
   total_messages?: number;
   snapshot_revision?: number;
@@ -205,6 +208,25 @@ interface MailboxRequestOptions {
   timeoutMs?: number;
   /** Extra request headers (M5: `X-Urmail-Sync-Confirm`). Cannot override auth. */
   headers?: Record<string, string>;
+  verifiedDraftFolder?: string;
+  verifySource?: boolean;
+}
+
+// Proof never enters a URL, browser storage, React Query data or an idempotency digest.
+// A new document must obtain its own verified draft read before editing a saved UID.
+const draftVersions = new Map<string, { folder: string; proof: string }>();
+function versionKey(uid?: number, validity?: number) {
+  return JSON.stringify([getMailboxAddress()?.toLowerCase(), uid, validity]);
+}
+function draftHeaders(
+  uid?: number,
+  validity?: number,
+  folder?: string,
+): Record<string, string> {
+  if (!uid || !validity) return {};
+  const v = draftVersions.get(versionKey(uid, validity));
+  if (!v || (folder && folder !== v.folder)) return {};
+  return { "X-Draft-Version": v.proof };
 }
 
 /** Mailbox API client — uses mailbox bearer, never the panel session token. */
@@ -277,7 +299,25 @@ export async function mailboxRequest<T>(
 
     if (response.status === 204) return undefined as T;
     const data = (await response.json()) as T;
-    noteEtagResponse(cacheKey, response, data);
+    if (
+      options.verifySource &&
+      requestGeneration !== getMailboxSessionGeneration()
+    )
+      throw new Error("Mailbox changed");
+    const version = response.headers?.get?.("X-Draft-Version");
+    if (version && requestGeneration === getMailboxSessionGeneration()) {
+      const ref = data as Partial<MessageRef> & { name_enc?: string };
+      const folder = options.verifiedDraftFolder || ref.name_enc;
+      if (folder && ref.uid && ref.uid_validity) {
+        if (draftVersions.size >= 256)
+          draftVersions.delete(draftVersions.keys().next().value!);
+        draftVersions.set(versionKey(ref.uid, ref.uid_validity), {
+          folder,
+          proof: version,
+        });
+      }
+    }
+    if (!options.verifySource) noteEtagResponse(cacheKey, response, data);
     return data;
   } finally {
     composed.cleanup();
@@ -479,6 +519,9 @@ export function getMessage(
     loadImages?: boolean | "auto";
     signal?: AbortSignal;
     uidValidity?: number;
+    verify?: "source" | "draft" | "presence";
+    sourceScope?: string;
+    latest?: boolean;
   },
 ) {
   const params = new URLSearchParams();
@@ -489,11 +532,18 @@ export function getMessage(
   if (opts?.loadImages === "auto") params.set("load_images", "auto");
   else if (opts?.loadImages) params.set("load_images", "1");
   if (opts?.uidValidity) params.set("uid_validity", String(opts.uidValidity));
+  if (opts?.verify) params.set("verify", opts.verify);
+  if (opts?.sourceScope) params.set("source_scope", opts.sourceScope);
+  if (opts?.latest) params.set("latest", "1");
   const qs = params.toString();
   return mailboxRequest<MessageDetail>(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${uid}` +
       (qs ? "?" + qs : ""),
-    { signal: opts?.signal },
+    {
+      signal: opts?.signal,
+      verifiedDraftFolder: opts?.verify === "draft" ? nameEnc : undefined,
+      verifySource: !!opts?.verify,
+    },
   );
 }
 
@@ -620,9 +670,21 @@ export async function sendMessage(
     sent_copy?: "saved" | "pending";
     receipt?: SendReceipt;
   }>("/api/v1/mailbox/send", {
+    headers: draftHeaders(
+      body.draft_source?.uid,
+      body.draft_source?.uid_validity,
+      body.draft_source?.folder_enc,
+    ),
     method: "POST",
     body,
     idempotencyKey: requestKey,
+  }).then((result) => {
+    announceDraftChange(
+      body.draft_source?.uid,
+      body.draft_source?.uid_validity,
+      body.draft_source?.folder_enc,
+    );
+    return result;
   });
 }
 
@@ -670,6 +732,7 @@ export function repairSentCopy(id: number) {
 
 /** Body of `PUT /api/v1/mailbox/drafts` (save or replace one IMAP draft). */
 export interface DraftSaveBody {
+  folder_enc?: string;
   from?: string;
   in_reply_to?: string;
   reply_source?: MailboxAISource;
@@ -698,9 +761,13 @@ export async function saveDraft(
     folder: string;
     name_enc: string;
   }>("/api/v1/mailbox/drafts", {
+    headers: draftHeaders(body.uid, body.uid_validity, body.folder_enc),
     method: "PUT",
     body,
     idempotencyKey: requestKey,
+  }).then((result) => {
+    announceDraftChange(body.uid, body.uid_validity, body.folder_enc);
+    return result;
   });
 }
 
@@ -754,6 +821,15 @@ export function flushDraftOnPageHide(
     "Content-Type": "application/json",
     "Idempotency-Key": requestKey,
   };
+  try {
+    const ref = JSON.parse(serializedBody) as DraftSaveBody;
+    Object.assign(
+      headers,
+      draftHeaders(ref.uid, ref.uid_validity, ref.folder_enc),
+    );
+  } catch {
+    return false;
+  }
   // Only the headers the endpoint authorizes: identity and CSRF. The viewport
   // adaptation headers are not worth the bytes while the page is unloading.
   const token = getMailboxToken();
@@ -792,11 +868,14 @@ export function listDrafts(
   }>(`/api/v1/mailbox/drafts${q ? `?${q}` : ""}`, { signal });
 }
 
-export function deleteDraft(uid: number, uidValidity: number) {
+export function deleteDraft(uid: number, uidValidity: number, folder?: string) {
   return mailboxRequest<{ deleted: boolean; uid: number }>(
     `/api/v1/mailbox/drafts/${uid}?uid_validity=${uidValidity}`,
-    { method: "DELETE" },
-  );
+    { method: "DELETE", headers: draftHeaders(uid, uidValidity, folder) },
+  ).then((result) => {
+    announceDraftChange(uid, uidValidity, folder);
+    return result;
+  });
 }
 
 export interface ScheduledSendItem {
@@ -818,22 +897,38 @@ export interface ScheduledSendItem {
 
 /** Retries must reuse the same key and exact draft reference. */
 export type ScheduleSendRequest = {
+  draft_folder_enc?: string;
   from?: string;
   draft_uid: number;
   draft_uidvalidity: number;
 } & (
   | { send_at: string; undo_seconds?: never }
   | { undo_seconds: number; send_at?: never }
+  | { immediate: true; undo_seconds?: never; send_at?: never }
 );
 
 export function scheduleSend(
   body: ScheduleSendRequest,
   idempotencyKey: string,
 ) {
+  const { draft_folder_enc, ...payload } = body;
   return mailboxRequest<ScheduledSendItem>("/api/v1/mailbox/scheduled-sends", {
+    verifySource: true,
+    headers: draftHeaders(
+      body.draft_uid,
+      body.draft_uidvalidity,
+      draft_folder_enc,
+    ),
     method: "POST",
-    body,
+    body: payload,
     idempotencyKey,
+  }).then((result) => {
+    announceDraftChange(
+      body.draft_uid,
+      body.draft_uidvalidity,
+      draft_folder_enc,
+    );
+    return result;
   });
 }
 
@@ -1079,13 +1174,16 @@ export interface MailboxEvent {
   starts_at: string;
   ends_at: string;
   attendees?: MailboxAttendee[];
+  instances?: Pick<MailboxEvent, "starts_at" | "ends_at" | "summary">[];
 }
 
 export function listEvents(start: string, end: string) {
-  const q = new URLSearchParams({ start, end });
-  return mailboxRequest<{ events: MailboxEvent[] }>(
-    "/api/v1/mailbox/calendars/events?" + q.toString(),
-  );
+  const q = new URLSearchParams({ start, end, allow_partial: "true" });
+  return mailboxRequest<{
+    events: MailboxEvent[];
+    incomplete?: boolean;
+    next_cursor?: number;
+  }>("/api/v1/mailbox/calendars/events?" + q.toString());
 }
 
 export function createEvent(summary: string, startsAt: string, endsAt: string) {
@@ -1531,7 +1629,12 @@ export function deleteMailboxFolder(nameEnc: string, uidValidity: number) {
 export async function mailboxTransfer(
   nameEnc: string,
   action: "copy" | "trash" | "restore",
-  body: { uids: number[]; to?: string; uid_validity: number },
+  body: {
+    uids: number[];
+    to?: string;
+    uid_validity: number;
+    draft_edit?: boolean;
+  },
 ) {
   // Keep the exact intent key through transport errors and page reloads. A
   // confirmed completed action releases it, allowing a deliberate second copy.
@@ -1548,8 +1651,18 @@ export async function mailboxTransfer(
   if (!existing) sessionStorage.setItem(slot, key);
   const result = await mailboxRequest<MailboxMutationResult>(
     `/api/v1/mailbox/folders/${encodeURIComponent(nameEnc)}/messages/${action}`,
-    { method: "POST", body, idempotencyKey: key },
+    {
+      method: "POST",
+      body,
+      idempotencyKey: key,
+      verifySource: body.draft_edit,
+      headers: body.draft_edit
+        ? draftHeaders(body.uids[0], body.uid_validity, nameEnc)
+        : undefined,
+    },
   );
+  if (body.draft_edit && result.results?.some((r) => r.status === "success"))
+    announceDraftChange(body.uids[0], body.uid_validity, nameEnc);
   if (
     !result.uncertain &&
     result.results?.every((item) => item.status !== "unknown")

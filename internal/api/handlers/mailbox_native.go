@@ -46,6 +46,7 @@ func timestamptzTime(v int64) time.Time {
 // MailboxNativeHandler serves the native webmail API (IMAP proxy).
 // It never consumes a panel session and does not require Roundcube HMAC.
 type MailboxNativeHandler struct {
+	WebScheduleGrants bool
 	// MailHost is operator-configured, never inferred from the request Host header.
 	MailHost string
 	Enabled  bool

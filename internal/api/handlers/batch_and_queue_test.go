@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
@@ -42,7 +43,7 @@ func (f *fakeBatchMailboxStore) ListMailboxesByTenant(context.Context, int64) ([
 func (f *fakeBatchMailboxStore) GetMailboxByID(_ context.Context, arg store.GetMailboxByIDParams) (store.GetMailboxByIDRow, error) {
 	mb, ok := f.mailboxes[arg.ID]
 	if !ok {
-		return store.GetMailboxByIDRow{}, errors.New("not found")
+		return store.GetMailboxByIDRow{}, pgx.ErrNoRows
 	}
 	return store.GetMailboxByIDRow{
 		ID: mb.ID, TenantID: mb.TenantID, DomainID: mb.DomainID, LocalPart: mb.LocalPart, Address: mb.Address,

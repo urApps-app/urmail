@@ -120,14 +120,27 @@ function RecentMailRow({
   const isUnread = !hasFlag(msg.flags, "\\Seen");
   const sender = formatSenderName(msg.from) || "—";
   const subject = msg.subject?.trim() || t("workspace.home.no_subject");
-  const readUrl = mailReadEntryPath(folderEnc, msg.uid);
+  const readUrl = mailReadEntryPath(
+    folderEnc,
+    msg.uid,
+    msg.uid_validity,
+    msg.source_scope,
+  );
   return (
     <a
       href={readUrl}
       data-testid={`recent-mail-item-${msg.uid}`}
       className={cn(rowLinkClass, "items-baseline gap-3.5")}
       onClick={(event) => {
-        if (openRead(event, folderEnc, msg.uid) === "blocked") {
+        if (
+          openRead(
+            event,
+            folderEnc,
+            msg.uid,
+            msg.uid_validity,
+            msg.source_scope,
+          ) === "blocked"
+        ) {
           toast({
             title: t(POPOUT_BLOCKED_READ_KEY, {
               defaultValue: "Allow pop-up windows to open mail in a new window",

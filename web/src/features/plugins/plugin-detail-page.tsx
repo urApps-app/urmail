@@ -1,3 +1,4 @@
+import { usePluginConfig } from "@/features/plugins/use-plugin-config";
 import {
   FormEvent,
   useCallback,
@@ -48,13 +49,11 @@ import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import {
   disablePlugin,
   enablePlugin,
-  getPluginConfig,
   invalidateConsolePluginQueries,
   listCatalogUpdates,
   listPlugins,
   restorePlugin,
   runPluginAction,
-  savePluginConfig,
   setPluginAutoUpdate,
   uninstallPlugin,
   upgradePluginFromCatalog,
@@ -138,13 +137,18 @@ export function PluginDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Config state
-  const [configDraft, setConfigDraft] = useState<Record<string, unknown>>({});
-  const [configSecrets, setConfigSecrets] = useState<Record<string, boolean>>(
-    {},
+  const config = usePluginConfig(
+    plugin && getPluginId(plugin) === pluginIdParam ? pluginIdParam : "",
+    canWritePlugins,
   );
-  const [configDecryptionReset, setConfigDecryptionReset] = useState(false);
-  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
-  const [savingConfig, setSavingConfig] = useState(false);
+  const configDecryptionReset = config.reset;
+  const {
+    draft: configDraft,
+    change: setConfigDraft,
+    secrets: configSecrets,
+    error: configLoadError,
+  } = config;
+
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
 
   // Lifecycle action states
@@ -186,29 +190,6 @@ export function PluginDetailPage() {
   useEffect(() => {
     void loadPlugin();
   }, [loadPlugin]);
-
-  useEffect(() => {
-    if (!pluginIdParam || !plugin) return;
-    let cancelled = false;
-    setConfigLoadError(null);
-    setConfigDecryptionReset(false);
-    getPluginConfig(pluginIdParam)
-      .then((res) => {
-        if (cancelled) return;
-        setConfigDraft(res.config ?? plugin.config ?? {});
-        setConfigSecrets(res.configured_secrets ?? {});
-        if (res.decryption_reset_required) {
-          setConfigDecryptionReset(true);
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setConfigLoadError(errorMessageRef.current(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pluginIdParam, plugin]);
 
   const pluginMeta = useMemo(() => {
     if (!plugin) return null;
@@ -386,19 +367,13 @@ export function PluginDetailPage() {
 
   const handleSaveConfig = async (e: FormEvent) => {
     e.preventDefault();
-    if (!plugin) return;
-    setSavingConfig(true);
     try {
-      await savePluginConfig(getPluginId(plugin), configDraft);
-      toast.success(t("page.open_platform.plugins.config_saved"));
-      await refreshAfterMutation();
-    } catch (err: unknown) {
+      if (await config.save())
+        toast.success(t("page.open_platform.plugins.config_saved"));
+    } catch (err) {
       toast.error(errorMessage(err));
-    } finally {
-      setSavingConfig(false);
     }
   };
-
   const runRestore = async (approveExpanded: boolean) => {
     if (!plugin) return;
     setRestoring(true);
@@ -680,18 +655,25 @@ export function PluginDetailPage() {
               form="plugin-config-form"
               size="sm"
               className="h-8 text-xs console-press"
-              disabled={savingConfig}
+              disabled={!config.canSave}
             >
               <Save className="mr-1.5 h-3.5 w-3.5" />
-              {savingConfig
+              {config.saving
                 ? t("common.saving", { defaultValue: "Saving…" })
-                : t("page.plugins.detail_save_config", {
-                    defaultValue: "保存配置",
-                  })}
+                : configDecryptionReset
+                  ? t("console.config.recover")
+                  : t("page.plugins.detail_save_config", {
+                      defaultValue: "保存配置",
+                    })}
             </Button>
           )}
         </div>
         <div className="space-y-4 p-5">
+          {configLoadError && (
+            <Button type="button" onClick={config.reload}>
+              {t("console.config.retry")}
+            </Button>
+          )}
           {configLoadError && (
             <InlineAlert
               variant="destructive"
@@ -718,15 +700,22 @@ export function PluginDetailPage() {
               onSubmit={handleSaveConfig}
               className="space-y-4"
             >
-              <JsonSchemaForm
-                schema={plugin.manifest?.config_schema}
-                value={configDraft}
-                configuredFields={configSecrets}
-                i18nPrefix={`plugin.${pid}.config`}
-                onChange={setConfigDraft}
-                onAction={(actionId) => void handleRunAction(actionId)}
-                runningActionId={runningActionId}
-              />
+              {config.ready && (
+                <fieldset
+                  disabled={!canWritePlugins || config.saving}
+                  className="min-w-0"
+                >
+                  <JsonSchemaForm
+                    schema={plugin.manifest?.config_schema}
+                    value={configDraft}
+                    configuredFields={configSecrets}
+                    i18nPrefix={`plugin.${pid}.config`}
+                    onChange={setConfigDraft}
+                    onAction={(actionId) => void handleRunAction(actionId)}
+                    runningActionId={runningActionId}
+                  />
+                </fieldset>
+              )}
             </form>
           ) : (
             <p className="text-xs text-muted-foreground">

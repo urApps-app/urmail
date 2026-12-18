@@ -8,7 +8,9 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { NewNoteLink } from "./new-note-link";
+import { markNotesNewIntent } from "./notes-new-intent";
+import { MemoryRouter, type MemoryRouterProps } from "react-router-dom";
 import * as mailboxApi from "@/features/mailbox/mailbox-api";
 import {
   clearMailboxSession,
@@ -86,7 +88,9 @@ const SAMPLE_NOTES: WorkspaceNote[] = [
   },
 ];
 
-function renderNotes(initialEntries = ["/workspace/notes"]) {
+function renderNotes(
+  initialEntries: MemoryRouterProps["initialEntries"] = ["/workspace/notes"],
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -587,8 +591,13 @@ describe("NotesPage ?new=1 intent gate (F-5da20a7e1b)", () => {
       });
     // In-app click on the workspace home / command palette records this
     // token before navigating.
-    window.sessionStorage.setItem("urmail.notes.new_intent", "1");
-    renderNotes(["/workspace/notes?new=1"]);
+    renderNotes([
+      {
+        pathname: "/workspace/notes",
+        search: "?new=1",
+        state: markNotesNewIntent(),
+      },
+    ]);
 
     await waitFor(() => {
       const creates = vi
@@ -787,4 +796,54 @@ it("requires explicit approval after duplicate shortcuts hit a conflict", async 
   await waitFor(() => expect(bodies.length).toBe(2));
   expect(bodies.map((b) => b.expected_version)).toEqual([2, 3]);
   expect(bodies[1].content_md).toBe("my new text");
+});
+
+it("consumes each creation navigation exactly once while mounted", async () => {
+  let rows = [...SAMPLE_NOTES];
+  let count = 0;
+  vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+    async (path, opts) => {
+      if (path.includes("note-spaces")) return { spaces: SAMPLE_SPACES };
+      if (opts?.method === "POST") {
+        const note = {
+          ...SAMPLE_NOTES[0],
+          id: 20 + count,
+          title: "created-" + ++count,
+          content_md: "",
+        };
+        rows = [note, ...rows];
+        return { note };
+      }
+      return { notes: rows };
+    },
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={["/workspace/notes"]}>
+        <NewNoteLink>create</NewNoteLink>
+        <NotesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByTestId("note-item-10");
+  for (const n of [1, 2]) {
+    fireEvent.click(screen.getByText("create"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("note-title-input") as HTMLInputElement).value,
+      ).toBe("created-" + n),
+    );
+    expect(count).toBe(n);
+  }
+});
+
+it("does not substitute the first note when an explicit target is gone", async () => {
+  vi.mocked(mailboxApi.mailboxRequest).mockImplementation(async (path) =>
+    path.includes("note-spaces")
+      ? { spaces: SAMPLE_SPACES }
+      : { notes: SAMPLE_NOTES },
+  );
+  renderNotes(["/workspace/notes?space=1&note=99"]);
+  await screen.findByText("workspace.notes.unavailable");
+  expect(screen.queryByTestId("note-title-input")).toBeNull();
 });

@@ -264,6 +264,7 @@ for (const remembered of [false, true]) {
         return route.fulfill({ json: { native: true } });
       if (path.endsWith("/drafts"))
         return route.fulfill({
+          headers: { "X-Draft-Version": "fixture-expiring-draft-8" },
           json: { saved: true, uid: 8, uid_validity: 7, name_enc: "Drafts" },
         });
       return route.fulfill({ json: {} });

@@ -223,9 +223,7 @@ func runComposeCheck(c *gin.Context, inv PluginHookInvoker, session mailbox.Sess
 		return true
 	}
 	body := gin.H{"code": "COMPOSE_HOOK_REJECTED", "message": "error.COMPOSE_HOOK_REJECTED"}
-	if reason != "" {
-		body["reason"] = reason
-	}
+	body["details"] = gin.H{"category": reason, "stage": "preflight", "queued": false}
 	c.JSON(status, gin.H{"error": body})
 	return false
 }
@@ -292,13 +290,13 @@ func CheckCompose(ctx context.Context, inv PluginHookInvoker, session mailbox.Se
 	verdict, err := inv.InvokeHook(hookCtx, composeBeforeSendStage, hookReq)
 	if err != nil {
 		if fc, ok := inv.(stageFailClosedReporter); ok && fc.FailClosed(composeBeforeSendStage) {
-			return http.StatusServiceUnavailable, "plugin host unavailable"
+			return http.StatusServiceUnavailable, "unavailable"
 		}
 		return 0, ""
 	}
 	action := strings.ToLower(strings.TrimSpace(verdict.Action))
 	if action == "reject" || action == "defer" {
-		return http.StatusBadRequest, strings.TrimSpace(verdict.Reason)
+		return http.StatusBadRequest, action
 	}
 	if apply {
 		applyComposeHookHeaders(out, verdict.AddHeaders, verdict.SetHeaders)

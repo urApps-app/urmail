@@ -326,7 +326,7 @@ func (h *MailboxNativeHandler) indexedList(c *gin.Context, client mailbox.Client
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Set("mailbox_list_view", "indexed")
-	c.JSON(200, gin.H{"messages": rows, "uid_validity": s.UidValidity, "total": page.Total, "total_messages": page.Messages,
+	c.JSON(200, gin.H{"messages": rows, "uid_validity": s.UidValidity, "uid_next": s.UidNext, "total": page.Total, "total_messages": page.Messages,
 		"limit": limit, "q": opts.Query, "sort": opts.SortBy, "server_sorted": true, "thread_scope": "folder", "conversation_mode": "indexed",
 		"conversation_revision": s.Revision, "snapshot_revision": cursor.Revision, "next_page_token": next, "cursor_reset": reset, "next_cursor": 0})
 	return true

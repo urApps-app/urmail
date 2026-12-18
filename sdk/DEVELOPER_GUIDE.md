@@ -1087,3 +1087,36 @@ func onSourceSync() int32 {
 ```
 
 `myHandler` 实现 `plugingo.SourceSyncHandler` 的五个方法；不支持的能力返回 `&plugingo.SourceSyncError{Code: plugingo.SourceSyncErrUnsupported}`。
+
+## 管理端配置脚本升级
+
+控制台不再提供「目录源管理」和「能力与升级预检」两个独立页面。旧书签会转到应用中心并显示运维说明。以下接口沿用服务端的管理员权限和验证要求。
+
+- 目录源通过 `GET /api/open/v1/plugins/catalog-sources` 列出。新增用 POST，移除用 DELETE 加源 ID，均需超级管理员、`plugins:write` 和额外身份验证。同步单个源使用 `POST /api/open/v1/plugins/catalog-sources/:id/sync`，需 `plugins:write` 或 `appearance:write`。
+- 能力通过 `GET /api/open/v1/plugins/capabilities` 查询。超级管理员具备 `plugins:write` 时可用 `PUT /api/open/v1/plugins/capabilities/:capability/default` 提交 `plugin_id`。目录源和能力查询均需 `plugins:read`。
+- 升级预检通过 `POST /api/v1/console/system/upgrade-check` 提交 `target_version`。该操作要求全域管理员权限、`plugins:read` 和控制台会话的 MFA 与 CSRF 校验，预检不会执行升级。
+
+应用配置读取需 `plugins:read`，写入同时需 `plugins:read` 和 `plugins:write`。旧脚本直接 PUT 将收到 428。先 GET，保留完整配置和带引号的强 ETag，再将编辑过的完整对象作为请求体，并以原值发送 If-Match。省略普通字段会删除它们。不要把密钥、配置内容或授权头写入日志。请求失败、基线无效或返回 412 时停止，重新读取并人工核对后再操作。示例复用既有管理员认证客户端，假设应用支持 label 字段。
+
+```python
+from urllib.parse import quote
+
+def update_label(client, plugin_id, label):
+    path = "/api/open/v1/plugins/" + quote(plugin_id, safe="") + "/config"
+    response = client.get(path)
+    response.raise_for_status()
+    data = response.json()
+    revision = response.headers.get("ETag")
+    if (not revision or revision != data.get("config_version")
+            or data.get("decryption_reset_required")
+            or not isinstance(data.get("config"), dict)):
+        raise RuntimeError("No valid configuration baseline")
+    proposed = dict(data["config"])
+    proposed["label"] = label
+    result = client.put(path, json=proposed, headers={"If-Match": revision})
+    if result.status_code in (409, 412, 428):
+        raise RuntimeError("Reload and review the changes before retrying")
+    result.raise_for_status()
+```
+
+清空普通配置需提交空对象并明确发送 `X-UrMail-Config-Intent: clear`，保留应用声明的密码项。收到 `decryption_reset_required` 时停止常规编辑，原配置无法解密。仅在确认能重建所有必要凭据后，以非空对象和 `X-UrMail-Config-Intent: reset` 重置。两种操作仍需当前版本。

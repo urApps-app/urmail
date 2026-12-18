@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -149,7 +150,10 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 	if result.Messages == nil {
 		result.Messages = []mailbox.MessageSummary{}
 	}
+	reader, _ := middleware.GetMailboxSession(c)
+	scope := h.mailSourceScope(reader)
 	for i := range result.Messages {
+		result.Messages[i].SourceScope = scope
 		result.Messages[i].UIDValidity = result.UIDValidity
 		// Folder/FolderEnc stay empty here: they tag cross-folder search
 		// results only. A single-folder list showing "INBOX" on every row
@@ -168,6 +172,9 @@ func (h *MailboxNativeHandler) ListMessages(c *gin.Context) {
 		"server_sorted": result.ServerSorted,
 		"thread_mode":   result.ThreadMode,
 		"thread_scope":  result.ThreadScope,
+	}
+	if result.UIDNext != 0 {
+		body["uid_next"] = result.UIDNext
 	}
 	if result.Truncated {
 		body["truncated"] = true
@@ -250,6 +257,16 @@ func cidAttachmentURL(folder string, uid uint32, atts []mailbox.AttachmentMeta, 
 	}
 }
 
+// A non-authorizing mailbox marker keeps links from crossing signed-in accounts.
+func (h *MailboxNativeHandler) mailSourceScope(session mailbox.Session) string {
+	if len(h.RenderKey) == 0 || session.MailboxID <= 0 {
+		return ""
+	}
+	hash := hmac.New(sha256.New, h.RenderKey)
+	_, _ = hash.Write([]byte("read-source:v1:" + strconv.FormatInt(session.TenantID, 10) + ":" + strconv.FormatInt(session.MailboxID, 10)))
+	return hex.EncodeToString(hash.Sum(nil)[:16])
+}
+
 // GetMessage returns body text/html and attachment metadata for one UID.
 func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	folder, ok := h.folderParam(c)
@@ -287,15 +304,20 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		}
 		expectedValidity = uint32(v)
 	}
-	// Cache hit paths. With uid_validity in the request the exact key
-	// proves the folder was not renumbered. Without it a loose match
-	// (every dimension except uid_validity) still serves the cached
-	// rendering: the payload echoes the uid_validity the entry was
-	// rendered with so the client can detect a renumber, and the TTL
-	// bounds how long one could go unnoticed server-side (DEF-3: the
-	// previous hard requirement made every request without uid_validity
-	// pay the full IMAP FETCH + sanitize again).
-	if h.RenderCache != nil && len(trustedImageSenders) == 0 {
+	verify := c.Query("verify")
+	if scope := c.Query("source_scope"); scope != "" {
+		reader, _ := middleware.GetMailboxSession(c)
+		if scope != h.mailSourceScope(reader) {
+			authError(c, 409, "AI_SOURCE_CHANGED")
+			return
+		}
+	}
+	if verify != "" && (expectedValidity == 0 || verify != "draft" && verify != "source" && verify != "presence") {
+		authError(c, 400, "INVALID_PARAMS")
+		return
+	}
+	// Explicit source verification always reaches IMAP, even for an exact cache hit.
+	if verify == "" && h.RenderCache != nil && len(trustedImageSenders) == 0 {
 		if sessionPeek, ok := middleware.GetMailboxSession(c); ok {
 			cacheKey := rendercache.Key{
 				MailboxID:      sessionPeek.MailboxID,
@@ -331,8 +353,32 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	cacheEpoch := h.RenderCache.Epoch(session.MailboxID)
 	if expectedValidity != 0 {
 		actual, readErr := client.FolderUIDValidity(c.Request.Context(), folder)
-		if readErr != nil || uint64(actual) != uint64(expectedValidity) {
+		if readErr != nil {
+			authError(c, 502, "IMAP_UNAVAILABLE")
+			return
+		}
+		if uint64(actual) != uint64(expectedValidity) {
 			authError(c, 409, "AI_SOURCE_CHANGED")
+			return
+		}
+	}
+	if verify == "draft" || verify == "presence" {
+		latest, verified := h.readDraftVersion(c, client, session, folder, uint32(uid), expectedValidity)
+		if !verified {
+			return
+		}
+		uid = uint64(latest)
+		if verify == "presence" {
+			exists, checkErr := draftSourceExists(c.Request.Context(), client, folder, latest, expectedValidity)
+			if checkErr != nil {
+				authError(c, 502, "IMAP_UNAVAILABLE")
+				return
+			}
+			if !exists {
+				authError(c, 404, "MESSAGE_NOT_FOUND")
+				return
+			}
+			c.JSON(200, gin.H{"uid": latest, "uid_validity": expectedValidity})
 			return
 		}
 	}
@@ -347,6 +393,13 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	}
 	if expectedValidity != 0 && expectedValidity != msg.UIDValidity {
 		authError(c, 409, "AI_SOURCE_CHANGED")
+		return
+	}
+	if verify != "" && msg.UID != uint32(uid) {
+		authError(c, 409, "AI_SOURCE_CHANGED")
+		return
+	}
+	if verify == "draft" && !h.issueDraftVersion(c, session, folder, uint32(uid), expectedValidity) {
 		return
 	}
 	if !loadImages && len(trustedImageSenders) > 0 && pluginSenderMatchesTrusted(msg.From, trustedImageSenders) {
@@ -449,7 +502,7 @@ func serveMessagePayload(c *gin.Context, payload []byte, xCache string) {
 	if xCache != "" {
 		c.Header("X-Render-Cache", xCache)
 	}
-	if etagMatches(c.GetHeader("If-None-Match"), etag) {
+	if c.Query("verify") == "" && etagMatches(c.GetHeader("If-None-Match"), etag) {
 		c.Status(http.StatusNotModified)
 		return
 	}

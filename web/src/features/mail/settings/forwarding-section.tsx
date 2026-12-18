@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -74,6 +75,21 @@ export function ForwardingSection({
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [takingOver, setTakingOver] = useState(false);
 
+  const before = rulesView?.rules?.forwarding;
+  const modified =
+    enabled !== (before?.enabled ?? false) ||
+    target !== (before?.target ?? "") ||
+    keepCopy !== (before?.keep_copy ?? true) ||
+    !!newTargetEmail ||
+    Object.values(verifyCodes).some(Boolean);
+  useUnsavedChanges(
+    !!modified || saving || addingTarget || !!verifyingEmail,
+    t(
+      saving || addingTarget || !!verifyingEmail
+        ? "workspace.settings.in_progress"
+        : "workspace.settings.discard_changes",
+    ),
+  );
   const loadData = async () => {
     try {
       setLoading(true);
@@ -174,6 +190,7 @@ export function ForwardingSection({
       setVerifyingEmail(email);
       setError(null);
       await verifyForwardingTarget(email, code);
+      setVerifyCodes((prev) => ({ ...prev, [email]: "" }));
       const fwdRes = await listForwardingTargets().catch(() => ({
         targets: [],
       }));
@@ -256,6 +273,7 @@ export function ForwardingSection({
 
       setRulesView({
         ...rulesView,
+        rules: { ...rulesView.rules, forwarding: updatedForwarding },
         version: res.version,
         state: res.state,
       });

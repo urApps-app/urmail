@@ -3,7 +3,7 @@ import { Plus, StickyNote } from "lucide-react";
 import { vellumTag } from "@/features/workspace/components/vellum";
 import type { CoreHomeWidgetDefinition } from "@/features/workspace/home/workspace-home-widgets";
 import type { RecentWorkspaceNote } from "@/features/workspace/notes/api";
-import { markNotesNewIntent } from "@/features/workspace/notes/notes-new-intent";
+import { NewNoteLink } from "../notes/new-note-link";
 import { formatH23Date } from "@/lib/format-h23";
 import { cn } from "@/lib/utils";
 import {
@@ -66,15 +66,13 @@ export function makeNotesWidget(input: {
               icon={<StickyNote className="h-5 w-5" />}
               title={t("workspace.home.empty_notes")}
               action={
-                <Link
-                  to="/workspace/notes?new=1"
+                <NewNoteLink
                   data-testid="empty-notes-new-note-btn"
                   className={btnSecondary}
-                  onClick={markNotesNewIntent}
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t("workspace.home.quick_new_note")}
-                </Link>
+                </NewNoteLink>
               }
             />
           ) : (

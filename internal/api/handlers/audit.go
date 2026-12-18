@@ -196,12 +196,14 @@ func (h *AuditHandler) export(c *gin.Context, q AuditStore, p store.ListAuditLog
 	csvWriter := csv.NewWriter(&body)
 	_ = csvWriter.Write([]string{"id", "created_at", "actor_user_id", "action", "target_type", "target_id", "status", "outcome"})
 	for _, row := range rows {
-		var detail struct {
-			Status  int    `json:"status"`
-			Outcome string `json:"outcome"`
+		status, outcome := "", ""
+		if detail := safeAuditDetail(row); detail != nil {
+			outcome = detail.Outcome
+			if detail.Status != nil {
+				status = strconv.Itoa(*detail.Status)
+			}
 		}
-		_ = json.Unmarshal(row.Detail, &detail)
-		_ = csvWriter.Write([]string{strconv.FormatInt(row.ID, 10), timeutil.FromMicro(row.CreatedAt).UTC().Format(time.RFC3339Nano), strconv.FormatInt(row.ActorUserID.Int64, 10), auditCSVCell(row.Action), auditCSVCell(row.TargetType.String), auditCSVCell(row.TargetID.String), strconv.Itoa(detail.Status), auditCSVCell(detail.Outcome)})
+		_ = csvWriter.Write([]string{strconv.FormatInt(row.ID, 10), timeutil.FromMicro(row.CreatedAt).UTC().Format(time.RFC3339Nano), strconv.FormatInt(row.ActorUserID.Int64, 10), auditCSVCell(row.Action), auditCSVCell(row.TargetType.String), auditCSVCell(row.TargetID.String), status, auditCSVCell(outcome)})
 	}
 	csvWriter.Flush()
 	if csvWriter.Error() != nil || body.Len() > 7<<20 {

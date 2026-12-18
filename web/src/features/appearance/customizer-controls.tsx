@@ -216,7 +216,7 @@ export function CustomizerControls({
     value: "var(--um-ground)",
   };
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
+    <div className="shrink-0 lg:flex-1 lg:min-h-0 lg:overflow-y-auto p-3.5 space-y-3">
       {loadError && (
         <InlineAlert
           variant="destructive"

@@ -955,7 +955,6 @@ export function AddDomainWizard({
                 value={fqdn}
                 onChange={(e) => setFqdn(e.target.value)}
                 placeholder="example.com"
-                autoFocus
               />
             </div>
 

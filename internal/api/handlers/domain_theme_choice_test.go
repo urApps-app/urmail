@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -47,11 +49,11 @@ func TestDomainThemeChoiceMigrationPG(t *testing.T) {
 	check(inherited, true, []string{"frost"})
 	check(explicit, false, []string{"frost"})
 	off := false
-	if _, err := store.SaveAppearanceDraft(ctx, theme.ScopeDomain, &inherited, nil, nil, &off, []string{}, false); err != nil {
+	if _, _, err := store.SaveAppearanceChanges(ctx, theme.ScopeDomain, &inherited, theme.AppearanceDraftChange{UserChoiceEnabled: &off, UserChoiceThemeIDs: []string{}}); err != nil {
 		t.Fatal(err)
 	}
 	check(inherited, false, nil)
-	if _, err := store.SaveAppearanceDraft(ctx, theme.ScopeDomain, &explicit, nil, nil, nil, nil, true); err != nil {
+	if _, _, err := store.SaveAppearanceChanges(ctx, theme.ScopeDomain, &explicit, theme.AppearanceDraftChange{InheritUserChoice: true}); err != nil {
 		t.Fatal(err)
 	}
 	check(explicit, true, []string{"frost"})
@@ -67,4 +69,59 @@ func TestDomainThemeChoiceMigrationPG(t *testing.T) {
 	testdb.MigrateTo(t, dsn, 218)
 	check(inherited, false, []string{theme.BuiltinDefaultID})
 	check(explicit, true, []string{"frost"})
+}
+
+func TestAppearanceDraftVersionPG(t *testing.T) {
+	dsn := testdb.New(t)
+	testdb.MigrateTo(t, dsn, 218)
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := theme.NewPGStore(pool)
+	const scope = theme.ScopeDomain
+	domain := int64(123)
+	zero := time.Time{}
+	edit := theme.AppearanceDraftChange{
+		ExpectedUpdatedAt: &zero,
+		Identity:          &theme.SiteIdentity{SiteName: "Fixture"},
+		Options:           &theme.ThemeOptionsPayload{Radius: "rounded"},
+	}
+	first, options, err := store.SaveAppearanceChanges(ctx, scope, &domain, edit)
+	if err != nil || first.UpdatedAt.IsZero() || options == nil || options.OptionsDraft == nil || options.OptionsDraft.Radius != "rounded" {
+		t.Fatalf("save draft: %v, options=%+v", err, options)
+	}
+	if _, _, err = store.SaveAppearanceChanges(ctx, scope, &domain, edit); !errors.Is(err, theme.ErrRevisionConflict) {
+		t.Fatalf("stale first write: %v", err)
+	}
+	edit.ExpectedUpdatedAt = &first.UpdatedAt
+	edit.Identity.SiteName = "Changed"
+	second, _, err := store.SaveAppearanceChanges(ctx, scope, &domain, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = store.SaveAppearanceChanges(ctx, scope, &domain, edit); !errors.Is(err, theme.ErrRevisionConflict) {
+		t.Fatalf("stale save: %v", err)
+	}
+	if _, err = store.PublishAppearance(ctx, scope, &domain, first.Revision, 1, &first.UpdatedAt); !errors.Is(err, theme.ErrRevisionConflict) {
+		t.Fatalf("stale publish: %v", err)
+	}
+	if _, err = store.DiscardAppearanceDraft(ctx, scope, &domain, &first.UpdatedAt); !errors.Is(err, theme.ErrRevisionConflict) {
+		t.Fatalf("stale discard: %v", err)
+	}
+	edit.ExpectedUpdatedAt = &second.UpdatedAt
+	edit.Identity.SiteName = "Must roll back"
+	edit.Options.Radius = "invalid"
+	if _, _, err = store.SaveAppearanceChanges(ctx, scope, &domain, edit); err == nil {
+		t.Fatal("invalid option accepted")
+	}
+	current, err := store.GetAppearanceSettings(ctx, scope, &domain)
+	if err != nil || current.IdentityDraft == nil || current.IdentityDraft.SiteName != "Changed" || !current.UpdatedAt.Equal(second.UpdatedAt) {
+		t.Fatalf("partial change: %v, settings=%+v", err, current)
+	}
+	if _, err = store.DiscardAppearanceDraft(ctx, scope, &domain, &second.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
 }

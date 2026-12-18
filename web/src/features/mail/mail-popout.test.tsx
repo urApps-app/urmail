@@ -78,6 +78,17 @@ beforeEach(() => {
     },
     false,
   );
+  vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+    folders: [
+      {
+        name: "Drafts",
+        name_enc: "Drafts",
+        delimiter: "/",
+        flags: ["\\Drafts"],
+      },
+      { name: "INBOX", name_enc: "INBOX", delimiter: "/" },
+    ],
+  });
   vi.mocked(mailboxApi.getMailboxSettings).mockResolvedValue(
     identitySettings() as never,
   );
@@ -123,7 +134,9 @@ describe("mail popout pages", () => {
       in_reply_to: "<m@x>",
     });
     renderAt(
-      ["/workspace/popout/compose?folder=Drafts&uid=9&body=SECRET&token=abc"],
+      [
+        "/workspace/popout/compose?folder=Drafts&uid=9&uid_validity=2&body=SECRET&token=abc",
+      ],
       "/workspace/popout/compose",
       <MailPopoutCompose />,
     );
@@ -143,7 +156,9 @@ describe("mail popout pages", () => {
     expect(screen.getByTestId("recipient-pill-hidden@x.test")).toBeTruthy();
     expect(document.body.textContent).not.toContain("SECRET");
     expect(mailboxApi.getMessage).toHaveBeenCalledWith("Drafts", 9, {
-      uidValidity: undefined,
+      uidValidity: 2,
+      verify: "draft",
+      signal: expect.any(AbortSignal),
       loadImages: "auto",
     });
     // The reply reference survives the round trip into the next save.
@@ -177,7 +192,7 @@ describe("mail popout pages", () => {
       attachments: [],
     });
     const { unmount } = renderAt(
-      ["/workspace/popout/compose?folder=Drafts&uid=9&window=1"],
+      ["/workspace/popout/compose?folder=Drafts&uid=9&uid_validity=2&window=1"],
       "/workspace/popout/compose",
       <MailPopoutCompose />,
     );
@@ -194,7 +209,7 @@ describe("mail popout pages", () => {
     unmount();
 
     renderAt(
-      ["/workspace/popout/compose?folder=Drafts&uid=9"],
+      ["/workspace/popout/compose?folder=Drafts&uid=9&uid_validity=2"],
       "/workspace/popout/compose",
       <MailPopoutCompose />,
     );
@@ -216,7 +231,7 @@ describe("mail popout pages", () => {
       }),
     );
     renderAt(
-      ["/workspace/popout/compose?folder=Drafts&uid=9"],
+      ["/workspace/popout/compose?folder=Drafts&uid=9&uid_validity=2"],
       "/workspace/popout/compose",
       <MailPopoutCompose />,
     );
@@ -230,7 +245,7 @@ describe("mail popout pages", () => {
       new Error("other-mailbox-secret"),
     );
     renderAt(
-      ["/workspace/popout/read?folder=INBOX&uid=7"],
+      ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3"],
       "/workspace/popout/read",
       <MailPopoutRead />,
     );
@@ -255,7 +270,7 @@ describe("mail popout pages", () => {
       attachments: [],
     });
     renderAt(
-      ["/workspace/popout/read?folder=INBOX&uid=7"],
+      ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3"],
       "/workspace/popout/read",
       <MailPopoutRead />,
     );
@@ -289,7 +304,7 @@ describe("mail popout pages", () => {
       attachments: [],
     });
     renderAt(
-      ["/workspace/popout/read?folder=INBOX&uid=7"],
+      ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3"],
       "/workspace/popout/read",
       <MailPopoutRead />,
     );
@@ -324,7 +339,7 @@ describe("mail popout pages", () => {
     window.open = vi.fn(() => null);
     try {
       renderAt(
-        ["/workspace/popout/read?folder=INBOX&uid=7&window=1"],
+        ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3&window=1"],
         "/workspace/popout/read",
         <MailPopoutRead />,
       );
@@ -374,7 +389,7 @@ describe("mail popout pages", () => {
       content_base64: "cGxhbg==",
     });
     renderAt(
-      ["/workspace/popout/read?folder=INBOX&uid=7"],
+      ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3"],
       "/workspace/popout/read",
       <MailPopoutRead />,
     );
@@ -421,7 +436,7 @@ describe("mail popout pages", () => {
       new Error("attachment bytes missing"),
     );
     renderAt(
-      ["/workspace/popout/read?folder=INBOX&uid=7"],
+      ["/workspace/popout/read?folder=INBOX&uid=7&uid_validity=3"],
       "/workspace/popout/read",
       <MailPopoutRead />,
     );
@@ -436,4 +451,58 @@ describe("mail popout pages", () => {
       screen.getByRole("button", { name: "webmail_next.forward" }),
     ).toBeTruthy();
   });
+});
+
+it("requires reselection for legacy draft links without a generation", async () => {
+  renderAt(
+    ["/workspace/popout/compose?folder=Drafts&uid=9"],
+    "/workspace/popout/compose",
+    <MailPopoutCompose />,
+  );
+  await screen.findByTestId("mail-popout-compose-error");
+  expect(mailboxApi.getMessage).not.toHaveBeenCalled();
+  expect(mailboxApi.saveDraft).not.toHaveBeenCalled();
+});
+
+it("never requests a current occupant of an unversioned read link", async () => {
+  renderAt(
+    ["/workspace/popout/read?folder=INBOX&uid=7"],
+    "/workspace/popout/read",
+    <MailPopoutRead />,
+  );
+  await screen.findByText("webmail_next.source_reselect");
+  expect(mailboxApi.getMessage).not.toHaveBeenCalled();
+});
+
+it("requires an explicit copy before loading a non-draft source", async () => {
+  vi.mocked(mailboxApi.getMessage).mockResolvedValue({
+    uid: 9,
+    uid_validity: 2,
+    folder_enc: "INBOX",
+    from: [],
+    to: [],
+    cc: [],
+    flags: [],
+    size: 1,
+    subject: "Copy this",
+    text: "Original",
+    attachments: [],
+  });
+  renderAt(
+    ["/workspace/popout/compose?folder=INBOX&uid=9&uid_validity=2"],
+    "/workspace/popout/compose",
+    <MailPopoutCompose />,
+  );
+  expect(await screen.findByTestId("mail-popout-compose-error")).toBeTruthy();
+  expect(mailboxApi.getMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("webmail_next.draft_copy_source"));
+  fireEvent.change(await screen.findByTestId("compose-subject-input"), {
+    target: { value: "Copied" },
+  });
+  await waitFor(() => expect(mailboxApi.saveDraft).toHaveBeenCalled(), {
+    timeout: 2500,
+  });
+  const body = vi.mocked(mailboxApi.saveDraft).mock.calls[0][0];
+  expect(body.uid).toBeUndefined();
+  expect(body.uid_validity).toBeUndefined();
 });

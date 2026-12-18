@@ -570,15 +570,15 @@ describe("ConsoleLayout", () => {
     expect(groupHeader.className).toContain("tracking-normal");
     expect(groupHeader.className).not.toContain("uppercase");
 
-    // Open CommandPalette and verify governance & declarative routes are searchable
+    // Retired governance routes must not remain reachable through the palette.
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const input =
       await screen.findByPlaceholderText("输入页面名称、域名或邮箱地址...");
 
     fireEvent.change(input, { target: { value: "governance" } });
     expect(
-      await screen.findByRole("option", { name: /能力与升级预检/ }),
-    ).toBeTruthy();
+      screen.queryByRole("option", { name: /能力与升级预检|管理目录源/ }),
+    ).toBeNull();
 
     fireEvent.change(input, { target: { value: "declarative" } });
     expect(

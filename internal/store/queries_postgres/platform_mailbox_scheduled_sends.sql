@@ -37,7 +37,7 @@ LEFT JOIN mailbox_conversation_messages m
 WHERE s.tenant_id=$1 AND s.mailbox_id=$2
   AND (sqlc.arg(schedule_id)::bigint=0 OR s.id=sqlc.arg(schedule_id))
   AND (sqlc.arg(view_group)::text='' OR
-       (s.status IN ('pending','preparing','submitting','uncertain','held'))=(sqlc.arg(view_group)::text='active'))
+       (s.status IN ('pending','preparing','submitting','uncertain','held','review'))=(sqlc.arg(view_group)::text='active'))
 ORDER BY CASE WHEN sqlc.arg(view_group)::text='active' THEN s.send_at END ASC,
          s.created_at DESC, s.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
@@ -57,7 +57,7 @@ RETURNING *;
 UPDATE mailbox_scheduled_sends
 SET status='cancelled',smtp_secret='',sent_raw_secret='',sent_raw=NULL,claim_token=claim_token+1,lease_until=NULL,
  updated_at=now(),last_error=NULL
-WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('pending','preparing','cancelled')
+WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND status IN('pending','preparing','review','cancelled')
 RETURNING *;
 
 -- name: PlatformClaimMailboxScheduledSend :one
@@ -91,6 +91,16 @@ WHERE NOT urmail_restore_quarantine_active()
  AND s.id=sqlc.arg(id) AND s.claim_token=sqlc.arg(claim_token)
  AND sqlc.arg(raw_secret)::text<>'' AND (s.sent_raw_secret='' OR s.sent_raw_secret=sqlc.arg(raw_secret))
  AND s.status='preparing' AND s.lease_until>now()
+ AND (NOT sqlc.arg(web_grant)::boolean OR (
+    s.smtp_password_version=(SELECT md5(m.password_hash) FROM mailboxes m WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id AND m.send_enabled
+      AND (m.address=sqlc.arg(web_sender)::text OR EXISTS (
+        SELECT 1 FROM mailbox_aliases a
+        JOIN domains ad ON ad.id=a.domain_id AND ad.tenant_id=a.tenant_id
+        WHERE a.tenant_id=m.tenant_id AND a.active AND ad.status='active' AND ad.provisioning_state='ready'
+          AND m.address=ANY(a.sender_logins) AND sqlc.arg(web_sender)::text=a.local_part||'@'||ad.fqdn
+      )))
+    AND sqlc.arg(settings_version)::int=COALESCE((SELECT ms.version FROM mailbox_settings ms WHERE ms.tenant_id=s.tenant_id AND ms.mailbox_id=s.mailbox_id),0)
+ ))
  AND EXISTS(SELECT 1 FROM mailboxes m JOIN tenants t ON t.id=m.tenant_id
   JOIN domains d ON d.tenant_id=m.tenant_id AND d.id=m.domain_id
   WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id
@@ -106,7 +116,9 @@ RETURNING *;
 
 -- name: PlatformRequeueMailboxScheduledSend :one
 UPDATE mailbox_scheduled_sends
-SET status='pending',next_attempt_at=sqlc.arg(next_attempt_at),last_error=sqlc.narg(last_error),
+SET status=CASE WHEN smtp_password_version='' AND NOT starts_with(idempotency_key,'app.') THEN 'review' ELSE 'pending' END,
+ next_attempt_at=sqlc.arg(next_attempt_at),
+ last_error=CASE WHEN smtp_password_version='' AND NOT starts_with(idempotency_key,'app.') THEN 'SCHEDULE_ACCESS_REVIEW' ELSE sqlc.narg(last_error)::text END,
  lease_until=NULL,updated_at=now()
 WHERE id=sqlc.arg(id) AND claim_token=sqlc.arg(claim_token) AND status=sqlc.arg(expected_status)
 RETURNING *;
@@ -134,3 +146,46 @@ SELECT m.address, COALESCE(l.preferences->>'sealed_mail_secret','')::text AS sea
 FROM integration.plugin_account_links l
 JOIN public.mailboxes m ON m.id=l.mailbox_id AND m.tenant_id=l.tenant_id
 WHERE l.tenant_id=$1 AND l.mailbox_id=$2 AND l.plugin_id=$3 AND l.id=$4 AND l.revoked_at IS NULL;
+
+-- name: PlatformLockWebScheduleAuthority :one
+SELECT m.address FROM mailboxes m
+JOIN mailbox_sessions s ON s.tenant_id=m.tenant_id AND s.mailbox_id=m.id
+JOIN domains d ON d.id=m.domain_id AND d.tenant_id=m.tenant_id
+JOIN tenants t ON t.id=m.tenant_id
+WHERE m.tenant_id=sqlc.arg(tenant_id) AND m.id=sqlc.arg(mailbox_id)
+ AND s.token_hash=sqlc.arg(token_hash) AND s.revoked_at IS NULL AND s.expires_at>now()
+ AND m.send_enabled AND m.status='active' AND d.status='active' AND t.status='active'
+ AND s.password_version=md5(m.password_hash)
+FOR UPDATE OF m,s;
+
+-- name: PlatformPauseWebSchedule :one
+UPDATE mailbox_scheduled_sends SET status='review',last_error=sqlc.arg(reason),
+ claim_token=claim_token+1,lease_until=NULL,updated_at=now()
+WHERE tenant_id=sqlc.arg(tenant_id) AND mailbox_id=sqlc.arg(mailbox_id) AND id=sqlc.arg(id)
+ AND status='preparing' AND claim_token=sqlc.arg(claim_token)
+ AND NOT starts_with(idempotency_key,'app.') RETURNING *;
+
+-- name: PlatformConfirmWebSchedule :one
+UPDATE mailbox_scheduled_sends s SET status='pending', last_error=NULL, attempts=0,
+ send_at=sqlc.arg(send_at),next_attempt_at=sqlc.arg(send_at),smtp_secret=sqlc.arg(grant_secret),
+ smtp_password_version=(SELECT md5(m.password_hash) FROM mailboxes m WHERE m.tenant_id=s.tenant_id AND m.id=s.mailbox_id),
+ claim_token=claim_token+1, sent_raw_secret='',sent_raw=NULL,updated_at=now()
+WHERE s.tenant_id=sqlc.arg(tenant_id) AND s.mailbox_id=sqlc.arg(mailbox_id) AND s.id=sqlc.arg(id)
+ AND status='review' AND claim_token=sqlc.arg(claim_token)
+ AND NOT starts_with(idempotency_key,'app.')
+ AND sqlc.arg(send_at)>now() AND NOT urmail_restore_quarantine_active()
+ AND sqlc.arg(settings_version)::int=COALESCE((SELECT ms.version FROM mailbox_settings ms WHERE ms.tenant_id=s.tenant_id AND ms.mailbox_id=s.mailbox_id),0)
+RETURNING *;
+
+-- The delete and insert are atomic. A failed sink leaves the original
+-- receipt in place and can never requeue SMTP or claim a copy lease.
+-- name: PlatformDrainScheduledAudit :execrows
+WITH batch AS (
+ SELECT id FROM public.scheduled_audit_pending ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+), events AS (
+ DELETE FROM public.scheduled_audit_pending WHERE id IN (SELECT id FROM batch)
+ RETURNING id,tenant_id,schedule_id,action,detail,occurred_at
+)
+INSERT INTO public.audit_logs(tenant_id,action,target_type,target_id,detail,created_at)
+SELECT tenant_id,action,'mailbox_scheduled_send',schedule_id::text,detail,occurred_at
+FROM events ORDER BY id;

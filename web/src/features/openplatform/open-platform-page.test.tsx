@@ -152,6 +152,12 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
   beforeEach(() => {
     mockedRequest.mockReset();
     mockedRequest.mockImplementation(async (path: string) => {
+      if (path === "/api/open/v1/plugins/acme-notifier/config")
+        return {
+          config_version: '"v1"',
+          config: samplePlugins[0].config,
+          configured_secrets: { api_key: true },
+        };
       if (path === "/api/open/v1/plugins") {
         return { plugins: samplePlugins };
       }

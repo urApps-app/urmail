@@ -1331,16 +1331,38 @@ func TestOpenAPIPluginConfigLegacyCiphertextFallback(t *testing.T) {
 		t.Fatalf("expected decryption_reset_required=true, got %v", getResp)
 	}
 
-	// PUT /plugins/:id/config should succeed and re-seal under new pepper.
+	version := wGet.Header().Get("ETag")
+	if version == "" || getResp["config_version"] != version {
+		t.Fatal("missing config version")
+	}
+	checkWrite := func(match, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/api/open/v1/plugins/legacy-cfg/config", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer admin-tok")
+		req.Header.Set("If-Match", match)
+		resp := httptest.NewRecorder()
+		svc.Router().ServeHTTP(resp, req)
+		if resp.Code != want {
+			t.Fatalf("write got %d, want %d", resp.Code, want)
+		}
+	}
+	checkWrite("", "{}", 428)
+	checkWrite("*", "{}", 412)
+	checkWrite(version, "{}", 409)
+	// PUT /plugins/:id/config requires explicit recovery under the new pepper.
 	reqPut := httptest.NewRequestWithContext(ctx, http.MethodPut, "/api/open/v1/plugins/legacy-cfg/config", strings.NewReader(`{"api_key":"new-secret","mode":"webhook"}`))
 	reqPut.Header.Set("Authorization", "Bearer admin-tok")
 	reqPut.Header.Set("Content-Type", "application/json")
+	reqPut.Header.Set("If-Match", version)
+	reqPut.Header.Set("X-UrMail-Config-Intent", "reset")
 	wPut := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wPut, reqPut)
 	if wPut.Code != http.StatusOK {
 		t.Fatalf("PUT /plugins/legacy-cfg/config: expected 200, got %d: %s", wPut.Code, wPut.Body.String())
 	}
 
+	checkWrite(version, `{"mode":"stale"}`, 412)
+	checkWrite(wPut.Header().Get("ETag"), "{}", 409)
 	// Subsequent GET should return 200 without decryption_reset_required.
 	reqGet2 := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/plugins/legacy-cfg/config", nil)
 	reqGet2.Header.Set("Authorization", "Bearer admin-tok")

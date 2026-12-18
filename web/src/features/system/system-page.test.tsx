@@ -73,6 +73,17 @@ describe("SystemPage", () => {
     cleanup();
   });
 
+  it("keeps the same settings editor mounted through diagnostic tab navigation", async () => {
+    mocks.request.mockResolvedValue({ announcements: [] });
+    renderSystemPage();
+    const first = await screen.findByTestId("settings-editor");
+    fireEvent.click(screen.getAllByRole("tab")[1]);
+    expect(first.isConnected).toBe(true);
+    expect(first.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getAllByRole("tab")[0]);
+    expect(screen.getByTestId("settings-editor")).toBe(first);
+    expect(first.closest("[hidden]")).toBeNull();
+  });
   it("links the DNS vault to the domains page without a second dialog", async () => {
     mocks.permissions = ["system:read", "system:manage", "domains:write"];
     mocks.request.mockResolvedValue({ announcements: [] });
