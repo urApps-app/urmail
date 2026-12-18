@@ -46,7 +46,7 @@ func (q *Queries) CountDeliveryEventsByStatus(ctx context.Context, arg CountDeli
 }
 
 const createOnboardingTask = `-- name: CreateOnboardingTask :one
-INSERT INTO onboarding_tasks (tenant_id, domain_id, order_id, status, step, max_attempts) VALUES ($1,$2,$3,'pending',$4,$5) RETURNING id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code
+INSERT INTO onboarding_tasks (tenant_id, domain_id, order_id, status, step, max_attempts) VALUES ($1,$2,$3,'pending',$4,$5) RETURNING id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code, superseded_by_task_id, previous_error_code
 `
 
 type CreateOnboardingTaskParams struct {
@@ -85,12 +85,14 @@ func (q *Queries) CreateOnboardingTask(ctx context.Context, arg CreateOnboarding
 		&i.NextAttemptAt,
 		&i.DesiredGeneration,
 		&i.LastErrorCode,
+		&i.SupersededByTaskID,
+		&i.PreviousErrorCode,
 	)
 	return i, err
 }
 
 const createOrderOnboardingTask = `-- name: CreateOrderOnboardingTask :one
-INSERT INTO onboarding_tasks (tenant_id, order_id, status, step, max_attempts,domain_id) VALUES ($1,$2,'pending',$3,$4,$5) ON CONFLICT (tenant_id, order_id) WHERE order_id IS NOT NULL DO UPDATE SET order_id=EXCLUDED.order_id RETURNING id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code
+INSERT INTO onboarding_tasks (tenant_id, order_id, status, step, max_attempts,domain_id) VALUES ($1,$2,'pending',$3,$4,$5) ON CONFLICT (tenant_id, order_id) WHERE order_id IS NOT NULL DO UPDATE SET order_id=EXCLUDED.order_id RETURNING id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code, superseded_by_task_id, previous_error_code
 `
 
 type CreateOrderOnboardingTaskParams struct {
@@ -129,12 +131,14 @@ func (q *Queries) CreateOrderOnboardingTask(ctx context.Context, arg CreateOrder
 		&i.NextAttemptAt,
 		&i.DesiredGeneration,
 		&i.LastErrorCode,
+		&i.SupersededByTaskID,
+		&i.PreviousErrorCode,
 	)
 	return i, err
 }
 
 const getOnboardingTaskByDomain = `-- name: GetOnboardingTaskByDomain :one
-SELECT id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code FROM onboarding_tasks WHERE tenant_id=$1 AND domain_id=$2 ORDER BY created_at DESC LIMIT 1
+SELECT id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code, superseded_by_task_id, previous_error_code FROM onboarding_tasks WHERE tenant_id=$1 AND domain_id=$2 ORDER BY created_at DESC LIMIT 1
 `
 
 type GetOnboardingTaskByDomainParams struct {
@@ -164,6 +168,8 @@ func (q *Queries) GetOnboardingTaskByDomain(ctx context.Context, arg GetOnboardi
 		&i.NextAttemptAt,
 		&i.DesiredGeneration,
 		&i.LastErrorCode,
+		&i.SupersededByTaskID,
+		&i.PreviousErrorCode,
 	)
 	return i, err
 }
@@ -211,7 +217,7 @@ func (q *Queries) ListDeliveryEventsByTenant(ctx context.Context, tenantID pgtyp
 }
 
 const listOnboardingTasksByTenant = `-- name: ListOnboardingTasksByTenant :many
-SELECT id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code FROM onboarding_tasks WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50
+SELECT id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code, superseded_by_task_id, previous_error_code FROM onboarding_tasks WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50
 `
 
 func (q *Queries) ListOnboardingTasksByTenant(ctx context.Context, tenantID int64) ([]OnboardingTasks, error) {
@@ -242,6 +248,8 @@ func (q *Queries) ListOnboardingTasksByTenant(ctx context.Context, tenantID int6
 			&i.NextAttemptAt,
 			&i.DesiredGeneration,
 			&i.LastErrorCode,
+			&i.SupersededByTaskID,
+			&i.PreviousErrorCode,
 		); err != nil {
 			return nil, err
 		}

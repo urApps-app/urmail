@@ -30,6 +30,7 @@ export interface DetailDnsProps {
   autoPoll: boolean;
   onToggleAutoPoll: () => void;
   onCheckNow: (silent?: boolean) => void;
+  onDomainUpdate?: (domain: DomainItem) => void;
   onReissueChallenge: () => void;
   reissuing: boolean;
   copiedKey: string | null;
@@ -45,6 +46,7 @@ export function DetailDns({
   autoPoll,
   onToggleAutoPoll,
   onCheckNow,
+  onDomainUpdate,
   onReissueChallenge,
   reissuing,
   copiedKey,
@@ -240,7 +242,9 @@ export function DetailDns({
             <CardContent className="pt-0 border-t">
               <div className="pt-4">
                 <DomainDNSPanel
+                  key={domain.id}
                   domain={domain}
+                  onDomainUpdate={onDomainUpdate}
                   onSwitchToOverview={() => setShowAutomationPanel(false)}
                 />
               </div>

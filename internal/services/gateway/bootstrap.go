@@ -1419,9 +1419,9 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 	}
 
 	// 7. Operational alerts (firing + recently resolved).
-	if alerts, firing, err := r.opsAlerts(ctx, 10); err == nil {
+	if alerts, firing, resolved, err := r.opsAlerts(ctx, 10); err == nil {
 		sources["alerts"] = true
-		status["alerts"] = map[string]any{"firing_count": firing, "items": alerts}
+		status["alerts"] = map[string]any{"firing_count": firing, "resolved_count": resolved, "items": alerts}
 	}
 	// 8. Readiness report & safe mode.
 	var rawReadiness string
@@ -1479,49 +1479,52 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 }
 
 func (r *pgPluginOpsReader) ListAlerts(ctx context.Context, limit int) ([]map[string]any, error) {
-	items, _, err := r.opsAlerts(ctx, limit)
+	items, _, _, err := r.opsAlerts(ctx, limit)
 	return items, err
 }
 
-func (r *pgPluginOpsReader) opsAlerts(ctx context.Context, limit int) ([]map[string]any, int, error) {
+func (r *pgPluginOpsReader) opsAlerts(ctx context.Context, limit int) ([]map[string]any, int, int, error) {
 	if r.pool == nil {
-		return nil, 0, errors.New("ops database unavailable")
+		return nil, 0, 0, errors.New("ops database unavailable")
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT alert_key, kind, state, first_seen_at, last_seen_at, resolved_at, count(*) FILTER (WHERE state='firing') OVER ()
+		SELECT alert_key, kind, state, first_seen_at, last_seen_at, resolved_at, count(*) FILTER (WHERE state='firing') OVER (),
+		       count(*) FILTER (WHERE state='resolved') OVER ()
 		FROM public.operational_alerts
-		WHERE state = 'firing' OR resolved_at >= now() - interval '24 hours'
-		ORDER BY CASE WHEN state = 'firing' THEN 0 ELSE 1 END, last_seen_at DESC
+		WHERE state = 'firing' OR (state = 'resolved' AND resolved_at >= now() - interval '24 hours')
+		ORDER BY CASE WHEN state = 'firing' THEN 0 ELSE 1 END,
+		         CASE WHEN state = 'firing' THEN last_seen_at ELSE resolved_at END DESC, alert_key
 		LIMIT $1
 	`, limit)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
-	var firing int
+	var firing, resolved int
 	out := make([]map[string]any, 0)
 	for rows.Next() {
 		var alertKey, kind, state string
 		var firstSeen, lastSeen time.Time
 		var resolvedAt *time.Time
-		if rows.Scan(&alertKey, &kind, &state, &firstSeen, &lastSeen, &resolvedAt, &firing) == nil {
-			item := map[string]any{
-				"alert_key":     alertKey,
-				"kind":          kind,
-				"state":         state,
-				"first_seen_at": firstSeen.UTC().Format(time.RFC3339),
-				"last_seen_at":  lastSeen.UTC().Format(time.RFC3339),
-			}
-			if resolvedAt != nil {
-				item["resolved_at"] = resolvedAt.UTC().Format(time.RFC3339)
-			}
-			out = append(out, item)
+		if err := rows.Scan(&alertKey, &kind, &state, &firstSeen, &lastSeen, &resolvedAt, &firing, &resolved); err != nil {
+			return nil, 0, 0, err
 		}
+		item := map[string]any{
+			"alert_key":     alertKey,
+			"kind":          kind,
+			"state":         state,
+			"first_seen_at": firstSeen.UTC().Format(time.RFC3339),
+			"last_seen_at":  lastSeen.UTC().Format(time.RFC3339),
+		}
+		if resolvedAt != nil {
+			item["resolved_at"] = resolvedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, item)
 	}
-	return out, firing, rows.Err()
+	return out, firing, resolved, rows.Err()
 }
 
 type pgPluginMailProxy struct {

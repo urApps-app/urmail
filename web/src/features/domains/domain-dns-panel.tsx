@@ -35,6 +35,7 @@ import {
   cancelDNSPlan,
   confirmDNSPlan,
   discoverDomainDNS,
+  fetchDomainDetail,
   fetchPlatformDNSCredentials,
   matchPlatformDNSZone,
   previewDNSPlan,
@@ -60,7 +61,16 @@ type Task = {
   attempts: number;
   max_attempts: number;
   error_code?: string;
+  superseded?: boolean;
+  superseded_by_task_id?: number;
+  previous_error_code?: string;
   next_attempt_at?: string;
+};
+
+type OnboardingSnapshot = {
+  status: string;
+  provisioning_state: string;
+  retry_version: string;
 };
 
 type DomainProp = Pick<
@@ -72,10 +82,12 @@ type DomainProp = Pick<
 
 type CredentialSource = "platform" | "custom";
 
-type PlanActionIntent = {
-  plan?: DNSPlan;
-  action: "confirm" | "rollback" | "reconcile" | "abandon" | "revoke";
-};
+type PlanActionIntent =
+  | { action: "reconfigure"; version: string; domainId: number }
+  | {
+      plan?: DNSPlan;
+      action: "confirm" | "rollback" | "reconcile" | "abandon" | "revoke";
+    };
 
 const selectClass = "console-select h-9 w-full text-sm";
 
@@ -83,9 +95,11 @@ const RECORD_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "CAA"];
 
 export function DomainDNSPanel({
   domain,
+  onDomainUpdate,
   onSwitchToOverview,
 }: {
   domain: DomainProp;
+  onDomainUpdate?: (domain: DomainItem) => void;
   onSwitchToOverview?: () => void;
 }) {
   const { t } = useTranslation();
@@ -107,6 +121,8 @@ export function DomainDNSPanel({
     PlatformDNSCredential[]
   >([]);
   const [plans, setPlans] = useState<DNSPlan[]>([]);
+  const [snapshot, setSnapshot] = useState<OnboardingSnapshot>();
+  const ready = snapshot?.provisioning_state === "ready";
   const [tasks, setTasks] = useState<Task[]>([]);
 
   // Provider credential binding state
@@ -153,14 +169,18 @@ export function DomainDNSPanel({
         request<{ plans: DNSPlan[] }>(`${base}/plans`, {
           signal: scope.controller.signal,
         }),
-        request<{ tasks: Task[] }>("/api/v1/onboarding/tasks", {
-          signal: scope.controller.signal,
-        }),
+        request<{ tasks: Task[]; domain: OnboardingSnapshot }>(
+          `/api/v1/onboarding/tasks?domain_id=${domain.id}`,
+          {
+            signal: scope.controller.signal,
+          },
+        ),
         fetchPlatformDNSCredentials(scope.controller.signal).catch(() => []),
       ]);
       if (!scope.active) return;
       setCredentials(c.credentials ?? []);
       setPlans(p.plans ?? []);
+      setSnapshot(jobs.domain);
       setTasks((jobs.tasks ?? []).filter((job) => job.domain_id === domain.id));
       setPlatformCredentials(plat);
       if (plat.length > 0) {
@@ -172,6 +192,31 @@ export function DomainDNSPanel({
       if (scope.active) setError(errorMessage(err));
     }
   }, [base, domain.id, errorMessage]);
+
+  // Keep the page heading in sync without restarting an in-flight action.
+  useEffect(() => {
+    if (
+      !onDomainUpdate ||
+      !snapshot ||
+      snapshot.provisioning_state === domain.provisioning_state
+    )
+      return;
+    const controller = new AbortController();
+    void fetchDomainDetail(domain.id, controller.signal)
+      .then(({ domain: latest }) => {
+        if (!controller.signal.aborted) onDomainUpdate(latest);
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setError(errorMessage(err));
+      });
+    return () => controller.abort();
+  }, [
+    domain.id,
+    domain.provisioning_state,
+    errorMessage,
+    onDomainUpdate,
+    snapshot,
+  ]);
 
   useEffect(() => {
     const scope = { active: true, controller: new AbortController() };
@@ -334,18 +379,35 @@ export function DomainDNSPanel({
     });
   };
 
-  const handleOneClickRetry = async () => {
+  const submitOnboarding = async (
+    action: "retry" | "reconfigure",
+    version: string,
+  ) => {
     await runAction(async () => {
       await request(`/api/v1/domains/${domain.id}/onboarding/retry`, {
         method: "POST",
-        body: {},
+        body: { intent: action, expected_version: version },
         signal: lifetime.current.controller.signal,
       });
-    });
+    }, t("page.dns.retry_accepted"));
   };
 
   const executeIntent = async () => {
     if (!intent) return;
+    if (intent.action === "reconfigure") {
+      if (
+        !ready ||
+        snapshot?.retry_version !== intent.version ||
+        domain.id !== intent.domainId
+      ) {
+        setIntent(null);
+        setNotice("");
+        setError(t("error.ONBOARDING_RETRY_STALE"));
+        return;
+      }
+      await submitOnboarding("reconfigure", intent.version);
+      return;
+    }
     if (intent.action === "revoke") {
       await runAction(async () => {
         await request(`${base}/credentials`, {
@@ -720,18 +782,29 @@ export function DomainDNSPanel({
                 })}
               </p>
             </div>
-            {canWrite && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void handleOneClickRetry()}
-              >
-                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                {t("page.dns.retry")}
-              </Button>
-            )}
+            {canWrite &&
+              !domainDisabled &&
+              snapshot?.status === "active" &&
+              snapshot.retry_version && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={ready ? "ghost" : "outline"}
+                  disabled={busy}
+                  onClick={() =>
+                    ready
+                      ? setIntent({
+                          action: "reconfigure",
+                          domainId: domain.id,
+                          version: snapshot.retry_version,
+                        })
+                      : void submitOnboarding("retry", snapshot.retry_version)
+                  }
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                  {ready ? t("page.dns.reconfigure") : t("page.dns.retry")}
+                </Button>
+              )}
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -747,7 +820,9 @@ export function DomainDNSPanel({
                   className="rounded-md border p-3 space-y-1 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2 font-medium">
-                    <span>{t(`page.dns.step.${job.step}`)}</span>
+                    <span>
+                      #{job.id} · {t(`page.dns.step.${job.step}`)}
+                    </span>
                     <Badge
                       variant={
                         job.status === "completed"
@@ -757,7 +832,9 @@ export function DomainDNSPanel({
                             : "secondary"
                       }
                     >
-                      {t(`page.dns.state.${job.status}`)}
+                      {job.superseded
+                        ? t("page.dns.state.superseded")
+                        : t(`page.dns.state.${job.status}`)}
                     </Badge>
                   </div>
                   <p className="text-muted-foreground">
@@ -766,7 +843,24 @@ export function DomainDNSPanel({
                       total: job.max_attempts,
                     })}
                   </p>
-                  {job.error_code && (
+                  {job.superseded_by_task_id && (
+                    <p className="text-muted-foreground">
+                      {t("page.dns.successor_task", {
+                        id: job.superseded_by_task_id,
+                      })}
+                    </p>
+                  )}
+                  {job.superseded && job.previous_error_code && (
+                    <p className="text-muted-foreground break-words">
+                      {t("page.dns.previous_error", {
+                        error: formatOnboardingError(
+                          job.previous_error_code,
+                          t,
+                        ),
+                      })}
+                    </p>
+                  )}
+                  {!job.superseded && job.error_code && (
                     <p className="text-destructive break-all">
                       {formatOnboardingError(job.error_code, t)}
                     </p>
@@ -1337,10 +1431,17 @@ export function DomainDNSPanel({
       <ConfirmDialog
         open={intent !== null}
         onOpenChange={(open) => !open && setIntent(null)}
-        title={t(`page.dns.intent.${intent?.action ?? "confirm"}`)}
+        title={t(`page.dns.intent.${intent?.action ?? "confirm"}`, {
+          domain: domain.fqdn,
+        })}
         description={t(`page.dns.intent_desc.${intent?.action ?? "confirm"}`)}
-        confirmLabel={t("action.confirm")}
+        confirmLabel={
+          intent?.action === "reconfigure"
+            ? t("page.dns.reconfigure_confirm")
+            : t("action.confirm")
+        }
         destructive={
+          intent?.action === "reconfigure" ||
           intent?.action === "rollback" ||
           intent?.action === "revoke" ||
           intent?.action === "abandon"

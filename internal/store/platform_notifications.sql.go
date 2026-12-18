@@ -172,7 +172,8 @@ func (q *Queries) PlatformGetSubscriptionNoticeDays(ctx context.Context) ([]byte
 }
 
 const platformListOperationalAlerts = `-- name: PlatformListOperationalAlerts :many
-SELECT alert_key, tenant_id, kind, state, first_seen_at, last_seen_at, resolved_at FROM operational_alerts ORDER BY state,first_seen_at LIMIT 100
+SELECT alert_key, tenant_id, kind, state, first_seen_at, last_seen_at, resolved_at FROM operational_alerts ORDER BY CASE WHEN state='firing' THEN 0 ELSE 1 END,
+ CASE WHEN state='firing' THEN last_seen_at ELSE resolved_at END DESC NULLS LAST, alert_key LIMIT 100
 `
 
 func (q *Queries) PlatformListOperationalAlerts(ctx context.Context) ([]OperationalAlerts, error) {
@@ -253,7 +254,10 @@ func (q *Queries) PlatformNotificationOutboxCounts(ctx context.Context) ([]Platf
 const platformOperationalStateCounts = `-- name: PlatformOperationalStateCounts :many
 SELECT 'notification'::text AS kind,state AS status,count(*)::bigint AS count FROM notification_outbox GROUP BY state
 UNION ALL SELECT 'dns',status,count(*) FROM dns_change_plans GROUP BY status
-UNION ALL SELECT 'onboarding',status,count(*) FROM onboarding_tasks GROUP BY status
+UNION ALL SELECT 'onboarding',
+ CASE WHEN status='failed' AND last_error_code='SUPERSEDED_BY_EXPLICIT_RETRY'
+      THEN 'superseded' ELSE status END,count(*)
+ FROM onboarding_tasks GROUP BY 2
 `
 
 type PlatformOperationalStateCountsRow struct {

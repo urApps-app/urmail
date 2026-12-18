@@ -105,9 +105,15 @@ func TestOpsSnapshotPostgres(t *testing.T) {
  UPDATE mailboxes SET usage_measured_at=NULL WHERE local_part='limited2';
  UPDATE mailboxes SET quota_bytes=0 WHERE local_part='limited3';
  UPDATE mailboxes SET status='deleted' WHERE local_part='user45';
- UPDATE operational_alerts SET state='resolved',resolved_at=now();`)
+ UPDATE operational_alerts SET state='resolved',resolved_at=now()-interval '2 hours';
+ UPDATE operational_alerts SET resolved_at=now(),last_seen_at=now()-interval '2 days' WHERE alert_key='synthetic-3';
+ UPDATE operational_alerts SET resolved_at=now()-interval '25 hours' WHERE alert_key='synthetic-4';`)
 	s = snapshot()
-	if s["alerts"].(map[string]any)["firing_count"] != 0 {
+	alerts = s["alerts"].(map[string]any)
+	if alerts["resolved_count"] != 12 || alerts["items"].([]map[string]any)[0]["alert_key"] != "synthetic-3" {
+		t.Fatal("recovery window, ordering or total was truncated")
+	}
+	if alerts["firing_count"] != 0 {
 		t.Fatal("resolved alerts still counted")
 	}
 	counts = s["delivery_24h"].(map[string]int)

@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.15.4] - 2026-12-18
+
+### 域名接入与运维通知
+- 显式重试接替的旧任务自动退出活跃告警，保留历史与最后观测时间。新任务失败、恢复阻塞或超时仍独立告警，指标单独统计已接替任务。
+- 域名已就绪时，重新配置需要确认。并发或过期请求会被拒绝。调用脚本请先读取 `GET /api/v1/onboarding/tasks?domain_id=<id>`，向 `POST /api/v1/domains/<id>/onboarding/retry` 提交 `expected_version`（取自 `domain.retry_version`）和 `intent`（普通重试为 `retry`，已就绪域名经确认后用 `reconfigure`）。发生冲突时重新读取并复核。
+- 同一接入事件的小时提醒合并显示，保留未读数和逐条历史。运维页将活跃告警和恢复记录分开展示，应用接口提供近 24 小时恢复总数。
+- 自托管实例升级时应用迁移 0294 和 0295，随后更新 Console。旧页面如遇重试请求被拒绝，请刷新后重新核对。
+
 ## [2.15.3] - 2026-12-18
 
 ### 应用平台与契约统一

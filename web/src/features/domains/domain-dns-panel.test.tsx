@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,6 +27,7 @@ vi.mock("@/lib/api/client", () => ({ request: state.request }));
 afterEach(() => {
   cleanup();
   state.request.mockReset();
+  vi.restoreAllMocks();
 });
 const domain = {
   id: 1,
@@ -56,14 +58,14 @@ const draft = {
     conflicts: [],
   },
 };
-function mockReads(plans: unknown[] = []) {
+function mockReads(plans: unknown[] = [], onboarding: unknown = { tasks: [] }) {
   state.request.mockImplementation(
     (path: string, opts?: { method?: string }) => {
       if (opts?.method) return Promise.resolve({});
       if (path.endsWith("/credentials"))
         return Promise.resolve({ credentials: [] });
       if (path.endsWith("/plans")) return Promise.resolve({ plans });
-      return Promise.resolve({ tasks: [] });
+      return Promise.resolve(onboarding);
     },
   );
 }
@@ -182,5 +184,133 @@ describe("explicit DNS execution boundaries", () => {
     } finally {
       state.permissions = new Set(["domains:write"]);
     }
+  });
+});
+
+describe("onboarding retry", () => {
+  const ready = {
+    status: "active",
+    provisioning_state: "ready",
+    retry_version: "reviewed",
+  };
+  const job = {
+    id: 8,
+    domain_id: 1,
+    step: "dns_propagation",
+    status: "failed",
+    attempts: 3,
+    max_attempts: 12,
+    error_code: "SUPERSEDED_BY_EXPLICIT_RETRY",
+    superseded: true,
+  };
+  const submissions = () =>
+    state.request.mock.calls.filter(
+      ([, options]) => options?.method === "POST",
+    );
+
+  it("shows historical replacements without marking them as current failures", async () => {
+    mockReads([], {
+      domain: ready,
+      tasks: [
+        job,
+        {
+          ...job,
+          id: 7,
+          superseded_by_task_id: 8,
+          previous_error_code: "ONBOARDING_MX_NOT_PROPAGATED",
+        },
+      ],
+    });
+    render(<DomainDNSPanel domain={domain} />);
+    expect(
+      await screen.findAllByText("page.dns.state.superseded"),
+    ).toHaveLength(2);
+    expect(screen.queryByText(job.error_code)).toBeNull();
+    expect(screen.queryByText("page.dns.state.failed")).toBeNull();
+    expect(screen.getByText("page.dns.previous_error")).toBeTruthy();
+    expect(screen.getByText("page.dns.successor_task")).toBeTruthy();
+  });
+
+  it("requires explicit reconfiguration of a ready domain even when the parent page is stale", async () => {
+    mockReads([], { domain: ready, tasks: [] });
+    render(<DomainDNSPanel domain={domain} />);
+    const button = await screen.findByText("page.dns.reconfigure");
+    expect(screen.queryByText("page.dns.retry")).toBeNull();
+    fireEvent.click(button);
+    expect(
+      await screen.findByText("page.dns.intent_desc.reconfigure"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByText("action.cancel"));
+    expect(submissions()).toHaveLength(0);
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByText("page.dns.reconfigure_confirm"));
+    expect(submissions()).toEqual([
+      [
+        "/api/v1/domains/1/onboarding/retry",
+        expect.objectContaining({
+          body: {
+            intent: "reconfigure",
+            expected_version: ready.retry_version,
+          },
+        }),
+      ],
+    ]);
+  });
+
+  it("never confirms a newer snapshot on behalf of the operator", async () => {
+    const timer = vi.spyOn(window, "setInterval");
+    mockReads([], { domain: ready, tasks: [] });
+    render(<DomainDNSPanel domain={domain} />);
+    fireEvent.click(await screen.findByText("page.dns.reconfigure"));
+    mockReads([], {
+      domain: { ...ready, retry_version: "changed" },
+      tasks: [],
+    });
+    const refresh = timer.mock.calls.find(([, ms]) => ms === 10000)?.[0];
+    if (typeof refresh !== "function")
+      throw new Error("Missing domain refresh");
+    await act(async () => {
+      refresh();
+    });
+    fireEvent.click(screen.getByText("page.dns.reconfigure_confirm"));
+    expect(
+      await screen.findByText("error.ONBOARDING_RETRY_STALE"),
+    ).toBeTruthy();
+    expect(submissions()).toHaveLength(0);
+  });
+
+  it("refreshes the domain header when onboarding changes its readiness", async () => {
+    const onDomainUpdate = vi.fn();
+    const detail = { ...domain, lifecycle_state: "configuring" };
+    state.request.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/domains/1") return { domain: detail };
+      if (path.endsWith("/credentials")) return { credentials: [] };
+      if (path.endsWith("/plans")) return { plans: [] };
+      return { domain: { ...ready, provisioning_state: "pending" }, tasks: [] };
+    });
+    render(
+      <DomainDNSPanel
+        domain={{ ...domain, provisioning_state: "ready" }}
+        onDomainUpdate={onDomainUpdate}
+      />,
+    );
+    await waitFor(() => expect(onDomainUpdate).toHaveBeenCalledWith(detail));
+  });
+
+  it("retries pending onboarding with the observed version", async () => {
+    mockReads([], {
+      domain: { ...ready, provisioning_state: "pending" },
+      tasks: [],
+    });
+    render(<DomainDNSPanel domain={domain} />);
+    fireEvent.click(await screen.findByText("page.dns.retry"));
+    expect(submissions()).toEqual([
+      [
+        "/api/v1/domains/1/onboarding/retry",
+        expect.objectContaining({
+          body: { intent: "retry", expected_version: ready.retry_version },
+        }),
+      ],
+    ]);
   });
 });

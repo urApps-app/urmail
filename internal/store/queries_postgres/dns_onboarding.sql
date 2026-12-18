@@ -17,7 +17,15 @@ SELECT * FROM dns_change_plans WHERE tenant_id=$1 AND id=$2;
 -- name: ListDNSActions :many
 SELECT * FROM dns_record_actions WHERE tenant_id=$1 AND plan_id=$2 ORDER BY ordinal;
 -- name: RequestOnboardingRetry :exec
-SELECT urmail_request_onboarding(sqlc.arg(tenant_id)::bigint,sqlc.arg(domain_id)::bigint,sqlc.arg(reason)::text);
+SELECT urmail_request_onboarding(sqlc.arg(tenant_id)::bigint, sqlc.arg(domain_id)::bigint,
+                                 sqlc.arg(intent)::text, sqlc.arg(expected_version)::text);
+-- name: GetDomainOnboardingSnapshot :one
+SELECT provisioning_state, status,
+       urmail_onboarding_version(tenant_id, id)::text AS retry_version
+FROM domains WHERE tenant_id = $1 AND id = $2;
+-- name: ListOnboardingTasksByDomain :many
+SELECT * FROM onboarding_tasks WHERE tenant_id = $1 AND domain_id = sqlc.arg(domain_id)::bigint
+ORDER BY id DESC LIMIT 50;
 -- name: GetDomainProvisioning :one
 SELECT provisioning_state,dns_explicit FROM domains WHERE tenant_id=$1 AND id=$2;
 -- name: RequestDNSRollback :exec

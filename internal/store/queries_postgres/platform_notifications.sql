@@ -3,7 +3,8 @@ INSERT INTO notification_outbox(tenant_id,user_id,kind,message_key,params,dedupe
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(dedupe_key) DO NOTHING;
 
 -- name: PlatformListOperationalAlerts :many
-SELECT * FROM operational_alerts ORDER BY state,first_seen_at LIMIT 100;
+SELECT * FROM operational_alerts ORDER BY CASE WHEN state='firing' THEN 0 ELSE 1 END,
+ CASE WHEN state='firing' THEN last_seen_at ELSE resolved_at END DESC NULLS LAST, alert_key LIMIT 100;
 
 -- name: PlatformGetNotificationChannel :one
 SELECT value FROM settings WHERE scope='platform' AND scope_id=0 AND key='notification_channel';
@@ -50,7 +51,10 @@ SELECT channel,kind,state,count(*)::bigint AS count FROM notification_outbox GRO
 -- name: PlatformOperationalStateCounts :many
 SELECT 'notification'::text AS kind,state AS status,count(*)::bigint AS count FROM notification_outbox GROUP BY state
 UNION ALL SELECT 'dns',status,count(*) FROM dns_change_plans GROUP BY status
-UNION ALL SELECT 'onboarding',status,count(*) FROM onboarding_tasks GROUP BY status;
+UNION ALL SELECT 'onboarding',
+ CASE WHEN status='failed' AND last_error_code='SUPERSEDED_BY_EXPLICIT_RETRY'
+      THEN 'superseded' ELSE status END,count(*)
+ FROM onboarding_tasks GROUP BY 2;
 
 -- name: PlatformGetSubscriptionNoticeDays :one
 SELECT value FROM settings WHERE scope='platform' AND scope_id=0 AND key='subscription_notice_days';

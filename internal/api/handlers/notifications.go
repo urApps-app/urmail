@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -35,14 +36,34 @@ func (h *NotificationHandler) List(c *gin.Context) {
 		authError(c, 503, "DB_ERROR")
 		return
 	}
-	rows, err := q.ListTenantNotifications(c.Request.Context(), store.ListTenantNotificationsParams{TenantID: pgtype.Int8{Int64: tid, Valid: true}, BeforeID: cursor})
+	params := store.ListTenantNotificationsParams{
+		TenantID: pgtype.Int8{Int64: tid, Valid: true},
+		BeforeID: cursor,
+		History:  c.Query("history") == "1",
+	}
+	if access := middleware.GetAdminAccess(c); access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		// A selected scope with no grants must not become an unscoped NULL array.
+		params.AllowedDomains = append([]int64{}, access.AllowedDomainIDs...)
+	}
+	rows, err := q.ListTenantNotifications(c.Request.Context(), params)
 	if err != nil {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gin.H{"id": row.ID, "kind": row.Kind, "message_key": row.MessageKey, "params": json.RawMessage(row.Params), "channel": row.Channel, "state": row.State, "created_at": microTime(row.CreatedAt), "read_at": microTimePtr(row.ReadAt)})
+		notice := gin.H{
+			"id": row.ID, "kind": row.Kind, "message_key": row.MessageKey,
+			"params": json.RawMessage(row.Params), "channel": row.Channel, "state": row.State,
+			"created_at": microTime(row.CreatedAt), "read_at": microTimePtr(row.ReadAt),
+		}
+		if row.AlertState != "" {
+			notice["alert_state"] = row.AlertState
+			notice["domain"] = row.Domain
+			notice["occurrences"] = row.Occurrences
+			notice["unread_count"] = row.UnreadCount
+		}
+		out = append(out, notice)
 	}
 	c.JSON(200, gin.H{"notifications": out})
 }

@@ -2475,25 +2475,37 @@ type NotificationOutbox struct {
 	LastError         pgtype.Text `json:"last_error"`
 }
 
+type OnboardingNoticeEvents struct {
+	ID         int64       `json:"id"`
+	TenantID   pgtype.Int8 `json:"tenant_id"`
+	DomainID   pgtype.Int8 `json:"domain_id"`
+	AlertKey   string      `json:"alert_key"`
+	Domain     string      `json:"domain"`
+	Episode    interface{} `json:"episode"`
+	AlertState interface{} `json:"alert_state"`
+}
+
 type OnboardingTasks struct {
-	ID                int64       `json:"id"`
-	TenantID          int64       `json:"tenant_id"`
-	DomainID          pgtype.Int8 `json:"domain_id"`
-	OrderID           pgtype.Int8 `json:"order_id"`
-	Status            string      `json:"status"`
-	Step              string      `json:"step"`
-	Attempts          int32       `json:"attempts"`
-	MaxAttempts       int32       `json:"max_attempts"`
-	LastError         pgtype.Text `json:"last_error"`
-	LeasedUntil       int64       `json:"leased_until"`
-	LeasedBy          pgtype.Text `json:"leased_by"`
-	CreatedAt         int64       `json:"created_at"`
-	UpdatedAt         int64       `json:"updated_at"`
-	CompletedAt       int64       `json:"completed_at"`
-	Fence             int64       `json:"fence"`
-	NextAttemptAt     int64       `json:"next_attempt_at"`
-	DesiredGeneration pgtype.Text `json:"desired_generation"`
-	LastErrorCode     pgtype.Text `json:"last_error_code"`
+	ID                 int64       `json:"id"`
+	TenantID           int64       `json:"tenant_id"`
+	DomainID           pgtype.Int8 `json:"domain_id"`
+	OrderID            pgtype.Int8 `json:"order_id"`
+	Status             string      `json:"status"`
+	Step               string      `json:"step"`
+	Attempts           int32       `json:"attempts"`
+	MaxAttempts        int32       `json:"max_attempts"`
+	LastError          pgtype.Text `json:"last_error"`
+	LeasedUntil        int64       `json:"leased_until"`
+	LeasedBy           pgtype.Text `json:"leased_by"`
+	CreatedAt          int64       `json:"created_at"`
+	UpdatedAt          int64       `json:"updated_at"`
+	CompletedAt        int64       `json:"completed_at"`
+	Fence              int64       `json:"fence"`
+	NextAttemptAt      int64       `json:"next_attempt_at"`
+	DesiredGeneration  pgtype.Text `json:"desired_generation"`
+	LastErrorCode      pgtype.Text `json:"last_error_code"`
+	SupersededByTaskID pgtype.Int8 `json:"superseded_by_task_id"`
+	PreviousErrorCode  pgtype.Text `json:"previous_error_code"`
 }
 
 type OperationalAlerts struct {

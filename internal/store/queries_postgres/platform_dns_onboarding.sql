@@ -58,14 +58,49 @@ SELECT * FROM managed_dns_zones WHERE tenant_id=$1 AND domain_id=$2 FOR UPDATE;
 -- name: PlatformExpireOnboarding :execrows
 UPDATE onboarding_tasks SET status='failed',fence=fence+1,leased_by=NULL,leased_until=NULL,last_error_code='ONBOARDING_RETRIES_EXHAUSTED',updated_at=now() WHERE status IN('pending','running') AND attempts>=max_attempts AND (leased_until IS NULL OR leased_until<now());
 -- name: PlatformRefreshDNSOnboardingAlerts :exec
-WITH sources AS(
+WITH sources AS (
  SELECT 'dns:'||id::text AS key,tenant_id,'dns_requires_review'::text AS kind FROM dns_change_plans WHERE status='uncertain' OR (status IN('confirmed','applying','rollback_pending') AND created_at<now()-interval '15 minutes')
- UNION ALL SELECT 'onboarding:'||id,tenant_id,'onboarding_requires_review' FROM onboarding_tasks WHERE status IN('failed','blocked') OR (status IN('pending','running') AND created_at<now()-interval '15 minutes')
-), refreshed AS(
- INSERT INTO operational_alerts(alert_key,tenant_id,kind,state) SELECT key,tenant_id,kind,'firing' FROM sources
- ON CONFLICT(alert_key) DO UPDATE SET state='firing',last_seen_at=now(),resolved_at=NULL RETURNING alert_key
+ UNION ALL
+ SELECT 'onboarding:'||id,tenant_id,'onboarding_requires_review'
+ FROM onboarding_tasks
+ WHERE (status='failed' AND last_error_code IS DISTINCT FROM 'SUPERSEDED_BY_EXPLICIT_RETRY')
+    OR status='blocked'
+    OR (status IN ('pending','running') AND created_at < now()-interval '15 minutes')
+), refreshed AS (
+ INSERT INTO operational_alerts AS a (alert_key,tenant_id,kind,state)
+ SELECT key,tenant_id,kind,'firing' FROM sources
+ ON CONFLICT(alert_key) DO UPDATE SET state='firing',last_seen_at=now(),resolved_at=NULL,
+    first_seen_at=CASE WHEN a.kind='onboarding_requires_review' AND a.state='resolved'
+                       THEN now() ELSE a.first_seen_at END
+ RETURNING alert_key
 )
-UPDATE operational_alerts a SET state='resolved',resolved_at=now(),last_seen_at=now() WHERE a.kind IN('dns_requires_review','onboarding_requires_review') AND a.state='firing' AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.key=a.alert_key);
+UPDATE operational_alerts a SET state='resolved',resolved_at=now(),
+ last_seen_at=CASE WHEN a.kind='onboarding_requires_review' THEN a.last_seen_at ELSE now() END
+WHERE a.kind IN ('dns_requires_review','onboarding_requires_review') AND a.state='firing'
+ AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.key=a.alert_key);
+
 -- name: PlatformEnqueueDNSOnboardingAlerts :exec
+WITH events AS (
+ SELECT a.*, to_char(a.first_seen_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS episode,
+        to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD-HH24') AS hour_key,
+        t.id AS task_id, d.fqdn AS domain
+ FROM operational_alerts a
+ LEFT JOIN onboarding_tasks t ON t.tenant_id=a.tenant_id AND a.alert_key='onboarding:'||t.id
+ LEFT JOIN domains d ON d.tenant_id=t.tenant_id AND d.id=t.domain_id
+ WHERE a.kind IN ('dns_requires_review','onboarding_requires_review') AND a.state='firing'
+)
 INSERT INTO notification_outbox(tenant_id,kind,message_key,params,dedupe_key,channel,state)
-SELECT a.tenant_id,a.kind,'notification.'||a.kind,jsonb_build_object('workflow',CASE WHEN a.kind='dns_requires_review' THEN 'dns' ELSE 'onboarding' END),a.alert_key||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD-HH24'),'in_app','delivered' FROM operational_alerts a WHERE a.kind IN('dns_requires_review','onboarding_requires_review') AND a.state='firing' ON CONFLICT(dedupe_key) DO NOTHING;
+SELECT e.tenant_id,e.kind,'notification.'||e.kind,
+ CASE WHEN e.kind='dns_requires_review' THEN jsonb_build_object('workflow','dns')
+ ELSE jsonb_build_object('workflow','onboarding','task_id',e.task_id,'domain',e.domain,
+                         'alert_key',e.alert_key,'episode',e.episode) END,
+ e.alert_key||':'||CASE WHEN e.kind='onboarding_requires_review' THEN e.episode||':' ELSE '' END||e.hour_key,
+ 'in_app','delivered'
+FROM events e
+-- A legacy hourly notice from this episode already covers the upgrade hour.
+WHERE e.kind='dns_requires_review' OR NOT EXISTS (
+ SELECT 1 FROM notification_outbox n
+ WHERE n.tenant_id=e.tenant_id AND n.kind=e.kind AND n.created_at>=e.first_seen_at
+   AND n.dedupe_key=e.alert_key||':'||e.hour_key
+)
+ON CONFLICT(dedupe_key) DO NOTHING;

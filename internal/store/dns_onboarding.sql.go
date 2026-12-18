@@ -133,6 +133,30 @@ func (q *Queries) GetDNSPlan(ctx context.Context, arg GetDNSPlanParams) (DnsChan
 	return i, err
 }
 
+const getDomainOnboardingSnapshot = `-- name: GetDomainOnboardingSnapshot :one
+SELECT provisioning_state, status,
+       urmail_onboarding_version(tenant_id, id)::text AS retry_version
+FROM domains WHERE tenant_id = $1 AND id = $2
+`
+
+type GetDomainOnboardingSnapshotParams struct {
+	TenantID int64 `json:"tenant_id"`
+	ID       int64 `json:"id"`
+}
+
+type GetDomainOnboardingSnapshotRow struct {
+	ProvisioningState string `json:"provisioning_state"`
+	Status            string `json:"status"`
+	RetryVersion      string `json:"retry_version"`
+}
+
+func (q *Queries) GetDomainOnboardingSnapshot(ctx context.Context, arg GetDomainOnboardingSnapshotParams) (GetDomainOnboardingSnapshotRow, error) {
+	row := q.db.QueryRow(ctx, getDomainOnboardingSnapshot, arg.TenantID, arg.ID)
+	var i GetDomainOnboardingSnapshotRow
+	err := row.Scan(&i.ProvisioningState, &i.Status, &i.RetryVersion)
+	return i, err
+}
+
 const getDomainProvisioning = `-- name: GetDomainProvisioning :one
 SELECT provisioning_state,dns_explicit FROM domains WHERE tenant_id=$1 AND id=$2
 `
@@ -306,6 +330,57 @@ func (q *Queries) ListDNSPlans(ctx context.Context, arg ListDNSPlansParams) ([]D
 	return items, nil
 }
 
+const listOnboardingTasksByDomain = `-- name: ListOnboardingTasksByDomain :many
+SELECT id, tenant_id, domain_id, order_id, status, step, attempts, max_attempts, last_error, leased_until, leased_by, created_at, updated_at, completed_at, fence, next_attempt_at, desired_generation, last_error_code, superseded_by_task_id, previous_error_code FROM onboarding_tasks WHERE tenant_id = $1 AND domain_id = $2::bigint
+ORDER BY id DESC LIMIT 50
+`
+
+type ListOnboardingTasksByDomainParams struct {
+	TenantID int64 `json:"tenant_id"`
+	DomainID int64 `json:"domain_id"`
+}
+
+func (q *Queries) ListOnboardingTasksByDomain(ctx context.Context, arg ListOnboardingTasksByDomainParams) ([]OnboardingTasks, error) {
+	rows, err := q.db.Query(ctx, listOnboardingTasksByDomain, arg.TenantID, arg.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OnboardingTasks{}
+	for rows.Next() {
+		var i OnboardingTasks
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.DomainID,
+			&i.OrderID,
+			&i.Status,
+			&i.Step,
+			&i.Attempts,
+			&i.MaxAttempts,
+			&i.LastError,
+			&i.LeasedUntil,
+			&i.LeasedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CompletedAt,
+			&i.Fence,
+			&i.NextAttemptAt,
+			&i.DesiredGeneration,
+			&i.LastErrorCode,
+			&i.SupersededByTaskID,
+			&i.PreviousErrorCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requestDNSRollback = `-- name: RequestDNSRollback :exec
 SELECT urmail_rollback_dns_plan($1::bigint,$2::uuid,$3::text)
 `
@@ -322,17 +397,24 @@ func (q *Queries) RequestDNSRollback(ctx context.Context, arg RequestDNSRollback
 }
 
 const requestOnboardingRetry = `-- name: RequestOnboardingRetry :exec
-SELECT urmail_request_onboarding($1::bigint,$2::bigint,$3::text)
+SELECT urmail_request_onboarding($1::bigint, $2::bigint,
+                                 $3::text, $4::text)
 `
 
 type RequestOnboardingRetryParams struct {
-	TenantID int64  `json:"tenant_id"`
-	DomainID int64  `json:"domain_id"`
-	Reason   string `json:"reason"`
+	TenantID        int64  `json:"tenant_id"`
+	DomainID        int64  `json:"domain_id"`
+	Intent          string `json:"intent"`
+	ExpectedVersion string `json:"expected_version"`
 }
 
 func (q *Queries) RequestOnboardingRetry(ctx context.Context, arg RequestOnboardingRetryParams) error {
-	_, err := q.db.Exec(ctx, requestOnboardingRetry, arg.TenantID, arg.DomainID, arg.Reason)
+	_, err := q.db.Exec(ctx, requestOnboardingRetry,
+		arg.TenantID,
+		arg.DomainID,
+		arg.Intent,
+		arg.ExpectedVersion,
+	)
 	return err
 }
 

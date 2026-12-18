@@ -260,13 +260,16 @@ func (h *DNSPlanHandler) Retry(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Reason string `json:"reason"`
+		Intent          string `json:"intent"`
+		ExpectedVersion string `json:"expected_version"`
 	}
-	if c.ShouldBindJSON(&input) != nil {
+	if c.ShouldBindJSON(&input) != nil || (input.Intent != "retry" && input.Intent != "reconfigure") || len(input.ExpectedVersion) != 64 {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if err := requestStore(c, h.Store).RequestOnboardingRetry(c.Request.Context(), store.RequestOnboardingRetryParams{TenantID: tenant, DomainID: domain, Reason: input.Reason}); err != nil {
+	if err := requestStore(c, h.Store).RequestOnboardingRetry(c.Request.Context(), store.RequestOnboardingRetryParams{
+		TenantID: tenant, DomainID: domain, Intent: input.Intent, ExpectedVersion: input.ExpectedVersion,
+	}); err != nil {
 		dnsError(c, err)
 		return
 	}

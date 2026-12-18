@@ -188,6 +188,7 @@ type Querier interface {
 	GetDeliveryEventTenantByQueueID(ctx context.Context, arg GetDeliveryEventTenantByQueueIDParams) (GetDeliveryEventTenantByQueueIDRow, error)
 	GetDomainByFQDN(ctx context.Context, arg GetDomainByFQDNParams) (GetDomainByFQDNRow, error)
 	GetDomainByID(ctx context.Context, arg GetDomainByIDParams) (GetDomainByIDRow, error)
+	GetDomainOnboardingSnapshot(ctx context.Context, arg GetDomainOnboardingSnapshotParams) (GetDomainOnboardingSnapshotRow, error)
 	GetDomainProvisioning(ctx context.Context, arg GetDomainProvisioningParams) (GetDomainProvisioningRow, error)
 	GetDomainTransportSecurity(ctx context.Context, arg GetDomainTransportSecurityParams) (DomainTransportSecurity, error)
 	GetDomainWorkflowFields(ctx context.Context, arg GetDomainWorkflowFieldsParams) (GetDomainWorkflowFieldsRow, error)
@@ -266,6 +267,7 @@ type Querier interface {
 	ListMailboxesByDomain(ctx context.Context, arg ListMailboxesByDomainParams) ([]ListMailboxesByDomainRow, error)
 	ListMailboxesByTenant(ctx context.Context, tenantID int64) ([]ListMailboxesByTenantRow, error)
 	ListMailboxesWithLegalHold(ctx context.Context, tenantID int64) ([]pgtype.Int8, error)
+	ListOnboardingTasksByDomain(ctx context.Context, arg ListOnboardingTasksByDomainParams) ([]OnboardingTasks, error)
 	ListOnboardingTasksByTenant(ctx context.Context, tenantID int64) ([]OnboardingTasks, error)
 	ListPlatformDNSCredentials(ctx context.Context, tenantID int64) ([]ListPlatformDNSCredentialsRow, error)
 	ListRecalls(ctx context.Context, tenantID int64) ([]RecallRequests, error)
@@ -277,6 +279,8 @@ type Querier interface {
 	ListSupportTickets(ctx context.Context, arg ListSupportTicketsParams) ([]Tickets, error)
 	// TLS certificates
 	ListTLSCertificates(ctx context.Context, tenantID int64) ([]ListTLSCertificatesRow, error)
+	// Only onboarding notices need aggregation. Keep the bounded cursor scan for
+	// other kinds, including live archive grant checks, on the ordinary page path.
 	ListTenantNotifications(ctx context.Context, arg ListTenantNotificationsParams) ([]ListTenantNotificationsRow, error)
 	ListVisibleAnnouncements(ctx context.Context, tenantID int64) ([]Announcements, error)
 	LockEASSendCopy(ctx context.Context, arg LockEASSendCopyParams) (LockEASSendCopyRow, error)
@@ -430,6 +434,7 @@ type Querier interface {
 	// receipt in place and can never requeue SMTP or claim a copy lease.
 	PlatformDrainScheduledAudit(ctx context.Context) (int64, error)
 	PlatformEncryptLegacyMFASecret(ctx context.Context, arg PlatformEncryptLegacyMFASecretParams) (int64, error)
+	// A legacy hourly notice from this episode already covers the upgrade hour.
 	PlatformEnqueueDNSOnboardingAlerts(ctx context.Context) error
 	PlatformEnqueueNotification(ctx context.Context, arg PlatformEnqueueNotificationParams) error
 	PlatformEnqueueObservabilityAlerts(ctx context.Context) error

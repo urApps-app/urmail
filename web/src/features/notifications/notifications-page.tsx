@@ -30,6 +30,11 @@ type Notice = {
   channel: string;
   state: string;
   created_at: string;
+  read_at?: string | null;
+  domain?: string;
+  alert_state?: "firing" | "resolved";
+  occurrences?: number;
+  unread_count?: number;
 };
 
 type NotifyTab = "logs" | "channels" | "reminders" | "member";
@@ -124,14 +129,26 @@ export function NotificationsPage() {
       : "logs";
 
   const [before, setBefore] = useState(0);
+  const [history, setHistory] = useState(false);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: consoleQueryKeys.notifications({ before }),
-    queryFn: ({ signal }) =>
-      request<{ notifications: Notice[] }>(
-        `/api/v1/notifications${before ? `?before=${before}` : ""}`,
+    queryKey: consoleQueryKeys.notifications({
+      before,
+      history,
+      tenant: auth?.currentTenant?.id,
+      user: auth?.user?.id,
+      scope: auth?.domainScope,
+      domains: auth?.allowedDomainIds,
+    }),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams();
+      if (before) params.set("before", String(before));
+      if (history) params.set("history", "1");
+      return request<{ notifications: Notice[] }>(
+        `/api/v1/notifications${params.size ? `?${params}` : ""}`,
         { signal },
-      ),
+      );
+    },
   });
 
   const rows = data?.notifications ?? [];
@@ -167,11 +184,50 @@ export function NotificationsPage() {
     {
       id: "message",
       header: t("notify.col_message", { defaultValue: "通知内容" }),
-      cell: ({ row }) => (
-        <span className="text-sm text-foreground whitespace-normal">
-          {t(row.original.message_key, row.original.params)}
-        </span>
-      ),
+      cell: ({ row: { original: notice } }) => {
+        if (!notice.alert_state) {
+          return (
+            <span className="text-sm text-foreground whitespace-normal">
+              {t(notice.message_key, notice.params)}
+            </span>
+          );
+        }
+        const count = notice.occurrences ?? 1;
+        return (
+          <div className="space-y-1.5 whitespace-normal">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={
+                  notice.alert_state === "resolved" ? "success" : "warning"
+                }
+              >
+                {t(`notify.alert_state.${notice.alert_state}`)}
+              </Badge>
+              <span className="text-sm font-medium">
+                {t("notify.alert.onboarding_requires_review")}
+              </span>
+              <span className="break-all">{notice.domain}</span>
+            </div>
+            {notice.alert_state === "firing" && (
+              <p className="text-sm">{t(notice.message_key, notice.params)}</p>
+            )}
+            <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+              {count > 1 ? (
+                <>
+                  <span>{t("notify.occurrences", { count })}</span>
+                  <span>
+                    {t("notify.unread_count", { count: notice.unread_count })}
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {notice.read_at ? t("notify.read") : t("notify.unread")}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      },
     },
     {
       id: "channel",
@@ -200,7 +256,7 @@ export function NotificationsPage() {
     },
     {
       id: "created_at",
-      header: t("common.created_at", { defaultValue: "时间" }),
+      header: history ? t("common.created_at") : t("notify.last_notice"),
       cell: ({ row }) => (
         <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums">
           {formatH23DateTime(row.original.created_at)}
@@ -244,6 +300,16 @@ export function NotificationsPage() {
             />
           )}
 
+          <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
+            <Switch
+              checked={history}
+              onCheckedChange={(next) => {
+                setBefore(0);
+                setHistory(next);
+              }}
+            />
+            {t("notify.raw_history")}
+          </label>
           <DataTable
             columns={columns}
             data={rows}

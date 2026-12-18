@@ -197,3 +197,102 @@ it("renders single tab bar, Switch controls in MemberPolicy, and graceful fallba
   expect(view.getAllByRole("switch")).toHaveLength(2);
   expect(view.getByRole("checkbox")).toBeTruthy();
 });
+
+it("shows the resolved incident separately from delivery and can inspect raw read state", async () => {
+  const notice = {
+    id: 246,
+    message_key: "notification.onboarding_requires_review",
+    params: { workflow: "onboarding" },
+    domain: "example.test",
+    alert_state: "resolved",
+    channel: "in_app",
+    state: "delivered",
+    created_at: "2026-12-18T14:00:00Z",
+    read_at: "2026-12-18T14:02:00Z",
+  };
+  state.request.mockImplementation((url: string) =>
+    Promise.resolve({
+      notifications: url.includes("history=1")
+        ? [
+            { ...notice, occurrences: 1 },
+            {
+              ...notice,
+              id: 245,
+              occurrences: 1,
+              read_at: null,
+              alert_state: "firing",
+            },
+          ]
+        : [{ ...notice, occurrences: 245, unread_count: 244 }],
+    }),
+  );
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await view.findByText("example.test");
+  expect(view.getByText("notify.alert_state.resolved")).toBeTruthy();
+  expect(view.getByText("notify.state.delivered")).toBeTruthy();
+  expect(view.getByText("notify.occurrences")).toBeTruthy();
+  expect(view.getByText("notify.unread_count")).toBeTruthy();
+  expect(view.queryByText(notice.message_key)).toBeNull();
+  fireEvent.click(view.getByRole("switch", { name: "notify.raw_history" }));
+  await view.findByText("notify.read");
+  expect(view.getByText("notify.unread")).toBeTruthy();
+  expect(view.getByText(notice.message_key)).toBeTruthy();
+  expect(view.queryByText("notify.occurrences")).toBeNull();
+  expect(state.request.mock.calls.at(-1)?.[0]).toBe(
+    "/api/v1/notifications?history=1",
+  );
+});
+
+it("keeps resolved onboarding alerts out of active alerts", async () => {
+  state.permissions.add("notifications:manage");
+  state.request.mockImplementation((url: string) =>
+    Promise.resolve(
+      url.includes("/alerts")
+        ? {
+            alerts: [
+              {
+                alert_key: "onboarding:1",
+                kind: "onboarding_requires_review",
+                state: "resolved",
+                last_seen_at: "2026-12-08T11:00:00Z",
+                resolved_at: "2026-12-18T12:00:00Z",
+              },
+              {
+                alert_key: "dns:2",
+                kind: "dns_requires_review",
+                state: "firing",
+                last_seen_at: "2026-12-18T12:00:00Z",
+              },
+            ],
+          }
+        : { notifications: [] },
+    ),
+  );
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={["/console/notifications?tab=channels"]}>
+        <NotificationsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const active = await view.findByRole("region", {
+    name: "notify.current_alerts",
+  });
+  const resolved = view.getByRole("region", {
+    name: "notify.recently_resolved",
+  });
+  expect(active.textContent).toContain("notify.alert.dns_requires_review");
+  expect(active.textContent).not.toContain("onboarding:1");
+  expect(resolved.textContent).toContain(
+    "notify.alert.onboarding_requires_review",
+  );
+  expect(resolved.textContent).not.toContain("dns:2");
+});

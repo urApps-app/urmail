@@ -421,6 +421,7 @@ export function DomainDetailPage() {
       {effectiveTab === "dns" && (
         <DetailDns
           domain={domain}
+          onDomainUpdate={setDomain}
           canManage={canManage}
           guidance={guidance}
           dnsCheck={dnsCheck}

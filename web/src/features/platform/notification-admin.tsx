@@ -19,12 +19,12 @@ import {
 } from "@/components/ui/card";
 
 type Alert = {
-  id: number;
   alert_key: string;
   tenant_id: number | null;
   kind: string;
   state: string;
   last_seen_at: string;
+  resolved_at?: string | null;
 };
 
 const ALERT_KIND_FALLBACKS: Record<string, { zh: string; en: string }> = {
@@ -49,6 +49,7 @@ export function NotificationAdmin() {
 
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [alertsLoaded, setAlertsLoaded] = useState(false);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
     variant: "info" | "destructive";
     text: string;
@@ -72,13 +73,14 @@ export function NotificationAdmin() {
     })
       .then((d) => {
         if (!controller.signal.aborted) {
+          setAlertsError(null);
           setAlerts(d.alerts ?? []);
           setAlertsLoaded(true);
         }
       })
       .catch((e: unknown) => {
         if (!controller.signal.aborted) {
-          setNotice({ variant: "destructive", text: errorMessage(e) });
+          setAlertsError(errorMessage(e));
           setAlertsLoaded(true);
         }
       });
@@ -95,6 +97,58 @@ export function NotificationAdmin() {
       defaultValue: fallback ? (isZh ? fallback.zh : fallback.en) : kind,
     });
   };
+
+  const current = alerts.filter((a) => a.state === "firing");
+  const resolved = alerts.filter((a) => a.state === "resolved");
+  const renderAlerts = (title: string, items: Alert[]) => (
+    <section className="space-y-2" aria-label={title}>
+      <h3 className="text-sm font-medium">{title}</h3>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t("notify.no_current_alerts")}
+        </p>
+      ) : (
+        <ul className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))] overflow-hidden">
+          {items.map((a) => (
+            <li
+              key={a.alert_key}
+              className="flex flex-col gap-1.5 px-4 py-2.5 text-sm transition-colors hover:bg-[var(--console-surface-hover,var(--accent))] sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0 flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    a.state === "firing"
+                      ? "destructive"
+                      : a.state === "resolved"
+                        ? "success"
+                        : "secondary"
+                  }
+                >
+                  {t(`notify.alert_state.${a.state}`)}
+                </Badge>
+                <span className="font-medium text-foreground">
+                  {a.state === "resolved" &&
+                  a.alert_key === "theme_incompatible:frost"
+                    ? t("notify.alert.frost_retired")
+                    : resolveAlertTitle(a.kind)}
+                </span>
+                <span className="font-mono text-xs text-[var(--console-ink-muted,var(--muted-foreground))] break-all">
+                  {a.alert_key}
+                </span>
+              </div>
+              <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums shrink-0">
+                {formatH23DateTime(
+                  a.state === "resolved"
+                    ? (a.resolved_at ?? a.last_seen_at)
+                    : a.last_seen_at,
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 
   return (
     <div className="space-y-5 console-view-enter">
@@ -121,45 +175,14 @@ export function NotificationAdmin() {
               <div className="h-9 rounded-md bg-[var(--console-surface-subtle,var(--muted))]" />
               <div className="h-9 rounded-md bg-[var(--console-surface-subtle,var(--muted))]" />
             </div>
-          ) : alerts.length === 0 ? (
-            <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] px-4 py-3 text-sm text-[var(--console-ink-secondary,var(--muted-foreground))]">
-              {t("notify.empty")}
-            </div>
+          ) : alertsError ? (
+            <InlineAlert variant="destructive" message={alertsError} />
           ) : (
-            <ul className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))] overflow-hidden">
-              {alerts.map((a) => (
-                <li
-                  key={a.alert_key}
-                  className="flex flex-col gap-1.5 px-4 py-2.5 text-sm transition-colors hover:bg-[var(--console-surface-hover,var(--accent))] sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        a.state === "firing"
-                          ? "destructive"
-                          : a.state === "resolved"
-                            ? "success"
-                            : "secondary"
-                      }
-                    >
-                      {t(`notify.alert_state.${a.state}`)}
-                    </Badge>
-                    <span className="font-medium text-foreground">
-                      {a.state === "resolved" &&
-                      a.alert_key === "theme_incompatible:frost"
-                        ? t("notify.alert.frost_retired")
-                        : resolveAlertTitle(a.kind)}
-                    </span>
-                    <span className="font-mono text-xs text-[var(--console-ink-muted,var(--muted-foreground))] break-all">
-                      {a.alert_key}
-                    </span>
-                  </div>
-                  <span className="text-xs text-[var(--console-ink-muted,var(--muted-foreground))] tabular-nums shrink-0">
-                    {formatH23DateTime(a.last_seen_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              {renderAlerts(t("notify.current_alerts"), current)}
+              {resolved.length > 0 &&
+                renderAlerts(t("notify.recently_resolved"), resolved)}
+            </>
           )}
         </CardContent>
       </Card>

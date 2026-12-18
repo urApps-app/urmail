@@ -12,30 +12,70 @@ import (
 )
 
 const listTenantNotifications = `-- name: ListTenantNotifications :many
-SELECT id,kind,message_key,params,channel,state,created_at,read_at FROM notification_outbox
-WHERE tenant_id=$1 AND (user_id IS NULL OR user_id=nullif(current_setting('urmail.user_id',true),'')::bigint)
-AND urmail_archive_notification_visible(tenant_id,nullif(current_setting('urmail.user_id',true),'')::bigint,kind,params)
-AND ($2::bigint=0 OR id<$2) ORDER BY id DESC LIMIT 50
+WITH visible AS NOT MATERIALIZED (
+    SELECT n.id,n.tenant_id,n.user_id,n.kind,n.read_at,n.params
+    FROM notification_outbox n
+    WHERE n.tenant_id=$1 AND (n.user_id IS NULL OR n.user_id=nullif(current_setting('urmail.user_id',true),'')::bigint)
+), grouped AS (
+    SELECT max(v.id)::bigint AS latest_id,count(*)::bigint AS occurrences,
+           count(*) FILTER (WHERE v.read_at IS NULL)::bigint AS unread_count,
+           coalesce(e.domain,'')::text AS domain,coalesce(e.alert_state,'')::text AS alert_state
+    FROM visible v
+    LEFT JOIN onboarding_notice_events e ON e.tenant_id=v.tenant_id AND e.id=v.id
+    WHERE v.kind='onboarding_requires_review'
+      AND ($2::bigint[] IS NULL OR e.domain_id=ANY($2::bigint[]))
+    GROUP BY v.tenant_id,v.user_id,e.alert_key,e.episode,e.domain,e.alert_state,
+             CASE WHEN e.episode IS NULL OR $3::boolean THEN v.id END
+), page AS (
+    -- Apply the cursor only to each group's newest ID. Older members must not
+    -- reappear on a later page. Raw history partitions by individual ID.
+    SELECT g.latest_id,g.occurrences,g.unread_count,g.domain,g.alert_state
+    FROM grouped g WHERE $4::bigint=0 OR g.latest_id<$4
+    UNION ALL
+    (SELECT v.id,1::bigint,(v.read_at IS NULL)::int::bigint,''::text,''::text
+     FROM visible v WHERE v.kind<>'onboarding_requires_review'
+       AND ($4::bigint=0 OR v.id<$4)
+       AND urmail_archive_notification_visible(v.tenant_id,nullif(current_setting('urmail.user_id',true),'')::bigint,v.kind,v.params)
+     ORDER BY v.id DESC LIMIT 50)
+    ORDER BY latest_id DESC LIMIT 50
+)
+SELECT n.id,n.kind,n.message_key,n.params,n.channel,n.state,n.created_at,n.read_at,
+       p.occurrences,p.unread_count,p.domain,p.alert_state
+FROM page p JOIN notification_outbox n ON n.id=p.latest_id AND n.tenant_id=$1
+ORDER BY n.id DESC
 `
 
 type ListTenantNotificationsParams struct {
-	TenantID pgtype.Int8 `json:"tenant_id"`
-	BeforeID int64       `json:"before_id"`
+	TenantID       pgtype.Int8 `json:"tenant_id"`
+	AllowedDomains []int64     `json:"allowed_domains"`
+	History        bool        `json:"history"`
+	BeforeID       int64       `json:"before_id"`
 }
 
 type ListTenantNotificationsRow struct {
-	ID         int64  `json:"id"`
-	Kind       string `json:"kind"`
-	MessageKey string `json:"message_key"`
-	Params     []byte `json:"params"`
-	Channel    string `json:"channel"`
-	State      string `json:"state"`
-	CreatedAt  int64  `json:"created_at"`
-	ReadAt     int64  `json:"read_at"`
+	ID          int64  `json:"id"`
+	Kind        string `json:"kind"`
+	MessageKey  string `json:"message_key"`
+	Params      []byte `json:"params"`
+	Channel     string `json:"channel"`
+	State       string `json:"state"`
+	CreatedAt   int64  `json:"created_at"`
+	ReadAt      int64  `json:"read_at"`
+	Occurrences int64  `json:"occurrences"`
+	UnreadCount int64  `json:"unread_count"`
+	Domain      string `json:"domain"`
+	AlertState  string `json:"alert_state"`
 }
 
+// Only onboarding notices need aggregation. Keep the bounded cursor scan for
+// other kinds, including live archive grant checks, on the ordinary page path.
 func (q *Queries) ListTenantNotifications(ctx context.Context, arg ListTenantNotificationsParams) ([]ListTenantNotificationsRow, error) {
-	rows, err := q.db.Query(ctx, listTenantNotifications, arg.TenantID, arg.BeforeID)
+	rows, err := q.db.Query(ctx, listTenantNotifications,
+		arg.TenantID,
+		arg.AllowedDomains,
+		arg.History,
+		arg.BeforeID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +92,10 @@ func (q *Queries) ListTenantNotifications(ctx context.Context, arg ListTenantNot
 			&i.State,
 			&i.CreatedAt,
 			&i.ReadAt,
+			&i.Occurrences,
+			&i.UnreadCount,
+			&i.Domain,
+			&i.AlertState,
 		); err != nil {
 			return nil, err
 		}
