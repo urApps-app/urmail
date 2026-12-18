@@ -9,6 +9,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -310,6 +312,7 @@ func readDotTerminated(r *bufio.Reader, limit int) ([]byte, error) {
 
 func (s *Server) relayMessage(ctx context.Context, mailFrom string, rcpts []string, raw []byte) error {
 	rewritten := RewriteForDMARC(ctx, raw, mailFrom, s.cfg.DMARCLookup)
+	rewritten = NormalizeMessageID(rewritten, s.cfg.Hostname)
 	c, err := s.dialSMTPTimeout(ctx, s.cfg.UpstreamAddr, ioTimeout)
 	if err != nil {
 		return err
@@ -454,6 +457,146 @@ func RewriteForDMARC(ctx context.Context, raw []byte, envelopeFrom string, looku
 	b.WriteString("\r\n")
 	b.Write(bodyBytes)
 	return b.Bytes()
+}
+
+// NormalizeMessageID ensures forwarded mail complies with RFC 5322 §3.6.4 by
+// collapsing duplicate Message-ID headers (for example, when Dovecot Sieve
+// prepends a synthetic <dovecot-sieve-...@...> Message-ID because the sender's
+// original Message-Id lacked angle brackets or @domain) and replacing any
+// sole malformed Message-ID with a valid one. When Message-ID headers are
+// modified, any DKIM-Signature that signed message-id is stripped so Postfix
+// can re-sign cleanly.
+func NormalizeMessageID(raw []byte, hostname string) []byte {
+	sepIdx, sepLen := findHeaderBodySeparator(raw)
+	if sepIdx < 0 {
+		return raw
+	}
+	headerBytes := raw[:sepIdx]
+	bodyBytes := raw[sepIdx+sepLen:]
+	lines := splitHeaderLines(string(headerBytes))
+
+	msgIDIndices := make([]int, 0, 2)
+	firstValidIdx := -1
+	for i, h := range lines {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(name), "message-id") {
+			continue
+		}
+		msgIDIndices = append(msgIDIndices, i)
+		if firstValidIdx < 0 && isValidRFC5322MessageID(val) {
+			firstValidIdx = i
+		}
+	}
+
+	if len(msgIDIndices) == 0 || (len(msgIDIndices) == 1 && firstValidIdx >= 0) {
+		return raw
+	}
+
+	keepIdx := firstValidIdx
+	var generatedLine string
+	if keepIdx < 0 {
+		generatedLine = "Message-ID: " + generateMessageID(hostname)
+	}
+
+	out := make([]string, 0, len(lines)+1)
+	emittedGenerated := false
+	for i, h := range lines {
+		name, val, ok := strings.Cut(h, ":")
+		if !ok {
+			out = append(out, h)
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(name))
+		switch lower {
+		case "message-id":
+			if keepIdx >= 0 {
+				if i == keepIdx {
+					out = append(out, h)
+				} else if orig := strings.TrimSpace(unfoldHeader(val)); orig != "" {
+					out = append(out, "X-Original-Message-ID: "+orig)
+				}
+			} else {
+				if !emittedGenerated {
+					out = append(out, generatedLine)
+					emittedGenerated = true
+				}
+				if orig := strings.TrimSpace(unfoldHeader(val)); orig != "" {
+					out = append(out, "X-Original-Message-ID: "+orig)
+				}
+			}
+		case "dkim-signature":
+			if dkimSignsHeader(val, "message-id") {
+				continue
+			}
+			out = append(out, h)
+		default:
+			out = append(out, h)
+		}
+	}
+
+	var b bytes.Buffer
+	for _, h := range out {
+		b.WriteString(h)
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\r\n")
+	b.Write(bodyBytes)
+	return b.Bytes()
+}
+
+// isValidRFC5322MessageID validates the standard <id-left@id-right> msg-id
+// form accepted by strict receivers such as Gmail.
+func isValidRFC5322MessageID(rawVal string) bool {
+	s := strings.TrimSpace(unfoldHeader(rawVal))
+	if len(s) < 5 || s[0] != '<' || s[len(s)-1] != '>' {
+		return false
+	}
+	inner := s[1 : len(s)-1]
+	atIdx := strings.IndexByte(inner, '@')
+	if atIdx <= 0 || atIdx >= len(inner)-1 {
+		return false
+	}
+	// Reject multiple '@' or any angle brackets / whitespace / non-ASCII.
+	if strings.IndexByte(inner[atIdx+1:], '@') >= 0 {
+		return false
+	}
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if c <= 0x20 || c >= 0x7f || c == '<' || c == '>' {
+			return false
+		}
+	}
+	domain := inner[atIdx+1:]
+	if strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return false
+	}
+	return true
+}
+
+func generateMessageID(hostname string) string {
+	host := strings.TrimSpace(hostname)
+	if host == "" || strings.ContainsAny(host, " \t\r\n<>@") {
+		host = "localhost"
+	}
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	return fmt.Sprintf("<forward-relay-%d-%s@%s>", time.Now().UnixNano(), hex.EncodeToString(rnd[:]), host)
+}
+
+func dkimSignsHeader(rawVal, headerName string) bool {
+	unfolded := unfoldHeader(rawVal)
+	for _, part := range strings.Split(unfolded, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "h") {
+			continue
+		}
+		for _, h := range strings.Split(v, ":") {
+			if strings.EqualFold(strings.TrimSpace(h), headerName) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func findHeaderBodySeparator(raw []byte) (int, int) {
