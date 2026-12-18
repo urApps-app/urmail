@@ -76,7 +76,9 @@ test("login and navigate the management pages", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
-  await page.goto("/login");
+  // The management stack has no IMAP service. Request the console directly
+  // so the default workspace cannot race navigation with an inbox fetch.
+  await page.goto("/login?next=/console");
   const emailInput = page.locator('input[type="email"]').first();
   const passwordInput = page.locator('input[type="password"]').first();
   await emailInput.waitFor();
@@ -97,12 +99,12 @@ test("login and navigate the management pages", async ({ page }) => {
     await page.locator("#mfa_code").fill(String(code).padStart(6, "0"));
     await page.locator('button[type="submit"]').click();
   }
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"), {
+  await page.waitForURL((url) => url.pathname === "/console", {
     timeout: 20_000,
   });
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 
-  let section = "dashboard";
+  let section = "/console";
   const failures: string[] = [];
   page.on("response", (response) => {
     if (response.status() < 500) return;
