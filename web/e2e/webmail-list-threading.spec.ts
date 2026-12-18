@@ -884,12 +884,16 @@ test("rows from different generations never share a write scope and an individua
     page.getByText("会话范围已变更，请刷新列表并重新选择。"),
   ).toBeVisible();
   expect(scopes).toHaveLength(1);
-  fallback = true;
-  await page.getByTestId("select-all-button").click();
-  await page
+  // Keep the automatic scope recheck in indexed mode until selection
+  // clears. The replacement list also has a button at the same position.
+  await page.getByRole("button", { name: "取消全选", exact: true }).click();
+  await expect(page.getByTestId("bulk-selected-label")).toHaveCount(0);
+  const refresh = page
     .getByTestId("webmail-message-list")
-    .getByRole("button", { name: "刷新", exact: true })
-    .click();
+    .getByRole("button", { name: "刷新", exact: true });
+  await expect(refresh).toBeVisible();
+  fallback = true;
+  await refresh.click();
   await expect(page.getByTestId("loaded-range")).not.toContainText(" 行");
   await expect(page.getByText("当前按单封邮件显示。")).toHaveCount(0);
   await expect(page.getByTestId("mail-row-811")).toBeVisible();
