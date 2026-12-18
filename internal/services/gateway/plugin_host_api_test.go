@@ -996,3 +996,18 @@ func TestPluginQueueSafeOutcomes(t *testing.T) {
 		t.Fatal(status, code)
 	}
 }
+
+func TestAccountLinkContentPolicyCannotExpandAccess(t *testing.T) {
+	for _, tc := range []struct{ prefs, app, want string }{
+		{`{}`, ContentPolicyAllowSend, ContentPolicyAllowSend},
+		{`{"content_policy":"summary"}`, ContentPolicyAllowSend, ContentPolicySummary},
+		{`{"content_policy":"allow_send"}`, ContentPolicyFullBody, ContentPolicyFullBody},
+		{`{"content_policy":"invalid"}`, ContentPolicyAllowSend, ContentPolicyNotifyOnly},
+		{`{"content_policy":false}`, ContentPolicyAllowSend, ContentPolicyNotifyOnly},
+	} {
+		got := mapAccountLink(plugin.AccountLinkRecord{Preferences: json.RawMessage(tc.prefs)})
+		if stricterContentPolicy(tc.app, got.ContentPolicy) != tc.want {
+			t.Errorf("preference %s: got %s", tc.prefs, got.ContentPolicy)
+		}
+	}
+}

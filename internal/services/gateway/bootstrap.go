@@ -712,12 +712,11 @@ func (s *pgPluginHostStore) enrichAccountLink(ctx context.Context, link PluginAc
 			link.Email = addr
 		}
 	}
-	if link.ContentPolicy == "" {
-		if selfCfg, err := s.GetPluginConfig(ctx, link.PluginID); err == nil && selfCfg.ContentPolicy != "" {
-			link.ContentPolicy = selfCfg.ContentPolicy
-		} else {
-			link.ContentPolicy = ContentPolicyNotifyOnly
-		}
+	cfg, err := s.GetPluginConfig(ctx, link.PluginID)
+	if err != nil || contentPolicyRank(cfg.ContentPolicy) == 0 {
+		link.ContentPolicy = ContentPolicyNotifyOnly
+	} else {
+		link.ContentPolicy = stricterContentPolicy(cfg.ContentPolicy, link.ContentPolicy)
 	}
 	return link
 }
@@ -901,8 +900,20 @@ func (s *pgPluginHostStore) AckEventDelivery(ctx context.Context, pluginID, deli
 
 func mapAccountLink(r plugin.AccountLinkRecord) PluginAccountLink {
 	var prefs map[string]any
+	var policy string
 	if len(r.Preferences) > 0 {
-		_ = json.Unmarshal(r.Preferences, &prefs)
+		if err := json.Unmarshal(r.Preferences, &prefs); err != nil {
+			policy = ContentPolicyNotifyOnly
+		}
+		if raw, ok := prefs["content_policy"]; ok {
+			// A missing or empty preference inherits the administrator policy.
+			value, isString := raw.(string)
+			if !isString || (value != "" && contentPolicyRank(value) == 0) {
+				policy = ContentPolicyNotifyOnly
+			} else {
+				policy = strings.TrimSpace(value)
+			}
+		}
 		if prefs != nil {
 			delete(prefs, "sealed_mail_secret")
 			delete(prefs, "app_password_id")
@@ -921,6 +932,7 @@ func mapAccountLink(r plugin.AccountLinkRecord) PluginAccountLink {
 		DelegatedScopes:   r.DelegatedScopes,
 		IsActiveSelection: r.IsActiveSelection,
 		Preferences:       prefs,
+		ContentPolicy:     policy,
 		CreatedAt:         r.CreatedAt,
 		RevokedAt:         r.RevokedAt,
 	}
