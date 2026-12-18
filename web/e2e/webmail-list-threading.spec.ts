@@ -55,7 +55,12 @@ async function setupListFixture(page: Page, locale = "zh-CN") {
           {
             uid: 202,
             subject: "Re: Project Status Update",
-            from: [{ name: "Bob", email: "bob@example.test" }],
+            from: [
+              {
+                name: "Synthetic newsletter contributor",
+                email: "bob@example.test",
+              },
+            ],
             date: "2026-11-06T10:00:00Z",
             flags: [],
             size: 2048,
@@ -106,6 +111,47 @@ async function setupListFixture(page: Page, locale = "zh-CN") {
 }
 
 test.describe("Webmail List & Threading", () => {
+  for (const width of [336, 406]) {
+    test(`keeps the thread toggle clickable after hover at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1600, height: 1050 });
+      await setupListFixture(page);
+      await page.addInitScript(
+        (w) => localStorage.setItem("urmail.webmail.list_width", String(w)),
+        width,
+      );
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() !== "GET" && request.url().includes("/messages/"))
+          writes.push(request.url());
+      });
+      await page.goto("/workspace/mail");
+      const toggle = page.getByTestId("thread-toggle-10");
+      await expect(toggle).toBeVisible();
+      const box = (await toggle.boundingBox())!;
+      const x = box.x + box.width / 2,
+        y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await toggle.evaluate(async (el) => {
+        await Promise.all(
+          el
+            .closest('[role="group"]')!
+            .getAnimations({ subtree: true })
+            .map((a) => a.finished.catch(() => {})),
+        );
+      });
+      expect(
+        await toggle.evaluate(
+          (el, point) => el.contains(document.elementFromPoint(...point)),
+          [x, y] as [number, number],
+        ),
+      ).toBe(true);
+      await page.mouse.click(x, y);
+      await expect(page.getByTestId("mail-row-201")).toBeVisible();
+      expect(writes).toEqual([]);
+    });
+  }
   test("renders threads, expands/collapses threads, selects a sort field and direction, and toggles selection", async ({
     page,
   }) => {

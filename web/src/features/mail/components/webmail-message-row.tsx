@@ -301,8 +301,13 @@ function WebmailMessageRowView({
 
   const isTwoZoneComfortable = isComfortable && !isChild;
 
+  // Keep the thread button and its hit area stationary. On narrow rows
+  // the persistent overflow menu replaces the floating action strip.
+  const threadMenu = Boolean(threadCountSuffix && onContextMenu);
   const line1El = (
-    <div className="relative flex items-center gap-1.5 min-w-0">
+    <div
+      className={`relative flex items-center gap-1.5 min-w-0 ${threadMenu ? "@container/thread" : ""}`}
+    >
       {isChild && (
         <span
           className={`shrink-0 mr-1 ${
@@ -315,7 +320,7 @@ function WebmailMessageRowView({
         </span>
       )}
       <span
-        className={`truncate min-w-0 ${stacked ? "" : `shrink-0 ${metrics.senderMax}`} ${
+        className={`truncate min-w-0 ${stacked ? "" : `${threadMenu ? "" : "shrink-0"} ${metrics.senderMax}`} ${
           isChild ? childLine1 : metrics.line1
         } ${senderColor}`}
       >
@@ -364,13 +369,17 @@ function WebmailMessageRowView({
       {!isComfortable && metaIndicators}
 
       {/* Timestamp (fades on desktop pointer hover when quick actions reveal) + overflow trigger. */}
-      <span className="shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1">
+      <span
+        className={`shrink-0 text-[11.5px] text-[var(--um-ink-muted)] tabular-nums flex items-center gap-1 ${threadMenu && hasQuickActions ? "justify-end @min-[17rem]/thread:[@media(hover:hover)]:min-w-[132px]" : ""}`}
+      >
         <span
           data-testid={`mail-row-date-${item.uid}`}
           title={dateTitle}
           className={
             hasQuickActions
-              ? "transition-opacity duration-[120ms] group-hover:opacity-0 group-has-[[data-quick-actions]:focus-within]:opacity-0 [@media(hover:none)]:opacity-100"
+              ? threadMenu
+                ? "transition-opacity duration-[120ms] @min-[17rem]/thread:[@media(hover:hover)]:group-hover:opacity-0 group-has-[[data-quick-actions]:focus-within]:opacity-0"
+                : "transition-opacity duration-[120ms] group-hover:opacity-0 group-has-[[data-quick-actions]:focus-within]:opacity-0 [@media(hover:none)]:opacity-100"
               : undefined
           }
         >
@@ -384,7 +393,7 @@ function WebmailMessageRowView({
             type="button"
             aria-haspopup="menu"
             aria-label={t("webmail_next.context_menu")}
-            className="touch-target rounded w-0 overflow-hidden opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100 relative z-20"
+            className={`touch-target rounded overflow-hidden relative z-20 ${threadMenu ? "w-5" : "w-0 opacity-0 transition-opacity group-hover:w-5 group-hover:opacity-100 focus-visible:w-5 focus-visible:opacity-100 [@media(hover:none)]:w-5 [@media(hover:none)]:opacity-100"}`}
             onClick={(event) => {
               event.stopPropagation();
               const rect = event.currentTarget.getBoundingClientRect();
@@ -401,7 +410,7 @@ function WebmailMessageRowView({
         <span
           data-quick-actions=""
           data-testid={`mail-row-quick-actions-${item.uid}`}
-          className={`ws-mail-glass absolute top-1/2 -translate-y-1/2 z-10 flex h-6 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] px-1 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
+          className={`ws-mail-glass absolute top-1/2 -translate-y-1/2 z-10 ${threadMenu ? "hidden @min-[17rem]/thread:[@media(hover:hover)]:flex" : "flex"} h-6 [@media(hover:none)]:hidden items-center gap-0.5 rounded-[var(--um-radius-sm)] border border-[var(--um-border)] px-1 opacity-0 pointer-events-none translate-x-1 transition-all duration-[140ms] ease-[var(--ws-ease-out)] group-hover:opacity-100 group-hover:pointer-events-auto group-hover:translate-x-0 focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 ${
             onContextMenu ? "right-6" : "right-0"
           }`}
         >
