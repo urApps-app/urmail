@@ -99,6 +99,134 @@ describe("PluginSchemaSettings", () => {
     cleanup();
   });
 
+  it.each([true, false])(
+    "locks only revisioned forms during save (revisioned=%s)",
+    async (versioned) => {
+      let finish!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const initial = {
+        enabled: true,
+        chat_id: "first",
+        ...(versioned ? { prefs_revision: "a" } : {}),
+      };
+      let saved = initial;
+      mocks.mailboxRequest.mockImplementation(async (_url, init) => {
+        if (init.method === "GET") return saved;
+        await hold;
+        saved = { ...init.body, ...(versioned ? { prefs_revision: "b" } : {}) };
+        return { settings: saved };
+      });
+      renderSchemaSettings();
+      const input = (await screen.findByTestId(
+        "plugin-schema-field-chat_id",
+      )) as HTMLInputElement;
+      const toggle = screen.getByTestId(
+        "plugin-schema-field-enabled",
+      ) as HTMLButtonElement;
+      const save = screen.getByTestId(
+        "plugin-schema-save-telegram-bot",
+      ) as HTMLButtonElement;
+      fireEvent.change(input, { target: { value: "second" } });
+      fireEvent.click(save);
+      await waitFor(() => expect(save.disabled).toBe(true));
+      expect(toggle.disabled).toBe(versioned);
+      expect(input.readOnly).toBe(versioned);
+      if (!versioned) fireEvent.change(input, { target: { value: "third" } });
+      finish();
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
+      await waitFor(() => expect(input.readOnly).toBe(false));
+      expect(toggle.disabled).toBe(false);
+      if (versioned) {
+        fireEvent.change(input, { target: { value: "third" } });
+        fireEvent.click(save);
+        await waitFor(() =>
+          expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+            expect.any(String),
+            {
+              method: "PATCH",
+              body: { enabled: true, chat_id: "third", prefs_revision: "b" },
+            },
+          ),
+        );
+      } else {
+        expect(input.value).toBe("third");
+        expect(save.disabled).toBe(false);
+      }
+    },
+  );
+
+  it("keeps a conflicting draft until a confirmed reload succeeds, then saves against the new revision", async () => {
+    const initial = { enabled: true, chat_id: "first", prefs_revision: "a" };
+    const latest = { enabled: true, chat_id: "remote", prefs_revision: "b" };
+    const conflict = new ApiRequestError(409, {
+      error: { code: "PREFERENCES_CHANGED" },
+    });
+    mocks.mailboxRequest
+      .mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(conflict)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValue({
+        settings: { ...latest, chat_id: "final", prefs_revision: "c" },
+      });
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    try {
+      renderSchemaSettings();
+      const input = (await screen.findByTestId(
+        "plugin-schema-field-chat_id",
+      )) as HTMLInputElement;
+      const save = screen.getByTestId(
+        "plugin-schema-save-telegram-bot",
+      ) as HTMLButtonElement;
+      fireEvent.change(input, { target: { value: "mine" } });
+      fireEvent.click(save);
+      await screen.findByText("console.config.conflict");
+      expect(save.disabled).toBe(true);
+      const reload = screen.getByTestId("plugin-schema-reload-telegram-bot");
+      fireEvent.click(reload);
+      expect(input.value).toBe("mine");
+      expect(mocks.mailboxRequest).toHaveBeenCalledTimes(2);
+      fireEvent.click(reload);
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+      expect(input.value).toBe("mine");
+      await waitFor(() =>
+        expect((reload as HTMLButtonElement).disabled).toBe(false),
+      );
+      fireEvent.click(reload);
+      await waitFor(() => expect(input.value).toBe("remote"));
+      expect(save.disabled).toBe(true);
+      expect(screen.queryByText("console.config.conflict")).toBeNull();
+      fireEvent.change(input, { target: { value: "final" } });
+      fireEvent.click(save);
+      await waitFor(() =>
+        expect(mocks.mailboxRequest).toHaveBeenCalledWith(expect.any(String), {
+          method: "PATCH",
+          body: { ...latest, chat_id: "final" },
+        }),
+      );
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("keeps ordinary unversioned 409 errors on the generic retry path", async () => {
+    mocks.mailboxRequest
+      .mockResolvedValueOnce({ enabled: false })
+      .mockRejectedValueOnce(
+        new ApiRequestError(409, { error: { code: "OTHER" } }),
+      );
+    renderSchemaSettings();
+    fireEvent.click(await screen.findByTestId("plugin-schema-field-enabled"));
+    fireEvent.click(screen.getByTestId("plugin-schema-save-telegram-bot"));
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(screen.queryByText("console.config.conflict")).toBeNull();
+  });
+
   it("loads initial values, evaluates x-visible-when, saves via PATCH, and runs x-actions", async () => {
     mocks.mailboxRequest.mockImplementation(
       async (url: string, init?: RequestInit) => {

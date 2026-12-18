@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { ApiRequestError } from "@/lib/api/client";
 import {
   vellumCard,
   wsBadgeNeutral,
@@ -488,6 +489,10 @@ export function PluginSchemaSettings({
     aiCloudConsentField && formValues[aiCloudConsentField] === true,
   );
 
+  const versioned = typeof formValues.prefs_revision === "string";
+  const isRevisionConflict = (err: unknown) =>
+    versioned && err instanceof ApiRequestError && err.status === 409;
+
   const saveMutation = useMutation({
     mutationFn: async (values: Record<string, unknown>) => {
       const rpcUrl = `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc${endpointConfig.savePath}`;
@@ -535,6 +540,7 @@ export function PluginSchemaSettings({
       );
     },
     onError: (err) => {
+      if (isRevisionConflict(err)) return;
       const consent = extractPluginConsentRequired(err, {
         pluginId,
         pluginName,
@@ -550,6 +556,23 @@ export function PluginSchemaSettings({
       );
     },
   });
+  const revisionConflict = isRevisionConflict(saveMutation.error);
+  // A full-object PATCH must not strand a second edit on the prior revision.
+  const lockFields = versioned && (saveMutation.isPending || revisionConflict);
+  const reloadAfterConflict = async () => {
+    if (dirty && !window.confirm(t("webmail_next.contacts_unsaved_title")))
+      return;
+    const latest = await settingsQuery.refetch();
+    if (!latest.isSuccess || typeof latest.data?.prefs_revision !== "string") {
+      toast.error(t("workspace.settings.plugin_load_error"));
+      return;
+    }
+    const next = { ...defaults, ...latest.data };
+    setFormValues((current) => (current === formValues ? next : current));
+    setBaseline((current) => (current === baseline ? next : current));
+    saveMutation.reset();
+  };
+
   useUnsavedChanges(
     !!dirty || saveMutation.isPending,
     t(
@@ -822,7 +845,7 @@ export function PluginSchemaSettings({
             <Switch
               id={fieldId}
               checked={Boolean(currentVal)}
-              disabled={Boolean(prop.readOnly)}
+              disabled={lockFields || Boolean(prop.readOnly)}
               onCheckedChange={(checked) => {
                 setFormValues((prev) => ({ ...prev, [key]: checked }));
               }}
@@ -854,7 +877,7 @@ export function PluginSchemaSettings({
           </Label>
           <Select
             value={toSelectValue(rawVal)}
-            disabled={Boolean(prop.readOnly)}
+            disabled={lockFields || Boolean(prop.readOnly)}
             onValueChange={(next) => {
               setFormValues((prev) => ({
                 ...prev,
@@ -916,7 +939,7 @@ export function PluginSchemaSettings({
         <Input
           id={fieldId}
           type={inputType}
-          readOnly={Boolean(prop.readOnly)}
+          readOnly={lockFields || Boolean(prop.readOnly)}
           placeholder={
             prop.placeholder_key
               ? String(
@@ -962,7 +985,7 @@ export function PluginSchemaSettings({
     );
   }
 
-  if (settingsQuery.isError) {
+  if (settingsQuery.isError && !revisionConflict) {
     return (
       <>
         <Card
@@ -1339,13 +1362,32 @@ export function PluginSchemaSettings({
         </p>
       )}
 
+      {revisionConflict && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--um-border)] p-3 text-sm"
+        >
+          <span>{t("console.config.conflict")}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={settingsQuery.isFetching}
+            onClick={() => void reloadAfterConflict()}
+            data-testid={`plugin-schema-reload-${pluginId}`}
+          >
+            {t("console.config.retry")}
+          </Button>
+        </div>
+      )}
+
       {allEntries.length > 0 && (
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button
             type="button"
             size="sm"
             className={wsBtnPrimary}
-            disabled={saveMutation.isPending || !dirty}
+            disabled={saveMutation.isPending || revisionConflict || !dirty}
             onClick={() => saveMutation.mutate(formValues)}
             data-testid={`plugin-schema-save-${pluginId}`}
           >
