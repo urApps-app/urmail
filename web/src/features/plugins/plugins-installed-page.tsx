@@ -95,6 +95,7 @@ import {
   type PreviewTarget,
 } from "@/features/declarative-apps/view-preview-dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { cn } from "@/lib/utils";
 import {
@@ -1877,18 +1878,14 @@ export function PluginsInstalledPage() {
               {meta.last_synced_at && (
                 <span>
                   {t("catalog.synced", {
-                    date: new Date(meta.last_synced_at).toLocaleString(
-                      i18n?.language,
-                    ),
+                    date: formatH23DateTime(meta.last_synced_at),
                   })}
                 </span>
               )}
               {meta.expires_at && (
                 <span>
                   {t("catalog.expires", {
-                    date: new Date(meta.expires_at).toLocaleString(
-                      i18n?.language,
-                    ),
+                    date: formatH23DateTime(meta.expires_at),
                   })}
                 </span>
               )}
