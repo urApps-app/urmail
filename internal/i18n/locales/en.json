@@ -5507,5 +5507,5 @@
   "page.dns.state.superseded": "Superseded by a retry",
   "page.dns.successor_task": "Replaced by task #{{id}}",
   "page.dns.previous_error": "Before retrying, the task reported {{error}}",
-  "page.dns.retry_accepted": "Onboarding requested. The domain is pending."
+  "page.dns.retry_accepted": "Onboarding request accepted."
 }

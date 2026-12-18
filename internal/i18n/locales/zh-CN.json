@@ -5507,5 +5507,5 @@
   "page.dns.state.superseded": "已由重试接替",
   "page.dns.successor_task": "由任务 #{{id}} 接替",
   "page.dns.previous_error": "重试前的错误为 {{error}}",
-  "page.dns.retry_accepted": "已请求重新接入，域名转为待开通。"
+  "page.dns.retry_accepted": "已受理重新接入请求。"
 }

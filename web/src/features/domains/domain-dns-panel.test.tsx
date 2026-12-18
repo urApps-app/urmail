@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DomainDNSPanel } from "./domain-dns-panel";
@@ -203,6 +204,8 @@ describe("onboarding retry", () => {
     error_code: "SUPERSEDED_BY_EXPLICIT_RETRY",
     superseded: true,
   };
+  const progress = () =>
+    within(screen.getByRole("region", { name: "page.dns.progress" }));
   const submissions = () =>
     state.request.mock.calls.filter(
       ([, options]) => options?.method === "POST",
@@ -274,9 +277,20 @@ describe("onboarding retry", () => {
     });
     fireEvent.click(screen.getByText("page.dns.reconfigure_confirm"));
     expect(
-      await screen.findByText("error.ONBOARDING_RETRY_STALE"),
+      await progress().findByText("error.ONBOARDING_RETRY_STALE"),
     ).toBeTruthy();
     expect(submissions()).toHaveLength(0);
+  });
+
+  it("keeps a rejected reconfiguration next to the onboarding controls", async () => {
+    mockReads([], { domain: ready, tasks: [job] });
+    render(<DomainDNSPanel domain={domain} />);
+    fireEvent.click(await screen.findByText("page.dns.reconfigure"));
+    state.request.mockRejectedValueOnce(new Error("conflict"));
+    fireEvent.click(await screen.findByText("page.dns.reconfigure_confirm"));
+    const message = await progress().findByRole("alert");
+    expect(message.textContent).toContain("safe-error");
+    expect(screen.getAllByText("safe-error")).toHaveLength(1);
   });
 
   it("refreshes the domain header when onboarding changes its readiness", async () => {
@@ -304,6 +318,9 @@ describe("onboarding retry", () => {
     });
     render(<DomainDNSPanel domain={domain} />);
     fireEvent.click(await screen.findByText("page.dns.retry"));
+    expect((await progress().findByRole("status")).textContent).toContain(
+      "page.dns.retry_accepted",
+    );
     expect(submissions()).toEqual([
       [
         "/api/v1/domains/1/onboarding/retry",

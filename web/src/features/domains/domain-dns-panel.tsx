@@ -19,6 +19,7 @@ import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { InlineAlert } from "@/components/console/inline-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -155,6 +156,16 @@ export function DomainDNSPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [onboardingFeedback, setOnboardingFeedback] = useState<{
+    variant: "success" | "destructive";
+    message: string;
+  } | null>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (onboardingFeedback)
+      feedbackRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [onboardingFeedback]);
 
   const domainDisabled = domain.status === "disabled";
   const base = `/api/v1/domains/${domain.id}/dns`;
@@ -230,21 +241,39 @@ export function DomainDNSPanel({
     };
   }, [refresh]);
 
-  const runAction = async (fn: () => Promise<void>, successMsg?: string) => {
+  const runAction = async (
+    fn: () => Promise<void>,
+    area: "dns" | "onboarding" = "dns",
+  ) => {
     const scope = lifetime.current;
     setBusy(true);
     setError("");
     setNotice("");
+    if (area === "onboarding") setOnboardingFeedback(null);
     try {
       await fn();
       if (!scope.active) return;
-      setNotice(successMsg ?? t("page.dns.saved"));
+      if (area === "onboarding") {
+        setOnboardingFeedback({
+          variant: "success",
+          message: t("page.dns.retry_accepted"),
+        });
+      } else {
+        setNotice(t("page.dns.saved"));
+      }
       setIntent(null);
       await refresh();
     } catch (err) {
       if (scope.active) {
         setIntent(null);
-        setError(errorMessage(err));
+        if (area === "onboarding") {
+          setOnboardingFeedback({
+            variant: "destructive",
+            message: errorMessage(err),
+          });
+        } else {
+          setError(errorMessage(err));
+        }
         await refresh();
       }
     } finally {
@@ -389,7 +418,7 @@ export function DomainDNSPanel({
         body: { intent: action, expected_version: version },
         signal: lifetime.current.controller.signal,
       });
-    }, t("page.dns.retry_accepted"));
+    }, "onboarding");
   };
 
   const executeIntent = async () => {
@@ -401,8 +430,10 @@ export function DomainDNSPanel({
         domain.id !== intent.domainId
       ) {
         setIntent(null);
-        setNotice("");
-        setError(t("error.ONBOARDING_RETRY_STALE"));
+        setOnboardingFeedback({
+          variant: "destructive",
+          message: t("error.ONBOARDING_RETRY_STALE"),
+        });
         return;
       }
       await submitOnboarding("reconfigure", intent.version);
@@ -767,7 +798,7 @@ export function DomainDNSPanel({
   return (
     <div className="space-y-6" data-testid="domain-dns-panel">
       {/* Onboarding Tasks Progress Card */}
-      <Card>
+      <Card role="region" aria-label={t("page.dns.progress")}>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -808,6 +839,11 @@ export function DomainDNSPanel({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          {onboardingFeedback && (
+            <div ref={feedbackRef} className="scroll-mt-16 scroll-mb-3">
+              <InlineAlert {...onboardingFeedback} />
+            </div>
+          )}
           {tasks.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {t("page.dns.no_tasks")}
