@@ -39,7 +39,7 @@ func TestWorkspacePlatformSearchConsentAndPrivacyPG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 273)
+	testdb.MigrateTo(t, dsn, 293)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
