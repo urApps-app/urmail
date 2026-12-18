@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.15.2] - 2026-12-18
+
+### 修复与优化
+- **邮件转发中继 `Message-ID` 规范化**：在 `forwardrelay` 中规范化重复或畸形的 `Message-ID` 邮件头，避免下游 SMTP 因非法头拒收转发邮件。
+- **插件设置页内嵌账号关联控件**：在工作台插件设置标签页直接内嵌账号关联与委托权限管理控件，统一插件配置与绑定管理入口。
+
 ## [2.15.1] - 2026-12-18
 
 ### 应用授权与工作台
