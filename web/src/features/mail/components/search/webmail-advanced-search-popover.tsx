@@ -129,8 +129,11 @@ export function WebmailAdvancedSearchPopover({
     initialParams.filenameExt || "",
   );
   const initialFolder =
-    initialParams.folder ?? (initialParams.allFolders ? "" : defaultFolder);
-  const [folder, setFolder] = useState(initialFolder);
+    initialParams.folder ?? (initialParams.allFolders ? "" : undefined);
+  // A folder route transition can commit after this dialog opens. Follow the
+  // latest route until the user picks a scope, including "" for all folders.
+  const [folderOverride, setFolder] = useState(initialFolder);
+  const folder = folderOverride ?? defaultFolder;
   const [dateRange, setDateRange] = useState<
     "all" | "7d" | "30d" | "1y" | "custom"
   >(initialParams.dateRange || "all");
@@ -178,7 +181,7 @@ export function WebmailAdvancedSearchPopover({
     setBody("");
     setHasAttachment(false);
     setFilenameExt("");
-    setFolder(defaultFolder);
+    setFolder(undefined);
     setDateRange("all");
     setDateFrom("");
     setDateTo("");

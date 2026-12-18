@@ -21,6 +21,47 @@ describe("WebmailAdvancedSearch", () => {
     { name: "Archive", name_enc: "Archive", delimiter: "/" },
   ];
 
+  it("follows a late folder navigation until the user overrides the scope", () => {
+    const onApply = vi.fn();
+    const params = {};
+    const panel = (defaultFolder: string) => (
+      <WebmailAdvancedSearchPopover
+        isOpen
+        onClose={vi.fn()}
+        folders={mockFolders}
+        initialParams={params}
+        defaultFolder={defaultFolder}
+        onApplySearch={onApply}
+      />
+    );
+    const { rerender } = render(panel("INBOX"));
+    const select = screen.getByTestId(
+      "search-select-folder",
+    ) as HTMLSelectElement;
+    fireEvent.change(screen.getByTestId("search-input-from"), {
+      target: { value: "sender@example.test" },
+    });
+    rerender(panel("Archive"));
+    expect(select.value).toBe("Archive");
+    fireEvent.click(screen.getByTestId("btn-submit-advanced-search"));
+    expect(onApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        folder: "Archive",
+        from: "sender@example.test",
+      }),
+    );
+    fireEvent.change(select, { target: { value: "" } });
+    rerender(panel("INBOX"));
+    expect(select.value).toBe("");
+    fireEvent.change(select, { target: { value: "INBOX" } });
+    rerender(panel("Archive"));
+    expect(select.value).toBe("INBOX");
+    fireEvent.click(screen.getByTestId("btn-reset-filters"));
+    expect(select.value).toBe("Archive");
+    rerender(panel("INBOX"));
+    expect(select.value).toBe("INBOX");
+  });
+
   it("submits compound search parameters from popover", () => {
     const onApply = vi.fn();
     const onClose = vi.fn();
