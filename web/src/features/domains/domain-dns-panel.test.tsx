@@ -288,7 +288,8 @@ describe("onboarding retry", () => {
     fireEvent.click(await screen.findByText("page.dns.reconfigure"));
     state.request.mockRejectedValueOnce(new Error("conflict"));
     fireEvent.click(await screen.findByText("page.dns.reconfigure_confirm"));
-    const message = await progress().findByRole("alert");
+    await screen.findByText("safe-error");
+    const message = progress().getByRole("alert");
     expect(message.textContent).toContain("safe-error");
     expect(screen.getAllByText("safe-error")).toHaveLength(1);
   });
