@@ -192,6 +192,40 @@ describe("Inbox reading and arrival transitions", () => {
     expect(scroller.scrollTop).toBe(0);
     expect(screen.queryByTestId("new-mail-notice")).toBeNull();
   });
+  it("keeps the explicit return to top when refreshed rows commit after the notice click", async () => {
+    vi.useFakeTimers();
+    try {
+      const arrivals = {
+        next: 1001,
+        paged: false,
+        hold: vi.fn(),
+        check: vi.fn().mockResolvedValue({ count: 2, uid_next: 1003 }),
+        refresh: vi.fn().mockResolvedValue(true),
+      };
+      const list = (next: number) => (
+        <WebmailMessageList
+          {...props}
+          activeUid={1000}
+          arrivals={{ ...arrivals, next }}
+          messages={inbox(next - 1001, next - 1)}
+        />
+      );
+      const { rerender } = render(list(1001));
+      const scroller = screen.getByTestId("message-rows-container");
+      await act(async () => vi.advanceTimersByTimeAsync(30010));
+      await act(async () =>
+        fireEvent.click(screen.getByTestId("new-mail-notice")),
+      );
+      rerender(list(1003));
+      expect(scroller.scrollTop).toBe(0);
+      expect(props.onSelectMessage).not.toHaveBeenCalled();
+      // An unsolicited replacement must still preserve the visible row.
+      rerender(list(1004));
+      expect(scroller.scrollTop).toBe(94);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("counts new messages in the same conversation without changing the active UID", async () => {
     vi.useFakeTimers();
     try {

@@ -994,6 +994,7 @@ export function WebmailMessageList({
   // first visible conversation and its scroll offset when it still exists.
   const previousView = useRef({
     revision: conversationRevision,
+    next: arrivals?.next,
     layout,
     collapsedSections,
     cursorUid,
@@ -1002,6 +1003,7 @@ export function WebmailMessageList({
     const prev = previousView.current;
     previousView.current = {
       revision: conversationRevision,
+      next: arrivals?.next,
       layout,
       collapsedSections,
       cursorUid,
@@ -1011,13 +1013,22 @@ export function WebmailMessageList({
       setSnapshot(undefined);
       setMenuState(null);
     }
+    // A successful reveal can reset scrollTop before React commits the new
+    // page. Skip anchoring only for the page crossing the acknowledged UIDNEXT.
+    const revealed = incoming.revealedNext;
+    const revealingPage =
+      revealed != null &&
+      prev.next != null &&
+      prev.next < revealed &&
+      arrivals?.next != null &&
+      arrivals.next >= revealed;
     const el = parentRef.current;
     if (
       !el ||
       prev.layout === layout ||
       prev.collapsedSections !== collapsedSections ||
       (cursorUid != null && prev.cursorUid !== cursorUid) ||
-      (el.scrollTop <= 1 && activeUid == null)
+      (el.scrollTop <= 1 && (activeUid == null || revealingPage))
     )
       return;
     const old = prev.layout;
@@ -1039,6 +1050,8 @@ export function WebmailMessageList({
     }
   }, [
     layout,
+    arrivals?.next,
+    incoming.revealedNext,
     conversationRevision,
     collapsedSections,
     cursorUid,

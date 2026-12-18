@@ -30,6 +30,7 @@ export function useInboxArrivals(
   const [scrolled, setScrolled] = useState(false);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [revealedNext, setRevealedNext] = useState<number>();
   const next = monitor?.next;
   const from = useRef(next);
   const latestProbe = useRef(next);
@@ -90,6 +91,7 @@ export function useInboxArrivals(
       if (!(await refresh()) || id !== serial.current) return;
       pending.current.clear();
       from.current = acknowledged;
+      setRevealedNext(acknowledged);
       legacyNext.current = 0;
       setCount(0);
       if (scroller.current) scroller.current.scrollTop = 0;
@@ -140,5 +142,5 @@ export function useInboxArrivals(
       document.removeEventListener("visibilitychange", poll);
     };
   }, [check, refresh, held, paged, next, loading]);
-  return { count, loading, reveal };
+  return { count, loading, reveal, revealedNext };
 }
