@@ -2,6 +2,11 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.13.1] - 2026-12-18
+
+### 邮件搜索
+- 修复跨文件夹搜索中将当前文件夹的邮件标为已读、未读或置顶后，刷新时状态回退的问题。写入时核对邮件所在文件夹和代次，无法确认来源时不提交。
+
 ## [2.13.0] - 2026-12-18
 
 ### 邮件与投递

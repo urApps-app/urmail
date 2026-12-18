@@ -2370,16 +2370,36 @@ function WebmailNextWorkbenchDefault({
 
   const flagUids = async (uids: number[], add: string[], remove: string[]) => {
     if (uids.length === 0 || isScheduledView) return;
-    // Stale-selection filter via the shared predicate: only uids still
-    // present for the browsing folder may be flagged (no same-uid
-    // cross-box writes).
-    uids = uids.filter((uid) => currentFolderUidAllowed(uid, activeFolder));
-    if (uids.length === 0) return;
+    // All-folder search has no page-wide UIDVALIDITY. Bind every write to
+    // the current source rows and refuse an ambiguous or mixed generation.
+    if (!contextWritesAllowed(uids)) return;
+    const requested = new Set(uids);
+    const generations = new Set(
+      messages
+        .filter((row) => requested.has(row.uid))
+        .map((row) => row.uid_validity ?? listValidity),
+    );
+    const [validity] = generations;
+    if (
+      !validity ||
+      generations.size !== 1 ||
+      (listValidity && validity !== listValidity)
+    ) {
+      reportMutationError();
+      void refetchMessages();
+      return;
+    }
     const togglingSeen = add.includes("\\Seen") || remove.includes("\\Seen");
     const togglingFlagged =
       add.includes("\\Flagged") || remove.includes("\\Flagged");
     if (togglingSeen) {
-      applyOptimisticSeenState(activeFolder, uids, add.includes("\\Seen"));
+      applyOptimisticSeenState(
+        activeFolder,
+        uids,
+        add.includes("\\Seen"),
+        undefined,
+        validity,
+      );
     }
     if (togglingFlagged) {
       applyOptimisticFlaggedState(
@@ -2393,8 +2413,10 @@ function WebmailNextWorkbenchDefault({
         uids,
         add,
         remove,
-        uid_validity: listValidity,
+        uid_validity: validity,
       });
+    } catch (error) {
+      reportMutationError(error);
     } finally {
       if (togglingSeen) {
         invalidateReadState(activeFolder);

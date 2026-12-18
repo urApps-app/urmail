@@ -401,6 +401,116 @@ async function searchEveryFolder(page: Page, query: string) {
   await input.press("Enter");
 }
 
+test("quick search flags only the selected same-subject row with its source UIDVALIDITY", async ({
+  page,
+}) => {
+  const t = await localFixture(page, "en");
+  const subject = "Newsletter with a repeated subject";
+  const uid_validity = 903;
+  const requests: unknown[] = [];
+  let seen = false;
+  let searches = 0;
+  const rows = () =>
+    [2, 1].map((uid) => ({
+      ...crossFolderRows[0],
+      uid,
+      uid_validity,
+      subject,
+      flags: uid === 2 || seen ? ["\\Seen"] : [],
+    }));
+  await page.route("**/api/v1/mailbox/**", async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    if (path.endsWith("/folders"))
+      return route.fulfill({
+        json: {
+          folders: [
+            {
+              name: "INBOX",
+              name_enc: crossFolderRows[0].folder_enc,
+              flags: [],
+              delimiter: "/",
+              unseen: seen ? 13 : 14,
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/search")) {
+      searches++;
+      return route.fulfill({
+        json: { messages: rows(), total: 2, q: subject },
+      });
+    }
+    if (path.endsWith("/messages"))
+      return route.fulfill({
+        json: {
+          uid_validity,
+          messages: [rows()[1]],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        },
+      });
+    if (path.endsWith("/messages/1"))
+      return route.fulfill({
+        json: {
+          ...rows()[1],
+          text: "Selected newsletter body",
+          attachments: [],
+        },
+      });
+    if (path.endsWith("/messages/flags")) {
+      const body = req.postDataJSON();
+      requests.push(body);
+      expect(path).toMatch(
+        /\/folders\/(?:INBOX|b64\.SU5CT1g)\/messages\/flags$/,
+      );
+      if (body.uid_validity !== uid_validity)
+        return route.fulfill({
+          status: 400,
+          json: { error: { code: "INVALID_PARAMS" } },
+        });
+      seen = body.add.includes("\\Seen");
+      return route.fulfill({ json: { updated: 1 } });
+    }
+    return route.fallback();
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/workspace/mail");
+  const target = page.getByTestId("mail-row-1");
+  await target.click();
+  await expect(page.getByTestId("inbox-unread-badge")).toHaveText("13");
+  await expect.poll(() => seen).toBe(true);
+  await page.keyboard.press("Escape");
+  await searchEveryFolder(page, subject);
+  // Only the search response contains the second copy.
+  await expect(page.getByTestId("mail-row-2")).toContainText(subject);
+  const before = searches;
+  await expect(target).toContainText(subject);
+  await target.hover();
+  await target
+    .getByRole("button", { name: t["webmail_next.mark_unread"], exact: true })
+    .click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toEqual({
+    uids: [1],
+    uid_validity,
+    add: [],
+    remove: ["\\Seen"],
+  });
+  await expect.poll(() => searches).toBeGreaterThan(before);
+  expect(seen).toBe(false);
+  await expect(page.getByTestId("inbox-unread-badge")).toHaveText("14");
+  await expect(
+    target.getByLabel(t["webmail_next.mark_read"], { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page
+      .getByTestId("mail-row-2")
+      .getByLabel(t["webmail_next.mark_unread"], { exact: true }),
+  ).toHaveCount(1);
+});
+
 test("cross-folder equal UIDs keep separate actions and retry only failed selections", async ({
   page,
 }) => {

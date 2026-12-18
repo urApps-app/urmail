@@ -1372,6 +1372,42 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     });
   });
 
+  it.each([undefined, 903])(
+    "search star uses only the row generation (%s) and reports failed updates",
+    async (validity) => {
+      vi.mocked(mailboxApi.crossFolderSearch).mockResolvedValue({
+        messages: [
+          {
+            ...INBOX_148,
+            uid: 711,
+            uid_validity: validity,
+            thread_id: undefined,
+            thread_count: undefined,
+          },
+        ],
+        total: 1,
+        q: "cross",
+      });
+      const flags = vi.mocked(mailboxApi.flagMessages).mockClear();
+      if (validity) flags.mockRejectedValueOnce(new Error("unavailable"));
+      renderWorkbench();
+      const search = screen.getByTestId("webmail-search-input");
+      fireEvent.change(search, { target: { value: "cross" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      const row = await screen.findByTestId("mail-row-711");
+      fireEvent.click(within(row).getByLabelText("webmail_next.not_starred"));
+      await screen.findByText("page.webmail.action_failed");
+      if (!validity) expect(flags).not.toHaveBeenCalled();
+      else
+        expect(flags).toHaveBeenCalledWith("INBOX", {
+          uids: [711],
+          uid_validity: validity,
+          add: ["\\Flagged"],
+          remove: [],
+        });
+    },
+  );
+
   it("QA mixed unknown rows remain standalone and pointer menu refuses unique and collision", async () => {
     const unknown = {
       ...INBOX_148,
