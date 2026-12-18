@@ -2,6 +2,11 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.15.3] - 2026-12-18
+
+### 应用平台与契约统一
+- **移除核心具体插件 ID 硬编码并统一通用应用契约**：清理网关 bootstrap、插件宿主 API、邮件与 bridge 处理器、插件存储及前端工作台/控制台页面中的具体插件 ID 分支，统一通过通用应用契约、集中化 Scope 标签（`scope-labels.ts`）与通用 Schema 设置表单驱动，贯彻「核心零具体插件 ID」边界。
+
 ## [2.15.2] - 2026-12-18
 
 ### 修复与优化
