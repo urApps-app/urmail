@@ -52,6 +52,26 @@ func createDueSchedule(t *testing.T, q *store.Queries, tenant, mailbox, uid int6
 	return row
 }
 
+func TestGrantWorkerPausesRequeuedLegacyWebSchedule(t *testing.T) {
+	p, q, tenant, mailbox := scheduleDatabase(t)
+	ctx := context.Background()
+	row := createDueSchedule(t, q, tenant, mailbox, 1)
+	claim, err := q.PlatformClaimMailboxScheduledSend(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(Options{Pool: p, Web: &WebTransport{}, Secrets: fakeSecrets{plain: "legacy"}})
+	if err := w.fire(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	var paused bool
+	if err := p.QueryRow(ctx, `SELECT status='review' AND last_error='SCHEDULE_ACCESS_REVIEW'
+		AND claim_token>$2 AND lease_until IS NULL AND smtp_secret<>''
+		FROM mailbox_scheduled_sends WHERE id=$1`, row.ID, claim.ClaimToken).Scan(&paused); err != nil || !paused {
+		t.Fatalf("expected a fenced, recoverable schedule, got paused=%t err=%v", paused, err)
+	}
+}
+
 func TestScheduleDatabaseCancellationAndClaimFence(t *testing.T) {
 	p, q, tenant, mailbox := scheduleDatabase(t)
 	ctx := context.Background()

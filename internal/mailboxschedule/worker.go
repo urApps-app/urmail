@@ -238,6 +238,14 @@ func (w *Worker) fire(ctx context.Context, row store.MailboxScheduledSends) erro
 	if err != nil || (!web && strings.TrimSpace(credential.Password) == "") {
 		return w.finish(ctx, row, "preparing", "failed", "SCHEDULE_CREDENTIAL_UNAVAILABLE")
 	}
+	// An older worker may requeue a rejected SMTP transaction after the
+	// migration ran. Never dial with a legacy web password on a grant worker.
+	if !web && !delegated && w.opts.Web != nil {
+		if w.opts.Pool == nil {
+			return w.finish(ctx, row, "preparing", "failed", "MAILBOX_AUTHORIZATION_DENIED")
+		}
+		return w.pause(ctx, row, "SCHEDULE_ACCESS_REVIEW")
+	}
 	address, err := w.opts.Store.PlatformGetMailboxScheduledSendAddress(ctx, store.PlatformGetMailboxScheduledSendAddressParams{TenantID: row.TenantID, MailboxID: row.MailboxID})
 	if err != nil {
 		return w.retry(ctx, row, "preparing", "SCHEDULE_MAILBOX_UNAVAILABLE")
