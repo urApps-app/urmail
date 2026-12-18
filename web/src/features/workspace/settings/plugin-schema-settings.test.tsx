@@ -544,10 +544,10 @@ describe("PluginSchemaSettings", () => {
 
   it("embeds connected-apps account linking controls inside the status card when accountLinking is true", async () => {
     mocks.mailboxRequest.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/preferences") {
+      if (url === "/api/v1/mailbox/plugins/linked-app/rpc/preferences") {
         return { notify_new_mail: true };
       }
-      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/status") {
+      if (url === "/api/v1/mailbox/plugins/linked-app/rpc/status") {
         return {
           configured: true,
           links: [{ id: 1, external_subject: "old" }],
@@ -562,7 +562,7 @@ describe("PluginSchemaSettings", () => {
     render(
       <QueryClientProvider client={qc}>
         <PluginSchemaSettings
-          pluginId="telegram-bot"
+          pluginId="linked-app"
           accountLinking
           schema={{
             type: "object",
@@ -580,12 +580,55 @@ describe("PluginSchemaSettings", () => {
     );
 
     expect(
-      await screen.findByTestId("plugin-schema-status-telegram-bot"),
+      await screen.findByTestId("plugin-schema-status-linked-app"),
     ).toBeTruthy();
     expect(
-      screen.getByTestId("connected-apps-embedded-telegram-bot"),
+      screen.getByTestId("connected-apps-embedded-linked-app"),
     ).toBeTruthy();
     // Legacy unlink-only status list must not be duplicated when accountLinking is embedded.
     expect(screen.queryByTestId("plugin-schema-unlink-1")).toBeNull();
+  });
+
+  it("still renders account linking controls when settings RPC fails due to missing/revoked consent", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/plugins/linked-app/rpc/preferences") {
+        throw new Error("PLUGIN_CONSENT_REVOKED");
+      }
+      if (url === "/api/v1/mailbox/plugins/linked-app/rpc/status") {
+        return { configured: true };
+      }
+      return {};
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginSchemaSettings
+          pluginId="linked-app"
+          accountLinking
+          schema={{
+            type: "object",
+            "x-endpoint": "/preferences",
+            "x-status-endpoint": "/status",
+            properties: {
+              notify_new_mail: {
+                type: "boolean",
+                title: "Notify on new mail",
+              },
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByTestId("plugin-schema-settings-error-linked-app"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("plugin-schema-status-linked-app")).toBeTruthy();
+    expect(
+      screen.getByTestId("connected-apps-embedded-linked-app"),
+    ).toBeTruthy();
   });
 });

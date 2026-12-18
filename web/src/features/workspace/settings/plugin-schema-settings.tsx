@@ -477,22 +477,22 @@ export function PluginSchemaSettings({
     if (typeof declared === "string" && declared.trim()) {
       return declared.trim();
     }
-    if (
-      props &&
-      "use_custom" in props &&
-      "endpoint" in props &&
-      "api_key" in props
-    ) {
-      return "use_custom";
-    }
     return null;
-  }, [schema, props]);
+  }, [schema]);
+
+  const revisionField = useMemo(() => {
+    const declared = schema["x-revision-field"];
+    if (typeof declared === "string" && declared.trim()) {
+      return declared.trim();
+    }
+    return "prefs_revision";
+  }, [schema]);
 
   const showBYOKCloudNotice = Boolean(
     aiCloudConsentField && formValues[aiCloudConsentField] === true,
   );
 
-  const versioned = typeof formValues.prefs_revision === "string";
+  const versioned = typeof formValues[revisionField] === "string";
   const isRevisionConflict = (err: unknown) =>
     versioned && err instanceof ApiRequestError && err.status === 409;
 
@@ -566,7 +566,7 @@ export function PluginSchemaSettings({
     if (dirty && !window.confirm(t("webmail_next.contacts_unsaved_title")))
       return;
     const latest = await settingsQuery.refetch();
-    if (!latest.isSuccess || typeof latest.data?.prefs_revision !== "string") {
+    if (!latest.isSuccess || typeof latest.data?.[revisionField] !== "string") {
       toast.error(t("workspace.settings.plugin_load_error"));
       return;
     }
@@ -988,9 +988,180 @@ export function PluginSchemaSettings({
     );
   }
 
+  const statusData = statusQuery.data;
+  const isConfigured = Boolean(statusData?.configured ?? statusData?.active);
+  const statusSubtitle =
+    typeof statusData?.display_name === "string"
+      ? statusData.display_name.trim()
+      : "";
+  const statusLinks = Array.isArray(statusData?.links) ? statusData.links : [];
+
+  const renderStatusCard = () => {
+    if (!statusPath && !accountLinking) return null;
+    return (
+      <Card
+        data-testid={`plugin-schema-status-${pluginId}`}
+        className={vellumCard}
+      >
+        <CardHeader className="px-5 pb-3 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <CardTitle className="text-sm font-semibold tracking-[-0.01em]">
+                {t("workspace.settings.plugin_status_title", {
+                  defaultValue: "Connection & Linked Accounts",
+                })}
+              </CardTitle>
+              {statusSubtitle && (
+                <CardDescription className="font-mono text-xs">
+                  {statusSubtitle}
+                </CardDescription>
+              )}
+            </div>
+            {statusPath &&
+              (statusQuery.isLoading ? (
+                <div className={cn(wsSkeleton, "h-5 w-20")} />
+              ) : (
+                <span
+                  className={isConfigured ? wsBadgeSuccess : wsBadgeNeutral}
+                  data-testid={`plugin-schema-status-badge-${pluginId}`}
+                >
+                  {isConfigured
+                    ? t("workspace.settings.plugin_status_configured", {
+                        defaultValue: "已配置运行中",
+                      })
+                    : t("workspace.settings.plugin_status_unconfigured", {
+                        defaultValue: "未配置",
+                      })}
+                </span>
+              ))}
+          </div>
+        </CardHeader>
+        {accountLinking ? (
+          <CardContent className="border-t border-[var(--um-border)] px-5 pb-5 pt-4">
+            <MailboxConnectedAppsSection
+              pluginId={pluginId}
+              embedded
+              hideHeader
+              onLinksChanged={() => {
+                invalidateSettingsAndStatus();
+                dispatchPluginStateChanged(pluginId);
+              }}
+            />
+          </CardContent>
+        ) : (
+          statusLinks.length > 0 && (
+            <CardContent className="space-y-2 pt-0">
+              <ul className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
+                {statusLinks.map((link, idx) => {
+                  const rawId = link.id ?? link.external_subject;
+                  const linkId =
+                    rawId !== undefined && rawId !== null ? String(rawId) : "";
+                  const rawUsername = link.username ?? link.external_username;
+                  const username =
+                    typeof rawUsername === "string" && rawUsername.trim()
+                      ? `@${rawUsername.trim().replace(/^@/, "")}`
+                      : "";
+                  const subjectId = link.external_subject ?? "";
+                  const fallbackIdLabel = linkId
+                    ? `${t("workspace.settings.plugin_status_title", {
+                        defaultValue: "Linked Account",
+                      })} #${linkId}`
+                    : `#${idx + 1}`;
+                  const displayLabel =
+                    username ||
+                    (typeof link.label === "string" && link.label.trim()) ||
+                    (typeof link.display_name === "string" &&
+                      link.display_name.trim()) ||
+                    (typeof link.name === "string" && link.name.trim()) ||
+                    subjectId ||
+                    fallbackIdLabel;
+
+                  return (
+                    <li
+                      key={linkId || idx}
+                      className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[var(--um-ink)]">
+                          {displayLabel}
+                        </div>
+                        {username && subjectId && (
+                          <div className="truncate font-mono text-xs text-[var(--um-ink-muted)]">
+                            {subjectId}
+                          </div>
+                        )}
+                      </div>
+                      {linkId &&
+                        (confirmUnlinkId === linkId ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              className={dangerSoft}
+                              disabled={unlinkingId === linkId}
+                              onClick={() => {
+                                setConfirmUnlinkId(null);
+                                void handleUnlink(linkId);
+                              }}
+                              data-testid={`plugin-schema-unlink-confirm-${linkId}`}
+                            >
+                              {unlinkingId === linkId ? (
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              {t("workspace.settings.plugin_confirm_unlink", {
+                                defaultValue: "Confirm Unlink",
+                              })}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={unlinkingId === linkId}
+                              onClick={() => setConfirmUnlinkId(null)}
+                              data-testid={`plugin-schema-unlink-cancel-${linkId}`}
+                            >
+                              {t("common.cancel", {
+                                defaultValue: "Cancel",
+                              })}
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={unlinkingId === linkId}
+                            onClick={() => setConfirmUnlinkId(linkId)}
+                            data-testid={`plugin-schema-unlink-${linkId}`}
+                          >
+                            {unlinkingId === linkId ? (
+                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                            )}
+                            {t("workspace.settings.plugin_unlink", {
+                              defaultValue: "Unlink",
+                            })}
+                          </Button>
+                        ))}
+                    </li>
+                  );
+                })}
+              </ul>
+            </CardContent>
+          )
+        )}
+      </Card>
+    );
+  };
+
   if (settingsQuery.isError && !revisionConflict) {
     return (
-      <>
+      <div className="space-y-4">
+        {accountLinking && renderStatusCard()}
         <Card
           className={vellumCard}
           data-testid={`plugin-schema-settings-error-${pluginId}`}
@@ -1029,7 +1200,7 @@ export function PluginSchemaSettings({
             void settingsQuery.refetch();
           }}
         />
-      </>
+      </div>
     );
   }
 
@@ -1081,179 +1252,12 @@ export function PluginSchemaSettings({
     .map(([k]) => k)
     .filter((k) => !assignedKeys.has(k));
 
-  const statusData = statusQuery.data;
-  const isConfigured = Boolean(statusData?.configured ?? statusData?.active);
-  const statusSubtitle =
-    typeof statusData?.display_name === "string"
-      ? statusData.display_name.trim()
-      : "";
-  const statusLinks = Array.isArray(statusData?.links) ? statusData.links : [];
-
   return (
     <div
       data-testid={`plugin-schema-settings-${pluginId}`}
       className="space-y-4"
     >
-      {(statusPath || accountLinking) && (
-        <Card
-          data-testid={`plugin-schema-status-${pluginId}`}
-          className={vellumCard}
-        >
-          <CardHeader className="px-5 pb-3 pt-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <CardTitle className="text-sm font-semibold tracking-[-0.01em]">
-                  {t("workspace.settings.plugin_status_title", {
-                    defaultValue: "Connection & Linked Accounts",
-                  })}
-                </CardTitle>
-                {statusSubtitle && (
-                  <CardDescription className="font-mono text-xs">
-                    {statusSubtitle}
-                  </CardDescription>
-                )}
-              </div>
-              {statusPath &&
-                (statusQuery.isLoading ? (
-                  <div className={cn(wsSkeleton, "h-5 w-20")} />
-                ) : (
-                  <span
-                    className={isConfigured ? wsBadgeSuccess : wsBadgeNeutral}
-                    data-testid={`plugin-schema-status-badge-${pluginId}`}
-                  >
-                    {isConfigured
-                      ? t("workspace.settings.plugin_status_configured", {
-                          defaultValue: "已配置运行中",
-                        })
-                      : t("workspace.settings.plugin_status_unconfigured", {
-                          defaultValue: "未配置",
-                        })}
-                  </span>
-                ))}
-            </div>
-          </CardHeader>
-          {accountLinking ? (
-            <CardContent className="border-t border-[var(--um-border)] px-5 pb-5 pt-4">
-              <MailboxConnectedAppsSection
-                pluginId={pluginId}
-                embedded
-                hideHeader
-                onLinksChanged={() => {
-                  invalidateSettingsAndStatus();
-                  dispatchPluginStateChanged(pluginId);
-                }}
-              />
-            </CardContent>
-          ) : (
-            statusLinks.length > 0 && (
-              <CardContent className="space-y-2 pt-0">
-                <ul className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
-                  {statusLinks.map((link, idx) => {
-                    const rawId = link.id ?? link.external_subject;
-                    const linkId =
-                      rawId !== undefined && rawId !== null
-                        ? String(rawId)
-                        : "";
-                    const rawUsername = link.username ?? link.external_username;
-                    const username =
-                      typeof rawUsername === "string" && rawUsername.trim()
-                        ? `@${rawUsername.trim().replace(/^@/, "")}`
-                        : "";
-                    const subjectId = link.external_subject ?? "";
-                    const fallbackIdLabel = linkId
-                      ? `${t("workspace.settings.plugin_status_title", {
-                          defaultValue: "Linked Account",
-                        })} #${linkId}`
-                      : `#${idx + 1}`;
-                    const displayLabel =
-                      username ||
-                      (typeof link.label === "string" && link.label.trim()) ||
-                      (typeof link.display_name === "string" &&
-                        link.display_name.trim()) ||
-                      (typeof link.name === "string" && link.name.trim()) ||
-                      subjectId ||
-                      fallbackIdLabel;
-
-                    return (
-                      <li
-                        key={linkId || idx}
-                        className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-[var(--um-ink)]">
-                            {displayLabel}
-                          </div>
-                          {username && subjectId && (
-                            <div className="truncate font-mono text-xs text-[var(--um-ink-muted)]">
-                              {subjectId}
-                            </div>
-                          )}
-                        </div>
-                        {linkId &&
-                          (confirmUnlinkId === linkId ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="destructive"
-                                className={dangerSoft}
-                                disabled={unlinkingId === linkId}
-                                onClick={() => {
-                                  setConfirmUnlinkId(null);
-                                  void handleUnlink(linkId);
-                                }}
-                                data-testid={`plugin-schema-unlink-confirm-${linkId}`}
-                              >
-                                {unlinkingId === linkId ? (
-                                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Unlink className="mr-1.5 h-3.5 w-3.5" />
-                                )}
-                                {t("workspace.settings.plugin_confirm_unlink", {
-                                  defaultValue: "Confirm Unlink",
-                                })}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={unlinkingId === linkId}
-                                onClick={() => setConfirmUnlinkId(null)}
-                                data-testid={`plugin-schema-unlink-cancel-${linkId}`}
-                              >
-                                {t("common.cancel", {
-                                  defaultValue: "Cancel",
-                                })}
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={unlinkingId === linkId}
-                              onClick={() => setConfirmUnlinkId(linkId)}
-                              data-testid={`plugin-schema-unlink-${linkId}`}
-                            >
-                              {unlinkingId === linkId ? (
-                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Unlink className="mr-1.5 h-3.5 w-3.5" />
-                              )}
-                              {t("workspace.settings.plugin_unlink", {
-                                defaultValue: "Unlink",
-                              })}
-                            </Button>
-                          ))}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </CardContent>
-            )
-          )}
-        </Card>
-      )}
+      {renderStatusCard()}
 
       {rootActions && rootActions.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">

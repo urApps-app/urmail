@@ -200,14 +200,21 @@ function StoreAppIcon({ row }: { row: AppStoreRow }) {
   if (row.rowKind === "declarative") {
     return <LayoutGrid className={iconCls} aria-hidden="true" />;
   }
-  const id = row.pluginId.toLowerCase();
-  if (id.includes("ai")) {
+  const provides =
+    row.rowKind === "official_installed"
+      ? (row.plugin.manifest?.provides ?? [])
+      : [];
+  if (provides.some((p) => p.startsWith("ai."))) {
     return <Zap className={iconCls} aria-hidden="true" />;
   }
-  if (id.includes("telegram")) {
+  if (
+    provides.some(
+      (p) => p.startsWith("approval.channel") || p.startsWith("notification"),
+    )
+  ) {
     return <Send className={iconCls} aria-hidden="true" />;
   }
-  if (id.includes("mail")) {
+  if (provides.some((p) => p.startsWith("source.mail"))) {
     return <Inbox className={iconCls} aria-hidden="true" />;
   }
   return <Blocks className={iconCls} aria-hidden="true" />;

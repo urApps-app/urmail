@@ -222,16 +222,16 @@ describe("MailboxConnectedAppsSection", () => {
     mockedRequest.mockResolvedValueOnce({
       apps: [
         {
-          plugin_id: "telegram-bot",
-          name: "Telegram Bot",
-          version: "4.6.3",
+          plugin_id: "linked-app",
+          name: "Linked App",
+          version: "1.0.0",
           content_policy: "allow_send",
           delegated_scopes: ["mail:read", "mail:send"],
           approved_scopes: ["mail:read", "mail:send"],
           links: [
             {
               id: 21,
-              plugin_id: "telegram-bot",
+              plugin_id: "linked-app",
               external_subject: "777001",
               delegated_scopes: ["mail:read"],
               created_at: "2026-12-18T10:00:00Z",
@@ -252,7 +252,7 @@ describe("MailboxConnectedAppsSection", () => {
 
     render(
       <MailboxConnectedAppsSection
-        pluginId="telegram-bot"
+        pluginId="linked-app"
         embedded
         hideHeader
         onLinksChanged={onLinksChanged}
@@ -261,7 +261,7 @@ describe("MailboxConnectedAppsSection", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByTestId("connected-apps-embedded-telegram-bot"),
+        screen.getByTestId("connected-apps-embedded-linked-app"),
       ).toBeTruthy();
     });
 
@@ -278,9 +278,9 @@ describe("MailboxConnectedAppsSection", () => {
     mockedRequest.mockResolvedValueOnce({
       apps: [
         {
-          plugin_id: "telegram-bot",
-          name: "Telegram Bot",
-          version: "4.6.3",
+          plugin_id: "linked-app",
+          name: "Linked App",
+          version: "1.0.0",
           content_policy: "allow_send",
           delegated_scopes: ["mail:read", "mail:send"],
           approved_scopes: ["mail:read", "mail:send"],

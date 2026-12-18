@@ -19,11 +19,11 @@ export interface WorkspaceAppItem {
   needs_consent?: boolean;
   /** True when the plugin supports per-user external account linking & delegated scope management. */
   account_linking?: boolean;
-  /** Iframe entry (relative to the plugin UI root); absent for ESM plugins. */
+  /** Iframe entry (relative to the plugin UI root). */
   entry?: string;
   /**
-   * `iframe` / `esm` for signed apps; `declarative` for self-built code-less
-   * apps rendered through the DSL renderer (the API has no `runtime` field).
+   * `iframe` for signed apps with a sandboxed UI; `declarative` for self-built
+   * code-less apps rendered through the DSL renderer (the API has no `runtime` field).
    */
   render_mode?: string;
   /** True for self-built (unsigned, `local.*`) apps. */

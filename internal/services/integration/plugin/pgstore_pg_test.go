@@ -410,16 +410,16 @@ func TestPGConfigVersionPreventsStaleReplacement(t *testing.T) {
 	}
 }
 
-func TestPGTelegramRebindPreservesOnlyActiveNotificationPreferences(t *testing.T) {
+func TestPGRebindPreservesOnlyActiveNotificationPreferences(t *testing.T) {
 	f := newPGPluginFixture(t)
-	f.installEnabled(t, "telegram-bot", "partner-pub")
+	f.installEnabled(t, "linked-app", "partner-pub")
 	f.installEnabled(t, "other", "partner-pub")
 	f.exec(t, `INSERT INTO brands(slug,name) VALUES('fixture','Fixture');
  INSERT INTO tenants(brand_id,name,slug,status) VALUES(1,'Fixture','fixture','active');
  INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at) VALUES(1,'rebind.test','active','t',now());
  INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash) VALUES(1,1,'a','a@rebind.test','x');
- INSERT INTO integration.mailbox_plugin_grants(mailbox_id,plugin_id) VALUES(1,'telegram-bot'),(1,'other')`)
-	for _, app := range []string{"telegram-bot", "other"} {
+ INSERT INTO integration.mailbox_plugin_grants(mailbox_id,plugin_id) VALUES(1,'linked-app'),(1,'other')`)
+	for _, app := range []string{"linked-app", "other"} {
 		bind := func(token, raw string) AccountLinkRecord {
 			t.Helper()
 			f.exec(t, `INSERT INTO integration.plugin_bind_tokens(token_hash,tenant_id,plugin_id,mailbox_id,expires_at) VALUES($1,1,$2,1,now()+interval '1 minute')`, app+token, app)
@@ -434,10 +434,7 @@ func TestPGTelegramRebindPreservesOnlyActiveNotificationPreferences(t *testing.T
 		if first.ID != second.ID {
 			t.Fatal("active link was duplicated")
 		}
-		expected := `{"notify_enabled":true,"sealed_mail_secret":"new","locale":"zh-CN"}`
-		if app == "telegram-bot" {
-			expected = `{"notify_enabled":false,"auto_summary_on_match":false,"filters":{"folders":["INBOX"]},"sealed_mail_secret":"new","locale":"zh-CN"}`
-		}
+		expected := `{"notify_enabled":false,"auto_summary_on_match":false,"filters":{"folders":["INBOX"]},"sealed_mail_secret":"new","locale":"zh-CN"}`
 		if f.count(t, `SELECT count(*) FROM integration.plugin_account_links WHERE id=$1 AND preferences=$2::jsonb`, second.ID, expected) != 1 {
 			t.Errorf("incorrect preferences after active %s rebind", app)
 		}

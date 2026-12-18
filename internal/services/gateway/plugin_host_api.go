@@ -1373,6 +1373,9 @@ func (h *pluginHostHandler) getOpsStatus(c *gin.Context) {
 		writePluginStoreError(c, err)
 		return
 	}
+	if byPlugin, ok := status["plugin_bindings"].(map[string]int); ok {
+		status["own_bindings"] = byPlugin[ident.PluginID]
+	}
 	c.JSON(http.StatusOK, status)
 }
 

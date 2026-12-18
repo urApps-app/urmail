@@ -66,8 +66,13 @@ describe("JsonSchemaForm", () => {
       upgraded: boolean,
     ) => (
       <JsonSchemaForm
-        i18nPrefix="plugin.telegram-bot.config"
+        i18nPrefix="plugin.sample-bot.config"
         schema={{
+          "x-split-by-sign": {
+            source: "ops_chat_ids",
+            positive: "ops_user_ids",
+            negative: "ops_chat_ids",
+          },
           properties: {
             ops_chat_ids: { ...list, title: "Groups" },
             ...(upgraded
@@ -105,8 +110,15 @@ describe("JsonSchemaForm", () => {
       return (
         <form>
           <JsonSchemaForm
-            i18nPrefix="plugin.telegram-bot.config"
-            schema={{ properties: { ops_user_ids: list, ops_chat_ids: list } }}
+            i18nPrefix="plugin.sample-bot.config"
+            schema={{
+              "x-split-by-sign": {
+                source: "ops_chat_ids",
+                positive: "ops_user_ids",
+                negative: "ops_chat_ids",
+              },
+              properties: { ops_user_ids: list, ops_chat_ids: list },
+            }}
             value={draft}
             onChange={(next) => {
               change(next);

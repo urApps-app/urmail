@@ -39,27 +39,13 @@ export interface PluginConsentRequest {
   requiredScopes?: string[];
 }
 
+import { formatScopeLabel } from "./scope-labels";
+
 export interface PluginConsentDialogProps {
   request: PluginConsentRequest | null;
   onClose: () => void;
   onGranted?: () => void | Promise<void>;
 }
-
-const SCOPE_I18N_KEYS: Record<string, string> = {
-  "mail:read": "workspace.apps.scopes.mail_read",
-  "mail:write": "workspace.apps.scopes.mail_write",
-  "mail:send": "workspace.apps.scopes.mail_send",
-  "ai:summarize": "workspace.apps.scopes.ai_summarize",
-  "auth:challenge:respond": "workspace.apps.scopes.auth_challenge_respond",
-  "contacts:read": "workspace.apps.scopes.contacts_read",
-  "contacts:write": "workspace.apps.scopes.contacts_write",
-  "calendar:read": "workspace.apps.scopes.calendar_read",
-  "calendar:write": "workspace.apps.scopes.calendar_write",
-  "tasks:read": "workspace.apps.scopes.tasks_read",
-  "tasks:write": "workspace.apps.scopes.tasks_write",
-  "notes:read": "workspace.apps.scopes.notes_read",
-  "notes:write": "workspace.apps.scopes.notes_write",
-};
 
 export function extractPluginConsentRequired(
   err: unknown,
@@ -198,10 +184,7 @@ export function PluginConsentDialog({
           {scopes.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {scopes.map((scope) => {
-                const i18nKey = SCOPE_I18N_KEYS[scope];
-                const label = i18nKey
-                  ? String(t(i18nKey, { defaultValue: scope }))
-                  : scope;
+                const label = formatScopeLabel(scope, t);
                 return (
                   <span key={scope} className={cn(vellumTag, "text-xs")}>
                     {label}

@@ -368,7 +368,10 @@ func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res P
 			if pluginName == "" {
 				pluginName = rec.ID
 			}
-			requiredScopes := slices.Clone(rec.Manifest.DelegatedScopes)
+			requiredScopes := intersectAllowedScopes(rec.Manifest.DelegatedScopes, rec.ApprovedScopes)
+			if len(requiredScopes) == 0 && len(rec.ApprovedScopes) == 0 {
+				requiredScopes = slices.Clone(rec.Manifest.DelegatedScopes)
+			}
 			if requiredScopes == nil {
 				requiredScopes = []string{}
 			}

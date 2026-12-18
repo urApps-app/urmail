@@ -424,25 +424,31 @@ export function JsonSchemaForm({
   runningActionId,
 }: JsonSchemaFormProps) {
   const { t } = useTranslation();
-  // Only the new Telegram schema separates users from summary groups.
-  // Preview the migration without writing until the operator saves an edit.
+  // Generic declarative preview migration: split a legacy integer list into
+  // positive/negative fields until the operator explicitly saves the target field.
   const value = useMemo(() => {
     const fields = schema?.properties as Record<string, unknown> | undefined;
+    const splitRule = schema?.["x-split-by-sign"] as
+      { source?: unknown; positive?: unknown; negative?: unknown } | undefined;
     if (
-      i18nPrefix !== "plugin.telegram-bot.config" ||
-      !fields?.ops_user_ids ||
-      !fields.ops_chat_ids ||
-      Object.hasOwn(stored, "ops_user_ids")
+      !splitRule ||
+      typeof splitRule.source !== "string" ||
+      typeof splitRule.positive !== "string" ||
+      typeof splitRule.negative !== "string" ||
+      !fields?.[splitRule.source] ||
+      !fields?.[splitRule.positive] ||
+      !fields?.[splitRule.negative] ||
+      Object.hasOwn(stored, splitRule.positive)
     )
       return stored;
-    const ids = stored.ops_chat_ids ?? [];
+    const ids = stored[splitRule.source] ?? [];
     if (!Array.isArray(ids) || !ids.every(Number.isSafeInteger)) return stored;
     return {
       ...stored,
-      ops_user_ids: ids.filter((id) => id > 0),
-      ops_chat_ids: ids.filter((id) => id < 0),
+      [splitRule.positive]: ids.filter((id) => id > 0),
+      [splitRule.negative]: ids.filter((id) => id < 0),
     };
-  }, [i18nPrefix, schema, stored]);
+  }, [schema, stored]);
   const [rawMode, setRawMode] = useState(false);
   // The raw editor mirrors the request body, never the form's migration preview.
   // Keep the exact input and caret while the parent echoes a parsed change.

@@ -1946,13 +1946,11 @@ func (s *PGStore) ConsumeBindToken(ctx context.Context, tenantID int64, tokenHas
 			   delegated_scopes = EXCLUDED.delegated_scopes,
 			   is_active_selection = integration.plugin_account_links.is_active_selection OR EXCLUDED.is_active_selection,
 			   -- Renew credentials and scopes without undoing a concurrent mute or opt-out.
-			   preferences = CASE WHEN EXCLUDED.plugin_id = 'telegram-bot' THEN
-			       EXCLUDED.preferences || jsonb_strip_nulls(jsonb_build_object(
-			           'notify_enabled', integration.plugin_account_links.preferences->'notify_enabled',
-			           'auto_summary_on_match', integration.plugin_account_links.preferences->'auto_summary_on_match',
-			           'filters', integration.plugin_account_links.preferences->'filters'
-			       ))
-			   ELSE EXCLUDED.preferences END
+			   preferences = EXCLUDED.preferences || jsonb_strip_nulls(jsonb_build_object(
+			       'notify_enabled', integration.plugin_account_links.preferences->'notify_enabled',
+			       'auto_summary_on_match', integration.plugin_account_links.preferences->'auto_summary_on_match',
+			       'filters', integration.plugin_account_links.preferences->'filters'
+			   ))
 			 RETURNING id, tenant_id, plugin_id, mailbox_id, user_id, external_subject,
 			           delegated_scopes, is_active_selection, preferences, created_at, revoked_at`,
 			tok.TenantID, tok.PluginID, tok.MailboxID, tok.UserID, externalSubject,

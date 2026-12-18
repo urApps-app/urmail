@@ -1346,13 +1346,14 @@ func (h *PluginMailInternalHandler) CreateAppPassword(c *gin.Context) {
 }
 
 func matchPluginUIDs(c *gin.Context, client mailbox.Client, folder string, validity uint32, uids []uint32, action string) bool {
-	if validity == 0 && c.GetHeader("X-Plugin-ID") != "telegram-bot" {
-		return true
+	if validity == 0 {
+		authError(c, 409, "MESSAGE_CHANGED")
+		return false
 	}
 	verifier, ok := client.(interface {
 		MatchUIDs(context.Context, string, uint32, []uint32, string) (bool, error)
 	})
-	if ok && validity != 0 {
+	if ok {
 		matches, e := verifier.MatchUIDs(c.Request.Context(), folder, validity, uids, action)
 		if e != nil && !errors.Is(e, mailbox.ErrDraftChanged) {
 			authError(c, 502, "IMAP_UNAVAILABLE")

@@ -283,7 +283,7 @@ export function resolveWorkspaceAppEntry(entry?: string): string {
 }
 
 function hasIframeAppEntry(entry?: string, renderMode?: string): boolean {
-  if (renderMode === "esm") {
+  if (renderMode === "declarative") {
     return false;
   }
   return Boolean(entry && entry.trim());

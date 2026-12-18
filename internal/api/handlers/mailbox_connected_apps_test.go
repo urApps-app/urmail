@@ -61,7 +61,7 @@ func TestUpdateLinkScopesRejectsUnauthenticated(t *testing.T) {
 	h := &MailboxConnectedAppsHandler{}
 	r.PATCH("/connected-apps/links/:id/scopes", h.UpdateLinkScopes)
 
-	req := httptest.NewRequest(http.MethodPatch, "/connected-apps/links/42/scopes", bytes.NewBufferString(`{"delegated_scopes":["mail:read"]}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/connected-apps/links/42/scopes", bytes.NewBufferString(`{"delegated_scopes":["mail:read"]}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)

@@ -1162,19 +1162,37 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 		status["mailbox_usage_unknown"] = unknown
 		status["mailbox_over_quota"] = over
 	}
-	var domains, aliases, admins, bindings int
+	var domains, aliases, admins int
 	err = r.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM public.domains WHERE tenant_id=1),
 		(SELECT count(*) FROM public.mailbox_aliases WHERE tenant_id=1 AND active),
-		(SELECT count(*) FROM public.users WHERE status='active'),
-		(SELECT count(*) FROM integration.plugin_account_links WHERE tenant_id=1 AND plugin_id='telegram-bot' AND revoked_at IS NULL)`).Scan(&domains, &aliases, &admins, &bindings)
-	sources["resources"] = err == nil
+		(SELECT count(*) FROM public.users WHERE status='active')`).Scan(&domains, &aliases, &admins)
 	if err == nil {
-		status["domains"] = domains
-		status["aliases"] = aliases
-		status["admins"] = admins
-		status["tg_bindings"] = bindings
+		byPlugin := make(map[string]int)
+		totalBindings := 0
+		bRows, bErr := r.pool.Query(ctx, `SELECT plugin_id, count(*) FROM integration.plugin_account_links WHERE tenant_id=1 AND revoked_at IS NULL GROUP BY plugin_id`)
+		if bErr == nil {
+			defer bRows.Close()
+			for bRows.Next() {
+				var pid string
+				var cnt int
+				if scanErr := bRows.Scan(&pid, &cnt); scanErr == nil {
+					byPlugin[pid] = cnt
+					totalBindings += cnt
+				}
+			}
+		} else {
+			err = bErr
+		}
+		if err == nil {
+			status["domains"] = domains
+			status["aliases"] = aliases
+			status["admins"] = admins
+			status["plugin_bindings"] = byPlugin
+			status["plugin_bindings_total"] = totalBindings
+		}
 	}
+	sources["resources"] = err == nil
 	var pending, failed, recent int
 	// The outbox has no failure timestamp. Label cohorts by event creation time.
 	err = r.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='pending'), count(*) FILTER (WHERE status='failed'),
