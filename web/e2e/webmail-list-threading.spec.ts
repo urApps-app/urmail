@@ -761,7 +761,13 @@ test("indexed pagination keeps fifty rows on failure and replaces expired pages 
   );
   await expect(page.getByTestId("select-matching")).toContainText("103 封");
   await page.getByTestId("select-all-button").click();
-  await page.getByTestId("list-load-more").click();
+  // In a long list, reaching the footer starts pagination and removes the
+  // button before a click can land. Exercise that scroll path directly.
+  const reachEnd = () =>
+    page.getByTestId("message-rows-container").evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+  await reachEnd();
   await expect(page.getByText("下一页加载失败。")).toBeVisible({
     timeout: 15000,
   });
@@ -770,7 +776,7 @@ test("indexed pagination keeps fifty rows on failure and replaces expired pages 
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByTestId("loaded-range")).toContainText("100 / 103 行");
   phase = "reset";
-  await page.getByTestId("list-load-more").click();
+  await reachEnd();
   await expect(page.getByTestId("loaded-range")).toContainText(
     "1 / 1 行 · 共 1 封",
   );
@@ -779,6 +785,9 @@ test("indexed pagination keeps fifty rows on failure and replaces expired pages 
     "false",
   );
   expect(pages.every((url) => !url.searchParams.has("cursor"))).toBe(true);
+  expect(
+    pages.filter((url) => url.searchParams.get("page_token") === "opaque-two"),
+  ).toHaveLength(1);
   await expect(page.getByTestId("list-load-more")).toHaveCount(0);
 });
 
