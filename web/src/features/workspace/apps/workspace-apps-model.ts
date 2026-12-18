@@ -11,6 +11,7 @@ export interface WorkspaceAppItem {
   icon?: string;
   icon_url?: string;
   provides?: string[];
+  admin_approval_required?: boolean;
   delegated_scopes?: string[];
   granted_scopes?: string[];
   connected?: boolean;

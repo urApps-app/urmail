@@ -63,13 +63,13 @@ vi.mock("./api", async (importOriginal) => {
     listPlugins: vi.fn(),
     listSafeMode: vi.fn(),
     listCatalogUpdates: vi.fn(),
-    installFromCatalog: vi.fn(),
+    previewCatalogTarget: vi.fn(),
     inspectPluginPackage: vi.fn(),
     uploadPluginPackage: vi.fn(),
     uninstallPlugin: vi.fn(),
     enablePlugin: vi.fn(),
     disablePlugin: vi.fn(),
-    upgradePluginFromCatalog: vi.fn(),
+    commitCatalogTarget: vi.fn(),
   };
 });
 
@@ -83,6 +83,8 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
         kind: "plugin",
         current_version: "1.0.0",
         source_name: "official",
+        source_id: 1,
+        publisher: "urmail",
         release: { version: "1.1.0", digest: "sha256:abc" },
       },
     ]);
@@ -121,7 +123,25 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
         },
       ],
     } as never);
-    vi.mocked(pluginsApi.installFromCatalog).mockResolvedValue({
+    vi.mocked(pluginsApi.previewCatalogTarget).mockImplementation(
+      async (target) => ({
+        id: target.id,
+        publisher: "urmail",
+        source_id: 1,
+        signature_valid: true,
+        active_version: target.active_version,
+        visibility: "none",
+        review_id: "reviewed",
+        release: {
+          ...target.release,
+          scopes: ["mail:read"],
+          delegated_scopes: ["mail:write"],
+          allowed_hosts: ["api.example.com"],
+          host_capabilities: ["net:http@1"],
+        },
+      }),
+    );
+    vi.mocked(pluginsApi.commitCatalogTarget).mockResolvedValue({
       plugin: {
         id: "demo-plugin",
         plugin_id: "demo-plugin",
@@ -131,16 +151,13 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     vi.mocked(pluginsApi.uninstallPlugin).mockResolvedValue();
     vi.mocked(pluginsApi.enablePlugin).mockResolvedValue();
     vi.mocked(pluginsApi.disablePlugin).mockResolvedValue();
-    vi.mocked(pluginsApi.upgradePluginFromCatalog).mockResolvedValue({
-      pendingReapproval: false,
-    });
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("ExtensionInstallDialog completes 1-step catalog install + auto_enable and shows Go to Configure", async () => {
+  it("binds the selected version and enables only after explicit approval", async () => {
     const onSuccess = vi.fn();
     render(
       <MemoryRouter initialEntries={["/console/plugins/catalog"]}>
@@ -156,10 +173,11 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
                   id: "demo-plugin",
                   name: "Demo Plugin",
                   publisher: "urmail",
-                  version: "1.0.0",
+                  source_id: 1,
                   compatible: true,
-                  scopes: ["mail:read"],
-                  allowed_hosts: ["api.example.com"],
+                  latest_version: "2.0.0",
+                  release: { version: "1.0.0", digest: "sha256:abc" },
+                  releases: [{ version: "2.0.0" }, { version: "1.0.0" }],
                 }}
                 onSuccess={onSuccess}
               />
@@ -169,29 +187,42 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("Demo Plugin")).toBeTruthy();
+    expect(await screen.findByText("Demo Plugin")).toBeTruthy();
     expect(screen.getByText("mail:read")).toBeTruthy();
+    expect(screen.getByText("mail:write")).toBeTruthy();
+    expect(screen.getByText("net:http@1")).toBeTruthy();
     expect(screen.getByText("api.example.com")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Install & Enable" }));
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    expect(
+      screen.getByRole("button", { name: "page.plugins.wizard_install_only" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "page.plugins.wizard_install_and_enable",
+      }),
+    );
     fireEvent.click(screen.getByText("Verify Step-Up"));
 
     await waitFor(() => {
-      expect(pluginsApi.installFromCatalog).toHaveBeenCalledWith(
+      expect(pluginsApi.commitCatalogTarget).toHaveBeenCalledWith(
+        "install",
         expect.objectContaining({
-          id: "demo-plugin",
-          version: "1.0.0",
-          auto_enable: true,
-          stepUpToken: "step-up-token-123",
+          review_id: "reviewed",
+          release: expect.objectContaining({
+            version: "1.0.0",
+            digest: "sha256:abc",
+          }),
         }),
+        true,
+        "step-up-token-123",
       );
     });
-
-    await waitFor(() => {
-      expect(screen.getByText("Installation Complete")).toBeTruthy();
-    });
+    expect(await screen.findByText("catalog.result.enabled")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Go to Configure" }),
+      screen.getByRole("link", { name: "workspace.apps.settings" }),
     ).toBeTruthy();
     expect(onSuccess).toHaveBeenCalledWith({
       pluginId: "demo-plugin",
@@ -222,14 +253,25 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
       name: /Upgrade All \(1\)/,
     });
     fireEvent.click(upgradeAllBtn);
-    fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
-
+    expect(await screen.findByText("catalog.package_verified")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "catalog.confirm_updates" }),
+    );
+    fireEvent.click(screen.getByText("Verify Step-Up"));
     await waitFor(() => {
-      expect(pluginsApi.upgradePluginFromCatalog).toHaveBeenCalledWith(
-        "alpha-plugin",
+      expect(pluginsApi.commitCatalogTarget).toHaveBeenCalledWith(
+        "upgrade",
+        expect.objectContaining({
+          review_id: "reviewed",
+          id: "alpha-plugin",
+          active_version: "1.0.0",
+        }),
+        false,
         "step-up-token-123",
       );
     });
+    expect(await screen.findByText("catalog.result.updated")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("catalog-close"));
 
     // Enable Alpha Plugin directly via inline toggle + Step-Up
     fireEvent.click(screen.getByTestId("plugin-toggle-alpha-plugin"));
@@ -239,6 +281,7 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
       expect(pluginsApi.enablePlugin).toHaveBeenCalledWith(
         "alpha-plugin",
         "step-up-token-123",
+        undefined,
       );
     });
 

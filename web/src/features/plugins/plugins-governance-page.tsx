@@ -206,7 +206,7 @@ export function PluginsGovernancePage() {
       })}
       description={t("page.plugins.governance_desc", {
         defaultValue:
-          "Manage default capability providers and run core upgrade pre-flight compatibility checks across plugins and themes.",
+          "Manage default capability providers and run core upgrade pre-flight compatibility checks for apps.",
       })}
     >
       {/* Capability Providers */}
@@ -319,35 +319,6 @@ export function PluginsGovernancePage() {
                   defaultValue: "Updates Available",
                 })}
                 items={preflightReport.available_updates ?? []}
-                variant="warning"
-              />
-            </div>
-
-            <h3 className="text-sm font-semibold pt-2">
-              {t("page.plugins.preflight_themes_section", {
-                defaultValue: "Themes Compatibility",
-              })}
-            </h3>
-            <div className="grid gap-4 md:grid-cols-3">
-              <PreflightBucketCard
-                title={t("page.plugins.preflight_compatible", {
-                  defaultValue: "Compatible",
-                })}
-                items={preflightReport.theme_compatible ?? []}
-                variant="success"
-              />
-              <PreflightBucketCard
-                title={t("page.plugins.preflight_will_disable", {
-                  defaultValue: "Will Disable",
-                })}
-                items={preflightReport.theme_will_disable ?? []}
-                variant="destructive"
-              />
-              <PreflightBucketCard
-                title={t("page.plugins.preflight_updates", {
-                  defaultValue: "Updates Available",
-                })}
-                items={preflightReport.theme_available_updates ?? []}
                 variant="warning"
               />
             </div>

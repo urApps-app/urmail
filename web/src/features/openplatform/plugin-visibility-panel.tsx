@@ -29,6 +29,7 @@ export type PluginVisibilityMode =
   "all" | "domains" | "departments" | "groups" | "custom";
 
 export interface PluginVisibilityPolicy {
+  version?: string;
   plugin_id?: string;
   visibility_mode: PluginVisibilityMode;
   domain_ids?: number[];
@@ -110,6 +111,8 @@ export function PluginVisibilityPanel({
   const formatErrorRef = useRef(formatError);
   formatErrorRef.current = formatError;
 
+  const [policyVersion, setPolicyVersion] = useState<string>();
+  const loadId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -133,6 +136,8 @@ export function PluginVisibilityPanel({
   const [groupOptions, setGroupOptions] = useState<VisibilityOption[]>([]);
 
   const loadPolicyAndOptions = useCallback(async () => {
+    const id = ++loadId.current;
+    setPolicyVersion(undefined);
     setLoading(true);
     setLoadError(null);
     try {
@@ -152,11 +157,22 @@ export function PluginVisibilityPanel({
           ),
         ]);
 
+      if (id !== loadId.current) return;
       if (policyRes.status === "rejected") {
         throw policyRes.reason;
       }
 
       const res = policyRes.value;
+      if (
+        !policyEndpoint &&
+        (!res?.version || !VISIBILITY_MODES.includes(res.visibility_mode))
+      ) {
+        setLoadError(
+          tRef.current("page.open_platform.plugins.visibility_load_error"),
+        );
+        return;
+      }
+      setPolicyVersion(res.version);
       setMode(normalizeVisibilityMode(res?.visibility_mode));
       setDomainIds(normalizeIdArray(res?.domain_ids));
       setDepartmentIds(normalizeIdArray(res?.department_ids));
@@ -213,16 +229,24 @@ export function PluginVisibilityPanel({
           tRef.current("page.open_platform.plugins.visibility_load_error"),
       );
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
-  }, [policyPath]);
+  }, [policyPath, policyEndpoint]);
 
   useEffect(() => {
     void loadPolicyAndOptions();
   }, [loadPolicyAndOptions]);
 
   const handleSubmit = async () => {
-    if (!canWrite) return;
+    if (
+      !canWrite ||
+      loading ||
+      saving ||
+      loadError ||
+      (!policyEndpoint && !policyVersion)
+    )
+      return;
+    const id = loadId.current;
     setSaving(true);
     try {
       const nextDomainIds =
@@ -243,6 +267,7 @@ export function PluginVisibilityPanel({
       const saved = await request<PluginVisibilityPolicy>(policyPath, {
         method: "PUT",
         body: {
+          ...(!policyEndpoint && { version: policyVersion }),
           visibility_mode: mode,
           domain_ids: nextDomainIds,
           department_ids: nextDepartmentIds,
@@ -251,8 +276,15 @@ export function PluginVisibilityPanel({
         },
       });
 
+      if (id !== loadId.current) return;
+      if (!policyEndpoint && !saved?.version) {
+        setLoadError(t("page.open_platform.plugins.visibility_load_error"));
+        return;
+      }
+      setPolicyVersion(saved.version);
       const resolvedPolicy: PluginVisibilityPolicy = {
         ...denied,
+        version: saved.version,
         plugin_id: saved?.plugin_id ?? pluginId,
         visibility_mode: normalizeVisibilityMode(
           saved?.visibility_mode ?? mode,
@@ -277,6 +309,11 @@ export function PluginVisibilityPanel({
       toast.success(t("page.open_platform.plugins.visibility_saved"));
       onSaved?.(resolvedPolicy);
     } catch (err) {
+      if (id !== loadId.current) return;
+      if ((err as { status?: number })?.status === 409) {
+        setLoadError(t("catalog.visibility_changed"));
+        return;
+      }
       toast.error(
         formatErrorRef.current(err) ||
           t("page.open_platform.plugins.visibility_save_error"),

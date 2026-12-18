@@ -156,9 +156,11 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
       last_synced_at: undefined,
     });
     vi.mocked(pluginsApi.getBuiltinAppVisibility).mockResolvedValue({
+      version: "rev1",
       visibility_mode: "all",
     });
     vi.mocked(pluginsApi.putBuiltinAppVisibility).mockResolvedValue({
+      version: "rev1",
       visibility_mode: "all",
       deny_all: true,
     });
@@ -280,16 +282,54 @@ describe("PluginsInstalledPage unified Baota-style App Store", () => {
     const tasksToggle = await screen.findByTestId("builtin-toggle-tasks");
     fireEvent.click(tasksToggle);
     await waitFor(() => {
-      expect(pluginsApi.putBuiltinAppVisibility).toHaveBeenCalledWith(
-        "tasks",
-        expect.objectContaining({ deny_all: true }),
-      );
+      expect(pluginsApi.putBuiltinAppVisibility).toHaveBeenCalledWith("tasks", {
+        version: "rev1",
+        deny_all: true,
+      });
     });
 
     fireEvent.click(screen.getByTestId("builtin-scope-btn-tasks"));
     expect(
       await screen.findByTestId("mock-visibility-panel-tasks"),
     ).toBeTruthy();
+  });
+
+  it("never writes an unknown visibility policy and retries just that app", async () => {
+    vi.mocked(pluginsApi.getBuiltinAppVisibility).mockRejectedValueOnce(
+      new Error("offline"),
+    );
+    renderPage();
+    const retry = await screen.findByTestId("builtin-retry-tasks");
+    expect(screen.queryByTestId("builtin-toggle-tasks")).toBeNull();
+    expect(pluginsApi.putBuiltinAppVisibility).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    expect(await screen.findByTestId("builtin-toggle-tasks")).toBeTruthy();
+    expect(pluginsApi.getBuiltinAppVisibility).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not infer an update from the latest version or offer install to a non-super-admin", async () => {
+    h.isSuperAdmin = false;
+    vi.mocked(pluginsApi.listCatalogEntriesWithMeta).mockResolvedValue({
+      entries: [
+        {
+          id: "alpha",
+          name: "Alpha",
+          release: { version: "9.0.0", digest: "sha256:abc" },
+        },
+        {
+          id: "any",
+          name: "Any",
+          release: { version: "3.0.0", digest: "sha256:def" },
+        },
+      ],
+      verified: true,
+      sequence: 50,
+    });
+    renderPage();
+    const install = await screen.findByTestId("catalog-install-any");
+    expect((install as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("plugin-upgrade-alpha")).toBeNull();
+    expect(screen.getByText("catalog.index_verified")).toBeTruthy();
   });
 
   it("hides write actions when plugins:write is missing", async () => {

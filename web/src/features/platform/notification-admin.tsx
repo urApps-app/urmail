@@ -145,7 +145,10 @@ export function NotificationAdmin() {
                       {t(`notify.alert_state.${a.state}`)}
                     </Badge>
                     <span className="font-medium text-foreground">
-                      {resolveAlertTitle(a.kind)}
+                      {a.state === "resolved" &&
+                      a.alert_key === "theme_incompatible:frost"
+                        ? t("notify.alert.frost_retired")
+                        : resolveAlertTitle(a.kind)}
                     </span>
                     <span className="font-mono text-xs text-[var(--console-ink-muted,var(--muted-foreground))] break-all">
                       {a.alert_key}

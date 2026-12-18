@@ -113,7 +113,6 @@ import {
   setPluginAutoUpdate,
   syncAllCatalogSources,
   uninstallPlugin,
-  upgradePluginFromCatalog,
 } from "./api";
 import {
   buildStoreRows,
@@ -122,6 +121,11 @@ import {
   type StoreFilter,
   type ToggleableBuiltinId,
 } from "./app-store-rows";
+import {
+  CatalogReviewDialog,
+  CatalogHistory,
+  PermissionList,
+} from "./catalog-review";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
 import {
   isReapprovalRequiredError,
@@ -136,6 +140,10 @@ import {
   getPluginName,
   getPluginVersion,
   type CatalogPluginEntry,
+  type CatalogTarget,
+  type CatalogMeta,
+  updateTarget,
+  lifecycleReview,
   type CatalogUpdateRecord,
   type ExtendedPluginRecord,
   type HookStageSafeMode,
@@ -151,9 +159,7 @@ type StepUpAction =
     }
   | { kind: "enable"; plugin: ExtendedPluginRecord }
   | { kind: "uninstall"; plugin: ExtendedPluginRecord; purgeData: boolean }
-  | { kind: "ack_safe_mode"; stage: string }
-  | { kind: "upgrade"; plugin: ExtendedPluginRecord }
-  | { kind: "upgrade_all"; updates: CatalogUpdateRecord[] };
+  | { kind: "ack_safe_mode"; stage: string };
 
 type DeclarativeBusy = { id: string; action: string } | null;
 
@@ -215,6 +221,8 @@ export function PluginsInstalledPage() {
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
   // enable / approve / uninstall / auto-update / restore are super-admin-only.
   const isSuperAdmin = usePluginSuperAdmin();
+  const canManageVisibility =
+    canWritePlugins && auth?.domainScope !== "selected";
   const canManageDeclarative = canWritePlugins && isSuperAdmin;
   const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
   const { withStepUp, stepUpDialog } = useStepUpRetry();
@@ -265,8 +273,11 @@ export function PluginsInstalledPage() {
   // Secondary dialogs & drawers
   const [uploadOpen, setUploadOpen] = useState(false);
   const [importDeclarativeOpen, setImportDeclarativeOpen] = useState(false);
-  const [pendingCatalogInstall, setPendingCatalogInstall] =
-    useState<CatalogPluginEntry | null>(null);
+  const [targets, setTargets] = useState<CatalogTarget[]>([]);
+  const [history, setHistory] = useState<CatalogPluginEntry>();
+  const [meta, setMeta] = useState<CatalogMeta>({});
+  const [catalogErrors, setCatalogErrors] = useState<string[]>([]);
+  const loadId = useRef(0);
   const [visibilityDrawerBuiltin, setVisibilityDrawerBuiltin] =
     useState<ToggleableBuiltinId | null>(null);
   const [togglingBuiltinId, setTogglingBuiltinId] =
@@ -284,15 +295,12 @@ export function PluginsInstalledPage() {
   const [togglingAutoUpdateId, setTogglingAutoUpdateId] = useState<
     string | null
   >(null);
-  const [upgradingPluginId, setUpgradingPluginId] = useState<string | null>(
-    null,
-  );
+
   const [restoringPluginId, setRestoringPluginId] = useState<string | null>(
     null,
   );
   const [reapprovalPlugin, setReapprovalPlugin] =
     useState<ExtendedPluginRecord | null>(null);
-  const [batchOperating, setBatchOperating] = useState(false);
 
   // Declarative app action states
   const [declarativeBusy, setDeclarativeBusy] = useState<DeclarativeBusy>(null);
@@ -306,6 +314,14 @@ export function PluginsInstalledPage() {
     useState<PreviewTarget | null>(null);
 
   const loadAll = useCallback(async () => {
+    const id = ++loadId.current;
+    const errors: string[] = [];
+    function fallback<T>(empty: T) {
+      return (err: unknown) => {
+        errors.push(errorMessageRef.current(err));
+        return empty;
+      };
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -320,14 +336,21 @@ export function PluginsInstalledPage() {
       ] = await Promise.all([
         listPlugins(),
         listSafeMode().catch(() => [] as HookStageSafeMode[]),
-        listCatalogUpdates().catch(() => [] as CatalogUpdateRecord[]),
-        listCatalogEntriesWithMeta("plugin").catch(() => ({
-          entries: [] as CatalogPluginEntry[],
-          last_synced_at: undefined,
-        })),
+        listCatalogUpdates().catch(fallback([] as CatalogUpdateRecord[])),
+        listCatalogEntriesWithMeta("plugin").catch(
+          fallback({ entries: [] as CatalogPluginEntry[] } as CatalogMeta & {
+            entries: CatalogPluginEntry[];
+          }),
+        ),
         listDeclarativeApps().catch(() => [] as DeclarativeAppRecord[]),
         getBuiltinAppVisibility("tasks").catch(() => null),
         getBuiltinAppVisibility("notes").catch(() => null),
+      ]);
+      if (id !== loadId.current) return;
+      setMeta(catalogRes);
+      setCatalogErrors([
+        ...errors,
+        ...(catalogRes.error ? [catalogRes.error] : []),
       ]);
       setPlugins(pluginRes.plugins);
       setDevMode(pluginRes.devMode);
@@ -337,12 +360,17 @@ export function PluginsInstalledPage() {
       setDeclarativeApps(declarativeRes);
       setBuiltinPolicies({ tasks: tasksPolicy, notes: notesPolicy });
     } catch (err: unknown) {
+      if (id !== loadId.current) return;
+      setCatalogErrors([]);
+      setCatalogUpdates([]);
+      setBuiltinPolicies({});
+      setMeta({});
       setLoadError(errorMessageRef.current(err));
       setPlugins([]);
       setCatalogEntries([]);
       setDeclarativeApps([]);
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   }, []);
 
@@ -392,7 +420,11 @@ export function PluginsInstalledPage() {
   const updateMap = useMemo(() => {
     const map = new Map<string, CatalogUpdateRecord>();
     for (const u of catalogUpdates) {
-      if (u.kind === "plugin" || !u.kind) {
+      if (
+        (u.kind === "plugin" || !u.kind) &&
+        u.source_id &&
+        u.release?.digest
+      ) {
         map.set(u.id, u);
       }
     }
@@ -400,8 +432,11 @@ export function PluginsInstalledPage() {
   }, [catalogUpdates]);
 
   const upgradeableUpdates = useMemo(
-    () => catalogUpdates.filter((u) => u.action !== "compat_downgrade"),
-    [catalogUpdates],
+    () =>
+      [...updateMap.values()].filter(
+        (u) => updateTarget(u).action === "upgrade",
+      ),
+    [updateMap],
   );
 
   const resolvePluginMeta = useCallback(
@@ -514,38 +549,40 @@ export function PluginsInstalledPage() {
     });
   }, [allRows, categoryFilter, search]);
 
+  const reloadBuiltin = async (id: ToggleableBuiltinId) => {
+    setTogglingBuiltinId(id);
+    try {
+      const policy = await getBuiltinAppVisibility(id);
+      setBuiltinPolicies((prev) => ({ ...prev, [id]: policy }));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setTogglingBuiltinId(null);
+    }
+  };
+
   const handleToggleBuiltin = async (
     builtinId: ToggleableBuiltinId,
     nextEnabled: boolean,
   ) => {
-    if (!canWritePlugins) return;
+    const version = builtinPolicies[builtinId]?.version;
+    if (!canManageVisibility || !version || togglingBuiltinId || loading)
+      return;
     setTogglingBuiltinId(builtinId);
     try {
-      const current = builtinPolicies[builtinId];
-      const nextPolicy: PluginVisibilityPolicy = {
-        visibility_mode: current?.visibility_mode ?? "all",
-        domain_ids: current?.domain_ids ?? [],
-        department_ids: current?.department_ids ?? [],
-        group_ids: current?.group_ids ?? [],
-        ...(nextEnabled ? {} : { deny_all: true }),
-        ...(current?.denied_domain_ids?.length
-          ? { denied_domain_ids: current.denied_domain_ids }
-          : {}),
-        ...(current?.denied_department_ids?.length
-          ? { denied_department_ids: current.denied_department_ids }
-          : {}),
-        ...(current?.denied_group_ids?.length
-          ? { denied_group_ids: current.denied_group_ids }
-          : {}),
-      };
-      const saved = await putBuiltinAppVisibility(builtinId, nextPolicy);
-      setBuiltinPolicies((prev) => ({
-        ...prev,
-        [builtinId]: { ...nextPolicy, ...saved, deny_all: !nextEnabled },
-      }));
+      const saved = await putBuiltinAppVisibility(builtinId, {
+        version,
+        deny_all: !nextEnabled,
+      });
+      setBuiltinPolicies((prev) => ({ ...prev, [builtinId]: saved }));
       toast.success(t("page.open_platform.plugins.visibility_saved"));
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      toast.error(
+        (err as { status?: number })?.status === 409
+          ? t("catalog.visibility_changed")
+          : errorMessage(err),
+      );
+      setBuiltinPolicies((prev) => ({ ...prev, [builtinId]: null }));
     } finally {
       setTogglingBuiltinId(null);
     }
@@ -646,10 +683,6 @@ export function PluginsInstalledPage() {
     }
   };
 
-  const handleUpgrade = (plugin: ExtendedPluginRecord) => {
-    setStepUpAction({ kind: "upgrade", plugin });
-  };
-
   const runRestore = async (
     plugin: ExtendedPluginRecord,
     approveExpanded: boolean,
@@ -658,7 +691,11 @@ export function PluginsInstalledPage() {
     setRestoringPluginId(pid);
     try {
       await withStepUp((stepUpToken) =>
-        restorePlugin(pid, { approveExpanded, stepUpToken }),
+        restorePlugin(pid, {
+          approveExpanded,
+          stepUpToken,
+          review: lifecycleReview(plugin, approveExpanded),
+        }),
       );
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
       await refreshAfterMutation();
@@ -690,7 +727,11 @@ export function PluginsInstalledPage() {
 
     if (action.kind === "enable") {
       try {
-        await enablePlugin(getPluginId(action.plugin), stepUpToken);
+        await enablePlugin(
+          getPluginId(action.plugin),
+          stepUpToken,
+          lifecycleReview(action.plugin, false),
+        );
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(formatErr(err));
@@ -700,6 +741,7 @@ export function PluginsInstalledPage() {
         await enablePlugin(getPluginId(action.plugin), stepUpToken, {
           approved_scopes: action.approvedScopes,
           approved_hosts: action.approvedHosts,
+          ...lifecycleReview(action.plugin, true),
         });
         toast.success(t("page.open_platform.plugins.approve_succeeded"));
         await refreshAfterMutation();
@@ -723,37 +765,6 @@ export function PluginsInstalledPage() {
       } catch (err: unknown) {
         toast.error(formatErr(err));
       }
-    } else if (action.kind === "upgrade_all") {
-      setBatchOperating(true);
-      let succeeded = 0;
-      let failed = 0;
-      for (const upd of action.updates) {
-        try {
-          await upgradePluginFromCatalog(upd.id, stepUpToken);
-          succeeded++;
-        } catch {
-          failed++;
-        }
-      }
-      setBatchOperating(false);
-      if (failed === 0) {
-        toast.success(
-          t("page.plugins.upgrade_all_succeeded", {
-            defaultValue: "Upgraded {{count}} app(s)",
-            count: succeeded,
-          }),
-        );
-      } else {
-        toast.warning(
-          t("page.plugins.batch_partial", {
-            defaultValue:
-              "Completed: {{succeeded}} succeeded, {{failed}} failed",
-            succeeded,
-            failed,
-          }),
-        );
-      }
-      await refreshAfterMutation();
     } else if (action.kind === "ack_safe_mode") {
       try {
         await ackSafeMode(action.stage, stepUpToken);
@@ -765,25 +776,6 @@ export function PluginsInstalledPage() {
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(formatErr(err));
-      }
-    } else if (action.kind === "upgrade") {
-      const pid = getPluginId(action.plugin);
-      setUpgradingPluginId(pid);
-      try {
-        const { pendingReapproval } = await upgradePluginFromCatalog(
-          pid,
-          stepUpToken,
-        );
-        if (pendingReapproval) {
-          toast.warning(t("page.open_platform.plugins.upgrade_staged"));
-        } else {
-          toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-        }
-        await refreshAfterMutation();
-      } catch (err: unknown) {
-        toast.error(formatErr(err));
-      } finally {
-        setUpgradingPluginId(null);
       }
     }
   };
@@ -932,6 +924,8 @@ export function PluginsInstalledPage() {
         const isInstalledOfficial = item.rowKind === "official_installed";
         const isDeclarative = item.rowKind === "declarative";
         const plugin = isInstalledOfficial ? item.plugin : null;
+        const entry =
+          item.category === "official" ? item.catalogEntry : undefined;
         const pid = isInstalledOfficial
           ? item.pluginId
           : isDeclarative
@@ -1015,6 +1009,66 @@ export function PluginsInstalledPage() {
                 )}
               </div>
 
+              {entry && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    className="text-foreground underline-offset-2 hover:underline focus-visible:underline"
+                    onClick={() => setHistory(entry)}
+                  >
+                    {t("page.plugins.version_history")}
+                  </button>
+                  {plugin?.install_source && (
+                    <span>
+                      {t(`page.plugins.source.${plugin.install_source}`, {
+                        defaultValue: plugin.install_source,
+                      })}
+                      {" · "}
+                      {t(
+                        plugin.catalog_source_id === entry.source_id &&
+                          !!entry.source_id
+                          ? "catalog.linked"
+                          : "catalog.unlinked",
+                      )}
+                    </span>
+                  )}
+                  {entry.latest_version && (
+                    <span>
+                      {t("catalog.latest", { version: entry.latest_version })}
+                    </span>
+                  )}
+                  {entry.release?.version &&
+                    entry.latest_version !== entry.release.version && (
+                      <span>
+                        {t("catalog.recommended", {
+                          version: entry.release.version,
+                        })}
+                      </span>
+                    )}
+                  {entry.auto_update_version && (
+                    <span>
+                      {t("catalog.automatic", {
+                        version: entry.auto_update_version,
+                      })}
+                    </span>
+                  )}
+                  {entry.installed_release_status &&
+                    entry.installed_release_status !== "available" && (
+                      <Badge variant="warning">
+                        {t(`catalog.status.${entry.installed_release_status}`, {
+                          defaultValue: entry.installed_release_status,
+                        })}
+                      </Badge>
+                    )}
+                  {entry.compatibility_reason && (
+                    <span className="text-destructive">
+                      {t(`catalog.${entry.compatibility_reason}`, {
+                        defaultValue: entry.compatibility_reason,
+                      })}
+                    </span>
+                  )}
+                </div>
+              )}
               {item.description && (
                 <p
                   title={item.description}
@@ -1091,6 +1145,10 @@ export function PluginsInstalledPage() {
       cell: ({ row }) => {
         const item = row.original;
         if (item.rowKind === "builtin") {
+          if (!item.immutable && !item.visibilityPolicy?.version)
+            return (
+              <Badge variant="warning">{t("catalog.visibility_unknown")}</Badge>
+            );
           return item.enabled ? (
             <Badge variant="success">
               {t("page.plugins.status_running", { defaultValue: "运行中" })}
@@ -1140,7 +1198,10 @@ export function PluginsInstalledPage() {
         }
 
         const plugin = item.plugin;
-        if (item.updateInfo && item.updateInfo.action !== "compat_downgrade") {
+        if (
+          item.updateInfo &&
+          updateTarget(item.updateInfo).action === "upgrade"
+        ) {
           return (
             <Badge variant="warning">
               {t("page.plugins.store_status_updatable", {
@@ -1150,7 +1211,10 @@ export function PluginsInstalledPage() {
             </Badge>
           );
         }
-        if (item.updateInfo && item.updateInfo.action === "compat_downgrade") {
+        if (
+          item.updateInfo &&
+          updateTarget(item.updateInfo).action === "restore"
+        ) {
           return (
             <Badge variant="warning">
               {t("page.plugins.compat_downgrade_now", {
@@ -1215,7 +1279,8 @@ export function PluginsInstalledPage() {
               </span>
             );
           }
-          const mode = item.visibilityPolicy?.visibility_mode ?? "all";
+          if (!item.visibilityPolicy?.version) return <span>—</span>;
+          const mode = item.visibilityPolicy.visibility_mode;
           const modeLabel = t(
             `page.open_platform.plugins.visibility_mode.${mode}`,
             { defaultValue: "全员可见" },
@@ -1309,6 +1374,7 @@ export function PluginsInstalledPage() {
                 type="button"
                 size="sm"
                 variant="outline"
+                disabled={!item.visibilityPolicy?.version}
                 className="h-7 px-2.5 text-xs console-press"
                 onClick={() => setVisibilityDrawerBuiltin(bid)}
                 data-testid={`builtin-scope-btn-${bid}`}
@@ -1317,13 +1383,32 @@ export function PluginsInstalledPage() {
                   defaultValue: "可见范围",
                 })}
               </Button>
-              <Switch
-                checked={item.enabled}
-                disabled={!canWritePlugins || togglingBuiltinId === bid}
-                aria-label={`${item.name} ${t("page.plugins.action_enable", { defaultValue: "启用" })}`}
-                data-testid={`builtin-toggle-${bid}`}
-                onCheckedChange={(next) => void handleToggleBuiltin(bid, next)}
-              />
+              {!item.visibilityPolicy?.version ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={loading || Boolean(togglingBuiltinId)}
+                  onClick={() => void reloadBuiltin(bid)}
+                  data-testid={`builtin-retry-${bid}`}
+                >
+                  {t("page.open_platform.plugins.visibility_retry")}
+                </Button>
+              ) : (
+                <Switch
+                  checked={item.enabled}
+                  disabled={
+                    !canManageVisibility ||
+                    Boolean(togglingBuiltinId) ||
+                    loading
+                  }
+                  aria-label={`${item.name} ${t("page.plugins.action_enable", { defaultValue: "启用" })}`}
+                  data-testid={`builtin-toggle-${bid}`}
+                  onCheckedChange={(next) =>
+                    void handleToggleBuiltin(bid, next)
+                  }
+                />
+              )}
             </div>
           );
         }
@@ -1332,15 +1417,34 @@ export function PluginsInstalledPage() {
           return (
             <div className="flex items-center justify-end whitespace-nowrap">
               {canWritePlugins ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-7 px-3 text-xs console-press"
-                  onClick={() => setPendingCatalogInstall(item.catalogEntry)}
-                  data-testid={`catalog-install-${item.pluginId}`}
-                >
-                  {t("page.plugins.install", { defaultValue: "安装" })}
-                </Button>
+                <SuperAdminHint allowed={isSuperAdmin}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 px-3 text-xs console-press"
+                    disabled={
+                      !isSuperAdmin ||
+                      !item.catalogEntry.release?.digest ||
+                      item.catalogEntry.compatible === false ||
+                      loading
+                    }
+                    onClick={() =>
+                      setTargets([
+                        {
+                          id: item.pluginId,
+                          name: item.name,
+                          publisher: item.catalogEntry.publisher,
+                          source_id: item.catalogEntry.source_id,
+                          release: item.catalogEntry.release,
+                          action: "install",
+                        },
+                      ])
+                    }
+                    data-testid={`catalog-install-${item.pluginId}`}
+                  >
+                    {t("page.plugins.install", { defaultValue: "安装" })}
+                  </Button>
+                </SuperAdminHint>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
@@ -1470,26 +1574,29 @@ export function PluginsInstalledPage() {
         const plugin = item.plugin;
         const pid = item.pluginId;
         const primaryAction = plugin.manifest?.actions?.[0];
-        const isUpgrading = upgradingPluginId === pid;
+
         return (
           <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
             {item.updateInfo && canWritePlugins && (
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 px-2.5 text-xs console-press"
-                disabled={isUpgrading}
-                onClick={() => handleUpgrade(plugin)}
-                data-testid={`plugin-upgrade-${pid}`}
-              >
-                {isUpgrading
-                  ? t("page.plugins.updating", { defaultValue: "更新中…" })
-                  : item.updateInfo.action === "compat_downgrade"
-                    ? t("page.plugins.compat_downgrade_now", {
-                        defaultValue: "降级恢复",
-                      })
-                    : t("page.plugins.store_update", { defaultValue: "更新" })}
-              </Button>
+              <SuperAdminHint allowed={isSuperAdmin}>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs console-press"
+                  disabled={!isSuperAdmin || loading}
+                  onClick={() =>
+                    item.updateInfo &&
+                    setTargets([updateTarget(item.updateInfo)])
+                  }
+                  data-testid={`plugin-upgrade-${pid}`}
+                >
+                  {t(
+                    updateTarget(item.updateInfo).action === "restore"
+                      ? "page.plugins.compat_downgrade_now"
+                      : "page.plugins.store_update",
+                  )}
+                </Button>
+              </SuperAdminHint>
             )}
             <Button
               size="sm"
@@ -1623,27 +1730,26 @@ export function PluginsInstalledPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {canWritePlugins && upgradeableUpdates.length > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs console-press"
-                disabled={batchOperating}
-                onClick={() =>
-                  setStepUpAction({
-                    kind: "upgrade_all",
-                    updates: upgradeableUpdates,
-                  })
-                }
-              >
-                <ArrowUpCircle className="mr-1.5 h-3.5 w-3.5" />
-                {t("page.plugins.upgrade_all", {
-                  defaultValue: "Upgrade All ({{count}})",
-                  count: upgradeableUpdates.length,
-                })}
-              </Button>
-            )}
+            {canWritePlugins &&
+              isSuperAdmin &&
+              upgradeableUpdates.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs console-press"
+                  disabled={loading}
+                  onClick={() =>
+                    setTargets(upgradeableUpdates.map(updateTarget))
+                  }
+                >
+                  <ArrowUpCircle className="mr-1.5 h-3.5 w-3.5" />
+                  {t("page.plugins.upgrade_all", {
+                    defaultValue: "Upgrade All ({{count}})",
+                    count: upgradeableUpdates.length,
+                  })}
+                </Button>
+              )}
             <Button
               type="button"
               variant="outline"
@@ -1678,6 +1784,7 @@ export function PluginsInstalledPage() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem
+                    disabled={!isSuperAdmin}
                     onSelect={() => setUploadOpen(true)}
                     data-testid="app-center-upload-urplug"
                   >
@@ -1702,6 +1809,61 @@ export function PluginsInstalledPage() {
         }
       />
 
+      {(categoryFilter === "all" ||
+        categoryFilter === "official" ||
+        categoryFilter === "installed") &&
+        !loadError && (
+          <div
+            aria-live="polite"
+            className="space-y-1 text-xs text-muted-foreground"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+              <span className="font-medium text-foreground">
+                {t("catalog.official")}
+                {meta.sequence != null && ` #${meta.sequence}`}
+              </span>
+              {!loading && (
+                <span>
+                  {t(
+                    meta.verified
+                      ? "catalog.index_verified"
+                      : "catalog.index_unknown",
+                  )}
+                </span>
+              )}
+              {meta.last_synced_at && (
+                <span>
+                  {t("catalog.synced", {
+                    date: new Date(meta.last_synced_at).toLocaleString(
+                      i18n?.language,
+                    ),
+                  })}
+                </span>
+              )}
+              {meta.expires_at && (
+                <span>
+                  {t("catalog.expires", {
+                    date: new Date(meta.expires_at).toLocaleString(
+                      i18n?.language,
+                    ),
+                  })}
+                </span>
+              )}
+            </div>
+            {catalogErrors.length > 0 && (
+              <p className="break-words text-destructive">
+                {t("catalog.unavailable")} ·{" "}
+                {[...new Set(catalogErrors)]
+                  .map((e) =>
+                    e === "CATALOG_NOT_SYNCED"
+                      ? t("catalog.CATALOG_NOT_SYNCED")
+                      : e,
+                  )
+                  .join(" · ")}
+              </p>
+            )}
+          </div>
+        )}
       {(retired === "sources" || retired === "governance") && (
         <aside
           role="status"
@@ -1915,7 +2077,7 @@ export function PluginsInstalledPage() {
             builtin
             pluginId={visibilityDrawerBuiltin}
             pluginName={t(`workspace.nav.${visibilityDrawerBuiltin}`)}
-            canWrite={canWritePlugins}
+            canWrite={canManageVisibility}
             onSaved={(policy) => {
               setBuiltinPolicies((prev) => ({
                 ...prev,
@@ -1934,19 +2096,20 @@ export function PluginsInstalledPage() {
         onSuccess={() => refreshAfterMutation()}
       />
 
-      {/* Official Catalog 1-Click Install Dialog */}
-      <ExtensionInstallDialog
-        open={Boolean(pendingCatalogInstall)}
-        onOpenChange={(open) => {
-          if (!open) setPendingCatalogInstall(null);
-        }}
-        mode="catalog"
-        catalogEntry={pendingCatalogInstall}
-        onSuccess={() => {
-          setPendingCatalogInstall(null);
-          return refreshAfterMutation();
-        }}
-      />
+      {targets.length > 0 && canWritePlugins && isSuperAdmin && (
+        <CatalogReviewDialog
+          targets={targets}
+          onClose={() => setTargets([])}
+          onApplied={refreshAfterMutation}
+        />
+      )}
+      {history && (
+        <CatalogHistory
+          id={history.id}
+          source={history.source_id}
+          onClose={() => setHistory(undefined)}
+        />
+      )}
 
       {/* Declarative App JSON Import Dialog */}
       <Dialog
@@ -2064,7 +2227,7 @@ export function PluginsInstalledPage() {
           }
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-primary" />
@@ -2104,36 +2267,10 @@ export function PluginsInstalledPage() {
                   ).join(", ")}
                 />
               )}
-              {(approvalPlugin.manifest?.scopes?.length ?? 0) > 0 && (
-                <div>
-                  <div className="mb-1 font-medium">
-                    {t("page.plugins.platform_scopes", {
-                      defaultValue: "Platform Scopes",
-                    })}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {approvalPlugin.manifest?.scopes?.map((s) => (
-                      <Badge key={s} variant="secondary" className="font-mono">
-                        {s}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {(approvalPlugin.manifest?.allowed_hosts?.length ?? 0) > 0 && (
-                <div>
-                  <div className="mb-1 font-medium">
-                    {t("page.open_platform.plugins.allowed_hosts")}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {approvalPlugin.manifest?.allowed_hosts?.map((h) => (
-                      <Badge key={h} variant="outline" className="font-mono">
-                        {h}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <code className="block break-all">
+                {approvalPlugin.image_digest}
+              </code>
+              <PermissionList release={approvalPlugin.manifest ?? {}} />
               <label className="flex cursor-pointer items-start gap-2 pt-2">
                 <Checkbox
                   checked={approvalConfirmed}

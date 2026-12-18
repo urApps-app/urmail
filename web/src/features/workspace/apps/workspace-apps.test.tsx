@@ -112,6 +112,24 @@ describe("WorkspaceAppsPage", () => {
     cleanup();
   });
 
+  it("requires administrator action instead of requesting unavailable scopes", async () => {
+    mocks.mailboxRequest.mockResolvedValue({
+      apps: [
+        {
+          ...SAMPLE_APPS[0],
+          admin_approval_required: true,
+          delegated_scopes: ["mail:read"],
+        },
+      ],
+    });
+    renderAppsPage();
+    expect(
+      await screen.findByText("workspace.apps.admin_required"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("workspace-app-add-urmail-ai")).toBeNull();
+    expect(screen.queryByText("ai:summarize")).toBeNull();
+  });
+
   it("opens Consent Scope Dialog for ungranted plugins and submits POST .../grant", async () => {
     let granted = false;
     mocks.mailboxRequest.mockImplementation(

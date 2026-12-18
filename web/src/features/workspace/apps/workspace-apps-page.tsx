@@ -130,6 +130,7 @@ function formatScopeLabel(
 }
 
 function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
+  if (app.admin_approval_required) return true;
   if (typeof app.needs_consent === "boolean") {
     return app.needs_consent;
   }
@@ -327,8 +328,11 @@ export function WorkspaceAppsPage() {
   });
 
   const apps = useMemo(
-    () => (workspaceTheme?.safeMode?.active ? [] : (appsQuery.data ?? [])),
-    [appsQuery.data, workspaceTheme?.safeMode?.active],
+    () =>
+      workspaceTheme?.safeMode?.active || appsQuery.isError
+        ? []
+        : (appsQuery.data ?? []),
+    [appsQuery.data, appsQuery.isError, workspaceTheme?.safeMode?.active],
   );
 
   const activeApp = useMemo(() => {
@@ -356,6 +360,8 @@ export function WorkspaceAppsPage() {
 
   const grantMutation = useMutation({
     mutationFn: async (app: NormalizedWorkspaceAppItem) => {
+      if (app.admin_approval_required || !apps.includes(app))
+        throw new Error("Workspace grant needs review");
       return mailboxRequest<{ granted?: boolean; connected?: boolean }>(
         `/api/v1/mailbox/workspace/apps/${encodeURIComponent(app.plugin_id)}/grant`,
         {
@@ -545,6 +551,30 @@ export function WorkspaceAppsPage() {
             <div className={cn(wsSkeleton, "h-8 w-64")} />
             <div className={cn(wsSkeleton, "min-h-[400px] flex-1")} />
           </div>
+        ) : !activeApp || activeApp.admin_approval_required ? (
+          <div
+            role="status"
+            className={cn(vellumCard, "m-4 space-y-3 p-4 text-sm")}
+          >
+            <p>
+              {t(
+                appsQuery.isError
+                  ? "workspace.apps.load_error"
+                  : activeApp
+                    ? "workspace.apps.admin_required"
+                    : "workspace.apps.access_unavailable",
+              )}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={wsBtnSecondarySm}
+              onClick={() => appsQuery.refetch()}
+            >
+              {t("workspace.apps.retry")}
+            </Button>
+          </div>
         ) : needsConsent && activeApp ? (
           <div
             className={cn(
@@ -608,7 +638,11 @@ export function WorkspaceAppsPage() {
 
         <ConsentScopeDialog
           app={consentTarget}
-          open={Boolean(consentTarget)}
+          open={Boolean(
+            consentTarget &&
+            apps.includes(consentTarget) &&
+            !consentTarget.admin_approval_required,
+          )}
           isSubmitting={grantMutation.isPending}
           onClose={() => setConsentTarget(null)}
           onConfirm={(app) => grantMutation.mutate(app)}
@@ -901,7 +935,11 @@ export function WorkspaceAppsPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--um-border)] px-4 py-3">
-                      {needsConsent ? (
+                      {app.admin_approval_required ? (
+                        <p className="text-xs text-[var(--um-ink-secondary)]">
+                          {t("workspace.apps.admin_required")}
+                        </p>
+                      ) : needsConsent ? (
                         <Button
                           type="button"
                           size="sm"
@@ -1014,7 +1052,11 @@ export function WorkspaceAppsPage() {
 
       <ConsentScopeDialog
         app={consentTarget}
-        open={Boolean(consentTarget)}
+        open={Boolean(
+          consentTarget &&
+          apps.includes(consentTarget) &&
+          !consentTarget.admin_approval_required,
+        )}
         isSubmitting={grantMutation.isPending}
         onClose={() => setConsentTarget(null)}
         onConfirm={(app) => grantMutation.mutate(app)}

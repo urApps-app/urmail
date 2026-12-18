@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ExtendedPluginRecord } from "./types";
+import { PermissionList } from "./catalog-review";
 import { getPluginId, getPluginName } from "./types";
 
 /** Code the Open API answers with when a non-super admin hits a lifecycle route. */
@@ -140,7 +141,13 @@ export function ReapprovalDialog({
 }) {
   const { t } = useTranslation();
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
-  const pid = plugin ? getPluginId(plugin) : null;
+  const pid = plugin
+    ? [
+        getPluginId(plugin),
+        plugin.staged_version || plugin.version,
+        plugin.staged_digest || plugin.image_digest,
+      ].join(":")
+    : null;
   const confirmed = pid !== null && confirmedFor === pid;
 
   return (
@@ -153,7 +160,7 @@ export function ReapprovalDialog({
         }
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 text-[var(--console-status-warn-text)]" />
@@ -167,6 +174,10 @@ export function ReapprovalDialog({
         </DialogHeader>
         {plugin && (
           <div className="space-y-3 text-xs">
+            <code className="block break-all">{pid}</code>
+            {plugin.staged_manifest && (
+              <PermissionList release={plugin.staged_manifest} />
+            )}
             {DIFF_SECTIONS.map(([labelKey, field]) => {
               const list = plugin.permission_diff?.[field];
               if (!Array.isArray(list) || list.length === 0) return null;

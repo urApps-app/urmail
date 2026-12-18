@@ -1,6 +1,5 @@
 import type { PluginVisibilityPolicy } from "@/features/openplatform/plugin-visibility-panel";
 import type { DeclarativeAppRecord } from "@/features/declarative-apps/types";
-import { compareSemver } from "@/lib/semver";
 import {
   getCatalogPluginVersion,
   getPluginId,
@@ -105,37 +104,6 @@ export function isDeclarativePlugin(p: ExtendedPluginRecord): boolean {
   return pid.startsWith("local.") || p.install_source === "declarative";
 }
 
-export function resolveCatalogUpgrade(
-  plugin: ExtendedPluginRecord,
-  updateMap: Map<string, CatalogUpdateRecord>,
-  catalogById: Map<string, CatalogPluginEntry>,
-): CatalogUpdateRecord | undefined {
-  const pid = getPluginId(plugin);
-  const direct = updateMap.get(pid);
-  if (direct) return direct;
-  const entry = catalogById.get(pid);
-  if (!entry) return undefined;
-  const current = getPluginVersion(plugin);
-  const target = getCatalogPluginVersion(entry);
-  if (
-    target !== "-" &&
-    current !== "-" &&
-    (entry.upgrade_available || compareSemver(target, current) > 0)
-  ) {
-    return {
-      id: pid,
-      kind: "plugin",
-      current_version: current,
-      source_name: entry.source_name ?? "official",
-      release: {
-        version: target,
-        digest: entry.release?.digest ?? "",
-      },
-    };
-  }
-  return undefined;
-}
-
 export function buildStoreRows(params: {
   plugins: ExtendedPluginRecord[];
   catalogEntries: CatalogPluginEntry[];
@@ -172,7 +140,7 @@ export function buildStoreRows(params: {
   const declarativeIds = new Set(declarativeApps.map((a) => a.id));
   const catalogById = new Map<string, CatalogPluginEntry>();
   for (const entry of catalogEntries) {
-    catalogById.set(entry.id, entry);
+    if (!catalogById.has(entry.id)) catalogById.set(entry.id, entry);
   }
 
   const installedOfficialIds = new Set<string>();
@@ -186,7 +154,7 @@ export function buildStoreRows(params: {
       installedOfficialIds.add(pid);
       const meta = resolvePluginMeta(plugin);
       const catalogEntry = catalogById.get(pid);
-      const updateInfo = resolveCatalogUpgrade(plugin, updateMap, catalogById);
+      const updateInfo = updateMap.get(pid);
       rows.push({
         rowKind: "official_installed",
         id: `official:${pid}`,
@@ -213,7 +181,7 @@ export function buildStoreRows(params: {
       const meta = resolveCatalogMeta(entry);
       rows.push({
         rowKind: "official_available",
-        id: `catalog:${entry.id}`,
+        id: `catalog:${entry.source_id ?? ""}:${entry.id}`,
         pluginId: entry.id,
         category: "official",
         installed: false,
@@ -240,7 +208,7 @@ export function buildStoreRows(params: {
       immutable: false,
       name: t(`workspace.nav.${builtinId}`),
       description: t(`workspace.apps.builtin.${builtinId}_desc`),
-      enabled: !policy?.deny_all,
+      enabled: Boolean(policy?.version && !policy.deny_all),
       visibilityPolicy: policy,
     });
   }

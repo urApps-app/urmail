@@ -56,6 +56,7 @@ describe("PluginVisibilityPanel", () => {
         ) {
           return {
             plugin_id: "urmail-ai",
+            version: "rev1",
             visibility_mode: "domains",
             domain_ids: [10],
             department_ids: [],
@@ -111,6 +112,7 @@ describe("PluginVisibilityPanel", () => {
         {
           method: "PUT",
           body: {
+            version: "rev1",
             visibility_mode: "domains",
             domain_ids: [10, 20],
             department_ids: [],

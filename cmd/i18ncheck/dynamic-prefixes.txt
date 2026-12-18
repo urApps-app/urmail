@@ -131,3 +131,18 @@ workspace.ai.summary
 workspace.ai.tokens
 workspace.ai.translate
 workspace.ai.uncertain
+
+# Catalog review data: compatibility reasons on the installed-app list and
+# per-package changes, visibility targets and outcomes in catalog-review.tsx.
+catalog.CATALOG_EXPIRED
+catalog.NO_COMPATIBLE_VERSION
+catalog.domain_ids
+catalog.department_ids
+catalog.group_ids
+catalog.denied_domain_ids
+catalog.denied_department_ids
+catalog.denied_group_ids
+catalog.diff.*
+catalog.result.*
+catalog.status.*
+catalog.visibility.*

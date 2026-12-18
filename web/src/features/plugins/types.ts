@@ -72,6 +72,9 @@ export interface ExtendedPluginManifest extends PluginManifest {
 
 export interface ExtendedPluginRecord extends Omit<PluginRecord, "manifest"> {
   manifest?: ExtendedPluginManifest;
+  staged_manifest?: ExtendedPluginManifest;
+  staged_digest?: string;
+  catalog_source_id?: number;
   install_source?: string;
 }
 
@@ -80,11 +83,30 @@ export interface UpgradePreflightReport {
   compatible: UpgradePreflightItem[];
   will_disable: UpgradePreflightItem[];
   available_updates: UpgradePreflightItem[];
-  theme_compatible?: UpgradePreflightItem[];
-  theme_will_disable?: UpgradePreflightItem[];
-  theme_available_updates?: UpgradePreflightItem[];
 }
 
+export interface CatalogRelease {
+  version?: string;
+  digest?: string;
+  scopes?: string[];
+  delegated_scopes?: string[];
+  allowed_hosts?: string[];
+  host_capabilities?: string[];
+  status?: string;
+  status_reason?: string;
+  replacement_version?: string;
+  permission_snapshot?: Record<string, unknown>;
+  release_notes?: Record<string, { summary: string; upgrade_steps: string }>;
+  requires_manual_action?: boolean;
+  published_at?: string;
+}
+export interface CatalogMeta {
+  last_synced_at?: string;
+  sequence?: number;
+  expires_at?: string;
+  verified?: boolean;
+  error?: string;
+}
 export interface CatalogPluginEntry {
   id: string;
   name: string;
@@ -102,21 +124,97 @@ export interface CatalogPluginEntry {
   compatibility_reason?: string;
   installed?: boolean;
   installed_version?: string;
-  upgrade_available?: boolean;
+  update_available?: boolean;
+  auto_update_version?: string;
+  installed_status?: string;
+  installed_release_status?: string;
   scopes?: string[];
   delegated_scopes?: string[];
   allowed_hosts?: string[];
   host_capabilities?: string[];
   provides_capabilities?: string[];
-  release?: {
-    version?: string;
-    digest?: string;
-    scopes?: string[];
-    delegated_scopes?: string[];
-    allowed_hosts?: string[];
-    host_capabilities?: string[];
+  release?: CatalogRelease;
+  releases?: CatalogRelease[];
+}
+
+export interface CatalogTarget {
+  id: string;
+  source_id?: number | string;
+  publisher?: string;
+  name?: string;
+  release?: CatalogRelease;
+  active_version?: string;
+  action: "install" | "upgrade" | "restore";
+}
+
+export interface CatalogPreview {
+  id: string;
+  source_id: number | string;
+  publisher: string;
+  active_version?: string;
+  review_id: string;
+  release: CatalogRelease;
+  signature_valid: boolean;
+  visibility: "all" | "restricted" | "none";
+  visibility_policy?: import("@/features/openplatform/plugin-visibility-panel").PluginVisibilityPolicy;
+  domain_scope?: "all" | "selected";
+  domain_ids?: number[];
+  local?: boolean;
+  permission_diff?: Record<string, string[]>;
+}
+
+export function updateTarget(update: CatalogUpdateRecord): CatalogTarget {
+  return {
+    id: update.id,
+    source_id: update.source_id,
+    publisher: update.publisher,
+    release: update.release,
+    active_version: update.current_version,
+    action:
+      update.action === "compat_downgrade" || update.action === "restore"
+        ? "restore"
+        : "upgrade",
   };
-  releases?: Array<{ version?: string }>;
+}
+
+export function approvalFor(
+  manifest: Pick<
+    CatalogRelease,
+    "scopes" | "delegated_scopes" | "allowed_hosts" | "host_capabilities"
+  >,
+) {
+  return {
+    approved_scopes: [
+      ...new Set([
+        ...(manifest.scopes ?? []),
+        ...(manifest.delegated_scopes ?? []),
+      ]),
+    ],
+    approved_hosts: manifest.allowed_hosts ?? [],
+    approved_host_capabilities: manifest.host_capabilities ?? [],
+  };
+}
+
+export function lifecycleReview(
+  plugin: ExtendedPluginRecord,
+  approve: boolean,
+) {
+  const staged = Boolean(plugin.staged_version);
+  const digest = staged ? plugin.staged_digest : plugin.image_digest;
+  const version = staged ? plugin.staged_version : getPluginVersion(plugin);
+  if (!digest || !version) return undefined;
+  const manifest = staged ? plugin.staged_manifest : plugin.manifest;
+  return {
+    version,
+    digest,
+    ...(approve && manifest
+      ? approvalFor(manifest)
+      : {
+          approved_scopes: plugin.approved_scopes ?? [],
+          approved_hosts: plugin.approved_hosts ?? [],
+          approved_host_capabilities: plugin.approved_host_capabilities ?? [],
+        }),
+  };
 }
 
 export interface DomainItem {
@@ -148,6 +246,9 @@ export interface PluginInspectResult {
 }
 
 export interface PluginInstallResponse {
+  pending_approval?: boolean;
+  enable_error?: string;
+  skipped?: boolean;
   plugin?: ExtendedPluginRecord;
   package?: PluginPackageVersion;
 }
@@ -210,13 +311,7 @@ export function getActionButtonVariant(
 }
 
 export function getCatalogPluginVersion(entry: CatalogPluginEntry): string {
-  return (
-    entry.latest_version ??
-    entry.version ??
-    entry.release?.version ??
-    entry.releases?.[0]?.version ??
-    "-"
-  );
+  return entry.release?.version || entry.version || "-";
 }
 
 export function extractCatalogPluginEntries(
@@ -226,10 +321,9 @@ export function extractCatalogPluginEntries(
     | null
     | undefined,
 ): CatalogPluginEntry[] {
-  if (Array.isArray(res)) return res;
-  if (Array.isArray(res?.entries)) return res.entries;
-  if (Array.isArray(res?.items)) return res.items;
-  return [];
+  const entries = Array.isArray(res) ? res : (res?.entries ?? res?.items);
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((item) => !item.kind || item.kind === "plugin");
 }
 
 export function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {

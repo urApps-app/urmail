@@ -205,6 +205,8 @@ export interface CatalogSourceRecord {
 }
 
 export interface CatalogUpdateRecord {
+  source_id?: number | string;
+  publisher?: string;
   id: string;
   kind: string;
   current_version: string;

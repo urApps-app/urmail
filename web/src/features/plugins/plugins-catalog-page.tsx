@@ -192,14 +192,7 @@ export function PluginsCatalogPage() {
       ? getPluginVersion(installed)
       : entry.installed_version;
     const isInstalled = Boolean(installed || entry.installed);
-    const isUpgrade =
-      Boolean(entry.upgrade_available) ||
-      Boolean(
-        isInstalled &&
-        targetVersion !== "-" &&
-        installedVer &&
-        compareSemver(targetVersion, installedVer) > 0,
-      );
+    const isUpgrade = Boolean(entry.update_available);
     const isNewerInstalled = Boolean(
       isInstalled &&
       !isUpgrade &&

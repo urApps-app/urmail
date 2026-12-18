@@ -4,6 +4,11 @@ import { request } from "@/lib/api/client";
 import type { PluginVisibilityPolicy } from "@/features/openplatform/plugin-visibility-panel";
 import {
   extractCatalogPluginEntries,
+  approvalFor,
+  type CatalogTarget,
+  type CatalogPreview,
+  type CatalogMeta,
+  type lifecycleReview,
   type CapabilityProviderRecord,
   type CatalogPluginEntry,
   type CatalogSourceRecord,
@@ -108,23 +113,31 @@ export interface CatalogSyncAllResult {
   last_synced_at?: string;
 }
 
-export async function listCatalogEntriesWithMeta(kind = "plugin"): Promise<{
-  entries: CatalogPluginEntry[];
-  last_synced_at?: string;
-}> {
+export async function listCatalogEntriesWithMeta(kind = "plugin"): Promise<
+  CatalogMeta & {
+    entries: CatalogPluginEntry[];
+    last_synced_at?: string;
+  }
+> {
   const res = await request<
     | CatalogPluginEntry[]
-    | {
+    | (CatalogMeta & {
         entries?: CatalogPluginEntry[];
         items?: CatalogPluginEntry[];
         last_synced_at?: string;
-      }
+      })
   >(`/api/open/v1/catalog/entries?kind=${encodeURIComponent(kind)}`, {
     cache: "no-store",
   });
   return {
     entries: extractCatalogPluginEntries(res),
-    last_synced_at: Array.isArray(res) ? undefined : res?.last_synced_at,
+    ...(!Array.isArray(res) && {
+      last_synced_at: res?.last_synced_at,
+      sequence: res?.sequence,
+      verified: res?.verified,
+      expires_at: res?.expires_at,
+      error: res?.error,
+    }),
   };
 }
 
@@ -149,39 +162,50 @@ export async function listCatalogUpdates(): Promise<CatalogUpdateRecord[]> {
   return Array.isArray(res) ? res : (res.updates ?? []);
 }
 
-export async function installFromCatalog(payload: {
-  id: string;
-  version?: string;
-  source_id?: number | string;
-  auto_enable?: boolean;
-  stepUpToken?: string;
-}): Promise<PluginInstallResponse> {
-  const { stepUpToken, ...body } = payload;
-  return request<PluginInstallResponse>(
-    "/api/open/v1/plugins/install-from-catalog",
-    {
-      method: "POST",
-      ...stepUpHeaders(stepUpToken),
-      body,
-    },
+export function catalogDetail(id: string, source?: number | string) {
+  const query =
+    source != null ? `?source_id=${encodeURIComponent(source)}` : "";
+  return request<CatalogPluginEntry>(
+    `/api/open/v1/catalog/entries/${encodeURIComponent(id)}${query}`,
+    { cache: "no-store" },
   );
 }
 
-export async function upgradePluginFromCatalog(
-  pid: string,
-  stepUpToken?: string,
-): Promise<{ pendingReapproval: boolean }> {
-  const res = await request<{ plugin?: { status?: string } }>(
-    `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
-    {
-      method: "POST",
-      ...stepUpHeaders(stepUpToken),
-      body: {},
+export function previewCatalogTarget(target: CatalogTarget) {
+  return request<CatalogPreview>("/api/open/v1/catalog/preview", {
+    method: "POST",
+    body: {
+      id: target.id,
+      source_id: target.source_id,
+      version: target.release?.version,
+      action: target.action,
     },
-  );
-  // An upgrade that enlarges permissions is only staged: the old version keeps
-  // running until a super admin approves it.
-  return { pendingReapproval: res?.plugin?.status === "pending_reapproval" };
+  });
+}
+
+export function commitCatalogTarget(
+  action: CatalogTarget["action"],
+  preview: CatalogPreview,
+  autoEnable: boolean,
+  stepUpToken: string,
+) {
+  const path =
+    action === "install"
+      ? "install-from-catalog"
+      : `${encodeURIComponent(preview.id)}/${action}-from-catalog`;
+  return request<PluginInstallResponse>(`/api/open/v1/plugins/${path}`, {
+    method: "POST",
+    ...stepUpHeaders(stepUpToken),
+    body: {
+      id: preview.id,
+      version: preview.release.version,
+      source_id: preview.source_id,
+      digest: preview.release.digest,
+      review_id: preview.review_id,
+      ...(action === "install" && { auto_enable: autoEnable }),
+      ...approvalFor(preview.release),
+    },
+  });
 }
 
 export async function inspectPluginPackage(
@@ -213,7 +237,7 @@ export async function uploadPluginPackage(
 export async function enablePlugin(
   pid: string,
   stepUpToken?: string,
-  payload?: { approved_scopes?: string[]; approved_hosts?: string[] },
+  payload?: Partial<NonNullable<ReturnType<typeof lifecycleReview>>>,
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/enable`, {
     method: "POST",
@@ -335,12 +359,19 @@ export async function rollbackPlugin(
 
 export async function restorePlugin(
   pid: string,
-  options?: { approveExpanded?: boolean; stepUpToken?: string },
+  options?: {
+    approveExpanded?: boolean;
+    stepUpToken?: string;
+    review?: ReturnType<typeof lifecycleReview>;
+  },
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
     method: "POST",
     ...stepUpHeaders(options?.stepUpToken),
-    body: options?.approveExpanded ? { approve_expanded: true } : {},
+    body: {
+      ...options?.review,
+      ...(options?.approveExpanded && { approve_expanded: true }),
+    },
   });
 }
 
@@ -475,7 +506,7 @@ export async function getBuiltinAppVisibility(
 
 export async function putBuiltinAppVisibility(
   builtinId: "tasks" | "notes",
-  policy: PluginVisibilityPolicy,
+  policy: { version: string; deny_all: boolean },
 ): Promise<PluginVisibilityPolicy> {
   return request<PluginVisibilityPolicy>(
     `/api/v1/apps/builtin/${encodeURIComponent(builtinId)}/visibility`,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CatalogReviewDialog } from "./catalog-review";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -27,14 +28,9 @@ import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { cn } from "@/lib/utils";
-import {
-  inspectPluginPackage,
-  installFromCatalog,
-  uploadPluginPackage,
-} from "./api";
+import { inspectPluginPackage, uploadPluginPackage } from "./api";
 import {
   encodeArrayBufferToBase64,
-  getCatalogPluginVersion,
   getHighRiskScopes,
   type CatalogPluginEntry,
   type FailedContract,
@@ -62,13 +58,33 @@ interface CompletedState {
   isUpgrade: boolean;
 }
 
-export function ExtensionInstallDialog({
+export function ExtensionInstallDialog(props: ExtensionInstallDialogProps) {
+  if (props.mode === "upload") return <UploadDialog {...props} />;
+  const entry = props.catalogEntry;
+  if (!props.open || !entry) return null;
+  return (
+    <CatalogReviewDialog
+      key={`${entry.id}:${entry.release?.digest}`}
+      targets={[
+        {
+          id: entry.id,
+          source_id: entry.source_id,
+          publisher: entry.publisher,
+          release: entry.release,
+          name: entry.name,
+          active_version: props.installedVersion,
+          action: props.isUpgrade ? "upgrade" : "install",
+        },
+      ]}
+      onClose={() => props.onOpenChange(false)}
+      onApplied={(result) => props.onSuccess?.(result)}
+    />
+  );
+}
+
+function UploadDialog({
   open,
   onOpenChange,
-  mode,
-  catalogEntry = null,
-  isUpgrade = false,
-  installedVersion,
   onSuccess,
 }: ExtensionInstallDialogProps) {
   const { t } = useTranslation();
@@ -84,7 +100,7 @@ export function ExtensionInstallDialog({
     useState<PluginInspectResult | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
 
-  const [autoEnable, setAutoEnable] = useState(true);
+  const [autoEnable, setAutoEnable] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [incompatibleError, setIncompatibleError] = useState<{
@@ -100,7 +116,7 @@ export function ExtensionInstallDialog({
     setInspecting(false);
     setInspectResult(null);
     setInspectError(null);
-    setAutoEnable(true);
+    setAutoEnable(false);
     setInstalling(false);
     setStepUpOpen(false);
     setIncompatibleError(null);
@@ -110,12 +126,8 @@ export function ExtensionInstallDialog({
   useEffect(() => {
     if (!open) {
       resetState();
-    } else if (mode === "catalog" && catalogEntry) {
-      setAutoEnable(catalogEntry.compatible !== false);
-      setIncompatibleError(null);
-      setCompleted(null);
     }
-  }, [open, mode, catalogEntry, resetState]);
+  }, [open, resetState]);
 
   const handleFileSelected = async (file: File | null) => {
     if (!file) return;
@@ -130,10 +142,7 @@ export function ExtensionInstallDialog({
       setPackageB64(b64);
       const result = await inspectPluginPackage(b64);
       setInspectResult(result);
-      const isCompatible = result.compatible !== false;
-      const isTrusted =
-        result.trusted !== false && result.signature_valid !== false;
-      setAutoEnable(isCompatible && isTrusted);
+      setAutoEnable(false);
     } catch (err: unknown) {
       setInspectError(errorMessage(err));
       setAutoEnable(false);
@@ -143,167 +152,80 @@ export function ExtensionInstallDialog({
   };
 
   const previewData = useMemo(() => {
-    if (mode === "upload") {
-      if (!inspectResult) return null;
-      const m = inspectResult.manifest;
-      const scopes = m?.scopes ?? [];
-      const delegatedScopes = m?.delegated_scopes ?? [];
-      const allowedHosts = m?.allowed_hosts ?? [];
-      const hostCapabilities = m?.host_capabilities ?? [];
-      const highRisk = getHighRiskScopes(
-        scopes,
-        delegatedScopes,
-        inspectResult.high_risk_scopes,
-      );
-      const compatible = inspectResult.compatible !== false;
-      const signatureValid = inspectResult.signature_valid !== false;
-      const trusted = inspectResult.trusted !== false;
-      const signed = inspectResult.signed !== false;
-      return {
-        id: m?.id ?? "",
-        name: m?.name || m?.id || selectedFile?.name || "",
-        version: m?.version ?? "-",
-        publisher: inspectResult.publisher ?? m?.publisher ?? "",
-        description: m?.description ?? "",
-        scopes,
-        delegatedScopes,
-        allowedHosts,
-        hostCapabilities,
-        highRisk,
-        compatible,
-        compatibilityReason: inspectResult.compatibility_reason,
-        failedContracts: inspectResult.failed_contracts ?? [],
-        signed,
-        signatureValid,
-        trusted,
-        trustReason: inspectResult.trust_reason,
-        warningUntested: false,
-        alreadyInstalled: Boolean(inspectResult.already_installed),
-        installedVersion: inspectResult.installed_version,
-      };
-    }
-
-    if (!catalogEntry) return null;
-    const scopes = catalogEntry.scopes ?? catalogEntry.release?.scopes ?? [];
-    const delegatedScopes =
-      catalogEntry.delegated_scopes ??
-      catalogEntry.release?.delegated_scopes ??
-      [];
-    const allowedHosts =
-      catalogEntry.allowed_hosts ?? catalogEntry.release?.allowed_hosts ?? [];
-    const hostCapabilities =
-      catalogEntry.host_capabilities ??
-      catalogEntry.release?.host_capabilities ??
-      [];
-    const highRisk = getHighRiskScopes(scopes, delegatedScopes);
+    if (!inspectResult) return null;
+    const m = inspectResult.manifest;
+    const scopes = m?.scopes ?? [];
+    const delegatedScopes = m?.delegated_scopes ?? [];
+    const allowedHosts = m?.allowed_hosts ?? [];
+    const hostCapabilities = m?.host_capabilities ?? [];
+    const highRisk = getHighRiskScopes(
+      scopes,
+      delegatedScopes,
+      inspectResult.high_risk_scopes,
+    );
+    const compatible = inspectResult.compatible !== false;
+    const signatureValid = inspectResult.signature_valid !== false;
+    const trusted = inspectResult.trusted !== false;
+    const signed = inspectResult.signed !== false;
     return {
-      id: catalogEntry.id,
-      name: catalogEntry.name || catalogEntry.id,
-      version: getCatalogPluginVersion(catalogEntry),
-      publisher: catalogEntry.publisher ?? "",
-      description: catalogEntry.description ?? "",
+      id: m?.id ?? "",
+      name: m?.name || m?.id || selectedFile?.name || "",
+      version: m?.version ?? "-",
+      publisher: inspectResult.publisher ?? m?.publisher ?? "",
+      description: m?.description ?? "",
       scopes,
       delegatedScopes,
       allowedHosts,
       hostCapabilities,
       highRisk,
-      compatible: catalogEntry.compatible !== false,
-      compatibilityReason: catalogEntry.compatibility_reason,
-      failedContracts: [] as FailedContract[],
-      signed: true,
-      signatureValid: true,
-      trusted: true,
-      trustReason: undefined as string | undefined,
-      warningUntested: Boolean(catalogEntry.warning_untested),
-      alreadyInstalled: isUpgrade,
-      installedVersion,
+      compatible,
+      compatibilityReason: inspectResult.compatibility_reason,
+      failedContracts: inspectResult.failed_contracts ?? [],
+      signed,
+      signatureValid,
+      trusted,
+      trustReason: inspectResult.trust_reason,
+      warningUntested: false,
+      alreadyInstalled: Boolean(inspectResult.already_installed),
+      installedVersion: inspectResult.installed_version,
     };
-  }, [
-    mode,
-    inspectResult,
-    selectedFile,
-    catalogEntry,
-    isUpgrade,
-    installedVersion,
-  ]);
+  }, [inspectResult, selectedFile]);
 
-  const canInstall =
-    mode === "upload"
-      ? Boolean(
-          packageB64 && inspectResult && !inspecting && previewData?.compatible,
-        )
-      : Boolean(catalogEntry && previewData?.compatible);
+  const canInstall = Boolean(
+    packageB64 && inspectResult && !inspecting && previewData?.compatible,
+  );
 
   const handleStepUpVerified = async (stepUpToken: string) => {
     setStepUpOpen(false);
     setInstalling(true);
     setIncompatibleError(null);
     try {
-      if (mode === "upload") {
-        if (!packageB64 || !previewData) return;
-        const res = await uploadPluginPackage(packageB64, stepUpToken, {
-          auto_enable: autoEnable,
-        });
-        const pluginId =
-          res?.plugin?.plugin_id ??
-          res?.plugin?.manifest?.id ??
-          res?.package?.plugin_id ??
-          previewData.id;
-        const enabled = res?.plugin?.enabled ?? autoEnable;
-        setCompleted({
-          pluginId,
-          displayName: previewData.name || pluginId,
-          version: res?.package?.version ?? previewData.version,
-          enabled,
-          isUpgrade: previewData.alreadyInstalled,
-        });
-        toast.success(
-          enabled
-            ? t("page.plugins.install_and_enable_succeeded", {
-                defaultValue: "Plugin {{name}} installed and enabled",
-                name: previewData.name || pluginId,
-              })
-            : t("page.open_platform.plugins.upload_succeeded"),
-        );
-        await onSuccess?.({ pluginId, enabled });
-      } else if (catalogEntry && previewData) {
-        const targetVersion = getCatalogPluginVersion(catalogEntry);
-        const res = await installFromCatalog({
-          id: catalogEntry.id,
-          ...(targetVersion !== "-" ? { version: targetVersion } : {}),
-          ...(catalogEntry.source_id !== undefined
-            ? { source_id: catalogEntry.source_id }
-            : {}),
-          auto_enable: autoEnable,
-          stepUpToken,
-        });
-        const pluginId =
-          res?.plugin?.plugin_id ??
-          res?.plugin?.manifest?.id ??
-          catalogEntry.id;
-        const enabled = res?.plugin?.enabled ?? autoEnable;
-        setCompleted({
-          pluginId,
-          displayName: previewData.name || pluginId,
-          version: targetVersion,
-          enabled,
-          isUpgrade,
-        });
-        toast.success(
-          isUpgrade
-            ? t("page.open_platform.plugins.upgrade_succeeded")
-            : enabled
-              ? t("page.plugins.install_and_enable_succeeded", {
-                  defaultValue: "Plugin {{name}} installed and enabled",
-                  name: previewData.name || pluginId,
-                })
-              : t("page.open_platform.plugins.catalog_install_succeeded", {
-                  defaultValue: "Plugin {{name}} installed",
-                  name: previewData.name || pluginId,
-                }),
-        );
-        await onSuccess?.({ pluginId, enabled });
-      }
+      if (!packageB64 || !previewData) return;
+      const res = await uploadPluginPackage(packageB64, stepUpToken, {
+        auto_enable: autoEnable,
+      });
+      const pluginId =
+        res?.plugin?.plugin_id ??
+        res?.plugin?.manifest?.id ??
+        res?.package?.plugin_id ??
+        previewData.id;
+      const enabled = res?.plugin?.enabled ?? autoEnable;
+      setCompleted({
+        pluginId,
+        displayName: previewData.name || pluginId,
+        version: res?.package?.version ?? previewData.version,
+        enabled,
+        isUpgrade: previewData.alreadyInstalled,
+      });
+      toast.success(
+        enabled
+          ? t("page.plugins.install_and_enable_succeeded", {
+              defaultValue: "Plugin {{name}} installed and enabled",
+              name: previewData.name || pluginId,
+            })
+          : t("page.open_platform.plugins.upload_succeeded"),
+      );
+      await onSuccess?.({ pluginId, enabled });
     } catch (err: unknown) {
       if (
         err instanceof ApiRequestError &&
@@ -335,7 +257,7 @@ export function ExtensionInstallDialog({
     if (installing) {
       return t("page.plugins.installing", { defaultValue: "Installing…" });
     }
-    if (isUpgrade || previewData?.alreadyInstalled) {
+    if (previewData?.alreadyInstalled) {
       return autoEnable
         ? t("page.plugins.wizard_upgrade_and_enable", {
             defaultValue: "Upgrade & Enable",
@@ -349,7 +271,7 @@ export function ExtensionInstallDialog({
       : t("page.plugins.wizard_install_only", {
           defaultValue: "Install Only",
         });
-  }, [installing, isUpgrade, previewData?.alreadyInstalled, autoEnable, t]);
+  }, [installing, previewData?.alreadyInstalled, autoEnable, t]);
 
   return (
     <>
@@ -411,33 +333,15 @@ export function ExtensionInstallDialog({
             <>
               <DialogHeader>
                 <DialogTitle>
-                  {mode === "upload"
-                    ? t("page.plugins.upload_dialog_title", {
-                        defaultValue: "Upload .urplug Package",
-                      })
-                    : isUpgrade
-                      ? t("page.plugins.wizard_upgrade_title", {
-                          defaultValue: "Upgrade Plugin",
-                        })
-                      : t("page.plugins.wizard_install_title", {
-                          defaultValue: "Install Plugin",
-                        })}
+                  {t("page.plugins.upload_dialog_title")}
                 </DialogTitle>
                 <DialogDescription>
-                  {mode === "upload"
-                    ? t("page.plugins.wizard_upload_desc", {
-                        defaultValue:
-                          "Drop or select a signed .urplug package to inspect permissions, verify signature, and install.",
-                      })
-                    : t("page.plugins.wizard_catalog_desc", {
-                        defaultValue:
-                          "Review requested permissions and host access before installing.",
-                      })}
+                  {t("page.plugins.wizard_upload_desc")}
                 </DialogDescription>
               </DialogHeader>
 
               <div className="space-y-4">
-                {mode === "upload" && (
+                {
                   <div>
                     <input
                       ref={fileInputRef}
@@ -511,7 +415,7 @@ export function ExtensionInstallDialog({
                       )}
                     </div>
                   </div>
-                )}
+                }
 
                 {inspectError && (
                   <InlineAlert

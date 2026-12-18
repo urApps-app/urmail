@@ -39,6 +39,11 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
 import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
+import {
+  CatalogReviewDialog,
+  CatalogHistory,
+  PermissionList,
+} from "./catalog-review";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   isStepUpCancelled,
@@ -56,7 +61,6 @@ import {
   runPluginAction,
   setPluginAutoUpdate,
   uninstallPlugin,
-  upgradePluginFromCatalog,
 } from "./api";
 import { isDeclarativePlugin } from "./app-store-rows";
 import {
@@ -74,6 +78,9 @@ import {
   getPluginVersion,
   getRuntimeStatusVariant,
   type CatalogUpdateRecord,
+  type CatalogTarget,
+  lifecycleReview,
+  updateTarget,
   type ExtendedPluginRecord,
   type PluginActionManifest,
 } from "./types";
@@ -85,7 +92,6 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable" }
-  | { kind: "upgrade" }
   | { kind: "uninstall"; purgeData: boolean };
 
 function collectPermissionSummary(plugin: ExtendedPluginRecord): string[] {
@@ -152,7 +158,9 @@ export function PluginDetailPage() {
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
 
   // Lifecycle action states
-  const [upgrading, setUpgrading] = useState(false);
+  const [targets, setTargets] = useState<CatalogTarget[]>([]);
+  const [history, setHistory] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
   const [restoring, setRestoring] = useState(false);
   const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
   const [uninstallOpen, setUninstallOpen] = useState(false);
@@ -164,30 +172,48 @@ export function PluginDetailPage() {
   const [stepUpAction, setStepUpAction] = useState<StepUpAction | null>(null);
   const [reapprovalOpen, setReapprovalOpen] = useState(false);
 
+  const loadId = useRef(0);
   const loadPlugin = useCallback(async () => {
+    const id = ++loadId.current;
     if (!pluginIdParam) {
       setLoading(false);
       return;
     }
     setLoading(true);
     setLoadError(null);
+    setCatalogError("");
     try {
       const [{ plugins }, updates] = await Promise.all([
         listPlugins(),
-        listCatalogUpdates().catch(() => [] as CatalogUpdateRecord[]),
+        listCatalogUpdates().catch((err) => {
+          if (loadId.current === id)
+            setCatalogError(errorMessageRef.current(err));
+          return [] as CatalogUpdateRecord[];
+        }),
       ]);
+      if (id !== loadId.current) return;
       const found =
         plugins.find((p) => getPluginId(p) === pluginIdParam) ?? null;
       setPlugin(found);
-      setCatalogUpdate(updates.find((u) => u.id === pluginIdParam) ?? null);
+      setCatalogUpdate(
+        updates.find(
+          (u) => u.id === pluginIdParam && u.source_id && u.release?.digest,
+        ) ?? null,
+      );
     } catch (err: unknown) {
-      setLoadError(errorMessageRef.current(err));
+      if (id === loadId.current) setLoadError(errorMessageRef.current(err));
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   }, [pluginIdParam]);
 
   useEffect(() => {
+    setTargets([]);
+    setHistory(false);
+    setApprovalOpen(false);
+    setApprovalConfirmed(false);
+    setReapprovalOpen(false);
+    setStepUpAction(null);
     void loadPlugin();
   }, [loadPlugin]);
 
@@ -266,7 +292,7 @@ export function PluginDetailPage() {
 
     if (action.kind === "enable") {
       try {
-        await enablePlugin(pid, stepUpToken);
+        await enablePlugin(pid, stepUpToken, lifecycleReview(plugin, false));
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(formatErr(err));
@@ -276,29 +302,12 @@ export function PluginDetailPage() {
         await enablePlugin(pid, stepUpToken, {
           approved_scopes: action.approvedScopes,
           approved_hosts: action.approvedHosts,
+          ...lifecycleReview(plugin, true),
         });
         toast.success(t("page.open_platform.plugins.approve_succeeded"));
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(formatErr(err));
-      }
-    } else if (action.kind === "upgrade") {
-      setUpgrading(true);
-      try {
-        const { pendingReapproval } = await upgradePluginFromCatalog(
-          pid,
-          stepUpToken,
-        );
-        if (pendingReapproval) {
-          toast.warning(t("page.open_platform.plugins.upgrade_staged"));
-        } else {
-          toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-        }
-        await refreshAfterMutation();
-      } catch (err: unknown) {
-        toast.error(formatErr(err));
-      } finally {
-        setUpgrading(false);
       }
     } else if (action.kind === "uninstall") {
       try {
@@ -379,7 +388,11 @@ export function PluginDetailPage() {
     setRestoring(true);
     try {
       await withStepUp((stepUpToken) =>
-        restorePlugin(getPluginId(plugin), { approveExpanded, stepUpToken }),
+        restorePlugin(getPluginId(plugin), {
+          approveExpanded,
+          stepUpToken,
+          review: lifecycleReview(plugin, approveExpanded),
+        }),
       );
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
       await refreshAfterMutation();
@@ -404,7 +417,10 @@ export function PluginDetailPage() {
     await runRestore(false);
   };
 
-  if (loading && !plugin) {
+  if (
+    (loading && !plugin) ||
+    (plugin && getPluginId(plugin) !== pluginIdParam && !loadError)
+  ) {
     return (
       <div className="max-w-5xl space-y-5">
         <Skeleton className="h-12 w-64 console-skeleton-fade" />
@@ -573,34 +589,70 @@ export function PluginDetailPage() {
         />
       )}
 
-      {catalogUpdate && canWritePlugins && (
-        <InlineAlert
-          variant="info"
-          title={t("page.plugins.store_status_updatable", {
-            defaultValue: "可更新 v{{version}}",
-            version: catalogUpdate.release.version,
-          })}
-          message={t("page.plugins.update_available_inline", {
-            defaultValue: "Version {{version}} is available.",
-            version: catalogUpdate.release.version,
-          })}
-          action={
-            <SuperAdminHint allowed={canManageLifecycle}>
-              <Button
-                size="sm"
-                disabled={upgrading || !canManageLifecycle}
-                onClick={() => setStepUpAction({ kind: "upgrade" })}
-              >
-                <ArrowUpCircle className="mr-1.5 h-3.5 w-3.5" />
-                {upgrading
-                  ? t("page.plugins.updating", { defaultValue: "Updating…" })
-                  : t("page.plugins.update_now", {
-                      defaultValue: "Update now",
-                    })}
-              </Button>
-            </SuperAdminHint>
-          }
-        />
+      {!declarative && (
+        <>
+          {catalogError && (
+            <InlineAlert
+              variant="warning"
+              title={t("catalog.unavailable")}
+              message={catalogError}
+              action={
+                <Button variant="outline" onClick={() => void loadPlugin()}>
+                  {t("action.retry")}
+                </Button>
+              }
+            />
+          )}
+          {catalogUpdate && canWritePlugins && (
+            <InlineAlert
+              variant="info"
+              title={t(
+                updateTarget(catalogUpdate).action === "restore"
+                  ? "page.plugins.compat_downgrade_now"
+                  : "page.plugins.store_update",
+              )}
+              message={t(
+                updateTarget(catalogUpdate).action === "restore"
+                  ? "page.plugins.compat_downgrade_available_inline"
+                  : "page.plugins.update_available_inline",
+                { version: catalogUpdate.release.version },
+              )}
+              action={
+                <SuperAdminHint allowed={canManageLifecycle}>
+                  <Button
+                    size="sm"
+                    disabled={!canManageLifecycle}
+                    onClick={() => setTargets([updateTarget(catalogUpdate)])}
+                  >
+                    <ArrowUpCircle className="mr-1.5 h-3.5 w-3.5" />
+                    {t(
+                      updateTarget(catalogUpdate).action === "restore"
+                        ? "page.plugins.compat_downgrade_now"
+                        : "page.plugins.update_now",
+                    )}
+                  </Button>
+                </SuperAdminHint>
+              }
+            />
+          )}
+          {targets.length > 0 &&
+            canWritePlugins &&
+            canManageLifecycle &&
+            targets[0].id === pid && (
+              <CatalogReviewDialog
+                targets={targets}
+                onClose={() => setTargets([])}
+                onApplied={refreshAfterMutation}
+              />
+            )}
+          {history && (
+            <CatalogHistory
+              key={pid}
+              id={pid}
+              onClose={() => setHistory(false)}
+            />
+          )}
+        </>
       )}
 
       {/* Card 1: Visibility Scope & Auto-Update */}
@@ -608,7 +660,7 @@ export function PluginDetailPage() {
         <PluginVisibilityPanel
           pluginId={pid}
           pluginName={displayName}
-          canWrite={canWritePlugins}
+          canWrite={canWritePlugins && auth?.domainScope !== "selected"}
         />
 
         {!declarative && (
@@ -617,6 +669,13 @@ export function PluginDetailPage() {
               <div className="space-y-0.5">
                 <h2 className="text-sm font-semibold text-foreground">
                   {t("page.open_platform.plugins.auto_update")}
+                  <button
+                    type="button"
+                    className="ml-3 text-xs font-normal underline underline-offset-2"
+                    onClick={() => setHistory(true)}
+                  >
+                    {t("page.plugins.version_history")}
+                  </button>
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {t("page.plugins.auto_update_desc", {
@@ -914,7 +973,7 @@ export function PluginDetailPage() {
 
       {/* Scope & Host Approval Dialog */}
       <Dialog open={approvalOpen} onOpenChange={setApprovalOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-primary" />
@@ -927,6 +986,10 @@ export function PluginDetailPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-xs">
+            <code className="block break-all">
+              {pid} · v{getPluginVersion(plugin)} · {plugin.image_digest}
+            </code>
+            <PermissionList release={plugin.manifest ?? {}} />
             {getHighRiskScopes(
               plugin.manifest?.scopes,
               plugin.manifest?.delegated_scopes,
