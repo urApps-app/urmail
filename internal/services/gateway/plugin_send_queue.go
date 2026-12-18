@@ -12,6 +12,43 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 )
 
+// Rebuild only proven outcomes. Never forward hook text, provider errors or
+// arbitrary fields from the internal service to a plugin.
+type queueVerdict struct {
+	status         int
+	code, category string
+}
+
+func (e queueVerdict) Error() string { return e.code }
+
+func queueResponseError(status int, raw []byte) error {
+	var result struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Stage    string `json:"stage"`
+				Queued   *bool  `json:"queued"`
+				Category string `json:"category"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &result) == nil {
+		code, d := result.Error.Code, result.Error.Details
+		if status == http.StatusConflict && (code == "IDEMPOTENCY_CONFLICT" || code == "SCHEDULE_CONFLICT") {
+			return queueVerdict{status: status, code: "IDEMPOTENCY_CONFLICT"}
+		}
+		if status == http.StatusConflict && (code == "DRAFT_CHANGED" || code == "DRAFT_SEND_LOCKED") {
+			return queueVerdict{status: status, code: "DRAFT_CHANGED"}
+		}
+		if code == "COMPOSE_HOOK_REJECTED" && d.Stage == "preflight" && d.Queued != nil && !*d.Queued &&
+			((status == http.StatusBadRequest && (d.Category == "reject" || d.Category == "defer")) ||
+				(status == http.StatusServiceUnavailable && d.Category == "unavailable")) {
+			return queueVerdict{status: status, code: code, category: d.Category}
+		}
+	}
+	return queueError(status)
+}
+
 type queueError int
 
 func (e queueError) Error() string { return http.StatusText(int(e)) }
@@ -45,8 +82,28 @@ func (h *pluginHostHandler) sendQueue(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid queue request"))
 		return
 	}
+	var intent struct {
+		Action   string `json:"action"`
+		DraftUID uint32 `json:"draft_uid"`
+	}
+	if json.Unmarshal(req, &intent) != nil {
+		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid queue request"))
+		return
+	}
+	if (intent.Action == "draft_get" || intent.Action == "draft_save" || intent.DraftUID != 0) && !h.authorizeMailboxOperation(c, ident, id, "mail:read", ContentPolicyFullBody) {
+		return
+	}
 	out, err := proxy.SendQueue(c.Request.Context(), id, req)
 	if err != nil {
+		var verdict queueVerdict
+		if errors.As(err, &verdict) {
+			body := gin.H{"code": verdict.code}
+			if verdict.category != "" {
+				body["details"] = gin.H{"stage": "preflight", "queued": false, "category": verdict.category}
+			}
+			c.JSON(verdict.status, gin.H{"error": body})
+			return
+		}
 		var status queueError
 		if errors.As(err, &status) {
 			problem.Write(c, problem.New(int(status), "MAIL_QUEUE_ERROR", status.Error(), "queue request failed"))

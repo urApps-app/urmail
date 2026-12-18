@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 func delegatedScheduleJSON(row store.MailboxScheduledSends, prefix string) gin.H {
 	result := scheduledSendJSON(row)
+	result["draft_uid_validity"] = row.DraftUidvalidity
 	result["server_time"] = time.Now().UTC().Format(time.RFC3339Nano)
 	result["key"] = strings.TrimPrefix(row.IdempotencyKey, prefix)
 	result["cancelled"] = row.Status == "cancelled" //nolint:misspell // Protocol status.
@@ -84,7 +86,7 @@ func (h *PluginMailInternalHandler) queryDelegated(c *gin.Context, pluginID stri
 	c.JSON(http.StatusOK, delegatedScheduleJSON(row, prefix))
 }
 
-func (h *PluginMailInternalHandler) enqueueDelegated(c *gin.Context, pluginID string, linkID, mailboxID int64, key string, out mailbox.Outgoing) {
+func (h *PluginMailInternalHandler) enqueueDelegated(c *gin.Context, pluginID string, linkID, mailboxID int64, key string, out mailbox.Outgoing, input pluginQueueRequest) {
 	if !validScheduleKey(key) {
 		authError(c, 400, "SCHEDULE_IDEMPOTENCY_REQUIRED")
 		return
@@ -99,11 +101,17 @@ func (h *PluginMailInternalHandler) enqueueDelegated(c *gin.Context, pluginID st
 	ctx := platformCtx(c)
 	prefix := mailboxschedule.DelegatedPrefix(pluginID, linkID)
 	scoped := prefix + key
+	if input.Action == "draft_save" {
+		scoped = "autosave:" + scoped
+	}
 	q := db.Queries(h.PlatformPool.Pool)
 	raw, err := json.Marshal(out)
 	if err != nil {
 		authError(c, 400, "INVALID_PARAMS")
 		return
+	}
+	if input.DraftUID != 0 {
+		raw = append(raw, []byte(fmt.Sprintf(":%d:%d", input.DraftUID, input.DraftValidity))...)
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
@@ -154,8 +162,16 @@ func (h *PluginMailInternalHandler) enqueueDelegated(c *gin.Context, pluginID st
 	// The durable APPEND journal resolves a response lost before queue
 	// insertion. Replaying a key with changed content never appends again.
 	draftKey := sha256.Sum256([]byte("delegated-draft:" + scoped))
-	draft, ok := native.saveDraftWithKey(c, client, owner, mailboxDraftRequest{}, out, hex.EncodeToString(draftKey[:]), digest)
+	source := mailboxDraftRequest{UID: input.DraftUID, UIDValidity: input.DraftValidity, delegatedOwner: prefix}
+	if !h.prepareDraftSource(c, client, owner, source, input.DraftVersion) {
+		return
+	}
+	draft, ok := native.saveDraftWithKey(c, client, owner, source, out, hex.EncodeToString(draftKey[:]), digest)
 	if !ok {
+		return
+	}
+	if input.Action == "draft_save" {
+		h.returnDelegatedDraft(c, owner, prefix, draft, nil)
 		return
 	}
 	if h.MaySend != nil {

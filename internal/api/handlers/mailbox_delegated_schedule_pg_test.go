@@ -323,4 +323,44 @@ func TestDelegatedScheduleDraftUploadAndUndoPG(t *testing.T) {
 		t.Fatal("binding revoked while policy ran did not fence SMTP")
 	}
 	request("query", "", 403)
+	exec("UPDATE integration.plugin_account_links SET revoked_at=NULL WHERE id=$1", link)
+	key = "fixture-autosave-0001"
+	request("draft_save", message, 403)
+	exec("UPDATE integration.plugins SET approved_scopes=ARRAY['mail:send','mail:read'] WHERE id='telegram'")
+	exec("UPDATE integration.mailbox_plugin_grants SET granted_scopes=ARRAY['mail:send','mail:read'] WHERE mailbox_id=$1", mb)
+	exec("UPDATE integration.plugin_account_links SET delegated_scopes=ARRAY['mail:send','mail:read'] WHERE id=$1", link)
+	policy.onCheck = nil
+	firstDraft := request("draft_save", message, 200)
+	if firstDraft["uid"] != float64(106) || firstDraft["draft_version"] == nil {
+		t.Fatal("missing first draft or version")
+	}
+	if got := request("draft_save", message, 200); got["uid"] != firstDraft["uid"] {
+		t.Fatal("replay appended a duplicate")
+	}
+	read := request("draft_get", `,"uid":106,"uid_validity":9`, 200)
+	if read["body"] != "body" {
+		t.Fatal("reading first draft failed")
+	}
+	key = "fixture-autosave-0002"
+	change := fmt.Sprintf(`,"uid":106,"uid_validity":9,"draft_version":%q`, read["draft_version"])
+	request("draft_save", message+`,"uid":106,"uid_validity":9`, 409)
+	changed := request("draft_save", message+change, 200)
+	if changed["uid"] != float64(107) || imap.raw[106] != nil {
+		t.Fatal("replacement not durable")
+	}
+	key = "fixture-autosave-0003"
+	request("draft_save", message+change, 409)
+	if next := request("draft_get", `,"uid":106,"uid_validity":9,"latest":true`, 200); next["uid"] != changed["uid"] {
+		t.Fatal("successor not found")
+	}
+	send := message + fmt.Sprintf(`,"draft_uid":107,"draft_uid_validity":9,"draft_version":%q`, changed["draft_version"])
+	queuedDraft := request("submit", send, 200)
+	if queuedDraft["draft_uid"] != float64(108) || imap.raw[107] != nil {
+		t.Fatal("submission left prior draft")
+	}
+	request("draft_get", `,"uid":108,"uid_validity":9`, 409)
+	request("cancel", "", 200)
+	request("draft_get", `,"uid":108,"uid_validity":9`, 200)
+	key = "fixture-autosave-0004"
+	request("draft_save", `,"subject":"no recipients yet"`, 200)
 }

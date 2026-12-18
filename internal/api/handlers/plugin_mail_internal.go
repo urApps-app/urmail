@@ -513,7 +513,7 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	rawLoadImages := strings.TrimSpace(c.Query("load_images"))
 	loadImagesExplicit := rawLoadImages != ""
 	loadImages := rawLoadImages == "1" || strings.EqualFold(rawLoadImages, "true")
-	markSeen := c.Query("mark_seen") != "0" && !strings.EqualFold(c.Query("mark_seen"), "false")
+
 	scheme := mailbox.ParseColorScheme(c.Query("theme"))
 
 	pluginID := strings.TrimSpace(c.GetHeader("X-Plugin-ID"))
@@ -523,6 +523,16 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 		return
 	}
 	defer func() { _ = client.Close() }()
+	if v, found := c.GetQuery("uid_validity"); found {
+		n, e := strconv.ParseUint(v, 10, 32)
+		if e != nil || n == 0 {
+			authError(c, 400, "INVALID_UID_VALIDITY")
+			return
+		}
+		if !matchPluginUIDs(c, client, folder, uint32(n), []uint32{uint32(uid)}, "") {
+			return
+		}
+	}
 
 	m, err := client.GetMessage(c.Request.Context(), folder, uint32(uid))
 	if err != nil {
@@ -542,11 +552,6 @@ func (h *PluginMailInternalHandler) GetMessage(c *gin.Context) {
 	}
 
 	unread := !pluginHasIMAPFlag(m.Flags, `\Seen`)
-	if markSeen && unread {
-		if setErr := client.SetFlags(c.Request.Context(), folder, []uint32{uint32(uid)}, []string{`\Seen`}, nil); setErr == nil {
-			unread = false
-		}
-	}
 	flagged := pluginHasIMAPFlag(m.Flags, `\Flagged`)
 
 	allowRemote := false
@@ -670,10 +675,11 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Folder  string   `json:"folder"`
-		UIDs    []uint32 `json:"uids"`
-		Action  string   `json:"action"`
-		Actions []string `json:"actions"`
+		UIDValidity uint32   `json:"uid_validity"`
+		Folder      string   `json:"folder"`
+		UIDs        []uint32 `json:"uids"`
+		Action      string   `json:"action"`
+		Actions     []string `json:"actions"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -729,9 +735,13 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
+	if !matchPluginUIDs(c, client, folder, req.UIDValidity, cleanUIDs, "") {
+		return
+	}
 	for _, act := range actions {
 		var actErr error
-		switch strings.ToLower(strings.TrimSpace(act)) {
+		check := strings.ToLower(strings.TrimSpace(act))
+		switch check {
 		case "read":
 			actErr = client.SetFlags(c.Request.Context(), folder, cleanUIDs, []string{`\Seen`}, nil)
 		case "unread":
@@ -743,17 +753,20 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 		case "archive":
 			dest := pluginFindSpecialFolder(c.Request.Context(), client, `\Archive`, "Archive")
 			if !strings.EqualFold(folder, dest) {
+				check = "move"
 				_, actErr = client.MoveMessages(c.Request.Context(), folder, cleanUIDs, dest)
 			}
 		case "spam":
 			dest := pluginFindSpecialFolder(c.Request.Context(), client, `\Junk`, "Junk")
 			if !strings.EqualFold(folder, dest) {
+				check = "move"
 				_, actErr = client.MoveMessages(c.Request.Context(), folder, cleanUIDs, dest)
 			}
 		case "delete":
 			trash := pluginFindSpecialFolder(c.Request.Context(), client, `\Trash`, "Trash")
 			if strings.EqualFold(folder, trash) {
 				uidValidity, vErr := client.FolderUIDValidity(c.Request.Context(), folder)
+				check = "move"
 				actErr = client.DeleteMessages(c.Request.Context(), folder, cleanUIDs, true)
 				if actErr == nil && vErr == nil && uidValidity > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
 					svc := aitask.New(h.PlatformPool, nil, nil)
@@ -766,10 +779,14 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 					}
 				}
 			} else {
+				check = "move"
 				_, actErr = client.MoveMessages(c.Request.Context(), folder, cleanUIDs, trash)
 			}
 		default:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "INVALID_ACTION"})
+			return
+		}
+		if actErr == nil && !matchPluginUIDs(c, client, folder, req.UIDValidity, cleanUIDs, check) {
 			return
 		}
 		if actErr != nil {
@@ -793,6 +810,7 @@ func (h *PluginMailInternalHandler) MoveMessage(c *gin.Context) {
 		return
 	}
 	var req struct {
+		UIDValidity  uint32 `json:"uid_validity"`
 		Folder       string `json:"folder"`
 		TargetFolder string `json:"target_folder" binding:"required"`
 	}
@@ -818,8 +836,15 @@ func (h *PluginMailInternalHandler) MoveMessage(c *gin.Context) {
 	}
 	defer func() { _ = client.Close() }()
 
-	if _, err := client.MoveMessages(c.Request.Context(), folder, []uint32{uint32(uid)}, dest); err != nil {
+	uids := []uint32{uint32(uid)}
+	if !matchPluginUIDs(c, client, folder, req.UIDValidity, uids, "") {
+		return
+	}
+	if _, err := client.MoveMessages(c.Request.Context(), folder, uids, dest); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	if !matchPluginUIDs(c, client, folder, req.UIDValidity, uids, "move") {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "status": "ok"})
@@ -849,6 +874,16 @@ func (h *PluginMailInternalHandler) GetAttachment(c *gin.Context) {
 		return
 	}
 	defer func() { _ = client.Close() }()
+	if v, found := c.GetQuery("uid_validity"); found {
+		n, e := strconv.ParseUint(v, 10, 32)
+		if e != nil || n == 0 {
+			authError(c, 400, "INVALID_UID_VALIDITY")
+			return
+		}
+		if !matchPluginUIDs(c, client, folder, uint32(n), []uint32{uint32(uid)}, "") {
+			return
+		}
+	}
 
 	filename, ct, data, err := client.GetAttachment(c.Request.Context(), folder, uint32(uid), partID)
 	if err != nil {
@@ -1308,4 +1343,25 @@ func (h *PluginMailInternalHandler) CreateAppPassword(c *gin.Context) {
 		"sealed_mail_secret": sealed,
 		"mailbox_address":    address,
 	})
+}
+
+func matchPluginUIDs(c *gin.Context, client mailbox.Client, folder string, validity uint32, uids []uint32, action string) bool {
+	if validity == 0 && c.GetHeader("X-Plugin-ID") != "telegram-bot" {
+		return true
+	}
+	verifier, ok := client.(interface {
+		MatchUIDs(context.Context, string, uint32, []uint32, string) (bool, error)
+	})
+	if ok && validity != 0 {
+		matches, e := verifier.MatchUIDs(c.Request.Context(), folder, validity, uids, action)
+		if e != nil && !errors.Is(e, mailbox.ErrDraftChanged) {
+			authError(c, 502, "IMAP_UNAVAILABLE")
+			return false
+		}
+		if matches {
+			return true
+		}
+	}
+	authError(c, 409, "MESSAGE_CHANGED")
+	return false
 }

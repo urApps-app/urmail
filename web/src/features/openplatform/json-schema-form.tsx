@@ -414,7 +414,7 @@ function renderActionButtons(
 
 export function JsonSchemaForm({
   schema,
-  value,
+  value: stored,
   configuredFields,
   i18nPrefix,
   onChange,
@@ -422,6 +422,25 @@ export function JsonSchemaForm({
   runningActionId,
 }: JsonSchemaFormProps) {
   const { t } = useTranslation();
+  // Only the new Telegram schema separates users from summary groups.
+  // Preview the migration without writing until the operator saves an edit.
+  const value = useMemo(() => {
+    const fields = schema?.properties as Record<string, unknown> | undefined;
+    if (
+      i18nPrefix !== "plugin.telegram-bot.config" ||
+      !fields?.ops_user_ids ||
+      !fields.ops_chat_ids ||
+      Object.hasOwn(stored, "ops_user_ids")
+    )
+      return stored;
+    const ids = stored.ops_chat_ids ?? [];
+    if (!Array.isArray(ids) || !ids.every(Number.isSafeInteger)) return stored;
+    return {
+      ...stored,
+      ops_user_ids: ids.filter((id) => id > 0),
+      ops_chat_ids: ids.filter((id) => id < 0),
+    };
+  }, [i18nPrefix, schema, stored]);
   const [rawMode, setRawMode] = useState(false);
   const [rawText, setRawText] = useState(() => JSON.stringify(value, null, 2));
   const [rawError, setRawError] = useState<string | null>(null);

@@ -22,6 +22,7 @@ import (
 )
 
 type draftSaveReceipt struct {
+	DelegatedOwner   string                  `json:"delegated_owner,omitempty"`
 	Digest           string                  `json:"digest"`
 	MessageID        string                  `json:"message_id"`
 	RawDigest        string                  `json:"raw_digest"`
@@ -231,7 +232,7 @@ func (h *MailboxNativeHandler) saveDraftWithKey(c *gin.Context, client mailbox.C
 		out.MessageID = fmt.Sprintf("<draft.%x@urmail.invalid>", random)
 		raw := []byte(mailbox.BuildDraftMIME(out.From, out))
 		rawSum := sha256.Sum256(raw)
-		receipt = draftSaveReceipt{Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousFolder: folder, PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
+		receipt = draftSaveReceipt{DelegatedOwner: req.delegatedOwner, Digest: digest, MessageID: out.MessageID, RawDigest: hex.EncodeToString(rawSum[:]), PreviousFolder: folder, PreviousUID: req.UID, PreviousValidity: req.UIDValidity}
 		data, _ := json.Marshal(receipt)
 		// Commit intent on the same connection before APPEND. The session lock
 		// remains held, so no second pool connection or lock gap is needed.

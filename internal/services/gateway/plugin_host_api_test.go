@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -236,11 +237,11 @@ func (m *stubPluginMailProxy) GetMessage(_ context.Context, _ int64, uid int64, 
 	}, nil
 }
 
-func (m *stubPluginMailProxy) ApplyMessageActions(_ context.Context, _ int64, _ string, _ []int64, _ []string) error {
+func (m *stubPluginMailProxy) ApplyMessageActions(_ context.Context, _ int64, _ string, _ []int64, _ []string, _ uint32) error {
 	return nil
 }
 
-func (m *stubPluginMailProxy) MoveMessage(_ context.Context, _ int64, _ int64, _, _ string) error {
+func (m *stubPluginMailProxy) MoveMessage(_ context.Context, _ int64, _ int64, _, _ string, _ uint32) error {
 	return nil
 }
 
@@ -248,7 +249,7 @@ func (m *stubPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, 
 	return []PluginAttachmentLink{{PartID: "1", Filename: "doc.pdf", URL: "https://mail.example.com/att/1"}}, nil
 }
 
-func (m *stubPluginMailProxy) GetAttachment(_ context.Context, _ int64, _ int64, _, _ string) (PluginAttachmentData, error) {
+func (m *stubPluginMailProxy) GetAttachment(_ context.Context, _ int64, _ int64, _, _ string, _ uint32) (PluginAttachmentData, error) {
 	return PluginAttachmentData{Filename: "doc.pdf", ContentType: "application/pdf", DataB64: "JVBERi0="}, nil
 }
 
@@ -354,6 +355,9 @@ func TestPluginMailProxyForwardsAuthenticatedApp(t *testing.T) {
 		if id := req.Header.Get("X-Plugin-ID"); id != "authorized-app" {
 			t.Errorf("internal mail request selected app %q", id)
 		}
+		if q := req.URL.Query(); q.Get("mark_seen") != "0" || q.Get("uid_validity") != "33" {
+			t.Errorf("detail read was not pinned and side-effect free: %v", q)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, "{}")
 	}))
@@ -366,7 +370,7 @@ func TestPluginMailProxyForwardsAuthenticatedApp(t *testing.T) {
 		Store:         store,
 		Mail:          &pgPluginMailProxy{urmaildURL: upstream.URL, client: upstream.Client()},
 	})
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/plugin/v1/mailboxes/7/messages/1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/plugin/v1/mailboxes/7/messages/1?mark_seen=1&uid_validity=33", nil)
 	req.Header.Set("Authorization", "Bearer token")
 	req.Header.Set("X-Plugin-ID", "unrelated-app")
 	w := httptest.NewRecorder()
@@ -968,4 +972,27 @@ func TestGatewayExtendedKV(t *testing.T) {
 	}
 	check("DELETE", keyPath, "a", nil, 200)
 	check("GET", keyPath, "a", nil, 404)
+}
+
+func TestPluginQueueSafeOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   error
+	}{
+		{400, `{"error":{"code":"COMPOSE_HOOK_REJECTED","details":{"stage":"preflight","queued":false,"category":"reject","reason":"secret"}}}`, queueVerdict{400, "COMPOSE_HOOK_REJECTED", "reject"}},
+		{503, `{"error":{"code":"COMPOSE_HOOK_REJECTED","details":{"stage":"preflight","queued":false,"category":"unavailable"}}}`, queueVerdict{503, "COMPOSE_HOOK_REJECTED", "unavailable"}},
+		{400, `{"error":{"code":"COMPOSE_HOOK_REJECTED","details":{"stage":"preflight","category":"reject"}}}`, queueError(400)},
+		{400, `{"error":{"code":"COMPOSE_HOOK_REJECTED","details":{"stage":"preflight","queued":true,"category":"defer"}}}`, queueError(400)},
+		{409, `{"error":{"code":"SCHEDULE_CONFLICT"}}`, queueVerdict{409, "IDEMPOTENCY_CONFLICT", ""}},
+		{409, `{"error":{"code":"DRAFT_CHANGED"}}`, queueVerdict{409, "DRAFT_CHANGED", ""}},
+		{409, `{"error":{"code":"DRAFT_SAVE_UNCERTAIN"}}`, queueError(409)},
+	} {
+		if got := queueResponseError(tc.status, []byte(tc.body)); !errors.Is(got, tc.want) {
+			t.Errorf("%#v: got %#v", tc, got)
+		}
+	}
+	if status, code, _ := mapSummaryAIError(queueError(http.StatusConflict)); status != http.StatusConflict || code != "MESSAGE_CHANGED" {
+		t.Fatal(status, code)
+	}
 }

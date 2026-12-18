@@ -18,19 +18,25 @@ import (
 )
 
 type pluginQueueRequest struct {
-	Action      string                 `json:"action"`
-	LinkID      int64                  `json:"link_id"`
-	Key         string                 `json:"key"`
-	To          []string               `json:"to"`
-	Cc          []string               `json:"cc"`
-	Bcc         []string               `json:"bcc"`
-	Subject     string                 `json:"subject"`
-	Body        string                 `json:"body"`
-	InReplyTo   string                 `json:"in_reply_to"`
-	References  string                 `json:"references"`
-	Part        *mailboxSendAttachment `json:"part"`
-	Parts       [][]string             `json:"parts"`
-	Attachments json.RawMessage        `json:"attachments"`
+	UID           uint32                 `json:"uid"`
+	UIDValidity   uint32                 `json:"uid_validity"`
+	DraftUID      uint32                 `json:"draft_uid"`
+	DraftValidity uint32                 `json:"draft_uid_validity"`
+	DraftVersion  string                 `json:"draft_version"`
+	Latest        bool                   `json:"latest"`
+	Action        string                 `json:"action"`
+	LinkID        int64                  `json:"link_id"`
+	Key           string                 `json:"key"`
+	To            []string               `json:"to"`
+	Cc            []string               `json:"cc"`
+	Bcc           []string               `json:"bcc"`
+	Subject       string                 `json:"subject"`
+	Body          string                 `json:"body"`
+	InReplyTo     string                 `json:"in_reply_to"`
+	References    string                 `json:"references"`
+	Part          *mailboxSendAttachment `json:"part"`
+	Parts         [][]string             `json:"parts"`
+	Attachments   json.RawMessage        `json:"attachments"`
 }
 
 // SendQueue never submits SMTP directly. Every operation is scoped to the
@@ -40,11 +46,18 @@ func (h *PluginMailInternalHandler) SendQueue(c *gin.Context) {
 	mb, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
 	var req pluginQueueRequest
-	if err != nil || mb <= 0 || pluginID == "" || c.ShouldBindJSON(&req) != nil || req.LinkID <= 0 || (req.Action != "list" && !validScheduleKey(req.Key)) || len(req.Attachments) > 0 {
+	if err != nil || mb <= 0 || pluginID == "" || c.ShouldBindJSON(&req) != nil || req.LinkID <= 0 || (req.Action != "list" && req.Action != "draft_get" && !validScheduleKey(req.Key)) || len(req.Attachments) > 0 {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
+	if req.Action == "draft_get" || req.Action == "draft_save" || req.DraftUID != 0 {
+		if !h.allowDraft(c, pluginID, req.LinkID, mb) {
+			return
+		}
+	}
 	switch req.Action {
+	case "draft_get":
+		h.readDelegatedDraft(c, pluginID, mb, req)
 	case "list", "query", "cancel":
 		if req.Action == "list" {
 			req.Key = ""
@@ -53,7 +66,7 @@ func (h *PluginMailInternalHandler) SendQueue(c *gin.Context) {
 		if c.Writer.Status() == 200 && req.Action == "cancel" {
 			h.clearUploads(c, pluginID, mb, req)
 		}
-	case "stage", "submit":
+	case "stage", "submit", "draft_save":
 		// Only accept delivery responsibility where a scheduler can run.
 		// A disabled replica must not modify another instance's queue.
 		if !h.QueueEnabled {
@@ -79,7 +92,7 @@ func (h *PluginMailInternalHandler) SendQueue(c *gin.Context) {
 		if !ok {
 			return
 		}
-		if len(to)+len(cc)+len(bcc) == 0 {
+		if req.Action == "submit" && len(to)+len(cc)+len(bcc) == 0 {
 			authError(c, 400, "INVALID_PARAMS")
 			return
 		}
@@ -141,7 +154,10 @@ func (h *PluginMailInternalHandler) SendQueue(c *gin.Context) {
 			}
 			out.Attachments = append(out.Attachments, file)
 		}
-		h.enqueueDelegated(c, pluginID, req.LinkID, mb, req.Key, out)
+		if req.Action == "draft_save" {
+			req.DraftUID, req.DraftValidity = req.UID, req.UIDValidity
+		}
+		h.enqueueDelegated(c, pluginID, req.LinkID, mb, req.Key, out, req)
 		if c.Writer.Status() == 200 && len(req.Parts) > 0 {
 			h.clearUploads(c, pluginID, mb, req)
 		}

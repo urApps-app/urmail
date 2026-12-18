@@ -1008,3 +1008,31 @@ func (c *imapConn) FolderCounts(ctx context.Context, folder string) (uint32, uin
 		}
 	}
 }
+
+// MatchUIDs pins the folder generation for subsequent SELECTs on this connection.
+// A successful tagged STORE alone does not tell us whether any UID matched.
+func (c *imapConn) MatchUIDs(ctx context.Context, folder string, validity uint32, uids []uint32, action string) (bool, error) {
+	actual, err := c.FolderUIDValidity(ctx, folder)
+	if err != nil || actual != validity || validity == 0 || len(uids) == 0 {
+		return false, err
+	}
+	criteria := "UID " + formatUIDSet(uids)
+	switch action {
+	case "read":
+		criteria += " SEEN"
+	case "unread":
+		criteria += " UNSEEN"
+	case "star":
+		criteria += " FLAGGED"
+	case "unstar":
+		criteria += " UNFLAGGED"
+	}
+	found, err := c.uidSearch(ctx, criteria)
+	if err != nil {
+		return false, err
+	}
+	if action == "move" {
+		return len(found) == 0, nil
+	}
+	return len(found) == len(uids), nil
+}

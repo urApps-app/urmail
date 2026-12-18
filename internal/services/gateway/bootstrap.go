@@ -964,34 +964,17 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 		"gateway":     "ok",
 		"plugin_host": "ok",
 	}
-	status := map[string]any{
-		"queue_depth":           0,
-		"deferred_count":        0,
-		"last_backup_status":    "none",
-		"service_health":        serviceHealth,
-		"domains":               0,
-		"mailboxes":             0,
-		"aliases":               0,
-		"admins":                0,
-		"tg_bindings":           0,
-		"mailbox_storage_bytes": int64(0),
-		"mailbox_quota_bytes":   int64(0),
-		"outbox_pending":        0,
-		"outbox_failed":         0,
-		"delivery_24h": map[string]int{
-			"sent":     0,
-			"deferred": 0,
-			"bounced":  0,
-		},
-		"tls_certs": map[string]any{
-			"total":         0,
-			"expiring_soon": 0,
-			"error_count":   0,
-		},
-	}
-
 	now := time.Now().UTC()
-
+	sources := map[string]bool{
+		"queue": false, "host": false, "config": false,
+		"certificate_inventory": false, "certificates": false, "backups": false,
+		"alerts": false, "plugins": false, "domains": false,
+	}
+	status := map[string]any{
+		"service_health": serviceHealth, "sources": sources,
+		"observed_at": now.Format(time.RFC3339),
+		"queue":       map[string]any{"available": false},
+	}
 	// 1. Live host / queue / config / certificate observations from urmaild-agent (read-only, short timeout).
 	var agentCertItems []agentd.CertificateInventoryItem
 	if r.agentSocket != "" {
@@ -1023,6 +1006,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 					}
 				}
 			}
+			sources["queue"] = true
 			status["queue_depth"] = len(snap.Entries)
 			status["deferred_count"] = deferredCount
 			status["queue"] = map[string]any{
@@ -1082,6 +1066,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 						"used_percent":    pct,
 					})
 				}
+				sources["host"] = true
 				status["host"] = map[string]any{
 					"available":           true,
 					"compose_mode":        obs.ComposeMode,
@@ -1112,8 +1097,9 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 					cfgMap["applied_at"] = cfgSt.AppliedAt.UTC().Format(time.RFC3339)
 				}
 				if cfgSt.Error != "" {
-					cfgMap["error"] = cfgSt.Error
+					cfgMap["error"] = opsErrorReason(cfgSt.Error)
 				}
+				sources["config"] = true
 				status["config_status"] = cfgMap
 			}
 		}
@@ -1121,6 +1107,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 		// On-disk TLS certificate inventory (panel & mail certs managed by ACME/Caddy)
 		if certs, err := cli.CertificateInventory(agentCtx); err == nil {
 			agentReachable = true
+			sources["certificate_inventory"] = true
 			agentCertItems = certs
 		}
 
@@ -1132,46 +1119,66 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 	}
 
 	if r.pool == nil {
-		return status, nil
+		return nil, errors.New("ops database unavailable")
 	}
-
 	if err := r.pool.Ping(ctx); err != nil {
-		serviceHealth["database"] = "degraded"
+		return nil, err
 	}
 
-	// 2. Core platform resource counts & mailbox storage (bytes_used lives on public.mailboxes).
-	var domains, mailboxesActive, mailboxesTotal, aliases, admins, tgBindings, outboxPending, outboxFailed int
-	var storageBytes, quotaBytes int64
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.domains WHERE tenant_id = 1`).Scan(&domains)
-	_ = r.pool.QueryRow(ctx, `
-		SELECT
-			COALESCE(COUNT(*) FILTER (WHERE status = 'active'), 0),
-			COUNT(*),
-			COALESCE(SUM(bytes_used), 0),
-			COALESCE(SUM(quota_bytes), 0)
-		FROM public.mailboxes
-		WHERE tenant_id = 1 AND status <> 'deleted'
-	`).Scan(&mailboxesActive, &mailboxesTotal, &storageBytes, &quotaBytes)
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.mailbox_aliases WHERE tenant_id = 1 AND active = true`).Scan(&aliases)
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM public.users WHERE status = 'active'`).Scan(&admins)
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.plugin_account_links WHERE tenant_id = 1 AND plugin_id = 'telegram-bot' AND revoked_at IS NULL`).Scan(&tgBindings)
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.outbox_events WHERE status = 'pending'`).Scan(&outboxPending)
-	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM integration.outbox_events WHERE status = 'failed'`).Scan(&outboxFailed)
-
-	status["domains"] = domains
-	status["mailboxes"] = mailboxesActive
-	status["mailboxes_total"] = mailboxesTotal
-	status["aliases"] = aliases
-	status["admins"] = admins
-	status["tg_bindings"] = tgBindings
-	status["mailbox_storage_bytes"] = storageBytes
-	status["mailbox_quota_bytes"] = quotaBytes
-	status["outbox_pending"] = outboxPending
-	status["outbox_failed"] = outboxFailed
-	if outboxFailed > 0 || outboxPending > 0 {
-		serviceHealth["outbox"] = fmt.Sprintf("%d failed, %d pending", outboxFailed, outboxPending)
-	} else {
+	// The usage numerator and denominator must cover exactly the same mailboxes.
+	var active, total, unlimited, unknown, zero, over int
+	var used, limitedUsed, quota int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status='active'), count(*),
+		COALESCE(sum(bytes_used),0), COALESCE(sum(bytes_used) FILTER(WHERE quota_bytes>=0),0),
+		COALESCE(sum(quota_bytes) FILTER(WHERE quota_bytes>=0),0),
+		count(*) FILTER (WHERE quota_bytes=-1),
+		count(*) FILTER (WHERE usage_measured_at IS NULL OR usage_error IS NOT NULL OR usage_measured_at<now()-interval '10 minutes'),
+		count(*) FILTER (WHERE quota_bytes=0),
+		count(*) FILTER (WHERE quota_bytes>=0 AND bytes_used>quota_bytes)
+		FROM public.mailboxes WHERE tenant_id=1 AND status<>'deleted'
+		`).Scan(&active, &total, &used, &limitedUsed, &quota, &unlimited, &unknown, &zero, &over)
+	sources["mailboxes"] = err == nil
+	if err == nil {
+		status["mailboxes"] = active
+		status["mailboxes_total"] = total
+		status["mailbox_storage_bytes"] = used
+		status["mailbox_limited_bytes"] = limitedUsed
+		status["mailbox_quota_bytes"] = quota
+		status["mailbox_unlimited"] = unlimited
+		status["mailbox_zero_quota"] = zero
+		status["mailbox_usage_unknown"] = unknown
+		status["mailbox_over_quota"] = over
+	}
+	var domains, aliases, admins, bindings int
+	err = r.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM public.domains WHERE tenant_id=1),
+		(SELECT count(*) FROM public.mailbox_aliases WHERE tenant_id=1 AND active),
+		(SELECT count(*) FROM public.users WHERE status='active'),
+		(SELECT count(*) FROM integration.plugin_account_links WHERE tenant_id=1 AND plugin_id='telegram-bot' AND revoked_at IS NULL)`).Scan(&domains, &aliases, &admins, &bindings)
+	sources["resources"] = err == nil
+	if err == nil {
+		status["domains"] = domains
+		status["aliases"] = aliases
+		status["admins"] = admins
+		status["tg_bindings"] = bindings
+	}
+	var pending, failed, recent int
+	// The outbox has no failure timestamp. Label cohorts by event creation time.
+	err = r.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='pending'), count(*) FILTER (WHERE status='failed'),
+		count(*) FILTER (WHERE status='failed' AND created_at>=now()-interval '24 hours')
+		FROM integration.outbox_events WHERE status IN ('failed','pending')`).Scan(&pending, &failed, &recent)
+	sources["outbox"] = err == nil
+	if err == nil {
+		status["outbox_pending"] = pending
+		status["outbox_failed"] = failed
+		status["outbox_failed_created_24h"] = recent
 		serviceHealth["outbox"] = "ok"
+		if failed > 0 {
+			serviceHealth["outbox"] = "degraded"
+		}
+	} else {
+		serviceHealth["outbox"] = "unknown"
 	}
 
 	// 3. Per-domain breakdown (bounded to 20 domains).
@@ -1202,54 +1209,11 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 			}
 		}
 		rows.Close()
+		sources["domains"] = rows.Err() == nil
 		status["domain_list"] = domainList
 	}
 
-	// 4. 24h delivery telemetry (public.delivery_events, occurred_at).
-	var sent24, deferred24, bounced24 int
-	_ = r.pool.QueryRow(ctx, `
-		SELECT
-			COALESCE(COUNT(*) FILTER (WHERE status = 'sent'), 0),
-			COALESCE(COUNT(*) FILTER (WHERE status = 'deferred'), 0),
-			COALESCE(COUNT(*) FILTER (WHERE status IN ('bounced', 'expired')), 0)
-		FROM public.delivery_events
-		WHERE occurred_at >= now() - interval '24 hours'
-	`).Scan(&sent24, &deferred24, &bounced24)
-	status["delivery_24h"] = map[string]int{
-		"sent":     sent24,
-		"deferred": deferred24,
-		"bounced":  bounced24,
-	}
-	if _, hasQueue := status["queue"]; !hasQueue || status["queue"].(map[string]any)["available"] != true {
-		status["deferred_count"] = deferred24
-	}
-
-	if rows, err := r.pool.Query(ctx, `
-		SELECT status, COALESCE(recipient_domain, ''), COALESCE(dsn, ''), occurred_at
-		FROM public.delivery_events
-		WHERE occurred_at >= now() - interval '24 hours'
-		  AND status IN ('bounced', 'deferred', 'expired')
-		ORDER BY occurred_at DESC
-		LIMIT 5
-	`); err == nil {
-		recentErrors := make([]map[string]any, 0)
-		for rows.Next() {
-			var st, rcptDomain, dsn string
-			var occurredAt time.Time
-			if rows.Scan(&st, &rcptDomain, &dsn, &occurredAt) == nil {
-				recentErrors = append(recentErrors, map[string]any{
-					"status":           st,
-					"recipient_domain": rcptDomain,
-					"dsn":              dsn,
-					"occurred_at":      occurredAt.UTC().Format(time.RFC3339),
-				})
-			}
-		}
-		rows.Close()
-		if len(recentErrors) > 0 {
-			status["recent_delivery_errors"] = recentErrors
-		}
-	}
+	sources["delivery"] = r.readOpsDelivery(ctx, status)
 
 	// 5. Backup runs (public.backup_runs).
 	if rows, err := r.pool.Query(ctx, `
@@ -1281,7 +1245,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 					entry["finished_at"] = finishedAt.UTC().Format(time.RFC3339)
 				}
 				if errText != "" {
-					entry["error"] = errText
+					entry["error"] = opsErrorReason(errText)
 				}
 				recentBackups = append(recentBackups, entry)
 
@@ -1295,12 +1259,16 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 					status["last_backup_bytes"] = sizeBytes
 					status["last_backup_duration_ms"] = durationMS
 					if errText != "" {
-						status["last_backup_error"] = errText
+						status["last_backup_error"] = opsErrorReason(errText)
 					}
 				}
 			}
 		}
 		rows.Close()
+		sources["backups"] = rows.Err() == nil
+		if len(recentBackups) == 0 && sources["backups"] {
+			status["last_backup_status"] = "none"
+		}
 		if len(recentBackups) > 0 {
 			status["recent_backups"] = recentBackups
 		}
@@ -1330,6 +1298,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 			}
 		}
 		rows.Close()
+		sources["certificates"] = rows.Err() == nil
 	}
 	for _, ac := range agentCertItems {
 		key := strings.ToLower(ac.PrimaryDomain) + "|" + strings.ToLower(ac.Usage)
@@ -1345,6 +1314,9 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 	}
 	certList := make([]certRow, 0, len(certMap))
 	for _, cr := range certMap {
+		if cr.notAfter != nil && !cr.notAfter.After(now) {
+			cr.status = "expired"
+		}
 		certList = append(certList, cr)
 	}
 	slices.SortFunc(certList, func(a, b certRow) int {
@@ -1369,19 +1341,23 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 	var certExpiring, certErrors int
 	var nextExpiry *time.Time
 	certItemsOut := make([]map[string]any, 0, min(len(certList), 15))
-	expCutoff := now.Add(14 * 24 * time.Hour)
 	for _, cr := range certList {
+		if cr.notAfter != nil {
+			expired, soon := opsCertificateWindow(now, *cr.notAfter)
+			if expired {
+				cr.status = "expired"
+			} else if cr.status != "expired" {
+				if soon {
+					certExpiring++
+				}
+				if nextExpiry == nil || cr.notAfter.Before(*nextExpiry) {
+					tCopy := *cr.notAfter
+					nextExpiry = &tCopy
+				}
+			}
+		}
 		if cr.status == "error" || cr.status == "expired" {
 			certErrors++
-		}
-		if cr.notAfter != nil {
-			if cr.notAfter.Before(expCutoff) {
-				certExpiring++
-			}
-			if nextExpiry == nil || cr.notAfter.Before(*nextExpiry) {
-				tCopy := *cr.notAfter
-				nextExpiry = &tCopy
-			}
 		}
 		if len(certItemsOut) < 15 {
 			item := map[string]any{
@@ -1394,7 +1370,7 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 				item["not_after"] = cr.notAfter.UTC().Format(time.RFC3339)
 			}
 			if cr.lastError != "" {
-				item["last_error"] = cr.lastError
+				item["last_error"] = opsErrorReason(cr.lastError)
 			}
 			certItemsOut = append(certItemsOut, item)
 		}
@@ -1408,28 +1384,29 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 	if nextExpiry != nil {
 		tc["next_expiry_at"] = nextExpiry.UTC().Format(time.RFC3339)
 	}
-	status["tls_certs"] = tc
+	if sources["certificates"] || sources["certificate_inventory"] {
+		status["tls_certs"] = tc
+	}
 
 	// 7. Operational alerts (firing + recently resolved).
-	alerts, _ := r.ListAlerts(ctx, 10)
-	firingCount := 0
-	for _, a := range alerts {
-		if a["state"] == "firing" {
-			firingCount++
-		}
+	if alerts, firing, err := r.opsAlerts(ctx, 10); err == nil {
+		sources["alerts"] = true
+		status["alerts"] = map[string]any{"firing_count": firing, "items": alerts}
 	}
-	status["alerts"] = map[string]any{
-		"firing_count": firingCount,
-		"items":        alerts,
-	}
-
 	// 8. Readiness report & safe mode.
 	var rawReadiness string
 	if err := r.pool.QueryRow(ctx, `SELECT value FROM public.settings WHERE scope = 'platform' AND scope_id = 0 AND key = 'observability_readiness'`).Scan(&rawReadiness); err == nil && rawReadiness != "" {
 		var rep map[string]any
 		if json.Unmarshal([]byte(rawReadiness), &rep) == nil {
-			rep["evaluated"] = true
-			status["readiness"] = rep
+			readiness := map[string]any{"evaluated": true}
+			for _, key := range []string{"process_up", "mail_ready", "config_converged"} {
+				if v, ok := rep[key].(bool); ok {
+					readiness[key] = v
+				}
+			}
+			if len(readiness) > 1 {
+				status["readiness"] = readiness
+			}
 		}
 	}
 	if safeCheck := newPGSafeModeChecker(r.pool); safeCheck != nil {
@@ -1440,20 +1417,17 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 
 	// 9. Installed plugins summary.
 	if rows, err := r.pool.Query(ctx, `
-		SELECT id, version, enabled, approved_by_operator
+		SELECT id, version, enabled, approved_by_operator, count(*) OVER (), count(*) FILTER (WHERE enabled) OVER ()
 		FROM integration.plugins
 		ORDER BY enabled DESC, id ASC
 		LIMIT 30
 	`); err == nil {
 		pluginItems := make([]map[string]any, 0)
-		enabledCount := 0
+		var enabledCount, pluginTotal int
 		for rows.Next() {
 			var id, version string
 			var enabled, approved bool
-			if rows.Scan(&id, &version, &enabled, &approved) == nil {
-				if enabled {
-					enabledCount++
-				}
+			if rows.Scan(&id, &version, &enabled, &approved, &pluginTotal, &enabledCount) == nil {
 				pluginItems = append(pluginItems, map[string]any{
 					"id":       id,
 					"version":  version,
@@ -1463,8 +1437,9 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 			}
 		}
 		rows.Close()
+		sources["plugins"] = rows.Err() == nil
 		status["plugins"] = map[string]any{
-			"total":   len(pluginItems),
+			"total":   pluginTotal,
 			"enabled": enabledCount,
 			"items":   pluginItems,
 		}
@@ -1474,29 +1449,35 @@ func (r *pgPluginOpsReader) GetOpsStatus(ctx context.Context) (map[string]any, e
 }
 
 func (r *pgPluginOpsReader) ListAlerts(ctx context.Context, limit int) ([]map[string]any, error) {
+	items, _, err := r.opsAlerts(ctx, limit)
+	return items, err
+}
+
+func (r *pgPluginOpsReader) opsAlerts(ctx context.Context, limit int) ([]map[string]any, int, error) {
 	if r.pool == nil {
-		return []map[string]any{}, nil
+		return nil, 0, errors.New("ops database unavailable")
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT alert_key, kind, state, first_seen_at, last_seen_at, resolved_at
+		SELECT alert_key, kind, state, first_seen_at, last_seen_at, resolved_at, count(*) FILTER (WHERE state='firing') OVER ()
 		FROM public.operational_alerts
 		WHERE state = 'firing' OR resolved_at >= now() - interval '24 hours'
 		ORDER BY CASE WHEN state = 'firing' THEN 0 ELSE 1 END, last_seen_at DESC
 		LIMIT $1
 	`, limit)
 	if err != nil {
-		return []map[string]any{}, nil
+		return nil, 0, err
 	}
 	defer rows.Close()
+	var firing int
 	out := make([]map[string]any, 0)
 	for rows.Next() {
 		var alertKey, kind, state string
 		var firstSeen, lastSeen time.Time
 		var resolvedAt *time.Time
-		if rows.Scan(&alertKey, &kind, &state, &firstSeen, &lastSeen, &resolvedAt) == nil {
+		if rows.Scan(&alertKey, &kind, &state, &firstSeen, &lastSeen, &resolvedAt, &firing) == nil {
 			item := map[string]any{
 				"alert_key":     alertKey,
 				"kind":          kind,
@@ -1510,7 +1491,7 @@ func (r *pgPluginOpsReader) ListAlerts(ctx context.Context, limit int) ([]map[st
 			out = append(out, item)
 		}
 	}
-	return out, nil
+	return out, firing, rows.Err()
 }
 
 type pgPluginMailProxy struct {
@@ -1568,6 +1549,9 @@ func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string,
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if strings.HasSuffix(path, "/send-queue") {
+			return queueResponseError(resp.StatusCode, rawResp)
+		}
+		if resp.StatusCode == http.StatusConflict {
 			return queueError(resp.StatusCode)
 		}
 		return fmt.Errorf("plugin-mail %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(rawResp)))
@@ -1633,6 +1617,9 @@ func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64
 	if strings.TrimSpace(opts.LoadImages) != "" {
 		q.Set("load_images", strings.TrimSpace(opts.LoadImages))
 	}
+	if opts.UIDValidity != 0 {
+		q.Set("uid_validity", fmt.Sprint(opts.UIDValidity))
+	}
 	if strings.TrimSpace(opts.MarkSeen) != "" {
 		q.Set("mark_seen", strings.TrimSpace(opts.MarkSeen))
 	}
@@ -1650,16 +1637,18 @@ func (p *pgPluginMailProxy) GetMessage(ctx context.Context, mailboxID, uid int64
 	return res, nil
 }
 
-func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string) error {
+func (p *pgPluginMailProxy) ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string, validity uint32) error {
 	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/actions", mailboxID), map[string]any{
-		"folder":  folder,
-		"uids":    uids,
-		"actions": actions,
+		"uid_validity": validity,
+		"folder":       folder,
+		"uids":         uids,
+		"actions":      actions,
 	}, nil)
 }
 
-func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string) error {
+func (p *pgPluginMailProxy) MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string, validity uint32) error {
 	return p.doInternal(ctx, http.MethodPost, fmt.Sprintf("/mailboxes/%d/messages/%d/move", mailboxID, uid), map[string]any{
+		"uid_validity":  validity,
 		"folder":        folder,
 		"target_folder": targetFolder,
 	}, nil)
@@ -1669,8 +1658,11 @@ func (p *pgPluginMailProxy) CreateAttachmentLinks(_ context.Context, _ int64, _ 
 	return []PluginAttachmentLink{}, nil
 }
 
-func (p *pgPluginMailProxy) GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string) (PluginAttachmentData, error) {
+func (p *pgPluginMailProxy) GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string, validity uint32) (PluginAttachmentData, error) {
 	q := url.Values{}
+	if validity > 0 {
+		q.Set("uid_validity", fmt.Sprint(validity))
+	}
 	if strings.TrimSpace(folder) != "" {
 		q.Set("folder", strings.TrimSpace(folder))
 	}

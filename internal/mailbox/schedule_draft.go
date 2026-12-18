@@ -10,6 +10,15 @@ import (
 // OutgoingFromDraft FETCHes a draft UID and rebuilds an Outgoing suitable for
 // NetSubmitter (including attachment bytes). Bcc is preserved from draft headers.
 func OutgoingFromDraft(ctx context.Context, client Client, folder string, uid uint32) (Outgoing, error) {
+	out, err := EditableDraft(ctx, client, folder, uid)
+	if err == nil && len(out.To)+len(out.Cc)+len(out.Bcc) == 0 {
+		return Outgoing{}, fmt.Errorf("draft has no recipients")
+	}
+	return out, err
+}
+
+// EditableDraft reconstructs a draft, including unsent drafts with no recipients.
+func EditableDraft(ctx context.Context, client Client, folder string, uid uint32) (Outgoing, error) {
 	if client == nil || folder == "" || uid == 0 {
 		return Outgoing{}, fmt.Errorf("invalid draft reference")
 	}
@@ -40,6 +49,13 @@ func OutgoingFromDraft(ctx context.Context, client Client, folder string, uid ui
 	}
 	out.InReplyTo = msg.InReplyTo
 	out.References = msg.InReplyTo
+	if len(msg.References) > 0 {
+		ids := make([]string, 0, len(msg.References))
+		for _, id := range msg.References {
+			ids = append(ids, "<"+strings.Trim(id, "<>")+">")
+		}
+		out.References = strings.Join(ids, " ")
+	}
 	out.Attachments = parts
 	for _, meta := range msg.Attachments[len(parts):] {
 		filename, ct, data, aerr := client.GetAttachment(ctx, folder, uid, meta.PartID)
@@ -59,9 +75,6 @@ func OutgoingFromDraft(ctx context.Context, client Client, folder string, uid ui
 			ContentType: ct,
 			Content:     data,
 		})
-	}
-	if len(out.To)+len(out.Cc)+len(out.Bcc) == 0 {
-		return Outgoing{}, fmt.Errorf("draft has no recipients")
 	}
 	return out, nil
 }

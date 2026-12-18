@@ -28,18 +28,19 @@ import (
 // Clients may also list/open Drafts via /folders/{name_enc}/messages when known.
 
 type mailboxDraftRequest struct {
-	From        string                  `json:"from"`
-	InReplyTo   string                  `json:"in_reply_to"`
-	ReplySource *mailboxReplySource     `json:"reply_source"`
-	UID         uint32                  `json:"uid"` // prior draft to replace; 0 = new
-	UIDValidity uint32                  `json:"uid_validity"`
-	To          []string                `json:"to"`
-	Cc          []string                `json:"cc"`
-	Bcc         []string                `json:"bcc"`
-	Subject     string                  `json:"subject"`
-	Text        string                  `json:"text"`
-	HTML        string                  `json:"html"`
-	Attachments []mailboxSendAttachment `json:"attachments"`
+	delegatedOwner string
+	From           string                  `json:"from"`
+	InReplyTo      string                  `json:"in_reply_to"`
+	ReplySource    *mailboxReplySource     `json:"reply_source"`
+	UID            uint32                  `json:"uid"` // prior draft to replace; 0 = new
+	UIDValidity    uint32                  `json:"uid_validity"`
+	To             []string                `json:"to"`
+	Cc             []string                `json:"cc"`
+	Bcc            []string                `json:"bcc"`
+	Subject        string                  `json:"subject"`
+	Text           string                  `json:"text"`
+	HTML           string                  `json:"html"`
+	Attachments    []mailboxSendAttachment `json:"attachments"`
 }
 
 // SaveDraft APPENDs (and optionally replaces) a draft under mailbox auth.

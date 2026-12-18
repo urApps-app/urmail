@@ -107,6 +107,7 @@ type RunRequest struct {
 	Input      Input
 	RequestID  string
 	Regenerate bool
+	ReadOnly   bool
 }
 
 func (r RunRequest) identity() (key, op, hash string, err error) {
@@ -127,6 +128,13 @@ func (r RunRequest) identity() (key, op, hash string, err error) {
 	if r.Task == Summary && !r.Regenerate {
 		if r.Input.Instruction != "" {
 			return "", "", "", ErrInvalid
+		}
+		if lang := r.Input.TargetLanguage; lang != "" {
+			if lang != "zh-CN" && lang != "en" {
+				return "", "", "", ErrInvalid
+			}
+			localized := digest([]byte(key + "\x00" + lang))
+			return key, "summary-locale-" + localized, localized, nil
 		}
 		return key, "summary-" + key, key, nil
 	}
@@ -160,11 +168,12 @@ type Resolution struct {
 		Calls  int64 `json:"calls"`
 		Tokens int64 `json:"tokens"`
 	} `json:"legacy_company_budget,omitempty"`
-	Locality       string `json:"locality"`
-	Payer          string `json:"payer"`
-	ConfigRevision string `json:"config_revision"`
-	MaxTokens      int64  `json:"max_tokens"`
-	MaxCostMicros  int64  `json:"max_cost_micros"`
+	LocalizedSummary bool   `json:"localized_summary,omitempty"`
+	Locality         string `json:"locality"`
+	Payer            string `json:"payer"`
+	ConfigRevision   string `json:"config_revision"`
+	MaxTokens        int64  `json:"max_tokens"`
+	MaxCostMicros    int64  `json:"max_cost_micros"`
 	// A cost cap can only be enforced when a provider supplies a known bound.
 	CostKnown bool `json:"cost_known"`
 }

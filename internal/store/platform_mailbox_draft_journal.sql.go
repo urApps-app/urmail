@@ -143,6 +143,40 @@ func (q *Queries) PlatformDraftSuccessor(ctx context.Context, arg PlatformDraftS
 	return i, err
 }
 
+const platformOwnDelegatedDraft = `-- name: PlatformOwnDelegatedDraft :one
+SELECT EXISTS (
+    SELECT 1 FROM mailbox_jobs
+    WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='draft_save' AND status='done'
+      AND payload->>'delegated_owner'=$3::text
+      AND payload->'result'->>'folder'=$4::text
+      AND payload->'result'->>'uid'=$5::text
+      AND payload->'result'->>'uid_validity'=$6::text
+)::boolean AS owned
+`
+
+type PlatformOwnDelegatedDraftParams struct {
+	TenantID       int64  `json:"tenant_id"`
+	MailboxID      int64  `json:"mailbox_id"`
+	DelegatedOwner string `json:"delegated_owner"`
+	Folder         string `json:"folder"`
+	Uid            string `json:"uid"`
+	Validity       string `json:"validity"`
+}
+
+func (q *Queries) PlatformOwnDelegatedDraft(ctx context.Context, arg PlatformOwnDelegatedDraftParams) (bool, error) {
+	row := q.db.QueryRow(ctx, platformOwnDelegatedDraft,
+		arg.TenantID,
+		arg.MailboxID,
+		arg.DelegatedOwner,
+		arg.Folder,
+		arg.Uid,
+		arg.Validity,
+	)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
 const platformReleaseDraftSessionLock = `-- name: PlatformReleaseDraftSessionLock :one
 SELECT pg_advisory_unlock(hashtextextended($1::text||':'||$2::text||':'||$3::text||':'||$4::text||':'||$5::text, 974152))
 `

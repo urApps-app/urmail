@@ -645,6 +645,7 @@ type Querier interface {
 	PlatformOperationalStateCounts(ctx context.Context) ([]PlatformOperationalStateCountsRow, error)
 	// Platform administration queries (no tenant scope; platform role only).
 	PlatformOverview(ctx context.Context) (PlatformOverviewRow, error)
+	PlatformOwnDelegatedDraft(ctx context.Context, arg PlatformOwnDelegatedDraftParams) (bool, error)
 	PlatformPauseWebSchedule(ctx context.Context, arg PlatformPauseWebScheduleParams) (MailboxScheduledSends, error)
 	PlatformPrepareOnboardingTenant(ctx context.Context, id int64) error
 	PlatformProvisioningCertificateAllowed(ctx context.Context, fqdn string) (bool, error)

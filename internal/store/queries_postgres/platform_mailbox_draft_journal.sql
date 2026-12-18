@@ -29,3 +29,13 @@ AND payload->>'previous_validity'=sqlc.arg(previous_validity)::text
 AND COALESCE(NULLIF(payload->>'previous_folder',''), NULLIF(payload->'result'->>'folder',''), sqlc.arg(folder)::text)=sqlc.arg(folder)::text
 AND status IN ('uncertain','done')
 ORDER BY updated_at DESC, id DESC LIMIT 1;
+
+-- name: PlatformOwnDelegatedDraft :one
+SELECT EXISTS (
+    SELECT 1 FROM mailbox_jobs
+    WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='draft_save' AND status='done'
+      AND payload->>'delegated_owner'=sqlc.arg(delegated_owner)::text
+      AND payload->'result'->>'folder'=sqlc.arg(folder)::text
+      AND payload->'result'->>'uid'=sqlc.arg(uid)::text
+      AND payload->'result'->>'uid_validity'=sqlc.arg(validity)::text
+)::boolean AS owned;

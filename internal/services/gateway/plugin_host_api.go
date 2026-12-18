@@ -152,10 +152,11 @@ type PluginListMessagesOpts struct {
 
 // PluginGetMessageOpts configures GET /mailboxes/:id/messages/:uid.
 type PluginGetMessageOpts struct {
-	Folder     string
-	LoadImages string
-	MarkSeen   string
-	Theme      string
+	Folder      string
+	LoadImages  string
+	MarkSeen    string
+	UIDValidity uint32
+	Theme       string
 }
 
 // PluginMailListResult contains a paginated list of message summaries.
@@ -336,10 +337,10 @@ type PluginMailProxy interface {
 	ListFolders(ctx context.Context, mailboxID int64) ([]PluginMailFolder, error)
 	ListMessages(ctx context.Context, mailboxID int64, opts PluginListMessagesOpts) (PluginMailListResult, error)
 	GetMessage(ctx context.Context, mailboxID, uid int64, opts PluginGetMessageOpts) (PluginMailMessageDetail, error)
-	ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string) error
-	MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string) error
+	ApplyMessageActions(ctx context.Context, mailboxID int64, folder string, uids []int64, actions []string, validity uint32) error
+	MoveMessage(ctx context.Context, mailboxID, uid int64, folder, targetFolder string, validity uint32) error
 	CreateAttachmentLinks(ctx context.Context, mailboxID int64, req PluginAttachmentLinksRequest) ([]PluginAttachmentLink, error)
-	GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string) (PluginAttachmentData, error)
+	GetAttachment(ctx context.Context, mailboxID, uid int64, folder, partID string, validity uint32) (PluginAttachmentData, error)
 	GetMailboxPreferences(ctx context.Context, mailboxID int64) (map[string]any, error)
 	UpdateMailboxPreferences(ctx context.Context, mailboxID int64, patch map[string]any) (map[string]any, error)
 	ListContacts(ctx context.Context, mailboxID int64, q string, limit int) ([]map[string]any, error)
@@ -1030,11 +1031,16 @@ func (h *pluginHostHandler) getMessage(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
+	validity, ok := requestedGeneration(c)
+	if !ok {
+		return
+	}
 	opts := PluginGetMessageOpts{
-		Folder:     strings.TrimSpace(c.DefaultQuery("folder", "INBOX")),
-		LoadImages: strings.TrimSpace(c.Query("load_images")),
-		MarkSeen:   strings.TrimSpace(c.Query("mark_seen")),
-		Theme:      strings.TrimSpace(c.Query("theme")),
+		UIDValidity: validity,
+		Folder:      strings.TrimSpace(c.DefaultQuery("folder", "INBOX")),
+		LoadImages:  strings.TrimSpace(c.Query("load_images")),
+		MarkSeen:    "0",
+		Theme:       strings.TrimSpace(c.Query("theme")),
 	}
 	msg, err := h.deps.Mail.GetMessage(c.Request.Context(), mailboxID, uid, opts)
 	if err != nil {
@@ -1068,8 +1074,9 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Folder  string   `json:"folder"`
-		Actions []string `json:"actions" binding:"required,min=1"`
+		UIDValidity uint32   `json:"uid_validity"`
+		Folder      string   `json:"folder"`
+		Actions     []string `json:"actions" binding:"required,min=1"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
@@ -1086,7 +1093,7 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, []int64{uid}, req.Actions); err != nil {
+	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, []int64{uid}, req.Actions, req.UIDValidity); err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
@@ -1101,9 +1108,10 @@ func (h *pluginHostHandler) batchMessageActions(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Folder  string   `json:"folder"`
-		UIDs    []int64  `json:"uids" binding:"required,min=1"`
-		Actions []string `json:"actions" binding:"required,min=1"`
+		UIDValidity uint32   `json:"uid_validity"`
+		Folder      string   `json:"folder"`
+		UIDs        []int64  `json:"uids" binding:"required,min=1"`
+		Actions     []string `json:"actions" binding:"required,min=1"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
@@ -1120,7 +1128,7 @@ func (h *pluginHostHandler) batchMessageActions(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, req.UIDs, req.Actions); err != nil {
+	if err := h.deps.Mail.ApplyMessageActions(c.Request.Context(), mailboxID, req.Folder, req.UIDs, req.Actions, req.UIDValidity); err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
@@ -1140,6 +1148,7 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 		return
 	}
 	var req struct {
+		UIDValidity  uint32 `json:"uid_validity"`
 		Folder       string `json:"folder"`
 		TargetFolder string `json:"target_folder" binding:"required"`
 	}
@@ -1154,7 +1163,7 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	if err := h.deps.Mail.MoveMessage(c.Request.Context(), mailboxID, uid, req.Folder, req.TargetFolder); err != nil {
+	if err := h.deps.Mail.MoveMessage(c.Request.Context(), mailboxID, uid, req.Folder, req.TargetFolder, req.UIDValidity); err != nil {
 		writePluginStoreError(c, err)
 		return
 	}
@@ -1181,7 +1190,11 @@ func (h *pluginHostHandler) getAttachment(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "MAIL_PROXY_UNAVAILABLE", "Service Unavailable", "mail proxy unavailable"))
 		return
 	}
-	att, err := h.deps.Mail.GetAttachment(c.Request.Context(), mailboxID, uid, c.DefaultQuery("folder", "INBOX"), partID)
+	validity, ok := requestedGeneration(c)
+	if !ok {
+		return
+	}
+	att, err := h.deps.Mail.GetAttachment(c.Request.Context(), mailboxID, uid, c.DefaultQuery("folder", "INBOX"), partID, validity)
 	if err != nil {
 		writePluginStoreError(c, err)
 		return
@@ -1511,6 +1524,10 @@ func (h *pluginHostHandler) ackEvent(c *gin.Context) {
 }
 
 func writePluginStoreError(c *gin.Context, err error) {
+	if errors.Is(err, queueError(409)) {
+		problem.Write(c, problem.New(409, "MESSAGE_CHANGED", "Conflict", "refresh the mailbox"))
+		return
+	}
 	problem.Write(c, pluginStoreErrorProblem(err))
 }
 
@@ -1528,4 +1545,17 @@ func parseIntDefault(raw string, def int) int {
 		return def
 	}
 	return v
+}
+
+func requestedGeneration(c *gin.Context) (uint32, bool) {
+	raw, found := c.GetQuery("uid_validity")
+	if !found {
+		return 0, true
+	}
+	n, e := strconv.ParseUint(raw, 10, 32)
+	if e != nil || n == 0 {
+		problem.Write(c, problem.BadRequest("INVALID_UID_VALIDITY", "Bad Request", "invalid message generation"))
+		return 0, false
+	}
+	return uint32(n), true
 }

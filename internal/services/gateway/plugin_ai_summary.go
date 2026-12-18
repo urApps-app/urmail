@@ -67,6 +67,8 @@ func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
 
 func mapSummaryAIError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, queueError(http.StatusConflict)):
+		return http.StatusConflict, "MESSAGE_CHANGED", "refresh the mailbox"
 	case errors.Is(err, aitask.ErrConsent):
 		return http.StatusForbidden, "AI_CLOUD_CONSENT_REQUIRED", "cloud AI consent required"
 	case errors.Is(err, aitask.ErrDelegation):
@@ -191,7 +193,7 @@ func (s *mailSummaryService) SummarizeMessage(ctx context.Context, mailboxID, ui
 	if uid < 1 || uid > math.MaxUint32 {
 		return out, aitask.ErrInvalid
 	}
-	msg, err := s.mail.GetMessage(ctx, mailboxID, uid, PluginGetMessageOpts{Folder: req.Folder, MarkSeen: "0", LoadImages: "0"})
+	msg, err := s.mail.GetMessage(ctx, mailboxID, uid, PluginGetMessageOpts{Folder: req.Folder, UIDValidity: req.UIDValidity, MarkSeen: "0", LoadImages: "0"})
 	if err != nil {
 		return out, err
 	}
@@ -200,38 +202,39 @@ func (s *mailSummaryService) SummarizeMessage(ctx context.Context, mailboxID, ui
 	}
 	who := aitask.Owner{TenantID: msg.TenantID, MailboxID: mailboxID}
 	key := aitask.NativeMessage(msg.Folder, uint32(uid), msg.UIDValidity)
-	rows, err := s.tasks.Summaries(ctx, who, key)
-	if err != nil {
+	language := ""
+	switch strings.ToLower(strings.TrimSpace(req.Language)) {
+	case "zh", "zh-cn", "zh-hans":
+		language = "zh-CN"
+	case "en", "en-us", "en-gb":
+		language = "en"
+	case "":
+	default:
+		return out, aitask.ErrInvalid
+	}
+	body := msg.TextBody
+	if body == "" {
+		body = msg.HTMLBody
+	}
+	from := msg.From
+	if len(msg.FromAddresses) > 0 {
+		from = msg.FromAddresses[0].Email
+	}
+	input := aitask.Input{Body: body, Subject: msg.Subject, From: from, TargetLanguage: language}
+	// A read-only lookup does not need a second copy of the message. Preserve
+	// known outcomes even when a full body exceeds the provider input limits.
+	if req.ReadOnly || len(body) > 65536 || len(msg.Subject) > 1000 || len(from) > 1000 {
+		input = aitask.Input{TargetLanguage: language}
+	}
+	result, err := s.tasks.Run(ctx, aitask.RunRequest{Owner: who, Task: aitask.Summary, Message: &key, ReadOnly: req.ReadOnly, Input: input})
+	if err != nil && result.Status != "uncertain" {
 		return out, err
 	}
-	var raw json.RawMessage
-	for _, r := range rows {
-		if r.IsDefault {
-			out.OperationID = r.OperationID
-			out.Status = "completed"
-			raw = r.Result
-			break
-		}
+	if result.Status == "released" {
+		return out, aitask.ErrProvider
 	}
-	if len(raw) == 0 {
-		if req.ReadOnly {
-			return out, aitask.ErrReadOnly
-		}
-		body := msg.TextBody
-		if body == "" {
-			body = msg.HTMLBody
-		}
-		from := msg.From
-		if len(msg.FromAddresses) > 0 {
-			from = msg.FromAddresses[0].Email
-		}
-		result, err := s.tasks.Run(ctx, aitask.RunRequest{Owner: who, Task: aitask.Summary, Message: &key, Input: aitask.Input{Body: body, Subject: msg.Subject, From: from}})
-		if err != nil && result.Status != "uncertain" {
-			return out, err
-		}
-		out.Status, out.OperationID = result.Status, result.OperationID
-		raw = result.Result
-	}
+	out.Status, out.OperationID = result.Status, result.OperationID
+	raw := result.Result
 	if len(raw) > 0 {
 		var data struct {
 			Bullets  []string `json:"bullets"`
@@ -241,6 +244,9 @@ func (s *mailSummaryService) SummarizeMessage(ctx context.Context, mailboxID, ui
 			return out, aitask.ErrProvider
 		}
 		out.Language = data.Language
+		if language != "" {
+			out.Language = language
+		}
 		out.Summary = strings.Join(data.Bullets, "\n")
 		if req.MaxWords > 0 {
 			words := strings.Fields(out.Summary)

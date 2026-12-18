@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -195,7 +196,7 @@ func inspect(ctx context.Context, q *store.Queries, r RunRequest, key, opID, has
 			if msg.Suppressed {
 				return msg, nil, ErrReadOnly
 			}
-			if msg.DefaultOperation != "" {
+			if msg.DefaultOperation != "" && r.Input.TargetLanguage == "" {
 				data, e := q.AIGetResult(ctx, store.AIGetResultParams{TenantID: r.Owner.TenantID, MailboxID: r.Owner.MailboxID, OperationID: msg.DefaultOperation})
 				return msg, &Outcome{OperationID: msg.DefaultOperation, Status: "completed", Result: json.RawMessage(data)}, e
 			}
@@ -246,6 +247,9 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 		}
 		return *existing, nil
 	}
+	if r.ReadOnly {
+		return Outcome{}, ErrReadOnly
+	}
 	if err = validateInput(r.Task, r.Input); err != nil {
 		return Outcome{}, err
 	}
@@ -257,7 +261,7 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	if !res.valid() {
+	if !res.valid() || (r.Task == Summary && r.Input.TargetLanguage != "" && !res.LocalizedSummary) {
 		return Outcome{}, ErrProvider
 	}
 	var execution string
@@ -449,7 +453,9 @@ func (s *Service) finish(ctx context.Context, who Owner, id, execution string, r
 			if msg.Purged || (op.TaskType == Summary && msg.Suppressed && op.Generation != msg.Generation) {
 				return nil
 			}
-			if op.ResultKind == "default" && op.Generation == msg.Generation {
+			// A localized variant shares deletion, authorization and quota with the
+			// source message but never replaces a member-selected webmail default.
+			if op.ResultKind == "default" && !strings.HasPrefix(op.OperationID, "summary-locale-") && op.Generation == msg.Generation {
 				_, e = q.AIChangeMessage(ctx, store.AIChangeMessageParams{TenantID: who.TenantID, MailboxID: who.MailboxID, MessageKey: op.MessageKey, DefaultOperation: id})
 				if e != nil {
 					return e

@@ -260,3 +260,54 @@ func TestDraftReplacementReportsPendingCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMatchUIDsChecksGenerationAndAction(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, suffix, result string
+		generation                   uint32
+		want                         bool
+	}{
+		{"present", "", "", " 9 11", 42, true},
+		{"missing", "", "", " 9", 42, false},
+		{"stale", "", "", "", 43, false},
+		{"seen", "read", " SEEN", " 9 11", 42, true},
+		{"unseen", "unread", " UNSEEN", " 9", 42, false},
+		{"star", "star", " FLAGGED", " 9 11", 42, true},
+		{"unstar", "unstar", " UNFLAGGED", "", 42, false},
+		{"moved", "move", "", "", 42, true},
+		{"partial", "move", "", " 9", 42, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer server.Close()
+			c := &imapConn{conn: client, r: bufio.NewReader(client), timeout: 2 * time.Second}
+			defer client.Close()
+			go func() {
+				defer server.Close()
+				r := bufio.NewReader(server)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				tag, _, _ := strings.Cut(line, " ")
+				_, _ = fmt.Fprintf(server, "* OK [UIDVALIDITY %d] identity\r\n%s OK selected\r\n", tc.generation, tag)
+				if tc.generation != 42 {
+					return
+				}
+				line, err = r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				tag, query, _ := strings.Cut(line, " ")
+				if query != "UID SEARCH UID 9,11"+tc.suffix+"\r\n" {
+					return
+				}
+				_, _ = fmt.Fprintf(server, "* SEARCH%s\r\n%s OK searched\r\n", tc.result, tag)
+			}()
+			got, err := c.MatchUIDs(t.Context(), "INBOX", 42, []uint32{9, 11}, tc.action)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}

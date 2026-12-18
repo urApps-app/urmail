@@ -54,6 +54,47 @@ const telegramPolicySchema = {
 };
 
 describe("JsonSchemaForm", () => {
+  it("previews Telegram personal IDs only for the upgraded schema and respects explicit revocation", () => {
+    const list = { type: "array", items: { type: "integer" } };
+    const original = {
+      ops_chat_ids: [5131924767, -100123456],
+      admin_chat_ids: [888],
+    };
+    const onChange = vi.fn();
+    const renderConfig = (
+      value: Record<string, unknown>,
+      upgraded: boolean,
+    ) => (
+      <JsonSchemaForm
+        i18nPrefix="plugin.telegram-bot.config"
+        schema={{
+          properties: {
+            ops_chat_ids: { ...list, title: "Groups" },
+            ...(upgraded
+              ? { ops_user_ids: { ...list, title: "Operators" } }
+              : {}),
+          },
+        }}
+        value={value}
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(renderConfig(original, false));
+    expect(screen.queryByLabelText("Operators")).toBeNull();
+    rerender(renderConfig(original, true));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText("Operators"), { key: "Backspace" });
+    expect(onChange).toHaveBeenCalledWith({
+      ops_user_ids: [],
+      ops_chat_ids: [-100123456],
+      admin_chat_ids: [888],
+    });
+    rerender(renderConfig({ ...original, ops_user_ids: [] }, true));
+    fireEvent.keyDown(screen.getByLabelText("Operators"), { key: "Backspace" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(original.ops_chat_ids).toEqual([5131924767, -100123456]);
+  });
+
   it("parses integer and string arrays and nested object fields without stringifying", () => {
     let latest: Record<string, unknown> = {};
 

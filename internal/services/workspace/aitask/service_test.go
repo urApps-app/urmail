@@ -172,6 +172,34 @@ func TestTaskLifecyclePG(t *testing.T) {
 	if rec.Status != "completed" || p.calls.Load() != 3 {
 		t.Fatal(rec)
 	}
+	// Localized summaries are distinct from the mailbox default and from each other.
+	must(s.SetBudget(ctx, who, Budget{Calls: 20, Tokens: 200, CostMicros: 100}))
+	localized := RunRequest{Owner: who, Task: Summary, Message: &msg, Input: Input{Body: "fixture", TargetLanguage: "en"}, ReadOnly: true}
+	if _, e := s.Run(ctx, localized); !errors.Is(e, ErrReadOnly) {
+		t.Fatalf("read-only miss: %v", e)
+	}
+	localized.ReadOnly = false
+	if _, e := s.Run(ctx, localized); !errors.Is(e, ErrProvider) || p.calls.Load() != 3 {
+		t.Fatal("a legacy provider must not populate the language cache", e)
+	}
+	p.res.LocalizedSummary = true
+	en, e := s.Run(ctx, localized)
+	must(e)
+	localized.Input.TargetLanguage = "zh-CN"
+	zh, e := s.Run(ctx, localized)
+	must(e)
+	localized.ReadOnly = true
+	zhAgain, e := s.Run(ctx, localized)
+	must(e)
+	if zhAgain.OperationID != zh.OperationID || en.OperationID == zh.OperationID || p.calls.Load() != 5 {
+		t.Fatal("locale cache mismatch")
+	}
+	localized.Input.TargetLanguage = ""
+	original, e := s.Run(ctx, localized)
+	must(e)
+	if original.OperationID != lost.OperationID {
+		t.Fatal("localized result replaced default")
+	}
 	// An external client can expunge the source without calling the web API.
 	lookupFailed := errors.New("IMAP unavailable")
 	if e := s.VerifyNativeMailbox(ctx, who, func(context.Context, string, uint32, uint32) (bool, error) { return false, lookupFailed }); !errors.Is(e, lookupFailed) {
