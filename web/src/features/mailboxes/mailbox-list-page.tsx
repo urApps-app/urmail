@@ -496,6 +496,7 @@ export function MailboxListPage() {
               size="sm"
               variant="outline"
               className="h-8 text-xs console-press"
+              data-console-focus={`mailbox-password-${m.id}`}
               onClick={() => {
                 setResetTarget(m);
                 setNewPassword("");
@@ -507,6 +508,7 @@ export function MailboxListPage() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
+                  data-console-focus={`mailbox-actions-${m.id}`}
                   size="sm"
                   variant="ghost"
                   className="h-8 w-8 p-0 console-press"

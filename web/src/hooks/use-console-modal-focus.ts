@@ -2,6 +2,68 @@ import { useEffect, useRef } from "react";
 
 type Trigger = { element: HTMLElement; location: string };
 let recent: Trigger | undefined;
+let stopWatching: (() => void) | undefined;
+
+// The list can refresh after the closing animation. Watch only while focus
+// belongs to the restored action, never across a new interaction or route.
+function restoreTrigger(trigger: Trigger) {
+  if (
+    trigger.location !== window.location.href ||
+    document.activeElement !== document.body
+  )
+    return;
+  const { element } = trigger;
+  const parent = element.closest('[role="dialog"], [role="alertdialog"]');
+  if (
+    [
+      ...document.querySelectorAll(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+      ),
+    ].some((dialog) => dialog !== parent && !dialog.contains(element))
+  )
+    return;
+
+  const key = element.dataset.consoleFocus;
+  const target = element.isConnected
+    ? element
+    : key
+      ? [
+          ...document.querySelectorAll<HTMLElement>(
+            "main [data-console-focus]",
+          ),
+        ].find((el) => el.dataset.consoleFocus === key)
+      : element.id
+        ? document.getElementById(element.id)
+        : null;
+  if (!target || target.matches(":disabled")) {
+    const heading = document.querySelector<HTMLElement>("main h1,main h2");
+    if (heading) {
+      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading.focus();
+    }
+    return;
+  }
+
+  target.focus({ preventScroll: true });
+  const main = target.closest("main");
+  if (!main || document.activeElement !== target) return;
+  stopWatching?.();
+  const observer = new MutationObserver(() => {
+    if (target.isConnected) return;
+    stop();
+    restoreTrigger({ element: target, location: trigger.location });
+  });
+  function stop() {
+    observer.disconnect();
+    document.removeEventListener("focusin", stop, true);
+    document.removeEventListener("pointerdown", stop, true);
+    stopWatching = undefined;
+  }
+  stopWatching = stop;
+  document.addEventListener("focusin", stop, true);
+  document.addEventListener("pointerdown", stop, true);
+  observer.observe(main, { childList: true, subtree: true });
+}
 
 // WebKit does not focus pointer-activated buttons. Capture the actual opener,
 // including the persistent owner of a transient menu item.
@@ -29,6 +91,7 @@ export function useConsoleTriggers() {
     const events = ["click", "keydown", "pointerdown"];
     events.forEach((name) => document.addEventListener(name, capture, true));
     return () => {
+      stopWatching?.();
       recent = undefined;
       events.forEach((name) =>
         document.removeEventListener(name, capture, true),
@@ -60,41 +123,7 @@ export function useConsoleModalFocus(props: {
       props.onCloseAutoFocus?.(event);
       const trigger = opener.current;
       if (event.defaultPrevented || !trigger) return;
-      queueMicrotask(() => {
-        if (
-          trigger.location !== window.location.href ||
-          document.activeElement !== document.body
-        )
-          return;
-        const parent = trigger.element.closest(
-          '[role="dialog"], [role="alertdialog"]',
-        );
-        if (
-          [
-            ...document.querySelectorAll(
-              '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
-            ),
-          ].some(
-            (dialog) => dialog !== parent && !dialog.contains(trigger.element),
-          )
-        )
-          return;
-        const target = trigger.element.isConnected
-          ? trigger.element
-          : trigger.element.id
-            ? document.getElementById(trigger.element.id)
-            : null;
-        if (target && !target.matches(":disabled")) {
-          target.focus({ preventScroll: true });
-        } else {
-          const heading =
-            document.querySelector<HTMLElement>("main h1,main h2");
-          if (heading) {
-            if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
-            heading.focus();
-          }
-        }
-      });
+      queueMicrotask(() => restoreTrigger(trigger));
     },
   };
 }
