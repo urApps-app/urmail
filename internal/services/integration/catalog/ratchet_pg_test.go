@@ -98,7 +98,7 @@ func nilIfEmpty(s string) any {
 // keeps protecting the URL after DeleteSource + AddSource (full service flow).
 func TestPGStoreRatchetThroughService(t *testing.T) {
 	ctx := context.Background()
-	dsn, _ := openRatchetPG(t, ratchetMigration)
+	dsn, _ := openRatchetPG(t, 293)
 	platform, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)

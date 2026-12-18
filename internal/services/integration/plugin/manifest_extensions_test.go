@@ -346,11 +346,18 @@ func TestOfficialManifestsStillPass(t *testing.T) {
 			contracts.CurrentCoreContracts("2.13.0"),
 			contracts.CurrentContracts("2.13.0", contracts.ExtensionSnapshot{}),
 		}
-		if name == "urmail-mcp" {
+		switch name {
+		case "telegram-bot":
+			cores[0] = contracts.CurrentCoreContracts("2.14.1")
+			cores[1] = contracts.CurrentContracts("2.14.1", contracts.ExtensionSnapshot{})
+			if evaluateManifestCompat(contracts.CurrentCoreContracts("2.14.0"), m).Compatible {
+				t.Fatal("Telegram requires the summary consent and localization API")
+			}
+		case "urmail-mcp":
 			if evaluateManifestCompat(contracts.CurrentCoreContracts("2.12.0"), m).Compatible {
 				t.Fatal("date-aware MCP requires the task date API")
 			}
-		} else {
+		default:
 			cores = append(cores, contracts.CurrentCoreContracts("2.12.0"))
 		}
 		if name == "urmail-ai" {

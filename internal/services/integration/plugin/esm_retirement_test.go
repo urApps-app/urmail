@@ -82,8 +82,8 @@ func TestESMAuthorizationRetirementRoundTripPG(t *testing.T) {
 			t.Fatalf("%s: inherited or revoked grants reactivated=%d %v", rel, count, err)
 		}
 	}
-	// Current plugin reads include owner_mailbox_id, introduced in 0273.
-	testdb.MigrateTo(t, dsn, 273)
+	// Current plugin reads include catalog_source_id, introduced in 0293.
+	testdb.MigrateTo(t, dsn, 293)
 	assertSchema := func(value any) {
 		t.Helper()
 		raw, err := json.Marshal(value)

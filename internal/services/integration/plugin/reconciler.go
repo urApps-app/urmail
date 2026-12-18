@@ -375,14 +375,36 @@ func (s *Service) autoUpgradeOne(ctx context.Context, core contracts.CoreContrac
 	if !p.AutoUpdate || p.Status != StatusDisabledIncompatible || !p.WasEnabledBeforeIncompat {
 		return nil
 	}
-	archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, p, core)
-	if fetchErr != nil {
-		return fetchErr
+	var archiveBytes []byte
+	var opts InstallPackageOptions
+	var found bool
+	var newVersion string
+	if verified, ok := hooks.(interface {
+		FindVerifiedUpdate(context.Context, PluginRecord, contracts.CoreContracts) ([]byte, InstallPackageOptions, bool, error)
+	}); ok {
+		archiveBytes, opts, found, err = verified.FindVerifiedUpdate(ctx, p, core)
+		if err != nil || !found {
+			return err
+		}
+		if opts.CatalogTarget == nil || !opts.CatalogTarget.Automatic || opts.CatalogTarget.ID != id {
+			return ErrCatalogTargetChanged
+		}
+		newVersion = opts.CatalogTarget.Version
+	} else {
+		archiveBytes, newVersion, found, err = auHooks.FindAndFetchCompatibleUpdate(ctx, p, core)
+		if err != nil || !found {
+			return err
+		}
+		pkg, parseErr := UnpackArchive(archiveBytes)
+		if parseErr != nil {
+			return parseErr
+		}
+		if pkg.Manifest.ID != id || pkg.Manifest.Version != newVersion {
+			return ErrCatalogTargetChanged
+		}
+		opts.RejectDowngrade = true
 	}
-	if !found || len(archiveBytes) == 0 {
-		return nil
-	}
-	if _, err := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{AllowUnsigned: false}, core); err != nil {
+	if _, err := s.installPackageWithCore(ctx, archiveBytes, opts, core); err != nil {
 		return err
 	}
 	updated, err := s.store.GetPlugin(ctx, p.ID)
@@ -417,6 +439,24 @@ func (s *Service) autoUpgradeOne(ctx context.Context, core contracts.CoreContrac
 	return nil
 }
 
+// RestorePluginOptions pins approval to a reviewed package, including staged upgrades.
+type RestorePluginOptions struct {
+	ExpectedVersion, ExpectedDigest                         string
+	ApproveExpanded                                         bool
+	ApprovedScopes, ApprovedHosts, ApprovedHostCapabilities []string
+}
+
+// RestorePluginWithOptions approves only the exact reviewed package.
+func (s *Service) RestorePluginWithOptions(ctx context.Context, pluginID string, opts RestorePluginOptions) (PluginRecord, error) {
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged
+	}
+	if opts.ExpectedVersion == "" || opts.ExpectedDigest == "" {
+		return PluginRecord{}, ErrCatalogTargetChanged
+	}
+	return s.restorePluginReviewed(ctx, pluginID, "", opts, s.CoreContractsCtx(ctx))
+}
+
 // RestorePlugin restores a plugin from disabled_incompatible, ready_to_restore, or
 // pending_reapproval after verifying compatibility and permission approval.
 func (s *Service) RestorePlugin(ctx context.Context, pluginID string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string) (PluginRecord, error) {
@@ -434,6 +474,11 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 // 必须恰为 pinVersion，否则拒绝。声明式批准用它把「管理员核对过摘要的那一版」与「实际被批准启用的那一版」
 // 钉在一起：核对摘要与激活之间如果有人暂存了另一个版本，批准不会落到未经核对的版本上。
 func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string, core contracts.CoreContracts) (PluginRecord, error) {
+	return s.restorePluginReviewed(ctx, pluginID, pinVersion, RestorePluginOptions{ApproveExpanded: approveExpanded, ApprovedScopes: approvedScopes, ApprovedHosts: approvedHosts, ApprovedHostCapabilities: approvedHostCaps}, core)
+}
+
+func (s *Service) restorePluginReviewed(ctx context.Context, pluginID, pinVersion string, opts RestorePluginOptions, core contracts.CoreContracts) (PluginRecord, error) {
+	approveExpanded, approvedScopes, approvedHosts, approvedHostCaps := opts.ApproveExpanded, opts.ApprovedScopes, opts.ApprovedHosts, opts.ApprovedHostCapabilities
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
@@ -455,6 +500,7 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 		return PluginRecord{}, err
 	}
 
+	targetDigest := p.ImageDigest
 	targetManifest := p.Manifest
 	stagedVersion := p.stagedVersionOf()
 	hasStagedVersion := stagedVersion != ""
@@ -475,9 +521,13 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 		if err := s.ensurePublisherNotRevoked(ctx, vs, stagedPkg.Publisher); err != nil {
 			return PluginRecord{}, err
 		}
+		targetDigest = stagedPkg.Digest
 		targetManifest = stagedPkg.Manifest
 	}
 
+	if opts.ExpectedVersion != "" && (targetManifest.Version != opts.ExpectedVersion || targetDigest != opts.ExpectedDigest) {
+		return PluginRecord{}, ErrCatalogTargetChanged
+	}
 	report := evaluateManifestCompat(core, targetManifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
@@ -497,7 +547,7 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 
 	var effScopes []string
 	switch {
-	case len(approvedScopes) > 0:
+	case len(approvedScopes) > 0 || opts.ExpectedVersion != "":
 		effScopes = intersectStringSlice(allDeclaredScopes, approvedScopes)
 	case approveExpanded:
 		effScopes = slices.Clone(allDeclaredScopes)
@@ -507,7 +557,7 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 
 	var effHosts []string
 	switch {
-	case len(approvedHosts) > 0:
+	case len(approvedHosts) > 0 || opts.ExpectedVersion != "":
 		if containsString(targetManifest.AllowedHosts, "*") {
 			effHosts = filterValidHostPatterns(approvedHosts)
 		} else {
@@ -521,7 +571,7 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 
 	declaredHostCaps := slices.Clone(targetManifest.HostCapabilities)
 	var effHostCaps []string
-	if len(approvedHostCaps) > 0 {
+	if len(approvedHostCaps) > 0 || opts.ExpectedVersion != "" {
 		effHostCaps = intersectStringSlice(declaredHostCaps, approvedHostCaps)
 	} else {
 		effHostCaps = slices.Clone(declaredHostCaps)
@@ -566,6 +616,7 @@ func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion 
 		SyncSubscriptionsAndHooks: true,
 		ActivateStagedVersion:     stagedVersion,
 		ExpectedActiveVersion:     p.ActiveVersion,
+		ExpectedVersion:           opts.ExpectedVersion, ExpectedDigest: opts.ExpectedDigest,
 	})
 	if err != nil {
 		return PluginRecord{}, err

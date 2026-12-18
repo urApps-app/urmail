@@ -109,6 +109,7 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	// been recorded. An empty approved list is only trusted as "approved zero hooks"
 	// when this is true.
 	HookApprovalRecorded       bool                           `json:"-"`
+	CatalogSourceID            int64                          `json:"catalog_source_id,omitempty"`
 	ImageDigest                string                         `json:"image_digest"`
 	Manifest                   Manifest                       `json:"manifest"`
 	Publisher                  string                         `json:"publisher,omitempty"`
@@ -158,32 +159,29 @@ type HookStageSafeModeRecord struct {
 	AckedAt   *time.Time      `json:"acked_at,omitempty"`
 }
 
-// UpgradePreflightItem describes compatibility impact on a single installed plugin or theme for a target core version.
+// UpgradePreflightItem describes compatibility impact on a single installed plugin for a target core version.
 type UpgradePreflightItem struct {
 	Kind             string                        `json:"kind,omitempty"`
 	PluginID         string                        `json:"plugin_id,omitempty"`
-	ThemeID          string                        `json:"theme_id,omitempty"`
 	Version          string                        `json:"version"`
 	CurrentStatus    string                        `json:"current_status"`
 	Report           contracts.CompatibilityReport `json:"report"`
 	AvailableVersion string                        `json:"available_version,omitempty"`
 }
 
-// UpgradePreflightReport summarizes plugin and theme compatibility for a planned core upgrade.
+// UpgradePreflightReport summarizes application compatibility for a planned core upgrade.
 type UpgradePreflightReport struct {
 	TargetVersion string `json:"target_version"`
 	// EvaluationBasis 标注评估口径（EvaluationBasisBuiltinLowerBound / EvaluationBasisWithSnapshot）。
-	EvaluationBasis       string                 `json:"evaluation_basis,omitempty"`
-	Compatible            []UpgradePreflightItem `json:"compatible,omitempty"`
-	WillDisable           []UpgradePreflightItem `json:"will_disable,omitempty"`
-	AvailableUpdates      []UpgradePreflightItem `json:"available_updates,omitempty"`
-	ThemeCompatible       []UpgradePreflightItem `json:"theme_compatible,omitempty"`
-	ThemeWillDisable      []UpgradePreflightItem `json:"theme_will_disable,omitempty"`
-	ThemeAvailableUpdates []UpgradePreflightItem `json:"theme_available_updates,omitempty"`
+	EvaluationBasis  string                 `json:"evaluation_basis,omitempty"`
+	Compatible       []UpgradePreflightItem `json:"compatible,omitempty"`
+	WillDisable      []UpgradePreflightItem `json:"will_disable,omitempty"`
+	AvailableUpdates []UpgradePreflightItem `json:"available_updates,omitempty"`
 }
 
 // InstallPackageOptions controls compatibility enforcement during package installation.
 type InstallPackageOptions struct {
+	CatalogTarget        *CatalogTarget
 	AllowUnsigned        bool
 	ForceInstallDisabled bool
 	InstallSource        string
@@ -197,21 +195,22 @@ type InstallPackageOptions struct {
 
 // CompatStateUpdate holds v3 compatibility state fields persisted on integration.plugins.
 type CompatStateUpdate struct {
-	Status                    string
-	Enabled                   bool
-	ApprovedByOperator        *bool
-	IncompatibleReason        *contracts.CompatibilityReport
-	CheckedCoreVersion        string
-	WasEnabledBeforeIncompat  bool
-	ApprovedScopes            []string
-	ApprovedHosts             []string
-	ApprovedHostCapabilities  []string
-	ApprovedHooks             []HookManifest
-	ApprovedBackendHooks      []BackendHookManifest
-	UpdateApprovedPermissions bool
-	SyncSubscriptionsAndHooks bool
-	ActivateStagedVersion     string
-	ExpectedActiveVersion     string
+	ExpectedVersion, ExpectedDigest string
+	Status                          string
+	Enabled                         bool
+	ApprovedByOperator              *bool
+	IncompatibleReason              *contracts.CompatibilityReport
+	CheckedCoreVersion              string
+	WasEnabledBeforeIncompat        bool
+	ApprovedScopes                  []string
+	ApprovedHosts                   []string
+	ApprovedHostCapabilities        []string
+	ApprovedHooks                   []HookManifest
+	ApprovedBackendHooks            []BackendHookManifest
+	UpdateApprovedPermissions       bool
+	SyncSubscriptionsAndHooks       bool
+	ActivateStagedVersion           string
+	ExpectedActiveVersion           string
 }
 
 // CompatStore is an optional Store extension for v3 compatibility, hook stage safe mode,
@@ -234,18 +233,19 @@ type CompatStore interface {
 
 // PackageRecord represents a row in integration.plugin_packages.
 type PackageRecord struct {
-	ID             int64     `json:"id"`
-	PluginID       string    `json:"plugin_id"`
-	Version        string    `json:"version"`
-	Digest         string    `json:"digest"`
-	PackageBytes   []byte    `json:"-"`
-	Signature      string    `json:"signature"`
-	Publisher      string    `json:"publisher"`
-	Manifest       Manifest  `json:"manifest"`
-	InstalledAt    time.Time `json:"installed_at"`
-	InstallSource  string    `json:"install_source,omitempty"`
-	StagedOnly     bool      `json:"-"`
-	AllowOverwrite bool      `json:"-"`
+	CatalogTarget  *CatalogTarget `json:"-"`
+	ID             int64          `json:"id"`
+	PluginID       string         `json:"plugin_id"`
+	Version        string         `json:"version"`
+	Digest         string         `json:"digest"`
+	PackageBytes   []byte         `json:"-"`
+	Signature      string         `json:"signature"`
+	Publisher      string         `json:"publisher"`
+	Manifest       Manifest       `json:"manifest"`
+	InstalledAt    time.Time      `json:"installed_at"`
+	InstallSource  string         `json:"install_source,omitempty"`
+	StagedOnly     bool           `json:"-"`
+	AllowOverwrite bool           `json:"-"`
 	// ClaimLegacyOwner lets SavePackage assign the package publisher to an installed
 	// plugin whose stored publisher is empty (legacy row). Only the service sets it, and
 	// only after the package signature was verified against a trusted publisher key.
@@ -440,8 +440,8 @@ type V2Store interface {
 	RespondApprovalChallenge(ctx context.Context, pluginID, externalSubject, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error)
 }
 
-// PluginScopedLinkStore enforces plugin_id ownership on account link and bind token mutations.
-type PluginScopedLinkStore interface { //nolint:revive // exported interface name preserved for store implementations
+// ScopedLinkStore enforces plugin_id ownership on account link and bind token mutations.
+type ScopedLinkStore interface {
 	UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64, preferences json.RawMessage, isActiveSelection *bool) (AccountLinkRecord, error)
 	RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64, pluginID string, linkID int64) error
 	CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error
@@ -455,10 +455,12 @@ type ApprovalAwareEnableStore interface {
 
 // EnablePluginOptions configures explicit operator approvals when enabling a plugin.
 type EnablePluginOptions struct {
-	ApprovedScopes           []string
-	ApprovedHosts            []string
-	ApprovedHostCapabilities []string
-	ApprovedHooks            []HookManifest
+	VisibilityVersion               string
+	ExpectedVersion, ExpectedDigest string
+	ApprovedScopes                  []string
+	ApprovedHosts                   []string
+	ApprovedHostCapabilities        []string
+	ApprovedHooks                   []HookManifest
 	// ApprovedBackendHooks lists the backend (filter/action) hooks the operator
 	// approves. nil keeps the previously approved set (or all declared hooks on the
 	// first approval); an empty non-nil slice approves none.
@@ -968,6 +970,14 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 	if prevErr != nil && !errors.Is(prevErr, ErrPluginNotFound) {
 		return PackageRecord{}, prevErr
 	}
+	if opts.CatalogTarget != nil {
+		if opts.AllowUnsigned || opts.AllowOverwrite || opts.ForceInstallDisabled {
+			return PackageRecord{}, ErrCatalogTargetChanged
+		}
+		if err := opts.CatalogTarget.validate(prev, hasPrev, pkg.Manifest, archiveBytes); err != nil {
+			return PackageRecord{}, err
+		}
+	}
 	if opts.RejectDowngrade && hasPrev {
 		existingVer := strings.TrimSpace(prev.ActiveVersion)
 		if existingVer == "" {
@@ -1019,6 +1029,7 @@ func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core c
 	}
 
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
+		CatalogTarget:  opts.CatalogTarget,
 		PluginID:       pkg.Manifest.ID,
 		Version:        pkg.Manifest.Version,
 		Digest:         pkg.Digest,
@@ -1273,10 +1284,12 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		return PluginRecord{}, err
 	}
 
+	if (opts.ExpectedVersion != "" || opts.ExpectedDigest != "") && (p.Version != opts.ExpectedVersion || p.ImageDigest != opts.ExpectedDigest) {
+		return PluginRecord{}, ErrCatalogTargetChanged
+	}
 	if err := s.ensurePublisherNotRevoked(ctx, vs, p.Publisher); err != nil {
 		return PluginRecord{}, err
 	}
-
 	// mcp.server@1 为全局单例契约：同一时刻最多允许 1 个已启用的提供方。
 	if p.Manifest.UsesMCPServer() {
 		existing, lerr := s.store.ListPlugins(ctx)
@@ -1311,13 +1324,13 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.DelegatedScopes...)
 
 	effectiveRequestedScopes := opts.ApprovedScopes
-	if len(effectiveRequestedScopes) == 0 && p.ApprovedByOperator && len(p.ApprovedScopes) > 0 {
+	if effectiveRequestedScopes == nil && p.ApprovedByOperator && len(p.ApprovedScopes) > 0 {
 		effectiveRequestedScopes = p.ApprovedScopes
 	}
 	scopes := intersectStringSlice(allDeclaredScopes, effectiveRequestedScopes)
 
 	effectiveRequestedHosts := opts.ApprovedHosts
-	if len(effectiveRequestedHosts) == 0 && p.ApprovedByOperator && len(p.ApprovedHosts) > 0 {
+	if effectiveRequestedHosts == nil && p.ApprovedByOperator && len(p.ApprovedHosts) > 0 {
 		effectiveRequestedHosts = p.ApprovedHosts
 	}
 	var hosts []string
@@ -1356,7 +1369,9 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 	}
 
 	var enabledRec PluginRecord
-	if aw, ok := vs.(ApprovalAwareEnableStore); ok {
+	if pg, ok := vs.(*PGStore); ok {
+		enabledRec, err = pg.setPluginEnabledPinned(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, effBackendHooks, clientID, opts.ExpectedVersion, opts.ExpectedDigest, opts.VisibilityVersion)
+	} else if aw, ok := vs.(ApprovalAwareEnableStore); ok {
 		enabledRec, err = aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, effBackendHooks, clientID)
 	} else {
 		enabledRec, err = vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
@@ -1756,7 +1771,7 @@ func (s *Service) UpdateAccountLinkForPlugin(ctx context.Context, tenantID int64
 			return AccountLinkRecord{}, err
 		}
 	}
-	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+	if scoped, ok := vs.(ScopedLinkStore); ok {
 		return scoped.UpdateAccountLinkForPlugin(ctx, tenantID, pluginID, linkID, preferences, isActiveSelection)
 	}
 	return vs.UpdateAccountLink(ctx, tenantID, linkID, preferences, isActiveSelection)
@@ -1786,7 +1801,7 @@ func (s *Service) RevokeAccountLinkForPlugin(ctx context.Context, tenantID int64
 	if strings.TrimSpace(pluginID) == "" {
 		return ErrAccountLinkNotFound
 	}
-	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+	if scoped, ok := vs.(ScopedLinkStore); ok {
 		return scoped.RevokeAccountLinkForPlugin(ctx, tenantID, pluginID, linkID)
 	}
 	return vs.RevokeAccountLink(ctx, tenantID, linkID)
@@ -1862,7 +1877,7 @@ func (s *Service) CancelBindTokenForPlugin(ctx context.Context, tenantID int64, 
 	if strings.TrimSpace(pluginID) == "" {
 		return ErrBindTokenInvalid
 	}
-	if scoped, ok := vs.(PluginScopedLinkStore); ok {
+	if scoped, ok := vs.(ScopedLinkStore); ok {
 		return scoped.CancelBindTokenForPlugin(ctx, tenantID, pluginID, tokenHash)
 	}
 	return vs.CancelBindToken(ctx, tenantID, tokenHash)

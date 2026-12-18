@@ -134,7 +134,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 }
 
 // SyncAndAutoUpdate syncs all enabled catalog sources and applies eligible same-major,
-// zero-permission-expansion auto-updates for plugins and themes with AutoUpdate enabled.
+// zero-permission-expansion auto-updates for applications with AutoUpdate enabled.
 func (s *Scheduler) SyncAndAutoUpdate(ctx context.Context) error {
 	if s == nil || s.Catalog == nil {
 		return nil
@@ -158,126 +158,33 @@ func (s *Scheduler) SyncAndAutoUpdate(ctx context.Context) error {
 		}
 	}
 
-	installed, pluginSnaps, err := s.collectAutoUpdateCandidates(ctx)
-	if err != nil {
-		return err
-	}
-	if len(installed) == 0 {
+	if s.Plugins == nil {
 		return nil
 	}
-
-	// EX-29：Catalog 调度属于服务端评估，叠加已安装应用声明的快照（Plugins 为 nil 时降级为仅内建）。
-	core := s.Plugins.ContractsFor(ctx, s.normalizedCoreVersion())
-	bundledDir := strings.TrimSpace(s.BundledDir)
-	if bundledDir == "" {
-		bundledDir = DefaultBundledDir
-	}
-	updates, err := s.Catalog.AvailableUpdates(ctx, installed, core, bundledDir)
+	plugins, err := s.Plugins.ListPlugins(ctx)
 	if err != nil {
 		return err
 	}
-
-	for _, upd := range updates {
-		if !isSafeAutoUpdateVersion(upd.CurrentVersion, upd.Release.Version) {
+	core := s.Plugins.ContractsFor(ctx, s.normalizedCoreVersion())
+	for _, pl := range plugins {
+		data, opts, found, err := s.Catalog.VerifiedAutomaticUpdate(ctx, s.Plugins, pl, core)
+		if err != nil {
+			logger.Warn("catalog auto-update verification failed", zap.String("plugin_id", pl.ID), zap.Error(err))
 			continue
 		}
-		if upd.Kind == KindPlugin {
-			if s.Plugins == nil {
-				continue
-			}
-			approvedSnap, ok := pluginSnaps[upd.ID]
-			if !ok {
-				continue
-			}
-			diff := upd.PermissionDiff
-			if diff == nil {
-				d := contracts.ComputePermissionDiff(approvedSnap, upd.Release.PermissionSnapshot())
-				diff = &d
-			}
-			if diff.HasExpansion() {
-				logger.Info("skipping plugin auto-update due to permission expansion",
-					zap.String("plugin_id", upd.ID),
-					zap.String("current_version", upd.CurrentVersion),
-					zap.String("candidate_version", upd.Release.Version),
-				)
-				continue
-			}
-			s.applyPluginAutoUpdate(ctx, upd, logger)
+		if !found {
+			continue
+		}
+		pkg, err := s.Plugins.InstallPackageWithOptions(ctx, data, opts)
+		if err != nil {
+			logger.Warn("failed to install plugin auto-update", zap.String("plugin_id", pl.ID), zap.Error(err))
+			continue
+		}
+		if s.Auditor != nil {
+			s.Auditor.LogPluginAction(ctx, 0, 1, "plugin_auto_update", pkg.PluginID, pkg.Digest, "system:catalog-scheduler", pkg.Version)
 		}
 	}
 	return nil
-}
-
-func (s *Scheduler) collectAutoUpdateCandidates(ctx context.Context) ([]InstalledSummary, map[string]contracts.PermissionSnapshot, error) {
-	var installed []InstalledSummary
-	pluginSnaps := make(map[string]contracts.PermissionSnapshot)
-
-	if s.Plugins != nil {
-		plugins, err := s.Plugins.ListPlugins(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, pl := range plugins {
-			if !pl.AutoUpdate {
-				continue
-			}
-			ver := strings.TrimSpace(pl.ActiveVersion)
-			if ver == "" {
-				ver = strings.TrimSpace(pl.Version)
-			}
-			snap := plugin.ApprovedPermissionSnapshot(pl)
-			pluginSnaps[pl.ID] = snap
-			installed = append(installed, InstalledSummary{
-				ID:           pl.ID,
-				Kind:         KindPlugin,
-				Version:      ver,
-				Incompatible: pl.Status == plugin.StatusDisabledIncompatible,
-				Permissions:  &snap,
-			})
-		}
-	}
-
-	return installed, pluginSnaps, nil
-}
-
-func (s *Scheduler) applyPluginAutoUpdate(ctx context.Context, upd AvailableUpdate, logger *zap.Logger) {
-	archiveBytes, err := s.Catalog.DownloadRelease(ctx, upd.Release)
-	if err != nil {
-		logger.Warn("failed to download plugin auto-update",
-			zap.String("plugin_id", upd.ID),
-			zap.String("version", upd.Release.Version),
-			zap.Error(err),
-		)
-		return
-	}
-	pkg, err := s.Plugins.InstallPackageWithOptions(ctx, archiveBytes, plugin.InstallPackageOptions{
-		AllowUnsigned:   false,
-		InstallSource:   "catalog",
-		RejectDowngrade: true,
-	})
-	if err != nil {
-		logger.Warn("failed to install plugin auto-update",
-			zap.String("plugin_id", upd.ID),
-			zap.String("version", upd.Release.Version),
-			zap.Error(err),
-		)
-		return
-	}
-	if s.Auditor != nil {
-		s.Auditor.LogPluginAction(ctx, 0, 1, "plugin_auto_update", pkg.PluginID, pkg.Digest, "system:catalog-scheduler", pkg.Version)
-	}
-}
-
-func isSafeAutoUpdateVersion(currentVer, candidateVer string) bool {
-	curSV, err := contracts.ParseSemVer(currentVer)
-	if err != nil {
-		return false
-	}
-	candSV, err := contracts.ParseSemVer(candidateVer)
-	if err != nil {
-		return false
-	}
-	return contracts.CompareSemVer(candSV, curSV) > 0 && candSV.Major == curSV.Major
 }
 
 func (s *Scheduler) normalizedCoreVersion() string {

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -41,25 +42,29 @@ var (
 
 // SourceRecord represents a row in integration.catalog_sources.
 type SourceRecord struct {
-	ID           int64           `json:"id"`
-	Name         string          `json:"name"`
-	IndexURL     string          `json:"index_url"`
-	Publisher    string          `json:"publisher"`
-	PublicKeyB64 string          `json:"public_key_b64"`
-	Enabled      bool            `json:"enabled"`
-	CachedIndex  json.RawMessage `json:"cached_index,omitempty"`
-	LastSyncedAt *time.Time      `json:"last_synced_at,omitempty"`
-	LastError    string          `json:"last_error,omitempty"`
-	CreatedAt    time.Time       `json:"created_at"`
+	IndexSignature string          `json:"-"`
+	ID             int64           `json:"id"`
+	Name           string          `json:"name"`
+	IndexURL       string          `json:"index_url"`
+	Publisher      string          `json:"publisher"`
+	PublicKeyB64   string          `json:"public_key_b64"`
+	Enabled        bool            `json:"enabled"`
+	CachedIndex    json.RawMessage `json:"cached_index,omitempty"`
+	LastSyncedAt   *time.Time      `json:"last_synced_at,omitempty"`
+	LastError      string          `json:"last_error,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 // InstalledSummary describes an installed plugin or theme for update resolution.
 type InstalledSummary struct {
-	ID           string                        `json:"id"`
-	Kind         string                        `json:"kind"`
-	Version      string                        `json:"version"`
-	Incompatible bool                          `json:"incompatible"`
-	Permissions  *contracts.PermissionSnapshot `json:"permissions,omitempty"`
+	SourceID      int64                         `json:"source_id,omitempty"`
+	Publisher     string                        `json:"publisher,omitempty"`
+	InstallSource string                        `json:"-"`
+	ID            string                        `json:"id"`
+	Kind          string                        `json:"kind"`
+	Version       string                        `json:"version"`
+	Incompatible  bool                          `json:"incompatible"`
+	Permissions   *contracts.PermissionSnapshot `json:"permissions,omitempty"`
 }
 
 // Update actions reported in AvailableUpdate.Action, telling the caller how a
@@ -74,6 +79,9 @@ const (
 
 // AvailableUpdate describes a compatible update found in a catalog source or bundled dir.
 type AvailableUpdate struct {
+	Publisher      string                    `json:"publisher"`
+	SourceID       int64                     `json:"source_id,omitempty"`
+	Automatic      *ReleaseEntry             `json:"automatic,omitempty"`
 	ID             string                    `json:"id"`
 	Kind           string                    `json:"kind"`
 	CurrentVersion string                    `json:"current_version"`
@@ -105,7 +113,8 @@ type Service struct {
 	logger            *zap.Logger
 	clock             func() time.Time
 	// mem is the process-local ratchet used when the Store is not a RatchetStore.
-	mem memRatchets
+	mem      memRatchets
+	acceptMu sync.Mutex
 }
 
 // SetPublisherRevocationChecker configures an optional checker used by SyncSource
@@ -198,8 +207,9 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 		}
 	}
 
-	sigURL := src.IndexURL + ".sig"
-	rawIndex, err := s.fetchBounded(ctx, src.IndexURL, maxIndexBytes)
+	url := distributionURL(src)
+	sigURL := url + ".sig"
+	rawIndex, err := s.fetchBounded(ctx, url, maxIndexBytes)
 	if err != nil {
 		return recordErr(fmt.Errorf("%w: index: %w", ErrFetchFailed, err))
 	}
@@ -216,10 +226,10 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 		// parameter so both files are fetched fresh together.
 		if errors.Is(err, ErrInvalidSignature) {
 			cb := fmt.Sprintf("%d", s.now().UnixNano())
-			retryIdx, idxErr := s.fetchBounded(ctx, appendCacheBust(src.IndexURL, cb), maxIndexBytes)
+			retryIdx, idxErr := s.fetchBounded(ctx, appendCacheBust(url, cb), maxIndexBytes)
 			retrySig, sigErr := s.fetchBounded(ctx, appendCacheBust(sigURL, cb), maxSigBytes)
 			if idxErr == nil && sigErr == nil && VerifyIndex(retryIdx, string(retrySig), src.PublicKeyB64) == nil {
-				rawIndex = retryIdx
+				rawIndex, rawSig = retryIdx, retrySig
 				err = nil
 			}
 		}
@@ -233,22 +243,8 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 		return recordErr(fmt.Errorf("catalog: decode index: %w", err))
 	}
 
-	// The signature is verified; now enforce anti-rollback / expiry / digest requirements
-	// BEFORE the index replaces the cached copy. The highest-seen sequence is kept in a
-	// dedicated ratchet (see RatchetStore), independent of the cached copy and of the
-	// source row.
-	if err := s.validateSyncedIndex(ctx, src, &idx, rawIndex); err != nil {
+	if err := s.acceptSnapshot(ctx, src, &idx, rawIndex, strings.TrimSpace(string(rawSig))); err != nil {
 		return recordErr(err)
-	}
-	// Raise the persisted ratchet BEFORE caching: if caching fails afterwards the
-	// ratchet is still at least as high as anything that was accepted.
-	if err := s.recordAcceptedIndex(ctx, src, &idx, rawIndex); err != nil {
-		return recordErr(err)
-	}
-
-	now := s.now()
-	if err := s.store.UpdateSourceSync(ctx, id, rawIndex, &now, ""); err != nil {
-		return nil, err
 	}
 	return &idx, nil
 }
@@ -301,16 +297,14 @@ func (s *Service) AvailableUpdates(
 		if !src.Enabled || len(bytes.TrimSpace(src.CachedIndex)) == 0 {
 			continue
 		}
-		var idx Index
-		if err := json.Unmarshal(src.CachedIndex, &idx); err != nil {
-			continue
-		}
-		if !s.cachedIndexUsable(src, &idx) {
+		idx, err := s.VerifiedIndex(ctx, src)
+		if err != nil {
 			continue
 		}
 		named = append(named, namedIndex{
 			sourceName: src.Name,
-			index:      &idx,
+			index:      idx,
+			source:     src,
 		})
 	}
 
@@ -329,34 +323,9 @@ func (s *Service) AvailableUpdates(
 
 	var updates []AvailableUpdate
 	for _, inst := range installed {
-		kind := inst.Kind
-		if kind == "" {
-			kind = KindPlugin
+		if upd := selectUpdate(named, inst, core); upd != nil {
+			updates = append(updates, *upd)
 		}
-		best, srcName := findBestCompatibleUpdateWithSource(named, kind, inst.ID, inst.Version, inst.Incompatible, core)
-		if best == nil {
-			continue
-		}
-		var permDiff *contracts.PermissionDiff
-		if inst.Permissions != nil {
-			d := contracts.ComputePermissionDiff(*inst.Permissions, best.PermissionSnapshot())
-			permDiff = &d
-		}
-		action := UpdateActionUpgrade
-		if curVer, curErr := contracts.ParseSemVer(inst.Version); curErr == nil {
-			if relVer, relErr := contracts.ParseSemVer(best.Version); relErr == nil && contracts.CompareSemVer(relVer, curVer) < 0 {
-				action = UpdateActionCompatDowngrade
-			}
-		}
-		updates = append(updates, AvailableUpdate{
-			ID:             inst.ID,
-			Kind:           kind,
-			CurrentVersion: inst.Version,
-			Action:         action,
-			Release:        *best,
-			SourceName:     srcName,
-			PermissionDiff: permDiff,
-		})
 	}
 	return updates, nil
 }

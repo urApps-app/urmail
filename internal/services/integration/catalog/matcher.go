@@ -7,6 +7,7 @@ import (
 )
 
 type namedIndex struct {
+	source     SourceRecord
 	sourceName string
 	index      *Index
 }
@@ -93,7 +94,7 @@ func findBestCompatibleUpdateWithSource(
 
 // IsReleaseCompatible reports whether a catalog release satisfies the given core contracts.
 func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContracts) bool {
-	if kind != "" && kind != KindPlugin {
+	if !rel.Available() || kind != "" && kind != KindPlugin {
 		return false
 	}
 	var compat CatalogCompatibility

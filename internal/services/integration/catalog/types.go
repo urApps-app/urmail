@@ -1,4 +1,4 @@
-// Package catalog implements signed plugin and theme catalog index parsing,
+// Package catalog implements signed application catalog index parsing,
 // Ed25519 signature verification, local bundled directory scanning, SemVer
 // compatibility matching, and catalog source synchronization.
 package catalog
@@ -53,32 +53,41 @@ type CatalogI18nConfig struct { //nolint:revive // exported name matches catalog
 
 // CatalogItem describes a plugin or theme entry in a catalog index.
 type CatalogItem struct { //nolint:revive // exported name required by catalog contract
-	ID          string                   `json:"id"`
-	Name        string                   `json:"name"`
-	Kind        string                   `json:"kind"`
-	Publisher   string                   `json:"publisher"`
-	Description string                   `json:"description,omitempty"`
-	I18n        map[string]LocalizedMeta `json:"i18n,omitempty"`
-	I18nConfig  *CatalogI18nConfig       `json:"-"`
-	Releases    []ReleaseEntry           `json:"releases,omitempty"`
+	SourceRepo    string                   `json:"source_repo,omitempty"`
+	Category      string                   `json:"category,omitempty"`
+	Icon          string                   `json:"icon,omitempty"`
+	SourceVersion string                   `json:"source_version,omitempty"`
+	ID            string                   `json:"id"`
+	Name          string                   `json:"name"`
+	Kind          string                   `json:"kind"`
+	Publisher     string                   `json:"publisher"`
+	Description   string                   `json:"description,omitempty"`
+	I18n          map[string]LocalizedMeta `json:"i18n,omitempty"`
+	I18nConfig    *CatalogI18nConfig       `json:"-"`
+	Releases      []ReleaseEntry           `json:"releases,omitempty"`
 }
 
 // UnmarshalJSON decodes a CatalogItem, supporting both locale->LocalizedMeta maps and
 // v4/v2 {"textdomain": "...", "locales_dir": "..."} i18n objects (or mixed fields).
 func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 	type alias struct {
-		ID          string          `json:"id"`
-		Name        string          `json:"name"`
-		Kind        string          `json:"kind"`
-		Publisher   string          `json:"publisher"`
-		Description string          `json:"description,omitempty"`
-		I18n        json.RawMessage `json:"i18n,omitempty"`
-		Releases    []ReleaseEntry  `json:"releases,omitempty"`
+		SourceRepo    string          `json:"source_repo,omitempty"`
+		Category      string          `json:"category,omitempty"`
+		Icon          string          `json:"icon,omitempty"`
+		SourceVersion string          `json:"source_version,omitempty"`
+		ID            string          `json:"id"`
+		Name          string          `json:"name"`
+		Kind          string          `json:"kind"`
+		Publisher     string          `json:"publisher"`
+		Description   string          `json:"description,omitempty"`
+		I18n          json.RawMessage `json:"i18n,omitempty"`
+		Releases      []ReleaseEntry  `json:"releases,omitempty"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
+	c.SourceRepo, c.Category, c.Icon, c.SourceVersion = a.SourceRepo, a.Category, a.Icon, a.SourceVersion
 	c.ID = a.ID
 	c.Name = a.Name
 	c.Kind = a.Kind
@@ -130,8 +139,28 @@ func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ReleaseNote describes the changes and any required operator action.
+type ReleaseNote struct {
+	Summary      string `json:"summary"`
+	UpgradeSteps string `json:"upgrade_steps"`
+}
+
+// Available excludes withdrawn, quarantined, revoked and unknown states.
+// V1 and local packages have no status. V2 always requires one.
+func (r ReleaseEntry) Available() bool {
+	return r.Status == "" || (r.Status == "available" && r.Snapshot != nil && r.ManifestSchema == contracts.AppPlatformManifestVersion)
+}
+
 // ReleaseEntry describes a single versioned release of a catalog item.
 type ReleaseEntry struct {
+	Snapshot             *contracts.PermissionSnapshot `json:"permission_snapshot,omitempty"`
+	Status               string                        `json:"status,omitempty"`
+	StatusReason         string                        `json:"status_reason,omitempty"`
+	ReplacementVersion   string                        `json:"replacement_version,omitempty"`
+	RegisteredAt         *time.Time                    `json:"registered_at,omitempty"`
+	RequiresManualAction bool                          `json:"requires_manual_action,omitempty"`
+	ReleaseNotes         map[string]ReleaseNote        `json:"release_notes,omitempty"`
+
 	Version          string                      `json:"version"`
 	ManifestSchema   int                         `json:"manifest_schema,omitempty"`
 	Digest           string                      `json:"digest"`
@@ -154,6 +183,9 @@ type ReleaseEntry struct {
 // PermissionSnapshot returns the security-sensitive permissions declared by this release
 // for upgrade permission diffing.
 func (r ReleaseEntry) PermissionSnapshot() contracts.PermissionSnapshot {
+	if r.Snapshot != nil {
+		return *r.Snapshot
+	}
 	return contracts.PermissionSnapshot{
 		Scopes:           slices.Clone(r.Scopes),
 		DelegatedScopes:  slices.Clone(r.DelegatedScopes),

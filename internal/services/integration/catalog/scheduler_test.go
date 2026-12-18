@@ -416,6 +416,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 			ActiveVersion:      "1.0.0",
 			Publisher:          publisher,
 			ApprovedByOperator: true,
+			CatalogSourceID:    1,
 			Enabled:            true,
 			ApprovedScopes:     []string{"mail:read"},
 			AutoUpdate:         tc.autoUpdate,

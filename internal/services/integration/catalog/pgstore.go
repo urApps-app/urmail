@@ -29,7 +29,7 @@ func (s *PGStore) checkPool() error {
 	return nil
 }
 
-const sourceSelectColumns = `id, name, index_url, publisher, public_key_b64, enabled, cached_index, last_synced_at, last_error, created_at`
+const sourceSelectColumns = `id, name, index_url, publisher, public_key_b64, enabled, COALESCE(signed_index, convert_to(cached_index::text, 'UTF8')), COALESCE(index_signature, ''), last_synced_at, last_error, created_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -46,6 +46,7 @@ func scanSourceRecord(row rowScanner) (SourceRecord, error) {
 		&rec.PublicKeyB64,
 		&rec.Enabled,
 		&cached,
+		&rec.IndexSignature,
 		&rec.LastSyncedAt,
 		&rec.LastError,
 		&rec.CreatedAt,

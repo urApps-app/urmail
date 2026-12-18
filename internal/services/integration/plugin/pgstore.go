@@ -85,7 +85,7 @@ const pluginSelectColumns = `id,
 		        CASE WHEN COALESCE(active_version, '') <> '' AND COALESCE(version, '') <> active_version
 		             THEN version ELSE '' END,
 		        COALESCE(hook_approval_recorded, false),
-		        COALESCE(owner_mailbox_id, 0)`
+		        COALESCE(owner_mailbox_id, 0),COALESCE(catalog_source_id,0)`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -144,6 +144,7 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.StagedVersion,
 		&rec.HookApprovalRecorded,
 		&rec.OwnerMailboxID,
+		&rec.CatalogSourceID,
 	); err != nil {
 		return PluginRecord{ID: rec.ID}, err
 	}
@@ -434,6 +435,9 @@ func CheckCLIUpgradeTx(ctx context.Context, tx pgx.Tx, next Manifest, digest str
 		return false, nil
 	}
 	if err != nil {
+		return false, err
+	}
+	if err := allowCatalogActivation(ctx, tx, next.ID, next.Version, true); err != nil {
 		return false, err
 	}
 	if allowUnsigned || prev.Publisher == "" || prev.Publisher != next.Publisher {
@@ -851,6 +855,25 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		return PackageRecord{}, fmt.Errorf("plugin: lock plugin id: %w", err)
 	}
 
+	if pkg.CatalogTarget != nil {
+		if err := checkVisibility(ctx, tx, pkg.PluginID, pkg.CatalogTarget.VisibilityVersion); err != nil {
+			return PackageRecord{}, err
+		}
+
+		if err := pkg.CatalogTarget.lockSource(ctx, tx); err != nil {
+			return PackageRecord{}, err
+		}
+		prev, e := scanPluginRecord(tx.QueryRow(ctx, `SELECT `+pluginSelectColumns+` FROM integration.plugins WHERE id=$1 FOR UPDATE`, pkg.PluginID))
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return PackageRecord{}, e
+		}
+		if err := pkg.CatalogTarget.validate(prev, e == nil, pkg.Manifest, pkg.PackageBytes); err != nil {
+			return PackageRecord{}, err
+		}
+		if e == nil {
+			pkg.InstallSource = prev.InstallSource
+		}
+	}
 	// Ownership guard: an installed plugin id can only be upgraded by the publisher that
 	// owns it. There is deliberately no transfer path; the single exception is a legacy
 	// row without a recorded publisher, which a signature-verified publisher may claim
@@ -879,6 +902,11 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		}
 	case !errors.Is(ownerErr, pgx.ErrNoRows):
 		return PackageRecord{}, ownerErr
+	}
+	if pluginExists {
+		if err := allowCatalogActivation(ctx, tx, pkg.PluginID, pkg.Version, true); err != nil {
+			return PackageRecord{}, err
+		}
 	}
 	if !pluginExists {
 		// A fresh install of the id: packages stored for it by a different publisher
@@ -1061,6 +1089,11 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		}
 	}
 
+	if target := pkg.CatalogTarget; target != nil && target.SourceID != 0 {
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugins SET catalog_source_id=$2, auto_update=CASE WHEN $3 THEN false ELSE auto_update END WHERE id=$1`, pkg.PluginID, target.SourceID, target.Restore); err != nil {
+			return PackageRecord{}, err
+		}
+	}
 	if err := notifyPluginChanged(ctx, tx, pkg.PluginID); err != nil {
 		return PackageRecord{}, err
 	}
@@ -1163,6 +1196,9 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 		return PluginRecord{}, err
 	}
 
+	if err := allowCatalogActivation(ctx, tx, pluginID, targetVersion, true); err != nil {
+		return PluginRecord{}, err
+	}
 	var pkgDigest, pkgPublisher string
 	var pkgManifestBytes []byte
 	err = tx.QueryRow(ctx,
@@ -1193,6 +1229,7 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	rec, err := scanPluginRecord(tx.QueryRow(ctx,
 		`UPDATE integration.plugins
 		 SET version = $2,
+ auto_update=false,
 		     active_version = $2,
 		     image_digest = $3,
 		     publisher = $4,
@@ -1240,6 +1277,10 @@ func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabl
 // mean "everything the manifest declares" for legacy callers, while the Service always
 // passes the explicit operator-approved (possibly empty) lists.
 func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID string) (PluginRecord, error) {
+	return s.setPluginEnabledPinned(ctx, pluginID, enabled, approvedScopes, approvedHosts, approvedHostCaps, approvedHooks, approvedBackendHooks, oauthClientID, "", "", "")
+}
+
+func (s *PGStore) setPluginEnabledPinned(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID, expectedVersion, expectedDigest, visibilityVersion string) (PluginRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return PluginRecord{}, err
 	}
@@ -1256,6 +1297,29 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if err := checkVisibility(ctx, tx, pluginID, visibilityVersion); err != nil {
+		return PluginRecord{}, err
+	}
+	rec, err := setPluginEnabledTx(ctx, tx, pluginID, enabled, approvedScopes, approvedHosts, approvedHostCaps, approvedHooks, approvedBackendHooks, oauthClientID, expectedVersion, expectedDigest)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+func setPluginEnabledTx(ctx context.Context, tx pgx.Tx, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID, expectedVersion, expectedDigest string) (PluginRecord, error) {
+	var err error
+	if enabled {
+		if err := allowCatalogActivation(ctx, tx, pluginID, "", false); err != nil {
+			return PluginRecord{}, err
+		}
+	}
+	if err := checkApprovalPin(ctx, tx, pluginID, expectedVersion, expectedDigest, false); err != nil {
+		return PluginRecord{}, err
+	}
 	var safeModeStages []string
 	if !enabled {
 		safeModeStages, err = criticalFailClosedStagesTx(ctx, tx, pluginID)
@@ -1379,9 +1443,6 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 		return PluginRecord{}, err
 	}
 	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
-		return PluginRecord{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return PluginRecord{}, err
 	}
 	return rec, nil
@@ -2314,6 +2375,14 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if state.Enabled {
+		if err := allowCatalogActivation(ctx, tx, pluginID, state.ActivateStagedVersion, state.ActivateStagedVersion != ""); err != nil {
+			return PluginRecord{}, err
+		}
+	}
+	if err := checkApprovalPin(ctx, tx, pluginID, state.ExpectedVersion, state.ExpectedDigest, state.ActivateStagedVersion != ""); err != nil {
+		return PluginRecord{}, err
+	}
 	if state.ActivateStagedVersion != "" {
 		tag, err := tx.Exec(ctx, `UPDATE integration.plugins p
 			SET active_version = pkg.version, image_digest = pkg.digest, manifest = pkg.manifest
@@ -2631,58 +2700,6 @@ func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 		}
 		if err := notifyPluginChanged(ctx, tx, id); err != nil {
 			return nil, err
-		}
-	}
-
-	// Theme extensions are retired: migration 0220 drops integration.themes.
-	// Keep the legacy revocation branch for older schemas but do not let a
-	// missing retired table abort plugin revocation on current databases.
-	var themesTable string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(to_regclass('integration.themes')::text, '')`).Scan(&themesTable); err != nil {
-		return nil, err
-	}
-	if themesTable != "" {
-		themeRows, err := tx.Query(ctx,
-			`UPDATE integration.themes
-			 SET status = 'disabled_incompatible',
-			     updated_at = now()
-			 WHERE publisher = $1 AND is_builtin = false
-			 RETURNING id`,
-			publisher,
-		)
-		if err != nil {
-			return nil, err
-		}
-		var revokedThemeIDs []string
-		for themeRows.Next() {
-			var tid string
-			if err := themeRows.Scan(&tid); err != nil {
-				themeRows.Close()
-				return nil, err
-			}
-			revokedThemeIDs = append(revokedThemeIDs, tid)
-		}
-		if err := themeRows.Err(); err != nil {
-			themeRows.Close()
-			return nil, err
-		}
-		themeRows.Close()
-
-		if len(revokedThemeIDs) > 0 {
-			if _, err := tx.Exec(ctx,
-				`UPDATE integration.appearance_settings
-				 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-default' ELSE theme_id END,
-				     draft_theme_id = CASE WHEN draft_theme_id = ANY($1) THEN NULL ELSE draft_theme_id END,
-				     user_choice_theme_ids = ARRAY(
-				         SELECT x FROM unnest(user_choice_theme_ids) AS x WHERE NOT (x = ANY($1))
-				     ),
-				     revision = revision + 1,
-				     updated_at = now()
-				 WHERE theme_id = ANY($1) OR draft_theme_id = ANY($1) OR user_choice_theme_ids && $1`,
-				revokedThemeIDs,
-			); err != nil {
-				return nil, err
-			}
 		}
 	}
 

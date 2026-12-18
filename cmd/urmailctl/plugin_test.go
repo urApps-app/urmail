@@ -650,8 +650,8 @@ func TestPluginCLIInstallAfterESMRetirementPG(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='integration' AND table_name='plugins' AND column_name='esm_authorized')").Scan(&retired); err != nil || !retired {
 		t.Fatalf("legacy ESM authorization still present: %v", err)
 	}
-	// Exercise the current CLI only after owner metadata is available.
-	testdb.MigrateTo(t, dsn, 273)
+	// Exercise the current CLI only after owner and catalog metadata are available.
+	testdb.MigrateTo(t, dsn, 293)
 	store := newPGPluginCLIStore(pool.Pool)
 	for _, test := range []struct {
 		id     string
@@ -767,7 +767,7 @@ func TestResolvePluginDatabaseURL(t *testing.T) {
 func TestPluginCLIApprovedUpgradePG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
-	testdb.MigrateTo(t, dsn, 273)
+	testdb.MigrateTo(t, dsn, 293)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)

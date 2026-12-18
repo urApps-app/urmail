@@ -764,6 +764,11 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	if err != nil {
 		return err
 	}
+	if upgrade {
+		if err := catalog.CheckCLIReleaseTx(ctx, tx, pkg.Manifest, pkg.ArchiveBytes); err != nil {
+			return err
+		}
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO integration.plugin_packages (plugin_id, version, digest, package_bytes, signature, publisher, manifest)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
