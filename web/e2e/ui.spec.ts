@@ -102,6 +102,16 @@ test("login and navigate the management pages", async ({ page }) => {
   });
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 
+  let section = "dashboard";
+  const failures: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() < 500) return;
+    const path = new URL(response.url()).pathname;
+    const area = path.match(
+      /^\/api\/v1\/(auth|audit|domains|mailboxes|system|plugins|platform|backups|i18n|dashboard|notifications|tenants)(?:\/|$)/,
+    );
+    failures.push(`${section} ${area?.[1] ?? "other"} ${response.status()}`);
+  });
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(msg.text());
   });
@@ -111,12 +121,14 @@ test("login and navigate the management pages", async ({ page }) => {
     "/console/domains",
     "/console/mailboxes",
   ]) {
+    section = path;
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   }
 
+  section = "/console/system";
   await page.goto("/console/system");
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 
-  expect(errors).toEqual([]);
+  expect(errors, JSON.stringify(failures)).toEqual([]);
 });

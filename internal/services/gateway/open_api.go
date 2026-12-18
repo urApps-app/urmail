@@ -3898,6 +3898,10 @@ func pluginConfigHandler(deps *OpenAPIDeps, write bool) gin.HandlerFunc {
 			problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
 			return
 		}
+		if plugin.IsLocalAppID(id) {
+			writeDomainError(c, plugin.ErrDeclarativeManaged)
+			return
+		}
 		var edit *plugin.ConfigEdit
 		if write {
 			match := strings.TrimSpace(c.GetHeader("If-Match"))
