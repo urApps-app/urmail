@@ -509,7 +509,12 @@ test("indexed rows freeze the filtered conversation scope and anchor each member
         json: {
           conversation_mode: "indexed",
           conversation_revision: 32,
-          messages: [{ ...first, conversation_unread: applies ? 0 : 2 }, other],
+          messages: [
+            { ...first, conversation_unread: applies ? 0 : 2 },
+            url.searchParams.get("q") === "is:undated"
+              ? { ...other, subject: "Undated alert" }
+              : other,
+          ],
           total: 2,
           total_messages: 4,
           uid_validity: 7,
@@ -604,7 +609,13 @@ test("indexed rows freeze the filtered conversation scope and anchor each member
       requests.some((url) => url.searchParams.get("q") === "is:undated"),
     )
     .toBe(true);
+  // A dispatched request does not mean the filtered rows are navigable yet.
+  await expect(page.getByTestId("mail-row-702")).toContainText("Undated alert");
   await page.keyboard.press("j");
+  await expect(page.getByTestId("mail-row-701")).toHaveAttribute(
+    "data-cursor",
+    "true",
+  );
   await page.keyboard.press("s");
   await expect(
     page.getByText("会话范围已变更，请刷新列表并重新选择。"),
