@@ -2133,6 +2133,7 @@ func (s *Service) runPluginBootCheck(ctx context.Context, core contracts.CoreCon
 		pool:       s.platformPool,
 		auditor:    s.openAPI.PluginAuditor,
 		catalog:    s.openAPI.Catalog,
+		plugins:    s.openAPI.Plugins,
 		bundledDir: bundledDir,
 		logger:     s.logger,
 		onChanged:  onChanged,
@@ -2195,6 +2196,7 @@ func (s *Service) startBackgroundAutoUpgrade(ctx context.Context, core contracts
 }
 
 type bootCompatHooks struct {
+	plugins    *plugin.Service
 	pool       *pgxpool.Pool
 	auditor    PluginAuditor
 	catalog    *catalog.Service
@@ -2205,32 +2207,19 @@ type bootCompatHooks struct {
 
 var _ plugin.CompatAutoUpdateHooks = (*bootCompatHooks)(nil)
 
+func (h *bootCompatHooks) FindVerifiedUpdate(ctx context.Context, pl plugin.PluginRecord, core contracts.CoreContracts) ([]byte, plugin.InstallPackageOptions, bool, error) {
+	if h == nil || h.catalog == nil || h.plugins == nil {
+		return nil, plugin.InstallPackageOptions{}, false, nil
+	}
+	return h.catalog.VerifiedAutomaticUpdate(ctx, h.plugins, pl, core)
+}
+
 func (h *bootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl plugin.PluginRecord, core contracts.CoreContracts) ([]byte, string, bool, error) {
-	if h == nil || h.catalog == nil {
-		return nil, "", false, nil
-	}
-	bundledDir := strings.TrimSpace(h.bundledDir)
-	if bundledDir == "" {
-		bundledDir = catalog.DefaultBundledDir
-	}
-	updates, err := h.catalog.AvailableUpdates(ctx, []catalog.InstalledSummary{{
-		ID:           pl.ID,
-		Kind:         catalog.KindPlugin,
-		Version:      pl.Version,
-		Incompatible: true,
-	}}, core, bundledDir)
-	if err != nil {
+	data, opts, ok, err := h.FindVerifiedUpdate(ctx, pl, core)
+	if err != nil || !ok || opts.CatalogTarget == nil {
 		return nil, "", false, err
 	}
-	if len(updates) == 0 {
-		return nil, "", false, nil
-	}
-	upd := updates[0]
-	archiveBytes, err := h.catalog.DownloadRelease(ctx, upd.Release)
-	if err != nil {
-		return nil, "", false, err
-	}
-	return archiveBytes, upd.Release.Version, true, nil
+	return data, opts.CatalogTarget.Version, true, nil
 }
 
 func (h *bootCompatHooks) UpsertAlert(ctx context.Context, alertKey, _ /* severity */, _ /* summary */ string, _ any) error {
@@ -2243,8 +2232,7 @@ func (h *bootCompatHooks) UpsertAlert(ctx context.Context, alertKey, _ /* severi
 		kind = "hook_stage_safe_mode"
 	case strings.HasPrefix(alertKey, "plugin_incompatible:"):
 		kind = "plugin_incompatible"
-	case strings.HasPrefix(alertKey, "theme_incompatible:"):
-		kind = "theme_incompatible"
+
 	}
 	_, err := h.pool.Exec(ctx,
 		`INSERT INTO public.operational_alerts (alert_key, kind, state)

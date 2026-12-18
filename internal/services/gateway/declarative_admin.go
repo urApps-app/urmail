@@ -480,7 +480,7 @@ func catalogAppIDConflict(svc *catalog.Service) plugin.AppIDConflictChecker {
 			if json.Unmarshal(src.CachedIndex, &idx) != nil {
 				continue
 			}
-			for _, item := range append(append([]catalog.CatalogItem{}, idx.Plugins...), idx.Themes...) {
+			for _, item := range idx.Plugins {
 				if strings.EqualFold(strings.TrimSpace(item.ID), appID) {
 					return "catalog source " + src.Name + " already publishes " + appID, nil
 				}

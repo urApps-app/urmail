@@ -1656,6 +1656,13 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"installed_at":                pl.InstalledAt,
 					"updated_at":                  pl.UpdatedAt,
 				}
+				item["catalog_source_id"] = pl.CatalogSourceID
+				if pl.StagedVersion != "" {
+					if pkg, err := deps.Plugins.GetPackage(c.Request.Context(), pl.ID, pl.StagedVersion); err == nil {
+						item["staged_manifest"] = pkg.Manifest
+						item["staged_digest"] = pkg.Digest
+					}
+				}
 				if len(pl.Manifest.UserSettingsSchema) > 0 {
 					item["user_settings_schema"] = pl.Manifest.UserSettingsSchema
 				}
@@ -1783,6 +1790,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
+				Version string `json:"version"`
+				Digest  string `json:"digest"`
+
 				ApprovedScopes           []string              `json:"approved_scopes"`
 				ApprovedHosts            []string              `json:"approved_hosts"`
 				ApprovedHostCapabilities []string              `json:"approved_host_capabilities"`
@@ -1791,8 +1801,20 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				// declared hooks on the first approval); [] approves none.
 				ApprovedBackendHooks []plugin.BackendHookManifest `json:"approved_backend_hooks"`
 			}
-			_ = c.ShouldBindJSON(&req)
+			if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid approval"))
+				return
+			}
+			pl, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			if !checkInstalledApproval(c, pl, req.Version, req.Digest, req.ApprovedScopes, req.ApprovedHosts, req.ApprovedHostCapabilities) {
+				return
+			}
 			rec, err := deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{
+				ExpectedVersion: req.Version, ExpectedDigest: req.Digest,
 				ApprovedScopes:           req.ApprovedScopes,
 				ApprovedHosts:            req.ApprovedHosts,
 				ApprovedHostCapabilities: req.ApprovedHostCapabilities,
@@ -1825,6 +1847,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
+				Version string `json:"version"`
+				Digest  string `json:"digest"`
+
 				ApproveExpanded          bool     `json:"approve_expanded"`
 				ApprovedScopes           []string `json:"approved_scopes"`
 				ApprovedHosts            []string `json:"approved_hosts"`
@@ -1835,6 +1860,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 					return
 				}
+			}
+			if !checkInstalledApproval(c, pl, req.Version, req.Digest, req.ApprovedScopes, req.ApprovedHosts, req.ApprovedHostCapabilities) {
+				return
 			}
 			// A staged upgrade is approved against the staged manifest: the stored one
 			// still describes the running version and would silently drop every
@@ -1854,7 +1882,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				plugin.ApprovedPermissionSnapshot(pl),
 				restoreManifest.PermissionSnapshot(),
 			).HasExpansion()
-			needsStepUp := req.ApproveExpanded ||
+			needsStepUp := pl.CatalogSourceID != 0 || pl.InstallSource == "catalog" || req.ApproveExpanded ||
 				expansion ||
 				pl.Status == plugin.StatusPendingReapproval ||
 				strings.TrimSpace(pl.StagedVersion) != "" ||
@@ -1870,31 +1898,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
 				return
 			}
-			approvedScopes := req.ApprovedScopes
-			if len(approvedScopes) == 0 {
-				seen := make(map[string]struct{}, len(restoreManifest.Scopes)+len(restoreManifest.DelegatedScopes))
-				for _, sc := range restoreManifest.Scopes {
-					if _, exists := seen[sc]; !exists {
-						seen[sc] = struct{}{}
-						approvedScopes = append(approvedScopes, sc)
-					}
-				}
-				for _, sc := range restoreManifest.DelegatedScopes {
-					if _, exists := seen[sc]; !exists {
-						seen[sc] = struct{}{}
-						approvedScopes = append(approvedScopes, sc)
-					}
-				}
+			var rec plugin.PluginRecord
+			if req.Version == "" && req.Digest == "" {
+				rec, err = deps.Plugins.RestorePlugin(c.Request.Context(), pluginID, req.ApproveExpanded, req.ApprovedScopes, req.ApprovedHosts, req.ApprovedHostCapabilities)
+			} else {
+				rec, err = deps.Plugins.RestorePluginWithOptions(c.Request.Context(), pluginID, plugin.RestorePluginOptions{ExpectedVersion: req.Version, ExpectedDigest: req.Digest, ApproveExpanded: req.ApproveExpanded, ApprovedScopes: req.ApprovedScopes, ApprovedHosts: req.ApprovedHosts, ApprovedHostCapabilities: req.ApprovedHostCapabilities})
 			}
-			approvedHosts := req.ApprovedHosts
-			if len(approvedHosts) == 0 {
-				approvedHosts = restoreManifest.AllowedHosts
-			}
-			approvedHostCaps := req.ApprovedHostCapabilities
-			if len(approvedHostCaps) == 0 {
-				approvedHostCaps = restoreManifest.HostCapabilities
-			}
-			rec, err := deps.Plugins.RestorePlugin(c.Request.Context(), pluginID, req.ApproveExpanded, approvedScopes, approvedHosts, approvedHostCaps)
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -1986,6 +1995,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			var req struct {
+				Version              string                       `json:"version"`
+				Digest               string                       `json:"digest"`
 				Enabled              *bool                        `json:"enabled"`
 				ApprovedScopes       []string                     `json:"approved_scopes"`
 				ApprovedHosts        []string                     `json:"approved_hosts"`
@@ -1993,7 +2004,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				ApprovedHooks        []plugin.HookManifest        `json:"approved_hooks"`
 				ApprovedBackendHooks []plugin.BackendHookManifest `json:"approved_backend_hooks"`
 			}
-			_ = c.ShouldBindJSON(&req)
+			if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "invalid approval"))
+				return
+			}
 			enable := true
 			if req.Enabled != nil {
 				enable = *req.Enabled
@@ -2003,6 +2017,15 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				err error
 			)
 			if enable {
+				pl, loadErr := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+				if loadErr != nil {
+					writeDomainError(c, loadErr)
+					return
+				}
+				if !checkInstalledApproval(c, pl, req.Version, req.Digest, req.ApprovedScopes, req.ApprovedHosts, req.ApprovedHostCaps) {
+					return
+				}
+
 				// 审批端点不得隐式批准全部声明能力/钩子：批准清单必须显式给出
 				// （空数组 = 不批准任何能力/钩子；省略字段时不再默认全量批准）。
 				caps := req.ApprovedHostCaps
@@ -2017,7 +2040,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				if backendHooks == nil {
 					backendHooks = []plugin.BackendHookManifest{}
 				}
-				rec, err = deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{
+				rec, err = deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{ExpectedVersion: req.Version, ExpectedDigest: req.Digest,
 					ApprovedScopes:           req.ApprovedScopes,
 					ApprovedHosts:            req.ApprovedHosts,
 					ApprovedHostCapabilities: caps,
@@ -2286,69 +2309,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusOK, gin.H{"publisher": publisher, "revoked": true, "disabled_plugins": disabledIDs, "safe_mode_stages": safeModeStages})
 		})
 
-		authed.GET("/catalog/entries", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || (!p.HasScope("plugins:read") && !p.HasScope("appearance:read")) {
-				writeForbidden(c)
-				return
-			}
-			if deps.Catalog == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
-				return
-			}
-			kindFilter := strings.TrimSpace(c.DefaultQuery("kind", "all"))
-			if kindFilter != "all" && kindFilter != catalog.KindPlugin {
-				problem.Write(c, problem.BadRequest("INVALID_KIND", "Bad Request", "kind must be plugin or all"))
-				return
-			}
-
-			installedPlugins := make(map[string]plugin.PluginRecord)
-			if deps.Plugins != nil && (kindFilter == "all" || kindFilter == catalog.KindPlugin) {
-				list, err := deps.Plugins.ListPlugins(c.Request.Context())
-				if err != nil {
-					writeDomainError(c, err)
-					return
-				}
-				for _, pl := range list {
-					installedPlugins[pl.ID] = pl
-				}
-			}
-
-			sources, err := deps.Catalog.ListSources(c.Request.Context())
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			core := deps.Plugins.ContractsFor(c.Request.Context(), contracts.NormalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
-			entries := make([]catalogEntryItem, 0)
-			for _, src := range sources {
-				if !src.Enabled {
-					continue
-				}
-				idx, idxErr := loadVerifiedCatalogIndex(c.Request.Context(), deps.Catalog, src)
-				if idxErr != nil || idx == nil {
-					continue
-				}
-				if kindFilter == "all" || kindFilter == catalog.KindPlugin {
-					for _, item := range idx.Plugins {
-						item.Kind = catalog.KindPlugin
-						pl, isInst := installedPlugins[item.ID]
-						var instVer string
-						var incompat bool
-						if isInst {
-							instVer = pl.Version
-							incompat = pl.Status == plugin.StatusDisabledIncompatible
-						}
-						entries = append(entries, buildCatalogEntryItem(src, catalog.KindPlugin, item, isInst, instVer, incompat, core))
-					}
-				}
-			}
-			c.JSON(http.StatusOK, gin.H{
-				"entries":        entries,
-				"last_synced_at": latestCatalogSyncedAt(sources),
-			})
-		})
-
+		authed.GET("/catalog/entries", s.catalogEntries(deps))
+		authed.GET("/catalog/entries/:id", s.catalogEntries(deps))
+		authed.POST("/catalog/preview", s.catalogAction(deps, "preview"))
+		authed.POST("/plugins/:id/restore-from-catalog", s.catalogAction(deps, "restore"))
 		authed.POST("/catalog/sync-all", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || (!p.HasScope("plugins:write") && !p.HasScope("appearance:write")) {
@@ -2397,72 +2361,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			})
 		})
 
-		authed.POST("/plugins/install-from-catalog", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
-				return
-			}
-			authMethod, ok := requireStepUp(c, deps)
-			if !ok {
-				return
-			}
-			if deps.Catalog == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
-				return
-			}
-			if deps.Plugins == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_UNAVAILABLE", "Service Unavailable", "plugin service is not configured"))
-				return
-			}
-			var req struct {
-				catalogInstallRequest
-				AutoEnable     bool     `json:"auto_enable"`
-				ApprovedScopes []string `json:"approved_scopes"`
-				ApprovedHosts  []string `json:"approved_hosts"`
-			}
-			if err := c.ShouldBindJSON(&req); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			rel, ok := resolveCatalogReleaseForRequest(c, deps.Catalog, req.catalogInstallRequest, catalog.KindPlugin)
-			if !ok {
-				return
-			}
-			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), rel)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
-				AllowUnsigned:   false,
-				InstallSource:   "catalog",
-				RejectDowngrade: true,
-			})
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install_from_catalog", pkg.PluginID, pkg.Digest, authMethod, pkg.Version)
-			}
-			if req.AutoEnable {
-				rec, enabled, enableErr := autoEnableInstalledPlugin(c.Request.Context(), deps, p, pkg, req.ApprovedScopes, req.ApprovedHosts, authMethod)
-				resp := gin.H{"plugin": rec, "package": pkg, "enabled": enabled}
-				if enableErr != "" {
-					resp["enable_error"] = enableErr
-				}
-				c.JSON(http.StatusCreated, resp)
-				return
-			}
-			rec, err := deps.Plugins.GetPlugin(c.Request.Context(), pkg.PluginID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusCreated, gin.H{"plugin": rec, "package": pkg})
-		})
-
+		authed.POST("/plugins/install-from-catalog", s.catalogAction(deps, "install"))
 		authed.GET("/plugins/catalog-sources", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || !p.HasScope("plugins:read") {
@@ -2600,14 +2499,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			installed := make([]catalog.InstalledSummary, 0, len(allPlugins))
 			for _, pl := range allPlugins {
-				perms := pl.Manifest.PermissionSnapshot()
-				installed = append(installed, catalog.InstalledSummary{
-					ID:           pl.ID,
-					Kind:         catalog.KindPlugin,
-					Version:      pl.Version,
-					Incompatible: pl.Status == plugin.StatusDisabledIncompatible,
-					Permissions:  &perms,
-				})
+				installed = append(installed, catalog.SummaryFor(pl))
 			}
 			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
 			if bundledDir == "" {
@@ -2653,74 +2545,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusOK, gin.H{"plugin": rec})
 		})
 
-		authed.POST("/plugins/:id/upgrade-from-catalog", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
-				return
-			}
-			authMethod, ok := requireStepUp(c, deps)
-			if !ok {
-				return
-			}
-			if deps.Catalog == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
-				return
-			}
-			pluginID := strings.TrimSpace(c.Param("id"))
-			if pluginID == "" {
-				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid plugin id"))
-				return
-			}
-			pl, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
-			if bundledDir == "" {
-				bundledDir = catalog.DefaultBundledDir
-			}
-			core := deps.Plugins.ContractsFor(c.Request.Context(), contracts.NormalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
-			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), []catalog.InstalledSummary{{
-				ID:           pl.ID,
-				Kind:         catalog.KindPlugin,
-				Version:      pl.Version,
-				Incompatible: pl.Status == plugin.StatusDisabledIncompatible,
-			}}, core, bundledDir)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			if len(updates) == 0 {
-				problem.Write(c, problem.NotFound("UPDATE_NOT_FOUND", "Not Found", "no compatible catalog update available for plugin"))
-				return
-			}
-			archiveBytes, err := deps.Catalog.DownloadRelease(c.Request.Context(), updates[0].Release)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
-				AllowUnsigned:   false,
-				InstallSource:   "catalog",
-				RejectDowngrade: true,
-			})
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			if deps.PluginAuditor != nil {
-				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "upgrade_from_catalog", pl.ID, pkg.Digest, authMethod, pkg.Version)
-			}
-			updated, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"plugin": updated})
-		})
-
+		authed.POST("/plugins/:id/upgrade-from-catalog", s.catalogAction(deps, "upgrade"))
 		authed.PUT("/plugins/:id/domain-scope", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !requirePluginSuperAdmin(c, p) {
@@ -3439,6 +3264,13 @@ func parseIDQuery(c *gin.Context, name string) (int64, bool) {
 }
 
 type catalogEntryItem struct {
+	Release                *catalog.ReleaseEntry `json:"release,omitempty"`
+	LatestVersion          string                `json:"latest_version,omitempty"`
+	AutoVersion            string                `json:"auto_update_version,omitempty"`
+	InstalledStatus        string                `json:"installed_status,omitempty"`
+	InstalledReleaseStatus string                `json:"installed_release_status,omitempty"`
+	Reason                 string                `json:"compatibility_reason,omitempty"`
+
 	catalog.CatalogItem
 	SourceID         int64  `json:"source_id"`
 	SourceName       string `json:"source_name"`
@@ -3471,101 +3303,10 @@ func latestCatalogSyncedAt(sources []catalog.SourceRecord) string {
 }
 
 func loadVerifiedCatalogIndex(ctx context.Context, cat *catalog.Service, src catalog.SourceRecord) (*catalog.Index, error) {
-	if len(bytes.TrimSpace(src.CachedIndex)) == 0 {
+	if len(bytes.TrimSpace(src.CachedIndex)) == 0 || (src.IndexSignature == "" && src.Publisher == plugin.OfficialPublisher && src.PublicKeyB64 == plugin.OfficialPublicKeyB64) {
 		return cat.SyncSource(ctx, src.ID)
 	}
-	var idx catalog.Index
-	if err := json.Unmarshal(src.CachedIndex, &idx); err != nil {
-		return nil, err
-	}
-	return &idx, nil
-}
-
-func buildCatalogEntryItem(
-	src catalog.SourceRecord,
-	kind string,
-	item catalog.CatalogItem,
-	installed bool,
-	installedVersion string,
-	incompatible bool,
-	core contracts.CoreContracts,
-) catalogEntryItem {
-	compatible := false
-	updateAvailable := false
-	curVer, curErr := contracts.ParseSemVer(installedVersion)
-	hasValidCurrent := curErr == nil
-
-	for _, rel := range item.Releases {
-		if !catalog.IsReleaseCompatible(kind, rel, core) {
-			continue
-		}
-		compatible = true
-		if installed {
-			if incompatible {
-				updateAvailable = true
-			} else if relVer, err := contracts.ParseSemVer(rel.Version); err == nil && hasValidCurrent && contracts.CompareSemVer(relVer, curVer) > 0 {
-				updateAvailable = true
-			}
-		}
-	}
-
-	return catalogEntryItem{
-		CatalogItem:      item,
-		SourceID:         src.ID,
-		SourceName:       src.Name,
-		Installed:        installed,
-		InstalledVersion: installedVersion,
-		UpdateAvailable:  updateAvailable,
-		Compatible:       compatible,
-	}
-}
-
-func resolveCatalogReleaseForRequest(
-	c *gin.Context,
-	cat *catalog.Service,
-	req catalogInstallRequest,
-	kind string,
-) (catalog.ReleaseEntry, bool) {
-	id := strings.TrimSpace(req.ID)
-	ver := strings.TrimSpace(req.Version)
-	if req.SourceID <= 0 || id == "" || ver == "" {
-		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "source_id, id, and version are required"))
-		return catalog.ReleaseEntry{}, false
-	}
-	src, err := cat.GetSource(c.Request.Context(), req.SourceID)
-	if err != nil {
-		writeDomainError(c, err)
-		return catalog.ReleaseEntry{}, false
-	}
-	if !src.Enabled {
-		problem.Write(c, problem.NotFound("SOURCE_DISABLED", "Not Found", "catalog source is disabled"))
-		return catalog.ReleaseEntry{}, false
-	}
-	idx, err := loadVerifiedCatalogIndex(c.Request.Context(), cat, src)
-	if err != nil {
-		writeDomainError(c, err)
-		return catalog.ReleaseEntry{}, false
-	}
-	items := idx.Plugins
-	if kind == catalog.KindTheme {
-		items = idx.Themes
-	}
-	for _, item := range items {
-		if item.ID != id {
-			continue
-		}
-		for _, rel := range item.Releases {
-			if rel.Version == ver {
-				if strings.TrimSpace(rel.Digest) == "" {
-					problem.Write(c, problem.BadRequest("MISSING_DIGEST", "Bad Request", "catalog release is missing sha256 digest"))
-					return catalog.ReleaseEntry{}, false
-				}
-				return rel, true
-			}
-		}
-	}
-	problem.Write(c, problem.NotFound("RELEASE_NOT_FOUND", "Not Found", "matching catalog release not found"))
-	return catalog.ReleaseEntry{}, false
+	return cat.VerifiedIndex(ctx, src)
 }
 
 func writeDomainError(c *gin.Context, err error) {
@@ -3663,6 +3404,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, marketplace.ErrInvalidSignature),
 		errors.Is(err, marketplace.ErrIndexExpired):
 		problem.Write(c, problem.BadRequest("BAD_REQUEST", "Bad Request", err.Error()))
+	case errors.Is(err, plugin.ErrCatalogTargetChanged), errors.Is(err, catalog.ErrSourceMismatch), errors.Is(err, plugin.ErrUnsafeRestore):
+		problem.Write(c, problem.Conflict("CATALOG_REVIEW_CHANGED", "Conflict", err.Error()))
 	case errors.Is(err, catalog.ErrPublisherRevoked):
 		problem.Write(c, problem.Forbidden("PUBLISHER_REVOKED", "Forbidden", err.Error()))
 	case errors.Is(err, catalog.ErrFetchFailed):

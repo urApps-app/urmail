@@ -1431,7 +1431,7 @@ paths:
   /catalog/entries:
     get:
       operationId: listCatalogEntries
-      summary: Browse verified catalog plugin and theme entries (platform admin)
+      summary: Browse application recommendations and signed catalog status (platform admin)
       tags: [Plugins]
       parameters:
         - name: kind
@@ -1439,10 +1439,51 @@ paths:
           required: false
           schema:
             type: string
-            enum: [plugin, theme, all]
+            enum: [plugin, all]
       responses:
         "200":
           description: Enriched catalog entries
+
+  /catalog/entries/{id}:
+    get:
+      operationId: getCatalogEntry
+      summary: Get release history, availability and upgrade instructions
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: source_id
+          in: query
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Application metadata and release history
+        "404":
+          description: Entry unavailable
+
+  /catalog/preview:
+    post:
+      operationId: previewCatalogPackage
+      summary: Verify the exact package and review its permissions and audience
+      tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/CatalogTarget"
+                - type: object
+                  required: [action]
+                  properties:
+                    action: {type: string, enum: [install, upgrade, restore]}
+      responses:
+        "200":
+          description: Verified release, permission_diff, visibility_policy, active_version and short-lived review_id
+        "409":
+          description: Package or state has changed
 
   /catalog/sync-all:
     post:
@@ -1460,7 +1501,17 @@ paths:
       operationId: installPluginFromCatalog
       summary: Download, verify, and install a signed plugin package from a catalog source (platform admin)
       tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogTarget"
       responses:
+        "409":
+          description: Review outdated or target unavailable
+        "428":
+          description: Review the target package before activation, upgrade or recovery
         "201":
           description: Plugin installed from catalog
         "403":
@@ -1915,7 +1966,7 @@ paths:
   /plugins/{id}/upgrade-from-catalog:
     post:
       operationId: upgradePluginFromCatalog
-      summary: Download and install a compatible update from catalog or bundled packages (platform admin)
+      summary: Confirm a reviewed application update with step-up verification
       tags: [Plugins]
       parameters:
         - name: id
@@ -1923,9 +1974,44 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogConfirmation"
       responses:
+        "409":
+          description: Review outdated or target unavailable
+        "428":
+          description: Review the target package before activation, upgrade or recovery
         "200":
           description: Plugin upgraded from catalog
+
+  /plugins/{id}/restore-from-catalog:
+    post:
+      operationId: restorePluginFromCatalog
+      summary: Recover a disabled incompatible app with a reviewed older version and pause auto-updates
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogConfirmation"
+      responses:
+        "409":
+          description: Review outdated or target unavailable
+        "428":
+          description: Review the target package before activation, upgrade or recovery
+        "200":
+          description: Recovery result
 
   /plugins/{id}/domain-scope:
     put:
@@ -2000,6 +2086,28 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    CatalogTarget:
+      type: object
+      description: A pinned first install stays disabled unless auto_enable is explicitly true. Activation requires every CatalogConfirmation field.
+      required: [source_id, id, version]
+      properties:
+        source_id: {type: integer, minimum: 1}
+        id: {type: string}
+        version: {type: string}
+        auto_enable: {type: boolean, default: false}
+        digest: {type: string}
+        review_id: {type: string}
+        approved_scopes:
+          type: array
+          description: Explicit union of reviewed application and delegated scopes
+          items: {type: string}
+        approved_hosts: {type: array, items: {type: string}}
+        approved_host_capabilities: {type: array, items: {type: string}}
+    CatalogConfirmation:
+      allOf:
+        - $ref: "#/components/schemas/CatalogTarget"
+        - type: object
+          required: [digest, review_id, approved_scopes, approved_hosts, approved_host_capabilities]
     Problem:
       type: object
       description: RFC 9457 Problem Details with urMail i18n and tracing extensions.

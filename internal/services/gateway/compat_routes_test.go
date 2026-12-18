@@ -793,14 +793,14 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 
 	archiveV2 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 4,
+		SchemaVersion: 5,
 		ID:            "sample-bot",
 		Name:          "Sample Bot",
 		Version:       "2.0.0",
 		Publisher:     "partner-pub",
 		Compatibility: &plugin.CompatibilityManifest{
-			CoreSDK:       "^2.0.0",
-			HostABI:       ">=2.0.0 <3.0.0",
+			CoreSDK:       "^3.0.0",
+			HostABI:       ">=3.0.0 <4.0.0",
 			HostAPI:       ">=1.0.0 <2.0.0",
 			UrmailVersion: ">=1.0.0",
 		},
@@ -816,19 +816,19 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 		GeneratedAt:   time.Now().UTC(),
 		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
-		Plugins: []catalog.CatalogItem{{
+		Plugins: []catalog.CatalogItem{{SourceRepo: "test/sample-bot",
 			ID:        "sample-bot",
 			Name:      "Sample Bot",
 			Kind:      catalog.KindPlugin,
 			Publisher: "partner-pub",
-			Releases: []catalog.ReleaseEntry{{
+			Releases: []catalog.ReleaseEntry{{Status: "available", ManifestSchema: 5, Snapshot: &contracts.PermissionSnapshot{}, Signature: catalogTestSignature(t, archiveV2),
 				Version:     "2.0.0",
 				Digest:      archiveDigest,
 				DownloadURL: srvURL + "/sample-bot-2.0.0.urplug",
 				PublishedAt: time.Now().UTC(),
 				Compatibility: &catalog.CatalogCompatibility{
-					CoreSDK:       "^2.0.0",
-					HostABI:       ">=2.0.0 <3.0.0",
+					CoreSDK:       "^3.0.0",
+					HostABI:       ">=3.0.0 <4.0.0",
 					HostAPI:       ">=1.0.0 <2.0.0",
 					UrmailVersion: ">=1.0.0",
 				},
@@ -861,7 +861,7 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 		memPluginStore: &memPluginStore{
 			tenants: make(map[string]plugin.TenantPluginRecord),
 			plugins: map[string]plugin.PluginRecord{
-				"sample-bot": {
+				"sample-bot": {CatalogSourceID: 1,
 					ID:            "sample-bot",
 					Version:       "1.0.0",
 					ActiveVersion: "1.0.0",
@@ -882,7 +882,7 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	catalogSvc := catalog.NewService(newMemCatalogStore(), httpClient)
 
 	svc, err := New(Options{
-		CoreVersion:       "1.0.0",
+		CoreVersion:       "2.15.0",
 		BundledPluginsDir: t.TempDir(),
 		OpenAPI: &OpenAPIDeps{
 			Plugins:           pluginSvc,
@@ -992,14 +992,40 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 		t.Fatal("expected AutoUpdate=true after toggle")
 	}
 
-	// 7. Upgrade from catalog.
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/sample-bot/upgrade-from-catalog", nil)
-	req.Header.Set("Authorization", "Bearer session-tok")
-	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST /upgrade-from-catalog expected 200, got %d: %s", w.Code, w.Body.String())
+	// 7. Reject unreviewed calls and drift, then accept the reviewed version.
+	post := func(path string, body map[string]any) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(body)
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/"+path, bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer session-tok")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		res := httptest.NewRecorder()
+		svc.Router().ServeHTTP(res, r)
+		return res
+	}
+	const upgrade = "plugins/sample-bot/upgrade-from-catalog"
+	body := map[string]any{"action": "upgrade", "source_id": 1, "id": "sample-bot", "version": "2.0.0"}
+	if res := post(upgrade, body); res.Code != 428 {
+		t.Fatalf("unreviewed: %d %s", res.Code, res.Body)
+	}
+	review := post("catalog/preview", body)
+	var preview struct {
+		ReviewID string `json:"review_id"`
+	}
+	if review.Code != 200 || json.Unmarshal(review.Body.Bytes(), &preview) != nil || preview.ReviewID == "" {
+		t.Fatalf("preview: %d %s", review.Code, review.Body)
+	}
+	body["review_id"] = preview.ReviewID
+	body["approved_scopes"] = []string{}
+	body["approved_hosts"] = []string{}
+	body["approved_host_capabilities"] = []string{}
+	body["digest"] = "wrong"
+	if res := post(upgrade, body); res.Code != 409 || store.plugins["sample-bot"].Version != "1.0.0" {
+		t.Fatalf("drift: %d %s", res.Code, res.Body)
+	}
+	body["digest"] = archiveDigest
+	if res := post(upgrade, body); res.Code != 200 {
+		t.Fatalf("reviewed: %d %s", res.Code, res.Body)
 	}
 	if store.plugins["sample-bot"].Version != "2.0.0" {
 		t.Fatalf("expected upgraded version 2.0.0, got %s", store.plugins["sample-bot"].Version)
@@ -1186,14 +1212,14 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 
 	plugBytes := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 4,
+		SchemaVersion: 5,
 		ID:            "catalog-bot",
 		Name:          "Catalog Bot",
 		Version:       "1.2.0",
 		Publisher:     "partner-pub",
 		Compatibility: &plugin.CompatibilityManifest{
-			CoreSDK:       "^2.0.0",
-			HostABI:       ">=2.0.0 <3.0.0",
+			CoreSDK:       "^3.0.0",
+			HostABI:       ">=3.0.0 <4.0.0",
 			HostAPI:       ">=1.0.0 <2.0.0",
 			UrmailVersion: ">=1.0.0",
 		},
@@ -1209,20 +1235,20 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 		GeneratedAt:   time.Now().UTC(),
 		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
-		Plugins: []catalog.CatalogItem{{
+		Plugins: []catalog.CatalogItem{{SourceRepo: "test/catalog-bot",
 			ID:          "catalog-bot",
 			Name:        "Catalog Bot",
 			Kind:        catalog.KindPlugin,
 			Publisher:   "partner-pub",
 			Description: "Official bot plugin",
-			Releases: []catalog.ReleaseEntry{{
+			Releases: []catalog.ReleaseEntry{{Status: "available", ManifestSchema: 5, Snapshot: &contracts.PermissionSnapshot{}, Signature: catalogTestSignature(t, plugBytes),
 				Version:     "1.2.0",
 				Digest:      plugDigest,
 				DownloadURL: srvURL + "/catalog-bot-1.2.0.urplug",
 				PublishedAt: time.Now().UTC(),
 				Compatibility: &catalog.CatalogCompatibility{
-					CoreSDK:       "^2.0.0",
-					HostABI:       ">=2.0.0 <3.0.0",
+					CoreSDK:       "^3.0.0",
+					HostABI:       ">=3.0.0 <4.0.0",
 					HostAPI:       ">=1.0.0 <2.0.0",
 					UrmailVersion: ">=1.0.0",
 				},
@@ -1281,7 +1307,7 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	}
 
 	svc, err := New(Options{
-		CoreVersion: "1.0.0",
+		CoreVersion: "2.15.0",
 		OpenAPI: &OpenAPIDeps{
 			Plugins: pluginSvc,
 			Catalog: catalogSvc,
@@ -1559,16 +1585,16 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 	}
 
 	plugBytesV1 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 4, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
-		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		SchemaVersion: 5, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^3.0.0", HostABI: ">=3.0.0 <4.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
 		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 	plugSumV1 := sha256.Sum256(plugBytesV1)
 	plugDigestV1 := "sha256:" + hex.EncodeToString(plugSumV1[:])
 
 	plugBytesV2 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 4, ID: "cat-plug", Name: "Cat Plug", Version: "2.0.0", Publisher: "partner-pub",
-		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		SchemaVersion: 5, ID: "cat-plug", Name: "Cat Plug", Version: "2.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^3.0.0", HostABI: ">=3.0.0 <4.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
 		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 	plugSumV2 := sha256.Sum256(plugBytesV2)
@@ -1581,11 +1607,11 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 		GeneratedAt:   time.Now().UTC(),
 		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
-		Plugins: []catalog.CatalogItem{{
+		Plugins: []catalog.CatalogItem{{SourceRepo: "test/cat-plug",
 			ID: "cat-plug", Name: "Cat Plug", Kind: catalog.KindPlugin, Publisher: "partner-pub",
 			Releases: []catalog.ReleaseEntry{
-				{Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
-				{Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
+				{Status: "available", ManifestSchema: 5, Snapshot: &contracts.PermissionSnapshot{}, Signature: catalogTestSignature(t, plugBytesV1), Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^3.0.0", HostABI: ">=3.0.0 <4.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"}},
+				{Status: "available", ManifestSchema: 5, Snapshot: &contracts.PermissionSnapshot{}, Signature: catalogTestSignature(t, plugBytesV2), Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^3.0.0", HostABI: ">=3.0.0 <4.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"}},
 			},
 		}},
 	}
@@ -1631,7 +1657,7 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 	}
 
 	svc, err := New(Options{
-		CoreVersion: "1.0.0",
+		CoreVersion: "2.15.0",
 		OpenAPI: &OpenAPIDeps{
 			Plugins: pluginSvc,
 			Catalog: catalogSvc,
@@ -1867,4 +1893,13 @@ func (m *compatMemPluginStore) CompareAndSetConfig(ctx context.Context, id, vers
 	}
 	next, err := m.ReadConfigSnapshot(ctx, id)
 	return next.Revision, err
+}
+
+func catalogTestSignature(t *testing.T, data []byte) string {
+	t.Helper()
+	pkg, err := plugin.UnpackArchive(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg.Signature
 }
