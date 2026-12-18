@@ -711,6 +711,7 @@ export function PluginDetailPage() {
                     configuredFields={configSecrets}
                     i18nPrefix={`plugin.${pid}.config`}
                     onChange={setConfigDraft}
+                    onInvalidDraft={config.invalidate}
                     onAction={(actionId) => void handleRunAction(actionId)}
                     runningActionId={runningActionId}
                   />

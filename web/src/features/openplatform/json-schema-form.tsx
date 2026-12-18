@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -378,6 +378,7 @@ interface JsonSchemaFormProps {
   configuredFields?: Record<string, boolean>;
   i18nPrefix?: string;
   onChange: (next: Record<string, unknown>) => void;
+  onInvalidDraft?: () => void;
   onAction?: (actionId: string) => void;
   runningActionId?: string | null;
 }
@@ -418,6 +419,7 @@ export function JsonSchemaForm({
   configuredFields,
   i18nPrefix,
   onChange,
+  onInvalidDraft,
   onAction,
   runningActionId,
 }: JsonSchemaFormProps) {
@@ -442,8 +444,12 @@ export function JsonSchemaForm({
     };
   }, [i18nPrefix, schema, stored]);
   const [rawMode, setRawMode] = useState(false);
-  const [rawText, setRawText] = useState(() => JSON.stringify(value, null, 2));
-  const [rawError, setRawError] = useState<string | null>(null);
+  // The raw editor mirrors the request body, never the form's migration preview.
+  // Keep the exact input and caret while the parent echoes a parsed change.
+  const rawInput = useRef<HTMLTextAreaElement>(null);
+  const lastParsed = useRef<Record<string, unknown> | null>(null);
+  const [rawText, setRawText] = useState(() => JSON.stringify(stored, null, 2));
+  const [rawInvalid, setRawInvalid] = useState(false);
 
   const props =
     (schema?.properties as Record<string, SchemaProperty> | undefined) ?? null;
@@ -458,8 +464,12 @@ export function JsonSchemaForm({
   const rootActions = schema?.["x-actions"] as SchemaAction[] | undefined;
 
   useEffect(() => {
-    setRawText(JSON.stringify(value, null, 2));
-  }, [value]);
+    if (lastParsed.current === stored) return;
+    lastParsed.current = null;
+    rawInput.current?.setCustomValidity("");
+    setRawText(JSON.stringify(stored, null, 2));
+    setRawInvalid(false);
+  }, [stored]);
 
   if (!props || Object.keys(props).length === 0 || rawMode) {
     return (
@@ -468,6 +478,7 @@ export function JsonSchemaForm({
           <div className="flex justify-end">
             <button
               type="button"
+              disabled={rawInvalid}
               onClick={() => setRawMode(false)}
               className="text-xs underline text-primary cursor-pointer"
             >
@@ -477,31 +488,42 @@ export function JsonSchemaForm({
         )}
         <textarea
           rows={6}
+          ref={rawInput}
           value={rawText}
+          aria-invalid={rawInvalid}
           onChange={(e) => {
-            const next = e.target.value;
-            setRawText(next);
+            const input = e.currentTarget;
+            setRawText(input.value);
+            let parsed: unknown;
             try {
-              const parsed = JSON.parse(next) as Record<string, unknown>;
-              if (
-                parsed &&
-                typeof parsed === "object" &&
-                !Array.isArray(parsed)
-              ) {
-                setRawError(null);
-                onChange(parsed);
-              } else {
-                setRawError(
-                  t("page.open_platform.plugins.invalid_json_object"),
-                );
-              }
+              parsed = JSON.parse(input.value);
             } catch {
-              setRawError(t("page.open_platform.plugins.invalid_json_object"));
+              // A partial edit must block submission of the previous valid draft.
             }
+            if (
+              !parsed ||
+              typeof parsed !== "object" ||
+              Array.isArray(parsed)
+            ) {
+              input.setCustomValidity(
+                t("page.open_platform.plugins.invalid_json_object"),
+              );
+              setRawInvalid(true);
+              onInvalidDraft?.();
+              return;
+            }
+            input.setCustomValidity("");
+            setRawInvalid(false);
+            lastParsed.current = parsed as Record<string, unknown>;
+            onChange(lastParsed.current);
           }}
           className="w-full rounded-md border bg-background p-2.5 font-mono text-xs"
         />
-        {rawError && <p className="text-xs text-destructive">{rawError}</p>}
+        {rawInvalid && (
+          <p role="alert" className="text-xs text-destructive">
+            {t("page.open_platform.plugins.invalid_json_object")}
+          </p>
+        )}
       </div>
     );
   }

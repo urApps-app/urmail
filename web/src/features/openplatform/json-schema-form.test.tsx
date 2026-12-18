@@ -95,6 +95,67 @@ describe("JsonSchemaForm", () => {
     expect(original.ops_chat_ids).toEqual([5131924767, -100123456]);
   });
 
+  it("keeps the raw payload distinct from the legacy form preview and blocks invalid edits", () => {
+    const original = { ops_chat_ids: [101, -222] };
+    const list = { type: "array", items: { type: "integer" } };
+    const change = vi.fn();
+    const invalidate = vi.fn();
+    function Harness() {
+      const [draft, setDraft] = useState<Record<string, unknown>>(original);
+      return (
+        <form>
+          <JsonSchemaForm
+            i18nPrefix="plugin.telegram-bot.config"
+            schema={{ properties: { ops_user_ids: list, ops_chat_ids: list } }}
+            value={draft}
+            onChange={(next) => {
+              change(next);
+              setDraft(next);
+            }}
+            onInvalidDraft={invalidate}
+          />
+          <button type="button" onClick={() => setDraft({ label: "reloaded" })}>
+            Reload
+          </button>
+        </form>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(
+      screen.getByText("page.open_platform.plugins.use_json_editor"),
+    );
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const toggle = screen.getByText(
+      "page.open_platform.plugins.use_form_editor",
+    ) as HTMLButtonElement;
+    const edit = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      expect(input.value).toBe(value);
+    };
+    expect(JSON.parse(input.value)).toEqual(original);
+    expect(change).not.toHaveBeenCalled();
+    edit(' {  "ops_chat_ids": [123, -345] } ');
+    expect(change).toHaveBeenLastCalledWith({ ops_chat_ids: [123, -345] });
+    for (const value of ['{"ops_user_ids":[', "null", "[]", "false"]) {
+      edit(value);
+      expect(input.form?.checkValidity()).toBe(false);
+      expect(toggle.disabled).toBe(true);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(invalidate).toHaveBeenCalledTimes(4);
+    expect(change).toHaveBeenCalledTimes(1);
+    edit('{"ops_user_ids": []}');
+    expect(input.form?.checkValidity()).toBe(true);
+    expect(toggle.disabled).toBe(false);
+    expect(change).toHaveBeenLastCalledWith({ ops_user_ids: [] });
+    edit("{}");
+    expect(change).toHaveBeenLastCalledWith({});
+    edit("{");
+    fireEvent.click(screen.getByText("Reload"));
+    expect(input.form?.checkValidity()).toBe(true);
+    expect(JSON.parse(input.value)).toEqual({ label: "reloaded" });
+  });
+
   it("parses integer and string arrays and nested object fields without stringifying", () => {
     let latest: Record<string, unknown> = {};
 

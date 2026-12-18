@@ -26,6 +26,7 @@ export function usePluginConfig(id: string, canWrite: boolean) {
     id: string;
     baseline?: Loaded;
     edit?: Fields;
+    invalidDraft?: boolean;
     error?: string;
   }>({ id: "" });
   const serial = useRef(0);
@@ -62,19 +63,34 @@ export function usePluginConfig(id: string, canWrite: boolean) {
   const baseline = current?.baseline;
   const draft = current?.edit ?? baseline?.config ?? {};
   const dirty =
-    !!current?.edit &&
-    JSON.stringify(draft) !== JSON.stringify(baseline?.config);
+    !!current?.invalidDraft ||
+    (!!current?.edit &&
+      JSON.stringify(draft) !== JSON.stringify(baseline?.config));
   useUnsavedChanges(dirty, t("console.changes.leave"));
-  const canSave = !!baseline && canWrite && !current?.error && !saving && dirty;
+  const canSave =
+    !!baseline &&
+    canWrite &&
+    !current?.invalidDraft &&
+    !current?.error &&
+    !saving &&
+    dirty;
   const reset = !!baseline?.decryption_reset_required;
   const allowDiscard = () =>
     !saving && (!dirty || window.confirm(t("console.changes.leave")));
   const reload = () => {
     if (allowDiscard()) setRetry((n) => n + 1);
   };
+  const invalidate = () => {
+    if (baseline && canWrite && !inFlight.current)
+      setState((prev) =>
+        prev.id === id ? { ...prev, invalidDraft: true } : prev,
+      );
+  };
   const change = (edit: Fields) => {
     if (baseline && canWrite && !inFlight.current)
-      setState((prev) => (prev.id === id ? { ...prev, edit } : prev));
+      setState((prev) =>
+        prev.id === id ? { ...prev, edit, invalidDraft: false } : prev,
+      );
   };
   const save = async () => {
     if (!canSave || !baseline || inFlight.current) return false;
@@ -125,6 +141,7 @@ export function usePluginConfig(id: string, canWrite: boolean) {
   return {
     draft,
     change,
+    invalidate,
     save,
     reload,
     allowDiscard,

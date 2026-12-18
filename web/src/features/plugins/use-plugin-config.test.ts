@@ -101,3 +101,31 @@ it.each(["reset", "clear"])(
     expect(result.current.reset).toBe(false);
   },
 );
+it("protects invalid JSON as an unsaved edit and never submits the last valid object", async () => {
+  vi.mocked(getPluginConfig).mockResolvedValueOnce(first);
+  vi.mocked(savePluginConfig).mockResolvedValueOnce({
+    config_version: '"b"',
+    config: { ops_user_ids: [] },
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { result } = renderHook(() => usePluginConfig("one", true));
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  act(() => result.current.invalidate());
+  expect(result.current.allowDiscard()).toBe(false);
+  act(() => result.current.change({ ops_user_ids: [123] }));
+  expect(result.current.canSave).toBe(true);
+  act(() => result.current.invalidate());
+  expect(result.current.canSave).toBe(false);
+  expect(await result.current.save()).toBe(false);
+  expect(savePluginConfig).not.toHaveBeenCalled();
+  act(() => result.current.change({ ops_user_ids: [] }));
+  await act(async () => {
+    expect(await result.current.save()).toBe(true);
+  });
+  expect(savePluginConfig).toHaveBeenCalledWith(
+    "one",
+    { ops_user_ids: [] },
+    '"a"',
+    undefined,
+  );
+});

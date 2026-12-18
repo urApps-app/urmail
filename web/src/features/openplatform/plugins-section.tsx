@@ -2122,6 +2122,7 @@ export function PluginsSection() {
                         configPlugin ? `plugin.${configPid}.config` : undefined
                       }
                       onChange={setConfigDraft}
+                      onInvalidDraft={config.invalidate}
                     />
                   </fieldset>
                 )}
