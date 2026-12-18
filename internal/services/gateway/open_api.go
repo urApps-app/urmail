@@ -2499,7 +2499,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			installed := make([]catalog.InstalledSummary, 0, len(allPlugins))
 			for _, pl := range allPlugins {
-				installed = append(installed, catalog.SummaryFor(pl))
+				if pl.StagedVersion == "" {
+					installed = append(installed, catalog.SummaryFor(pl))
+				}
 			}
 			bundledDir := strings.TrimSpace(deps.BundledPluginsDir)
 			if bundledDir == "" {
@@ -2536,6 +2538,17 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if err := c.ShouldBindJSON(&req); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
+			}
+			if req.AutoUpdate && !plugin.IsLocalAppID(pluginID) {
+				pl, err := deps.Plugins.GetPlugin(c.Request.Context(), pluginID)
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				if pl.CatalogSourceID == 0 {
+					writeDomainError(c, catalog.ErrSourceMismatch)
+					return
+				}
 			}
 			rec, err := deps.Plugins.SetPluginAutoUpdate(c.Request.Context(), pluginID, req.AutoUpdate)
 			if err != nil {
@@ -3264,6 +3277,7 @@ func parseIDQuery(c *gin.Context, name string) (int64, bool) {
 }
 
 type catalogEntryItem struct {
+	StagedReleaseStatus    string                `json:"staged_release_status,omitempty"`
 	Release                *catalog.ReleaseEntry `json:"release,omitempty"`
 	LatestVersion          string                `json:"latest_version,omitempty"`
 	AutoVersion            string                `json:"auto_update_version,omitempty"`

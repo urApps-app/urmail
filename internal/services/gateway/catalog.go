@@ -90,14 +90,17 @@ func (s *Service) catalogEntries(deps *OpenAPIDeps) gin.HandlerFunc {
 				item.Kind = catalog.KindPlugin
 				pl, exists := installed[item.ID]
 				rec := catalog.RecommendedRelease(item, core)
-				e := catalogEntryItem{CatalogItem: item, SourceID: src.ID, SourceName: src.Name, Installed: exists, InstalledVersion: pl.Version, InstalledStatus: pl.Status, Release: rec, Compatible: rec != nil}
+				e := catalogEntryItem{CatalogItem: item, SourceID: src.ID, SourceName: src.Name, Installed: exists, InstalledVersion: catalog.SummaryFor(pl).Version, InstalledStatus: pl.Status, Release: rec, Compatible: rec != nil}
 				for _, rel := range item.Releases {
 					v, parseErr := contracts.ParseSemVer(rel.Version)
 					latest, _ := contracts.ParseSemVer(e.LatestVersion)
 					if rel.Available() && parseErr == nil && v.Pre == "" && (e.LatestVersion == "" || contracts.CompareSemVer(v, latest) > 0) {
 						e.LatestVersion = rel.Version
 					}
-					if exists && rel.Version == pl.Version {
+					if exists && pl.StagedVersion != "" && rel.Version == pl.StagedVersion {
+						e.StagedReleaseStatus = rel.Status
+					}
+					if exists && rel.Version == e.InstalledVersion {
 						e.InstalledReleaseStatus = rel.Status
 					}
 				}
@@ -105,7 +108,7 @@ func (s *Service) catalogEntries(deps *OpenAPIDeps) gin.HandlerFunc {
 					e.Reason = "NO_COMPATIBLE_VERSION"
 				}
 				for _, u := range updates {
-					if u.ID == item.ID && u.SourceID == src.ID {
+					if pl.StagedVersion == "" && u.ID == item.ID && u.SourceID == src.ID {
 						e.UpdateAvailable = true
 						e.Release = &u.Release
 						if u.Automatic != nil {
@@ -276,8 +279,13 @@ func (s *Service) catalogAction(deps *OpenAPIDeps, route string) gin.HandlerFunc
 			writeDomainError(c, err)
 			return
 		}
+		active := catalog.SummaryFor(pl).Version
+		if pl.StagedVersion != "" {
+			problem.Write(c, problem.Conflict("CATALOG_REVIEW_CHANGED", "Conflict", "resolve the staged package before changing versions"))
+			return
+		}
 		if action == "install" && err == nil {
-			from, err1 := contracts.ParseSemVer(pl.Version)
+			from, err1 := contracts.ParseSemVer(active)
 			to, err2 := contracts.ParseSemVer(req.Version)
 			if err1 == nil && err2 == nil && contracts.CompareSemVer(to, from) <= 0 {
 				writeDomainError(c, plugin.ErrDowngradeNotAllowed)
@@ -289,7 +297,7 @@ func (s *Service) catalogAction(deps *OpenAPIDeps, route string) gin.HandlerFunc
 			return
 		}
 		if action != "install" {
-			from, e1 := contracts.ParseSemVer(pl.Version)
+			from, e1 := contracts.ParseSemVer(active)
 			to, e2 := contracts.ParseSemVer(req.Version)
 			cmp := contracts.CompareSemVer(to, from)
 			if e1 != nil || e2 != nil || cmp == 0 || (action == "restore") != (cmp < 0) || (action == "restore" && pl.Status != plugin.StatusDisabledIncompatible) {
@@ -297,7 +305,7 @@ func (s *Service) catalogAction(deps *OpenAPIDeps, route string) gin.HandlerFunc
 				return
 			}
 		}
-		data, opts, err := deps.Catalog.VerifiedPackage(ctx, deps.Plugins, src.ID, req.ID, rel, pl.Version, action == "restore")
+		data, opts, err := deps.Catalog.VerifiedPackage(ctx, deps.Plugins, src.ID, req.ID, rel, active, action == "restore")
 		if err != nil {
 			writeDomainError(c, err)
 			return
@@ -332,7 +340,7 @@ func (s *Service) catalogAction(deps *OpenAPIDeps, route string) gin.HandlerFunc
 		if preview {
 			scopes := slices.Concat(rel.Scopes, rel.DelegatedScopes)
 			diff := gin.H{"added_scopes": minus(scopes, pl.ApprovedScopes), "removed_scopes": minus(pl.ApprovedScopes, scopes), "added_hosts": minus(rel.AllowedHosts, pl.ApprovedHosts), "removed_hosts": minus(pl.ApprovedHosts, rel.AllowedHosts), "added_capabilities": minus(rel.HostCapabilities, pl.ApprovedHostCapabilities), "removed_capabilities": minus(pl.ApprovedHostCapabilities, rel.HostCapabilities)}
-			c.JSON(http.StatusOK, gin.H{"id": req.ID, "source_id": src.ID, "publisher": target.Publisher, "release": previewRelease(rel), "review_id": receipt, "sequence": idx.Sequence, "active_version": pl.Version, "signature_valid": true, "visibility": visibility, "visibility_policy": policy, "domain_scope": pl.DomainScope, "domain_ids": pl.DomainIDs, "permission_diff": diff, "local": target.Local})
+			c.JSON(http.StatusOK, gin.H{"id": req.ID, "source_id": src.ID, "publisher": target.Publisher, "release": previewRelease(rel), "review_id": receipt, "sequence": idx.Sequence, "active_version": active, "signature_valid": true, "visibility": visibility, "visibility_policy": policy, "domain_scope": pl.DomainScope, "domain_ids": pl.DomainIDs, "permission_diff": diff, "local": target.Local})
 			return
 		}
 		if (reviewed && (!req.matches(rel) || expires <= now || !hmac.Equal([]byte(receipt), []byte(req.ReviewID)))) || (req.Digest != "" && req.Digest != rel.Digest) {
