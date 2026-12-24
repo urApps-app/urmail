@@ -359,6 +359,28 @@ func (h *OAuthBrowserHandler) HandleAuthorize(c *gin.Context) {
 	c.Redirect(http.StatusFound, targetPath)
 }
 
+var knownMemberScopes = func() map[string]struct{} {
+	scopes := oauth.SupportedMemberScopes()
+	set := make(map[string]struct{}, len(scopes))
+	for _, sc := range scopes {
+		set[sc] = struct{}{}
+	}
+	return set
+}()
+
+func isAllMemberScopes(rawScope string) bool {
+	scopes := strings.Fields(rawScope)
+	if len(scopes) == 0 {
+		return false
+	}
+	for _, sc := range scopes {
+		if _, ok := knownMemberScopes[sc]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *OAuthBrowserHandler) isMailboxConsentTarget(c *gin.Context, q url.Values) bool {
 	subjectType := strings.ToLower(strings.TrimSpace(q.Get("subject_type")))
 	actor := strings.ToLower(strings.TrimSpace(q.Get("actor")))
@@ -367,6 +389,12 @@ func (h *OAuthBrowserHandler) isMailboxConsentTarget(c *gin.Context, q url.Value
 	}
 	if subjectType == principal.SubTypeAdmin || actor == principal.SubTypeAdmin {
 		return false
+	}
+	if strings.TrimSpace(q.Get("client_id")) == oauth.OfficialPublicClientID {
+		return true
+	}
+	if isAllMemberScopes(q.Get("scope")) {
+		return true
 	}
 	hasAdmin := extractCookieToken(c.Request, CookieAdminSIDHost, CookieAdminSID) != ""
 	hasMail := extractCookieToken(c.Request, CookieMailSIDHost, CookieMailSID) != ""

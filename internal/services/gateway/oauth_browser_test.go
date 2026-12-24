@@ -76,6 +76,91 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 	}
 }
 
+func TestOAuthBrowserAuthorizeConsentTargetRouting(t *testing.T) {
+	h := NewOAuthBrowserHandler(OAuthBrowserOptions{Issuer: "https://mail.example.com"})
+	r := newOAuthBrowserTestRouter(h)
+
+	adminCookie := &http.Cookie{Name: CookieAdminSIDHost, Value: "admin-sid"}
+	mailCookie := &http.Cookie{Name: CookieMailSIDHost, Value: "mail-sid"}
+
+	tests := []struct {
+		name       string
+		target     string
+		cookies    []*http.Cookie
+		wantPrefix string
+	}{
+		{
+			name:       "official public client with admin cookie routes to mailbox consent",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=urmail-official-app&scope=mail:read+offline_access&redirect_uri=http://127.0.0.1:53121/callback",
+			cookies:    []*http.Cookie{adminCookie},
+			wantPrefix: "/oauth/consent?",
+		},
+		{
+			name:       "official public client without cookies routes to mailbox consent",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=urmail-official-app&scope=mail:read+calendar:read&redirect_uri=http://127.0.0.1:53121/callback",
+			wantPrefix: "/oauth/consent?",
+		},
+		{
+			name:       "official public client without scope and with admin cookie routes to mailbox consent",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=urmail-official-app&redirect_uri=http://127.0.0.1:53121/callback",
+			cookies:    []*http.Cookie{adminCookie},
+			wantPrefix: "/oauth/consent?",
+		},
+		{
+			name:       "non-official client with mailbox-only scopes and admin cookie routes to mailbox consent",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=third-party-cli&scope=mail:read+calendar:write+contacts:read+directory:read+tasks:read+notes:read+apps:read+ai:run+workspace:read+offline_access&redirect_uri=https://app.example.com/cb",
+			cookies:    []*http.Cookie{adminCookie},
+			wantPrefix: "/oauth/consent?",
+		},
+		{
+			name:       "non-official client with mailbox-only scopes and no cookies routes to mailbox consent",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=third-party-cli&scope=mail:read+offline_access&redirect_uri=https://app.example.com/cb",
+			wantPrefix: "/oauth/consent?",
+		},
+		{
+			name:       "admin RBAC scopes with admin cookie routes to console authorize",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=admin-cli&scope=domains:read&redirect_uri=https://app.example.com/cb",
+			cookies:    []*http.Cookie{adminCookie},
+			wantPrefix: "/console/oauth/authorize?",
+		},
+		{
+			name:       "mixed member and admin scopes with admin cookie routes to console authorize",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=admin-cli&scope=mail:read+domains:read&redirect_uri=https://app.example.com/cb",
+			cookies:    []*http.Cookie{adminCookie, mailCookie},
+			wantPrefix: "/console/oauth/authorize?",
+		},
+		{
+			name:       "explicit subject_type=admin overrides official client and member scopes",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=urmail-official-app&subject_type=admin&scope=mail:read&redirect_uri=https://app.example.com/cb",
+			cookies:    []*http.Cookie{mailCookie},
+			wantPrefix: "/console/oauth/authorize?",
+		},
+		{
+			name:       "explicit actor=admin overrides member scopes",
+			target:     "https://mail.example.com/oauth/authorize?response_type=code&client_id=third-party-cli&actor=admin&scope=mail:read&redirect_uri=https://app.example.com/cb",
+			cookies:    []*http.Cookie{mailCookie},
+			wantPrefix: "/console/oauth/authorize?",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.target, nil)
+			for _, ck := range tc.cookies {
+				req.AddCookie(ck)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusFound {
+				t.Fatalf("status = %d, want 302 (body=%s)", rec.Code, rec.Body.String())
+			}
+			if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, tc.wantPrefix) {
+				t.Fatalf("Location = %q, want prefix %q", loc, tc.wantPrefix)
+			}
+		})
+	}
+}
+
 func TestOAuthDiscoveryMetadata(t *testing.T) {
 	src := &stubMCPServerSource{}
 	h := NewOAuthBrowserHandler(OAuthBrowserOptions{
