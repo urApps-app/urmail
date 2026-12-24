@@ -13,10 +13,10 @@ import (
 func TestClientBFFDirectoryVersionUpgradePG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
-	testdb.MigrateTo(t, dsn, 282)
-	testdb.MigrateTo(t, dsn, 286)
-	testdb.MigrateTo(t, dsn, 282)
-	testdb.MigrateTo(t, dsn, 286)
+	testdb.MigrateTo(t, dsn, 298)
+	testdb.MigrateTo(t, dsn, 302)
+	testdb.MigrateTo(t, dsn, 298)
+	testdb.MigrateTo(t, dsn, 302)
 
 	app, err := db.OpenApp(ctx, dsn)
 	if err != nil {

@@ -151,7 +151,7 @@ func (b *PGClientSyncBackend) deltaMultiCollection(ctx context.Context, query De
 	// The limit spans all streams. Keep each deferred stream's original
 	// checkpoint until a later page actually reads it.
 	remaining := func() int { return max(0, limit-len(changes)) }
-	// 2. Calendar / Contacts / Trash from public.mailbox_changes (0084 + 0284).
+	// 2. Calendar / Contacts / Trash from public.mailbox_changes (0084 + 0300).
 	if wants("calendar") || wants("contacts") || wants("trash") {
 		if remaining() == 0 {
 			hasMore = true
@@ -172,7 +172,7 @@ func (b *PGClientSyncBackend) deltaMultiCollection(ctx context.Context, query De
 		}
 	}
 
-	// 3. Tasks / Notes / Notifications / Trash from workspace.change_log (0282).
+	// 3. Tasks / Notes / Notifications / Trash from workspace.change_log (0298).
 	if wants("tasks") || wants("notes") || wants("notifications") || wants("trash") {
 		if remaining() == 0 {
 			hasMore = true
@@ -189,7 +189,7 @@ func (b *PGClientSyncBackend) deltaMultiCollection(ctx context.Context, query De
 		}
 	}
 
-	// 4. Organization directory version from identity.directory_state (0283).
+	// 4. Organization directory version from identity.directory_state (0299).
 	if wants("directory") {
 		dirVer, dErr := b.fetchDirectoryVersion(ctx, tenantID)
 		if dErr != nil {

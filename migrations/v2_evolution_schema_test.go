@@ -103,9 +103,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0280_client_devices_v2",
-			upFile:   "0280_client_devices_v2.up.sql",
-			downFile: "0280_client_devices_v2.down.sql",
+			name:     "0296_client_devices_v2",
+			upFile:   "0296_client_devices_v2.up.sql",
+			downFile: "0296_client_devices_v2.down.sql",
 			upContains: []string{
 				"identity.client_devices",
 				"mailbox_id",
@@ -126,9 +126,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0281_client_batch_idempotency",
-			upFile:   "0281_client_batch_idempotency.up.sql",
-			downFile: "0281_client_batch_idempotency.down.sql",
+			name:     "0297_client_batch_idempotency",
+			upFile:   "0297_client_batch_idempotency.up.sql",
+			downFile: "0297_client_batch_idempotency.down.sql",
 			upContains: []string{
 				"mailbox.client_batch_idempotency",
 				"PRIMARY KEY (tenant_id, account_profile_id, key_sha256)",
@@ -142,9 +142,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0282_workspace_change_log",
-			upFile:   "0282_workspace_change_log.up.sql",
-			downFile: "0282_workspace_change_log.down.sql",
+			name:     "0298_workspace_change_log",
+			upFile:   "0298_workspace_change_log.up.sql",
+			downFile: "0298_workspace_change_log.down.sql",
 			upContains: []string{
 				"workspace.tasks",
 				"ADD COLUMN IF NOT EXISTS version",
@@ -161,9 +161,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0283_directory_state",
-			upFile:   "0283_directory_state.up.sql",
-			downFile: "0283_directory_state.down.sql",
+			name:     "0299_directory_state",
+			upFile:   "0299_directory_state.up.sql",
+			downFile: "0299_directory_state.down.sql",
 			upContains: []string{
 				"identity.directory_state",
 				"FORCE ROW LEVEL SECURITY",
@@ -176,9 +176,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0284_mailbox_changes_notify",
-			upFile:   "0284_mailbox_changes_notify.up.sql",
-			downFile: "0284_mailbox_changes_notify.down.sql",
+			name:     "0300_mailbox_changes_notify",
+			upFile:   "0300_mailbox_changes_notify.up.sql",
+			downFile: "0300_mailbox_changes_notify.down.sql",
 			upContains: []string{
 				"public.mailbox_changes",
 				"ADD COLUMN IF NOT EXISTS trashed",
@@ -190,9 +190,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0285_push_deliveries",
-			upFile:   "0285_push_deliveries.up.sql",
-			downFile: "0285_push_deliveries.down.sql",
+			name:     "0301_push_deliveries",
+			upFile:   "0301_push_deliveries.up.sql",
+			downFile: "0301_push_deliveries.down.sql",
 			upContains: []string{
 				"integration.push_deliveries",
 				"FORCE ROW LEVEL SECURITY",
@@ -204,9 +204,9 @@ func TestV2EvolutionMigrationsPresentAndValid(t *testing.T) {
 			},
 		},
 		{
-			name:     "0286_push_relay_settings",
-			upFile:   "0286_push_relay_settings.up.sql",
-			downFile: "0286_push_relay_settings.down.sql",
+			name:     "0302_push_relay_settings",
+			upFile:   "0302_push_relay_settings.up.sql",
+			downFile: "0302_push_relay_settings.down.sql",
 			upContains: []string{
 				"push.relay_enabled",
 				"push.content_mode",

@@ -78,7 +78,7 @@ type RegisteredPushDevice struct {
 	FailureCount     int
 }
 
-// RelaySettings holds instance-level push relay configuration from public.settings (0286).
+// RelaySettings holds instance-level push relay configuration from public.settings (0302).
 type RelaySettings struct {
 	RelayEnabled bool
 	RelayURL     string
@@ -100,7 +100,7 @@ type RelayPushRequest struct {
 	AlertFallbackKey string       `json:"alert_fallback_key"`
 }
 
-// DeliveryRecord captures non-PII status metadata for integration.push_deliveries (0285).
+// DeliveryRecord captures non-PII status metadata for integration.push_deliveries (0301).
 type DeliveryRecord struct {
 	TenantID      int64
 	DeviceRef     int64

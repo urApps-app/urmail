@@ -233,7 +233,7 @@ WITH deadlines AS (
         v.updated_at DESC,v.position,v.id
     ) AS rank FROM visible v
 )
-SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone, r.total::bigint AS total,r.overdue::bigint AS overdue,(r.overdue>0)::boolean AS past
+SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone, t.version, r.total::bigint AS total,r.overdue::bigint AS overdue,(r.overdue>0)::boolean AS past
 FROM ranked r JOIN workspace.tasks t ON t.id=r.id AND t.tenant_id=$1
 WHERE r.rank<=6 ORDER BY r.rank
 `
@@ -286,6 +286,7 @@ func (q *Queries) PlatformWorkspaceTaskSummary(ctx context.Context, arg Platform
 			&i.WorkspaceTasks.UpdatedAt,
 			&i.WorkspaceTasks.DueDate,
 			&i.WorkspaceTasks.DueTimezone,
+			&i.WorkspaceTasks.Version,
 			&i.Total,
 			&i.Overdue,
 			&i.Past,
@@ -351,7 +352,7 @@ func (q *Queries) PlatformWorkspaceVisibleSpaces(ctx context.Context, arg Platfo
 }
 
 const platformWorkspaceVisibleTasks = `-- name: PlatformWorkspaceVisibleTasks :many
-SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone FROM workspace.tasks t
+SELECT t.id, t.tenant_id, t.creator_mailbox_id, t.assignee_mailbox_id, t.title, t.description, t.status, t.priority, t.due_at, t.position, t.scope_type, t.scope_id, t.source_folder, t.source_message_uid, t.source_subject, t.created_at, t.updated_at, t.due_date, t.due_timezone, t.version FROM workspace.tasks t
 WHERE t.tenant_id=$1
     AND ($2::text='' OR t.status=$2)
     AND ($3::text='' OR t.scope_type=$3)
@@ -416,6 +417,7 @@ func (q *Queries) PlatformWorkspaceVisibleTasks(ctx context.Context, arg Platfor
 			&i.UpdatedAt,
 			&i.DueDate,
 			&i.DueTimezone,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
