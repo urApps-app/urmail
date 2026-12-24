@@ -66,3 +66,38 @@ func TestBackupPlatformSchemaGrants(t *testing.T) {
 		}
 	}
 }
+
+// TestBackupPlatformSequenceGrants verifies migration 0303 repairs the missing
+// workspace.change_log_id_seq grant from 0298 and installs default read
+// privileges for urmail_platform on non-system schemas.
+func TestBackupPlatformSequenceGrants(t *testing.T) {
+	t.Parallel()
+
+	var upSQL string
+	for _, name := range []string{
+		"0303_backup_platform_sequence_grants.up.sql",
+		"0303_backup_platform_sequence_grants.down.sql",
+	} {
+		raw, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		text := string(raw)
+		if strings.TrimSpace(text) == "" {
+			t.Fatalf("%s must not be empty", name)
+		}
+		if strings.HasSuffix(name, ".up.sql") {
+			upSQL = text
+		}
+	}
+
+	for _, want := range []string{
+		"workspace.change_log_id_seq",
+		"ALTER DEFAULT PRIVILEGES",
+		"urmail_platform",
+	} {
+		if !strings.Contains(upSQL, want) {
+			t.Errorf("0303_backup_platform_sequence_grants.up.sql missing %q", want)
+		}
+	}
+}
