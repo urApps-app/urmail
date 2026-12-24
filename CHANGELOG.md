@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.16.3] - 2026-12-24
+
+### 修复
+- **增量同步 BFF 查询与 RLS 上下文**：移除对已废弃 `mailbox.linked_accounts` 表的残留查询，并补齐事务级 RLS GUC 设置，修复成员同步接口查询异常。
+
+## [2.16.2] - 2026-12-24
+
+### 修复
+- **OAuth 双 Cookie 场景下的邮箱会话解析**：在同时携带控制台与邮箱 Cookie 访问 `/oauth/consent` 与设备码审批端点时，优先解析并验证邮箱会话 Cookie，避免误判身份。
+
+## [2.16.1] - 2026-12-24
+
+### 修复
+- **OAuth 2.1 授权路由与成员 Scope 校验**：修复 OAuth 2.1 授权入口路由与成员 Scope 匹配逻辑。
+
 ## [2.16.0] - 2026-12-24
 
 ### 平台基础设施与协议增强
