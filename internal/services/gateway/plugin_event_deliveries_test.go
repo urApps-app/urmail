@@ -44,6 +44,8 @@ func TestPluginEventDeliveryQueuePG(t *testing.T) {
 	INSERT INTO integration.plugin_event_subscriptions(plugin_id,event_type) VALUES('event-app','message.received.v1');
 	INSERT INTO integration.mailbox_plugin_grants(tenant_id,mailbox_id,plugin_id,granted_scopes) VALUES(1,1,'event-app',ARRAY['mail:read'])`)
 	testdb.MigrateTo(t, dsn, 217)
+	// Current plugin store queries include owner_mailbox_id.
+	testdb.MigrateTo(t, dsn, 273)
 
 	// Current plugin reads include catalog_source_id, introduced in 0293.
 	testdb.MigrateTo(t, dsn, 293)

@@ -148,33 +148,44 @@ func (b *PGClientSyncBackend) deltaMultiCollection(ctx context.Context, query De
 		}, nil
 	}
 
+	// The limit spans all streams. Keep each deferred stream's original
+	// checkpoint until a later page actually reads it.
+	remaining := func() int { return max(0, limit-len(changes)) }
 	// 2. Calendar / Contacts / Trash from public.mailbox_changes (0084 + 0284).
 	if wants("calendar") || wants("contacts") || wants("trash") {
-		colChanges, colResets, nextCollab, colMore, cErr := b.fetchCollabDelta(ctx, tenantID, mailboxID, nextCur.Collab, limit, wants("calendar"), wants("contacts"), wants("trash"))
-		if cErr != nil {
-			return DeltaResult{}, cErr
-		}
-		changes = append(changes, colChanges...)
-		resets = append(resets, colResets...)
-		if len(colResets) > 0 {
-			resetRequired = true
-		}
-		nextCur.Collab = nextCollab
-		if colMore {
+		if remaining() == 0 {
 			hasMore = true
+		} else {
+			colChanges, colResets, nextCollab, colMore, cErr := b.fetchCollabDelta(ctx, tenantID, mailboxID, nextCur.Collab, remaining(), wants("calendar"), wants("contacts"), wants("trash"))
+			if cErr != nil {
+				return DeltaResult{}, cErr
+			}
+			changes = append(changes, colChanges...)
+			resets = append(resets, colResets...)
+			if len(colResets) > 0 {
+				resetRequired = true
+			}
+			nextCur.Collab = nextCollab
+			if colMore {
+				hasMore = true
+			}
 		}
 	}
 
 	// 3. Tasks / Notes / Notifications / Trash from workspace.change_log (0282).
 	if wants("tasks") || wants("notes") || wants("notifications") || wants("trash") {
-		wsChanges, nextWS, wsMore, wErr := b.fetchWorkspaceDelta(ctx, tenantID, mailboxID, nextCur.WS, limit, wants("tasks"), wants("notes"), wants("notifications"), wants("trash"))
-		if wErr != nil {
-			return DeltaResult{}, wErr
-		}
-		changes = append(changes, wsChanges...)
-		nextCur.WS = nextWS
-		if wsMore {
+		if remaining() == 0 {
 			hasMore = true
+		} else {
+			wsChanges, nextWS, wsMore, wErr := b.fetchWorkspaceDelta(ctx, tenantID, mailboxID, nextCur.WS, remaining(), wants("tasks"), wants("notes"), wants("notifications"), wants("trash"))
+			if wErr != nil {
+				return DeltaResult{}, wErr
+			}
+			changes = append(changes, wsChanges...)
+			nextCur.WS = nextWS
+			if wsMore {
+				hasMore = true
+			}
 		}
 	}
 
@@ -184,7 +195,9 @@ func (b *PGClientSyncBackend) deltaMultiCollection(ctx context.Context, query De
 		if dErr != nil {
 			return DeltaResult{}, dErr
 		}
-		if dirVer > nextCur.Dir {
+		if dirVer > nextCur.Dir && remaining() == 0 {
+			hasMore = true
+		} else if dirVer > nextCur.Dir {
 			changes = append(changes, SyncChangeItem{
 				Collection: "directory",
 				Op:         "invalidate",

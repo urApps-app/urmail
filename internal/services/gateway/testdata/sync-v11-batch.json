@@ -1,0 +1,6 @@
+{
+  "operations": [
+    {"op_id":"edit-note","collection":"notes","action":"update","resource_id":"note:88","expected_version":12,"on_conflict":"keep_both","payload":{"title":"Weekly Plan","content_md":"offline client draft"}},
+    {"op_id":"read-mail","collection":"mail","action":"mark_read","message_id":"m:1001:SU5CT1g:7:42","linked_account_id":1001,"expected_modseq":45,"payload":{}}
+  ]
+}

@@ -14,9 +14,8 @@ CREATE POLICY directory_state_tenant_isolation ON identity.directory_state
     USING (tenant_id = NULLIF(current_setting('urmail.tenant_id', true), '')::bigint)
     WITH CHECK (tenant_id = NULLIF(current_setting('urmail.tenant_id', true), '')::bigint);
 
-INSERT INTO identity.directory_state (tenant_id, version)
-VALUES (1, 1)
-ON CONFLICT (tenant_id) DO NOTHING;
+-- A missing row is version 1 for every tenant. The first directory write
+-- materializes version 2 under the caller's tenant policy.
 
 CREATE OR REPLACE FUNCTION identity.bump_directory_state(p_tenant_id BIGINT)
 RETURNS void

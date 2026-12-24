@@ -490,72 +490,111 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 		return
 	}
 
-	res, err := h.syncBackend.Delta(c.Request.Context(), DeltaQuery{
-		ProfileID:       p.AccountProfileID,
-		ProtocolVersion: protocolVer,
-		Collections:     collections,
-		Cursor:          decodedCursor,
-		Limit:           limit,
-		AccountID:       accountID,
-		Folder:          strings.TrimSpace(c.Query("folder")),
-	})
-	if err != nil {
-		problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", err.Error()))
-		return
-	}
-
-	nextCur := res.NextCursor
-	if nextCur.AccountProfileID == 0 {
-		nextCur.AccountProfileID = p.AccountProfileID
-	}
-	if nextCur.Version == 0 {
-		if protocolVer == ClientProtocolVersion {
-			nextCur.Version = mailsync.CursorVersionV2
-		} else {
-			nextCur.Version = mailsync.CursorVersionV1
-		}
-	}
-	encodedNext, err := h.cursorCodec.Encode(nextCur)
-	if err != nil {
-		problem.Write(c, problem.InternalError("CURSOR_ENCODE_FAILED", "Internal Server Error", err.Error()))
-		return
-	}
-
-	accounts := res.Accounts
-	if accounts == nil {
-		accounts = []AccountSyncState{}
-	}
-	changes := res.Changes
-	if changes == nil {
-		changes = []SyncChangeItem{}
-	}
-	hasMore := res.HasMore
-	// Enforce 2 MiB max single delta payload (M0-B2 §2.4).
+	// Only the source can produce a valid composite checkpoint. Re-read
+	// from the same input with a smaller limit if the encoded page (including
+	// both cursors, account states, resets and JSON escaping) exceeds the cap.
 	const maxDeltaResponseBytes = 2 << 20
-	for len(changes) > 1 {
-		encoded, mErr := json.Marshal(changes)
-		if mErr != nil || len(encoded) <= maxDeltaResponseBytes {
-			break
+	for {
+		var input *mailsync.CompositeCursor
+		if decodedCursor != nil {
+			clone := decodedCursor.Clone()
+			input = &clone
 		}
-		changes = changes[:len(changes)/2]
-		hasMore = true
-	}
-	serverTime := res.ServerTime
-	if serverTime.IsZero() {
-		serverTime = h.now().UTC()
-	}
+		res, err := h.syncBackend.Delta(c.Request.Context(), DeltaQuery{
+			ProfileID:       p.AccountProfileID,
+			ProtocolVersion: protocolVer,
+			Collections:     collections,
+			Cursor:          input,
+			Limit:           limit,
+			AccountID:       accountID,
+			Folder:          strings.TrimSpace(c.Query("folder")),
+		})
+		if err != nil {
+			problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", err.Error()))
+			return
+		}
 
-	c.JSON(http.StatusOK, SyncDeltaResponse{
-		AccountProfileID: p.AccountProfileID,
-		Cursor:           rawCursor,
-		NextCursor:       encodedNext,
-		HasMore:          hasMore,
-		ResetRequired:    res.ResetRequired,
-		Resets:           res.Resets,
-		Accounts:         accounts,
-		Changes:          changes,
-		ServerTime:       serverTime,
-	})
+		nextCur := res.NextCursor
+		if nextCur.AccountProfileID == 0 {
+			nextCur.AccountProfileID = p.AccountProfileID
+		}
+		if nextCur.Version == 0 {
+			if protocolVer == ClientProtocolVersion {
+				nextCur.Version = mailsync.CursorVersionV2
+			} else {
+				nextCur.Version = mailsync.CursorVersionV1
+			}
+		}
+		encodedNext, err := h.cursorCodec.Encode(nextCur)
+		if err != nil {
+			problem.Write(c, problem.InternalError("CURSOR_ENCODE_FAILED", "Internal Server Error", err.Error()))
+			return
+		}
+
+		accounts := res.Accounts
+		if accounts == nil {
+			accounts = []AccountSyncState{}
+		}
+		changes := res.Changes
+		if changes == nil {
+			changes = []SyncChangeItem{}
+		}
+		serverTime := res.ServerTime
+		if serverTime.IsZero() {
+			serverTime = h.now().UTC()
+		}
+
+		response := SyncDeltaResponse{
+			AccountProfileID: p.AccountProfileID,
+			Cursor:           rawCursor,
+			NextCursor:       encodedNext,
+			HasMore:          res.HasMore,
+			ResetRequired:    res.ResetRequired,
+			Resets:           res.Resets,
+			Accounts:         accounts,
+			Changes:          []SyncChangeItem{},
+			ServerTime:       serverTime,
+		}
+		// Reserve the exact envelope before measuring individual entries.
+		// Do not marshal a batch of hundreds of potentially large changes.
+		envelope, mErr := json.Marshal(response)
+		if mErr != nil {
+			problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", "failed to encode delta"))
+			return
+		}
+		remaining := maxDeltaResponseBytes - len(envelope)
+		fit := 0
+		for i := range changes {
+			item, encodeErr := json.Marshal(changes[i])
+			if encodeErr != nil {
+				problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", "failed to encode change"))
+				return
+			}
+			if i > 0 {
+				remaining--
+			}
+			remaining -= len(item)
+			if remaining < 0 {
+				break
+			}
+			fit++
+		}
+		if fit == len(changes) && remaining >= 0 {
+			response.Changes = changes
+			encoded, encodeErr := json.Marshal(response)
+			if encodeErr != nil || len(encoded) > maxDeltaResponseBytes {
+				problem.Write(c, problem.InternalError("SYNC_DELTA_FAILED", "Internal Server Error", "unstable delta encoding"))
+				return
+			}
+			c.Data(http.StatusOK, "application/json; charset=utf-8", encoded)
+			return
+		}
+		if limit == 1 || len(changes) <= 1 {
+			problem.Write(c, problem.New(http.StatusRequestEntityTooLarge, "SYNC_DELTA_TOO_LARGE", "Delta too large", "one change or the response envelope exceeds the delta limit"))
+			return
+		}
+		limit = max(1, min(fit, limit/2))
+	}
 }
 
 func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
