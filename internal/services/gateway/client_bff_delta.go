@@ -231,10 +231,15 @@ func (b *PGClientSyncBackend) resolveTenantAndMailbox(ctx context.Context, profi
 		mailboxID = p.MailboxID
 	}
 	if mailboxID <= 0 && profileID > 0 && b.pool != nil {
-		_ = b.pool.QueryRow(ctx,
-			`SELECT tenant_id, COALESCE(primary_mailbox_id, 0) FROM mailbox.account_profiles WHERE id = $1`,
-			profileID,
-		).Scan(&tenantID, &mailboxID)
+		if tx, txErr := b.pool.Begin(ctx); txErr == nil {
+			defer func() { _ = tx.Rollback(ctx) }()
+			_, _ = tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10))
+			_, _ = tx.Exec(ctx, `SELECT set_config('urmail.profile_id', $1, true)`, strconv.FormatInt(profileID, 10))
+			_ = tx.QueryRow(ctx,
+				`SELECT tenant_id, COALESCE(primary_mailbox_id, 0) FROM mailbox.account_profiles WHERE id = $1`,
+				profileID,
+			).Scan(&tenantID, &mailboxID)
+		}
 	}
 	return tenantID, mailboxID
 }
@@ -252,6 +257,9 @@ func (b *PGClientSyncBackend) fetchCollabDelta(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10)); err != nil {
+		return nil, nil, sinceID, false, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.mailbox_id', $1, true)`, strconv.FormatInt(mailboxID, 10)); err != nil {
 		return nil, nil, sinceID, false, err
 	}
 	q := store.New(tx)
@@ -341,25 +349,42 @@ func (b *PGClientSyncBackend) fetchWorkspaceDelta(
 
 	// Load caller's active department & group memberships for scope visibility filtering.
 	deptIDs := make(map[int64]struct{})
-	if dRows, dErr := tx.Query(ctx, `SELECT department_id FROM identity.department_members WHERE mailbox_id = $1`, mailboxID); dErr == nil {
-		for dRows.Next() {
-			var id int64
-			if dRows.Scan(&id) == nil {
-				deptIDs[id] = struct{}{}
-			}
+	dRows, dErr := tx.Query(ctx, `SELECT department_id FROM identity.department_members WHERE mailbox_id = $1`, mailboxID)
+	if dErr != nil {
+		return nil, sinceID, false, dErr
+	}
+	for dRows.Next() {
+		var id int64
+		if scanErr := dRows.Scan(&id); scanErr != nil {
+			dRows.Close()
+			return nil, sinceID, false, scanErr
 		}
+		deptIDs[id] = struct{}{}
+	}
+	if err := dRows.Err(); err != nil {
 		dRows.Close()
+		return nil, sinceID, false, err
 	}
+	dRows.Close()
+
 	groupIDs := make(map[int64]struct{})
-	if gRows, gErr := tx.Query(ctx, `SELECT group_id FROM identity.group_members WHERE mailbox_id = $1`, mailboxID); gErr == nil {
-		for gRows.Next() {
-			var id int64
-			if gRows.Scan(&id) == nil {
-				groupIDs[id] = struct{}{}
-			}
-		}
-		gRows.Close()
+	gRows, gErr := tx.Query(ctx, `SELECT group_id FROM identity.group_members WHERE mailbox_id = $1`, mailboxID)
+	if gErr != nil {
+		return nil, sinceID, false, gErr
 	}
+	for gRows.Next() {
+		var id int64
+		if scanErr := gRows.Scan(&id); scanErr != nil {
+			gRows.Close()
+			return nil, sinceID, false, scanErr
+		}
+		groupIDs[id] = struct{}{}
+	}
+	if err := gRows.Err(); err != nil {
+		gRows.Close()
+		return nil, sinceID, false, err
+	}
+	gRows.Close()
 
 	fetchLimit := int32(limit + 1) //nolint:gosec // limit <= 500.
 	rows, err := store.New(tx).ListWorkspaceChangeLogAfter(ctx, store.ListWorkspaceChangeLogAfterParams{

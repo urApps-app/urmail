@@ -118,13 +118,18 @@ func (s *PGClientDeviceStore) tenantAndMailbox(ctx context.Context, profileID in
 		tenantID = 1
 	}
 	if mailboxID <= 0 && profileID > 0 && s.pool != nil {
-		var mbID pgtype.Int8
-		qErr := s.pool.QueryRow(ctx,
-			`SELECT tenant_id, primary_mailbox_id FROM mailbox.account_profiles WHERE id = $1`,
-			profileID,
-		).Scan(&tenantID, &mbID)
-		if qErr == nil && mbID.Valid {
-			mailboxID = mbID.Int64
+		if tx, txErr := s.pool.Begin(ctx); txErr == nil {
+			defer func() { _ = tx.Rollback(ctx) }()
+			_, _ = tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(tenantID, 10))
+			_, _ = tx.Exec(ctx, `SELECT set_config('urmail.profile_id', $1, true)`, strconv.FormatInt(profileID, 10))
+			var mbID pgtype.Int8
+			qErr := tx.QueryRow(ctx,
+				`SELECT tenant_id, primary_mailbox_id FROM mailbox.account_profiles WHERE id = $1`,
+				profileID,
+			).Scan(&tenantID, &mbID)
+			if qErr == nil && mbID.Valid {
+				mailboxID = mbID.Int64
+			}
 		}
 	}
 	return tenantID, mailboxID, userID, nil
@@ -696,11 +701,14 @@ func (b *PGClientSyncBackend) listLinkedAccounts(ctx context.Context, profileID 
 		return nil, err
 	}
 
+	// mailbox.linked_accounts was dropped in migration 0207 when external mail
+	// accounts moved to the external-mail.urplug plugin. Report the primary local
+	// mailbox from mailbox.account_profiles under tenant + profile RLS.
 	rows, err := tx.Query(ctx, `
-		SELECT id, provider, COALESCE(display_address, '')
-		FROM mailbox.linked_accounts
+		SELECT COALESCE(primary_mailbox_id, id), COALESCE(email_identifier, '')
+		FROM mailbox.account_profiles
 		WHERE tenant_id = $1
-		  AND account_profile_id = $2
+		  AND id = $2
 		  AND status = 'active'
 		ORDER BY id ASC
 	`, tenantID, profileID)
@@ -712,7 +720,8 @@ func (b *PGClientSyncBackend) listLinkedAccounts(ctx context.Context, profileID 
 	out := []AccountSyncState{}
 	for rows.Next() {
 		var st AccountSyncState
-		if err := rows.Scan(&st.LinkedAccountID, &st.Provider, &st.DisplayAddress); err != nil {
+		st.Provider = "local_dovecot"
+		if err := rows.Scan(&st.LinkedAccountID, &st.DisplayAddress); err != nil {
 			return nil, err
 		}
 		out = append(out, st)
