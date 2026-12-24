@@ -155,6 +155,25 @@ func (r *LocalSessionResolver) Resolve(ctx context.Context, req *http.Request) (
 	return nil, ErrMissingSessionCredentials
 }
 
+// ResolveMailboxCookie resolves ONLY a mailbox session cookie
+// (__Host-urmail_mail_sid / urmail_mail_sid) using the same HTTPS __Host-
+// enforcement as Resolve. It never inspects admin cookies or bearer tokens,
+// and never derives a mailbox identity from an admin session.
+func (r *LocalSessionResolver) ResolveMailboxCookie(ctx context.Context, req *http.Request) (*principal.Principal, error) {
+	if r == nil || r.lookup == nil {
+		return nil, ErrSessionNotFound
+	}
+	if req == nil {
+		return nil, ErrMissingSessionCredentials
+	}
+
+	mailToken := extractCookieToken(req, CookieMailSIDHost, CookieMailSID)
+	if mailToken == "" {
+		return nil, ErrMissingSessionCredentials
+	}
+	return r.resolveMailbox(ctx, req, HashSessionToken(mailToken))
+}
+
 // ResolveAndSign resolves the request session and signs an internal Principal
 // token using the configured Signer.
 func (r *LocalSessionResolver) ResolveAndSign(ctx context.Context, req *http.Request) (principal.Principal, string, error) {

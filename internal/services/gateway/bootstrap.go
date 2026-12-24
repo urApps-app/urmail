@@ -293,10 +293,13 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 
 	sessionResolver := newUrmaildSessionResolver(opts.UrmaildBaseURL)
+	var mailboxSessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
 	if signer != nil && platformPool != nil {
 		enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") ||
 			strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
-		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer, WithEnforceConsoleMFA(enforceConsoleMFA)).Resolve
+		localResolver := NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer, WithEnforceConsoleMFA(enforceConsoleMFA))
+		sessionResolver = localResolver.Resolve
+		mailboxSessionResolver = localResolver.ResolveMailboxCookie
 	}
 
 	primaryDomain := strings.TrimSpace(os.Getenv("URMAIL_PRIMARY_DOMAIN"))
@@ -372,22 +375,23 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 	selfCheckPluginHostGovernance(logger, pluginHostDeps)
 	deps := &OpenAPIDeps{
-		APIKeys:           apiKeySvc,
-		PATs:              patSvc,
-		OAuth:             oauthSvc,
-		Admin:             adminSvc,
-		SSO:               ssoSvc,
-		Send:              sendSvc,
-		OpenMail:          openMailSvc,
-		Grants:            grantsSvc,
-		Webhooks:          webhookDispatcher,
-		pluginEvents:      pluginDispatcher,
-		Plugins:           pluginSvc,
-		Catalog:           catalogSvc,
-		BundledPluginsDir: bundledDir,
-		Marketplace:       marketplaceSvc,
-		Ops:               opsSvc,
-		SessionResolver:   sessionResolver,
+		APIKeys:                apiKeySvc,
+		PATs:                   patSvc,
+		OAuth:                  oauthSvc,
+		Admin:                  adminSvc,
+		SSO:                    ssoSvc,
+		Send:                   sendSvc,
+		OpenMail:               openMailSvc,
+		Grants:                 grantsSvc,
+		Webhooks:               webhookDispatcher,
+		pluginEvents:           pluginDispatcher,
+		Plugins:                pluginSvc,
+		Catalog:                catalogSvc,
+		BundledPluginsDir:      bundledDir,
+		Marketplace:            marketplaceSvc,
+		Ops:                    opsSvc,
+		SessionResolver:        sessionResolver,
+		MailboxSessionResolver: mailboxSessionResolver,
 		// Live RBAC: every API-key authentication reloads the owner's current
 		// super-admin flag, domain scope and permissions (never creation-time state).
 		AdminScopeResolver: func(ctx context.Context, userID int64) (bool, string, []int64, []string, error) {

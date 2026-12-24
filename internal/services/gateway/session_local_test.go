@@ -201,3 +201,60 @@ func TestLocalSessionResolver_EnforceConsoleMFA(t *testing.T) {
 		t.Fatalf("verified admin session failed: p=%+v err=%v", p, err)
 	}
 }
+
+func TestLocalSessionResolver_ResolveMailboxCookie(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	adminToken := "admin-tok"
+	mailToken := "mail-tok"
+
+	lookup := &stubSessionLookup{
+		admins: map[string]*AdminSessionRecord{
+			HashSessionToken(adminToken): {
+				TenantID:         1,
+				UserID:           10,
+				AccountProfileID: 9001,
+				IsSuperAdmin:     true,
+				ExpiresAt:        now.Add(time.Hour),
+			},
+		},
+		mailboxes: map[string]*MailboxSessionRecord{
+			HashSessionToken(mailToken): {
+				TenantID:         1,
+				MailboxID:        77,
+				Address:          "alice@example.com",
+				AccountProfileID: 3003,
+				ExpiresAt:        now.Add(time.Hour),
+			},
+		},
+	}
+	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
+
+	// Admin-only cookie must NOT resolve a mailbox principal.
+	reqAdminOnly := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/authorize", nil)
+	reqAdminOnly.Header.Set("X-Forwarded-Proto", "https")
+	reqAdminOnly.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: adminToken})
+	if _, err := resolver.ResolveMailboxCookie(context.Background(), reqAdminOnly); !errors.Is(err, ErrMissingSessionCredentials) {
+		t.Fatalf("admin-only ResolveMailboxCookie error = %v, want ErrMissingSessionCredentials", err)
+	}
+
+	// Both cookies over plain HTTP must reject __Host-urmail_mail_sid.
+	reqHTTP := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/authorize", nil)
+	reqHTTP.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: adminToken})
+	reqHTTP.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: mailToken})
+	if _, err := resolver.ResolveMailboxCookie(context.Background(), reqHTTP); !errors.Is(err, ErrMissingSessionCredentials) {
+		t.Fatalf("HTTP __Host- ResolveMailboxCookie error = %v, want ErrMissingSessionCredentials", err)
+	}
+
+	// Both cookies over HTTPS resolves ONLY the mailbox cookie.
+	reqBoth := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/oauth/authorize", nil)
+	reqBoth.Header.Set("X-Forwarded-Proto", "https")
+	reqBoth.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: adminToken})
+	reqBoth.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: mailToken})
+	p, err := resolver.ResolveMailboxCookie(context.Background(), reqBoth)
+	if err != nil {
+		t.Fatalf("ResolveMailboxCookie with both cookies: %v", err)
+	}
+	if p.SubType != principal.SubTypeMailbox || p.MailboxID != 77 || p.AccountProfileID != 3003 || p.UserID != 0 {
+		t.Fatalf("unexpected mailbox principal: %+v", p)
+	}
+}

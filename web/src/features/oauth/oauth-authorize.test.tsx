@@ -188,6 +188,7 @@ describe("WebmailOAuthAuthorizePage", () => {
     const firstBody = JSON.parse(
       (fetchMock.mock.calls[0][1] as RequestInit).body as string,
     );
+    expect(firstBody.subject_type).toBe("mailbox");
     expect(firstBody.scopes).toEqual(["mail:read"]);
 
     // Explicitly check mail:send and submit again.

@@ -59,23 +59,24 @@ type PluginAuditor interface {
 
 // OpenAPIDeps holds the domain services mounted under /api/open/v1.
 type OpenAPIDeps struct {
-	APIKeys           *apikey.Service
-	PATs              *pat.Service
-	OAuth             *oauth.Service
-	Admin             *admin.Service
-	SSO               *sso.Service
-	Send              *send.Service
-	OpenMail          *openmail.Service
-	Grants            *grants.Service
-	Webhooks          *webhook.Dispatcher
-	pluginEvents      *webhook.PluginDispatcher
-	Plugins           *plugin.Service
-	Catalog           *catalog.Service
-	BundledPluginsDir string
-	Marketplace       *marketplace.Service
-	Ops               *opsopenapi.Service
-	RateLimiter       *ratelimit.DualLimiter
-	SessionResolver   func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	APIKeys                *apikey.Service
+	PATs                   *pat.Service
+	OAuth                  *oauth.Service
+	Admin                  *admin.Service
+	SSO                    *sso.Service
+	Send                   *send.Service
+	OpenMail               *openmail.Service
+	Grants                 *grants.Service
+	Webhooks               *webhook.Dispatcher
+	pluginEvents           *webhook.PluginDispatcher
+	Plugins                *plugin.Service
+	Catalog                *catalog.Service
+	BundledPluginsDir      string
+	Marketplace            *marketplace.Service
+	Ops                    *opsopenapi.Service
+	RateLimiter            *ratelimit.DualLimiter
+	SessionResolver        func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	MailboxSessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
 	// AdminScopeResolver reloads an API-key owner's live RBAC state and current
 	// permissions so creation-time role/scopes cannot outlive a demotion.
 	AdminScopeResolver func(ctx context.Context, userID int64) (isSuperAdmin bool, domainScope string, allowedDomainIDs []int64, permissions []string, err error)
@@ -1418,14 +1419,23 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
-			var req oauth.AuthorizeRequest
-			if err := c.ShouldBindJSON(&req); err != nil {
+			var body struct {
+				oauth.AuthorizeRequest
+				SubjectType string `json:"subject_type,omitempty"`
+			}
+			if err := c.ShouldBindJSON(&body); err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 				return
+			}
+			req := body.AuthorizeRequest
+			if strings.TrimSpace(req.SubType) == "" && strings.TrimSpace(body.SubjectType) != "" {
+				req.SubType = strings.TrimSpace(body.SubjectType)
 			}
 			req.TenantID = p.TenantID
 			if strings.TrimSpace(req.SubType) == "" {
 				switch {
+				case strings.TrimSpace(req.ClientID) == oauth.OfficialPublicClientID || isAllMemberScopes(strings.Join(req.Scopes, " ")):
+					req.SubType = oauth.SubTypeMailbox
 				case p.SubType != "":
 					req.SubType = p.SubType
 				case isAdminRole(p) && p.UserID > 0 && p.MailboxID <= 0:
@@ -1452,7 +1462,12 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					writeForbidden(c)
 					return
 				}
-				if p.MailboxID <= 0 && p.AccountProfileID <= 0 {
+				if p.AuthType == principal.AuthTypeSession && p.MailboxID <= 0 && deps.MailboxSessionResolver != nil {
+					if mbP, err := deps.MailboxSessionResolver(c.Request.Context(), c.Request); err == nil && mbP != nil && mbP.MailboxID > 0 && mbP.TenantID == p.TenantID {
+						p = *mbP
+					}
+				}
+				if p.SubType == principal.SubTypeAdmin || (p.MailboxID <= 0 && p.AccountProfileID <= 0) {
 					writeForbidden(c)
 					return
 				}
@@ -1526,6 +1541,29 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					return
 				}
 				deny := req.Deny || (req.Approved != nil && !*req.Approved)
+				wantsMailbox := false
+				if info, lookupErr := deps.OAuth.LookupDeviceCodeByUserCode(c.Request.Context(), userCode); lookupErr == nil && info != nil {
+					switch strings.TrimSpace(info.SubType) {
+					case oauth.SubTypeMailbox:
+						wantsMailbox = true
+					case oauth.SubTypeAdmin:
+						wantsMailbox = false
+					default:
+						wantsMailbox = strings.TrimSpace(info.ClientID) == oauth.OfficialPublicClientID ||
+							isAllMemberScopes(strings.Join(info.Scopes, " "))
+					}
+				}
+				if wantsMailbox && p.AuthType == principal.AuthTypeSession && p.MailboxID <= 0 {
+					if deps.MailboxSessionResolver != nil {
+						if mbP, err := deps.MailboxSessionResolver(c.Request.Context(), c.Request); err == nil && mbP != nil && mbP.MailboxID > 0 && mbP.TenantID == effectiveTenantID(p) {
+							p = *mbP
+						}
+					}
+					if p.SubType == principal.SubTypeAdmin || (p.MailboxID <= 0 && p.AccountProfileID <= 0) {
+						writeForbidden(c)
+						return
+					}
+				}
 				subType := p.SubType
 				if subType == "" {
 					if p.MailboxID > 0 {

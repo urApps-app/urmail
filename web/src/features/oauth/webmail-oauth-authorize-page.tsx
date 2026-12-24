@@ -259,6 +259,7 @@ export function WebmailOAuthAuthorizePage() {
           method: "POST",
           body: {
             client_id: clientId,
+            subject_type: "mailbox",
             redirect_uri: redirectUri,
             scopes: activeScopes,
             code_challenge: codeChallenge,
