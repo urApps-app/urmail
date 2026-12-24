@@ -2,6 +2,16 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.16.0] - 2026-12-24
+
+### 平台基础设施与协议增强
+- **OAuth 2.1 授权与发现增强**：规范化成员授权页路由 `/oauth/consent`，支持 RFC 8252 本地环回动态端口与反向域名回调；落地 `RequireMemberAuth` OAuth 2.1 Scope 权限表与审计日志；新增发现端点、PostgreSQL 设备码授权界面、`/oauth/device/lookup` OpenAPI 文档及吊销通知加固。
+- **增量同步、批量变更与实时事件**：新增设备与幂等键 PG 存储、v1.1 增量同步（Delta Sync）与批量变更（含 M5 守卫），接入 Dovecot OX Push、合并 SSE 与 WebSocket 实时事件流，并加固断点续传与 RLS 策略。
+- **端到端加密推送中继与插件安全**：新增基于 HPKE 端到端加密与 RFC 9421 HTTP 签名的推送中继基础设施；新增插件 UI CSP 重写与宿主上下文注入。
+
+### 数据库迁移
+- 新增迁移 `0296`–`0302`（设备与幂等存储、增量同步、加密推送中继与 RLS 策略加固）。生产实例（`URMAIL_AUTO_MIGRATE=0`）升级前请先备份并显式执行 `urmailctl migrate up` 确认 `dirty=false`。
+
 ## [2.15.4] - 2026-12-18
 
 ### 域名接入与运维通知
