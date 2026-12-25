@@ -147,12 +147,24 @@ func RefreshStagePolicy(ctx context.Context, cache *StagePolicyCache, fetch Stag
 	return nil
 }
 
+// stagePolicyColdStartBackoff controls retry delays before the first
+// authoritative snapshot is loaded so startup races (e.g. milter starting
+// seconds before urmail-plugin-host) close in seconds instead of waiting a
+// full 60s refresh interval.
+var stagePolicyColdStartBackoff = []time.Duration{
+	2 * time.Second,
+	5 * time.Second,
+	10 * time.Second,
+}
+
 // RunStagePolicyRefresher refreshes cache from fetch once immediately and then
-// every interval until ctx ends. It blocks, so run it in a goroutine. While
-// the source is unreachable the last snapshot stays in force (stale rather
-// than empty); when no snapshot has ever been read it warns that unknown
-// stages default to fail-open. interval <= 0 selects
-// DefaultStagePolicyRefreshInterval; a nil logger selects slog.Default().
+// every interval until ctx ends. Before the first snapshot succeeds it retries
+// with a short backoff (capped at interval) to minimize the cold-start window.
+// It blocks, so run it in a goroutine. While the source is unreachable the
+// last snapshot stays in force (stale rather than empty); when no snapshot has
+// ever been read it warns that unknown stages default to fail-open.
+// interval <= 0 selects DefaultStagePolicyRefreshInterval; a nil logger
+// selects slog.Default().
 func RunStagePolicyRefresher(ctx context.Context, cache *StagePolicyCache, fetch StagePolicyFetcher, interval time.Duration, logger *slog.Logger) {
 	if cache == nil || fetch == nil {
 		return
@@ -164,6 +176,7 @@ func RunStagePolicyRefresher(ctx context.Context, cache *StagePolicyCache, fetch
 		logger = slog.Default()
 	}
 	failing := false
+	coldAttempts := 0
 	refresh := func() {
 		err := RefreshStagePolicy(ctx, cache, fetch)
 		switch {
@@ -172,6 +185,7 @@ func RunStagePolicyRefresher(ctx context.Context, cache *StagePolicyCache, fetch
 				logger.Info("hook stage policy source recovered")
 			}
 			failing = false
+			coldAttempts = 0
 		case ctx.Err() != nil:
 			// Shutting down; not a source failure.
 		case !failing:
@@ -182,16 +196,35 @@ func RunStagePolicyRefresher(ctx context.Context, cache *StagePolicyCache, fetch
 				logger.Warn("hook stage policy never loaded; stages default to fail-open until it is available", "error", err)
 			}
 		}
+		if err != nil && !cache.Synced() {
+			coldAttempts++
+		}
+	}
+	nextDelay := func() time.Duration {
+		if !cache.Synced() && len(stagePolicyColdStartBackoff) > 0 {
+			idx := coldAttempts - 1
+			if idx < 0 {
+				idx = 0
+			}
+			if idx >= len(stagePolicyColdStartBackoff) {
+				idx = len(stagePolicyColdStartBackoff) - 1
+			}
+			if d := stagePolicyColdStartBackoff[idx]; d > 0 && d < interval {
+				return d
+			}
+		}
+		return interval
 	}
 	refresh()
-	t := time.NewTicker(interval)
-	defer t.Stop()
+	timer := time.NewTimer(nextDelay())
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-timer.C:
 			refresh()
+			timer.Reset(nextDelay())
 		}
 	}
 }

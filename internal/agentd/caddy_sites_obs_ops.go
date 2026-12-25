@@ -67,8 +67,8 @@ func (m *ApplyManager) detectCaddyCapabilities() (corazaOK, rateLimitOK bool) {
 			return false, false
 		}
 	}
-	corazaOK = validateCaddyAdmin([]byte("{\n  order coraza_waf first\n}\n:0 {\n  coraza_waf\n}\n")) == nil
-	rateLimitOK = validateCaddyAdmin([]byte(":0 {\n  rate_limit {\n    zone cap {\n      key {remote_host}\n      events 10\n      window 10s\n    }\n  }\n}\n")) == nil
+	corazaOK = validateCaddyAdmin([]byte("{\n\torder coraza_waf first\n}\n\n:0 {\n\tcoraza_waf\n}\n")) == nil
+	rateLimitOK = validateCaddyAdmin([]byte(":0 {\n\trate_limit {\n\t\tzone cap {\n\t\t\tkey {remote_host}\n\t\t\tevents 10\n\t\t\twindow 10s\n\t\t}\n\t}\n}\n")) == nil
 	return corazaOK, rateLimitOK
 }
 
@@ -344,7 +344,10 @@ type listeningPort struct {
 
 // SystemListeningPorts parses /proc/net/tcp and /proc/net/tcp6 to discover local
 // TCP listening ports, excluding urMail internal and reserved HTTP/HTTPS ports.
-func (m *ApplyManager) SystemListeningPorts(_ json.RawMessage) (string, string, error) {
+func (m *ApplyManager) SystemListeningPorts(raw json.RawMessage) (string, string, error) {
+	if err := strictEmptyParams(raw); err != nil {
+		return "", "", err
+	}
 	tcpData, _ := os.ReadFile("/proc/net/tcp")
 	tcp6Data, _ := os.ReadFile("/proc/net/tcp6")
 	ports := parseProcNetTCP(tcpData, tcp6Data)

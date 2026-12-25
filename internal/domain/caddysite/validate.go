@@ -25,18 +25,25 @@ var (
 // exposed through custom reverse_proxy rules.
 var BlockedLoopbackPorts = map[string]struct{}{
 	"25":    {},
+	"110":   {},
 	"143":   {},
 	"465":   {},
 	"587":   {},
 	"993":   {},
+	"995":   {},
 	"3000":  {},
 	"4190":  {},
 	"5432":  {},
 	"8080":  {},
 	"8081":  {},
 	"9090":  {},
+	"9091":  {},
+	"9093":  {},
 	"9100":  {},
 	"11334": {},
+	"11339": {},
+	"12301": {},
+	"12303": {},
 	"18082": {},
 }
 
@@ -141,7 +148,8 @@ func ValidateUpstreamURL(raw string) error {
 	if trimmed == "" {
 		return errors.New("CADDY_SITE_UPSTREAM_REQUIRED")
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "unix/") || strings.Contains(strings.ToLower(trimmed), "unix:") {
+	lower := strings.ToLower(trimmed)
+	if hasForbiddenUpstreamNetworkPrefix(lower) {
 		return errors.New("CADDY_SITE_UPSTREAM_FORBIDDEN")
 	}
 	u, err := url.Parse(trimmed)
@@ -152,6 +160,9 @@ func ValidateUpstreamURL(raw string) error {
 		return errors.New("CADDY_SITE_UPSTREAM_INVALID")
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return errors.New("CADDY_SITE_UPSTREAM_INVALID")
+	}
 	port := u.Port()
 	if port == "" {
 		if u.Scheme == "https" {
@@ -166,6 +177,26 @@ func ValidateUpstreamURL(raw string) error {
 		}
 	}
 	return nil
+}
+
+func hasForbiddenUpstreamNetworkPrefix(lower string) bool {
+	if strings.Contains(lower, "unix:") {
+		return true
+	}
+	for _, prefix := range []string{
+		"unix/", "unix+",
+		"unixgram/", "unixgram+",
+		"unixpacket/", "unixpacket+",
+		"fd/", "fd+", "fdgram/", "fdgram+",
+		"udp/", "udp4/", "udp6/", "udp+", "udp4+", "udp6+",
+		"ip/", "ip4/", "ip6/",
+		"srv://", "srv+",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isLoopbackOrWildcardHost(host string) bool {
@@ -240,54 +271,94 @@ func ValidateCustomDirectives(raw string, siteKey string) error {
 		return errors.New("CADDY_SITE_DIRECTIVES_TOO_LARGE")
 	}
 
-	depth := 0
+	var blockStack []string
 	lines := strings.Split(trimmed, "\n")
 	allowedSiteRoot := path.Join(SitesRoot, siteKey)
 
 	for _, line := range lines {
-		cleanLine := stripCaddyComment(line)
-		if cleanLine == "" {
-			continue
-		}
-		tokens := tokenizeCaddyLine(cleanLine)
-		for _, tok := range tokens {
-			switch tok {
-			case "{":
-				depth++
-			case "}":
-				depth--
-				if depth < 0 {
-					return errors.New("CADDY_SITE_DIRECTIVES_BRACE_ESCAPE")
-				}
-			}
+		tokens, err := scanCaddyLine(line)
+		if err != nil {
+			return err
 		}
 		if len(tokens) == 0 {
 			continue
 		}
+
+		// Handle standalone closing brace at start of line before evaluating
+		// directives. Reject any extra tokens on a closing-brace line, bare
+		// opening braces, heredoc markers (<<MARKER), or tokens after `{` so
+		// blocks/subdirectives cannot be smuggled or escaped across lines.
+		if tokens[0] == "}" {
+			if len(blockStack) == 0 {
+				return errors.New("CADDY_SITE_DIRECTIVES_BRACE_ESCAPE")
+			}
+			if len(tokens) != 1 {
+				return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+			}
+			blockStack = blockStack[:len(blockStack)-1]
+			continue
+		}
+		if tokens[0] == "{" || tokens[0] == "" {
+			return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+		}
+
+		opensBlock := false
+		for i, tok := range tokens {
+			if strings.HasPrefix(tok, "<<") {
+				return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+			}
+			switch tok {
+			case "}":
+				if len(blockStack) == 0 {
+					return errors.New("CADDY_SITE_DIRECTIVES_BRACE_ESCAPE")
+				}
+				return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+			case "{":
+				if i == 0 || i != len(tokens)-1 {
+					return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+				}
+				opensBlock = true
+			}
+		}
+
 		dir := strings.ToLower(tokens[0])
+		args := tokens[1:]
+		if opensBlock {
+			args = args[:len(args)-1]
+		}
+
+		if len(blockStack) > 0 && isProxyDirective(blockStack[len(blockStack)-1]) {
+			switch dir {
+			case "to":
+				if err := validateDirectiveReverseProxy(args, false); err != nil {
+					return err
+				}
+			case "dynamic":
+				return errors.New("CADDY_SITE_UPSTREAM_FORBIDDEN")
+			}
+		}
+
 		switch dir {
 		case "import", "admin":
 			return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
 		case "log":
 			return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
 		case "php_fastcgi":
-			for _, arg := range tokens[1:] {
-				if strings.HasPrefix(strings.ToLower(arg), "unix/") || strings.Contains(strings.ToLower(arg), "unix:") {
-					return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
-				}
+			if err := validateDirectiveReverseProxy(args, true); err != nil {
+				return err
 			}
 		case "root":
-			if err := validateDirectiveRoot(tokens[1:], allowedSiteRoot); err != nil {
+			if err := validateDirectiveRoot(args, allowedSiteRoot); err != nil {
 				return err
 			}
 		case "reverse_proxy":
-			if err := validateDirectiveReverseProxy(tokens[1:]); err != nil {
+			if err := validateDirectiveReverseProxy(args, true); err != nil {
 				return err
 			}
 		case "forward_auth":
 			// forward_auth dials the same upstream class as reverse_proxy and
 			// must pass the identical checks (unix sockets, loopback ports).
-			if err := validateDirectiveReverseProxy(tokens[1:]); err != nil {
+			if err := validateDirectiveReverseProxy(args, true); err != nil {
 				return err
 			}
 		case "tls":
@@ -295,12 +366,94 @@ func ValidateCustomDirectives(raw string, siteKey string) error {
 			// could load arbitrary key material.
 			return errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
 		}
+
+		if opensBlock {
+			blockStack = append(blockStack, dir)
+		}
 	}
 
-	if depth != 0 {
+	if len(blockStack) != 0 {
 		return errors.New("CADDY_SITE_DIRECTIVES_UNBALANCED_BRACES")
 	}
 	return nil
+}
+
+func isProxyDirective(dir string) bool {
+	switch dir {
+	case "reverse_proxy", "php_fastcgi", "forward_auth":
+		return true
+	default:
+		return false
+	}
+}
+
+// scanCaddyLine strips comments and tokenizes a single Caddyfile line while
+// rejecting line-continuation backslashes and unclosed quotes/backticks that
+// could smuggle directives or braces across lines.
+func scanCaddyLine(line string) ([]string, error) {
+	raw := strings.TrimRight(line, "\r")
+	var tokens []string
+	var cur strings.Builder
+	inQuote, inBacktick := false, false
+	escaped := false
+	tokenStarted := false
+	flush := func() {
+		if tokenStarted {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+			tokenStarted = false
+		}
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if escaped {
+			cur.WriteByte(ch)
+			tokenStarted = true
+			escaped = false
+			continue
+		}
+		if ch == '\\' && !inBacktick {
+			if inQuote {
+				escaped = true
+				tokenStarted = true
+				continue
+			}
+			// A backslash followed only by optional whitespace at end-of-line is
+			// Caddyfile line continuation, which would defeat per-line scanning.
+			if strings.TrimSpace(raw[i+1:]) == "" {
+				return nil, errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+			}
+			escaped = true
+			tokenStarted = true
+			continue
+		}
+		if ch == '"' && !inBacktick {
+			inQuote = !inQuote
+			tokenStarted = true
+			continue
+		}
+		if ch == '`' && !inQuote {
+			inBacktick = !inBacktick
+			tokenStarted = true
+			continue
+		}
+		// In Caddy's lexer, `#` only starts a comment at the start of a token
+		// (start of line or immediately following whitespace), never mid-token.
+		if !inQuote && !inBacktick && !tokenStarted && ch == '#' {
+			break
+		}
+		if !inQuote && !inBacktick && (ch == ' ' || ch == '\t') {
+			flush()
+			continue
+		}
+		cur.WriteByte(ch)
+		tokenStarted = true
+	}
+	if escaped || inQuote || inBacktick {
+		return nil, errors.New("CADDY_SITE_DIRECTIVES_FORBIDDEN")
+	}
+	flush()
+	return tokens, nil
 }
 
 func validateDirectiveRoot(args []string, allowedSiteRoot string) error {
@@ -316,18 +469,33 @@ func validateDirectiveRoot(args []string, allowedSiteRoot string) error {
 	return nil
 }
 
-func validateDirectiveReverseProxy(args []string) error {
-	for _, arg := range args {
-		if arg == "{" || arg == "}" || strings.HasPrefix(arg, "@") {
+func validateDirectiveReverseProxy(args []string, allowMatcher bool) error {
+	for idx, arg := range args {
+		if arg == "{" || arg == "}" {
+			continue
+		}
+		if allowMatcher && idx == 0 && (strings.HasPrefix(arg, "@") || arg == "*" || strings.HasPrefix(arg, "/")) {
 			continue
 		}
 		lower := strings.ToLower(arg)
-		if strings.HasPrefix(lower, "unix/") || strings.Contains(lower, "unix:") {
+		if hasForbiddenUpstreamNetworkPrefix(lower) {
 			return errors.New("CADDY_SITE_UPSTREAM_FORBIDDEN")
 		}
 		candidate := arg
-		if !strings.Contains(candidate, "://") {
-			candidate = "http://" + candidate
+		hasScheme := strings.Contains(candidate, "://")
+		if !hasScheme {
+			if slash := strings.IndexByte(candidate, '/'); slash >= 0 {
+				network := strings.ToLower(candidate[:slash])
+				addr := candidate[slash+1:]
+				switch network {
+				case "tcp", "tcp4", "tcp6", "tcp+h2c", "tcp4+h2c", "tcp6+h2c":
+					candidate = "http://" + addr
+				default:
+					return errors.New("CADDY_SITE_UPSTREAM_FORBIDDEN")
+				}
+			} else {
+				candidate = "http://" + candidate
+			}
 		}
 		u, err := url.Parse(candidate)
 		if err != nil {
@@ -335,100 +503,35 @@ func validateDirectiveReverseProxy(args []string) error {
 			// valid Caddy dial address; fail closed instead of skipping it.
 			return errors.New("CADDY_SITE_UPSTREAM_INVALID")
 		}
-		if u.Host != "" {
-			host := strings.ToLower(u.Hostname())
-			port := u.Port()
-			if port == "" {
-				if u.Scheme == "https" {
-					port = "443"
-				} else {
-					port = "80"
-				}
+		if hasScheme {
+			switch strings.ToLower(u.Scheme) {
+			case "http", "https", "h2c":
+			default:
+				return errors.New("CADDY_SITE_UPSTREAM_FORBIDDEN")
 			}
-			if isLoopbackOrWildcardHost(host) {
-				if _, blocked := BlockedLoopbackPorts[port]; blocked {
-					return errors.New("CADDY_SITE_UPSTREAM_INTERNAL_PORT_FORBIDDEN")
-				}
+		}
+		if u.Host == "" {
+			return errors.New("CADDY_SITE_UPSTREAM_INVALID")
+		}
+		host := strings.ToLower(u.Hostname())
+		if host == "" {
+			return errors.New("CADDY_SITE_UPSTREAM_INVALID")
+		}
+		port := u.Port()
+		if port == "" {
+			if strings.EqualFold(u.Scheme, "https") {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		if isLoopbackOrWildcardHost(host) {
+			if _, blocked := BlockedLoopbackPorts[port]; blocked {
+				return errors.New("CADDY_SITE_UPSTREAM_INTERNAL_PORT_FORBIDDEN")
 			}
 		}
 	}
 	return nil
-}
-
-func stripCaddyComment(line string) string {
-	inQuote, inBacktick := false, false
-	escaped := false
-	for i := 0; i < len(line); i++ {
-		ch := line[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && inQuote {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		if ch == '`' {
-			inBacktick = !inBacktick
-			continue
-		}
-		if ch == '#' && !inQuote && !inBacktick {
-			return strings.TrimSpace(line[:i])
-		}
-	}
-	return strings.TrimSpace(line)
-}
-
-func tokenizeCaddyLine(line string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inQuote, inBacktick := false, false
-	escaped := false
-	flush := func() {
-		if cur.Len() > 0 {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(line); i++ {
-		ch := line[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			continue
-		}
-		if ch == '\\' && inQuote {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		// Caddyfile backtick quoting: the token content is what Caddy's lexer
-		// will see, so the guard must inspect it too instead of leaving the
-		// backticks glued to the value.
-		if ch == '`' {
-			inBacktick = !inBacktick
-			continue
-		}
-		if !inQuote && !inBacktick && (ch == ' ' || ch == '\t' || ch == '\r') {
-			flush()
-			continue
-		}
-		if !inQuote && !inBacktick && (ch == '{' || ch == '}') {
-			flush()
-			tokens = append(tokens, string(ch))
-			continue
-		}
-		cur.WriteByte(ch)
-	}
-	flush()
-	return tokens
 }
 
 // ValidateCloudflareProxyAllowed checks whether Cloudflare orange-cloud proxy may

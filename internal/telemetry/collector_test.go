@@ -292,14 +292,22 @@ func TestCollectorDoesNotDoubleCountBounceDaemonNotice(t *testing.T) {
 	ctx := context.Background()
 	collector := &Collector{Pool: pool, Stream: "bounce-dedupe"}
 	data := strings.Join([]string{
+		"2026-12-25T09:14:46Z host postfix/submission/smtpd[850300]: 2A094C48594: client=localhost[127.0.0.1], sasl_method=PLAIN, sasl_username=alice@example.test",
+		"2026-12-25T09:14:46Z host postfix/cleanup[850301]: 2A094C48594: message-id=<bounce-case@example.test>",
 		"2026-12-25T09:14:47Z host postfix/smtp[850309]: 2A094C48594: to=<admin@example.test>, relay=mx.example.test[192.0.2.1]:25, delay=6.4, dsn=5.5.2, status=bounced (500 5.5.2 Syntax error)",
 		"2026-12-25T09:14:47Z host postfix/bounce[850310]: 2A094C48594: sender non-delivery notification: 69A65C485A2",
+		"2026-12-25T09:14:47Z host postfix/qmgr[850311]: 69A65C485A2: from=<>, size=2048, nrcpt=1 (queue active)",
+		"2026-12-25T09:14:48Z host postfix/lmtp[850312]: 69A65C485A2: to=<alice@example.test>, relay=box.example.test[private/dovecot-lmtp], delay=0.1, dsn=2.0.0, status=sent (250 2.0.0 Saved)",
 	}, "\n") + "\n"
-	before := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	beforeBounced := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	beforeSent := testutil.ToFloat64(collectorEvents.WithLabelValues("sent"))
+	beforeUnknown := testutil.ToFloat64(collectorEvents.WithLabelValues("unknown"))
 	if err := collector.Apply(ctx, store.CollectorCheckpoints{Stream: "bounce-dedupe"}, sourceBatch(data)); err != nil {
 		t.Fatal(err)
 	}
-	after := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	afterBounced := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	afterSent := testutil.ToFloat64(collectorEvents.WithLabelValues("sent"))
+	afterUnknown := testutil.ToFloat64(collectorEvents.WithLabelValues("unknown"))
 	var rows int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM delivery_events WHERE queue_id='2A094C48594' AND status='bounced'").Scan(&rows); err != nil {
 		t.Fatal(err)
@@ -307,7 +315,13 @@ func TestCollectorDoesNotDoubleCountBounceDaemonNotice(t *testing.T) {
 	if rows != 2 {
 		t.Fatalf("expected 2 audit rows in delivery_events, got %d", rows)
 	}
-	if delta := after - before; delta != 1 {
+	if delta := afterBounced - beforeBounced; delta != 1 {
 		t.Fatalf("urmail_delivery_events_total{status=bounced} delta = %v, want 1", delta)
+	}
+	if delta := afterSent - beforeSent; delta != 0 {
+		t.Fatalf("urmail_delivery_events_total{status=sent} delta = %v, want 0 for local null-sender DSN", delta)
+	}
+	if delta := afterUnknown - beforeUnknown; delta != 0 {
+		t.Fatalf("urmail_delivery_events_total{status=unknown} delta = %v, want 0 for smtpd/cleanup bookkeeping", delta)
 	}
 }

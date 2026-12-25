@@ -75,6 +75,7 @@ func IsAcceptedDeliveryStatus(status string) bool {
 // recipients through it.
 type ParsedDeliveryEvent struct {
 	SMTPClientRecord     bool      `json:"smtp_client_record,omitempty"`
+	ExplicitStatus       bool      `json:"explicit_status,omitempty"`
 	AuthenticatedMailbox string    `json:"authenticated_mailbox,omitempty"`
 	QueueID              string    `json:"queue_id"`
 	Timestamp            time.Time `json:"timestamp"`
@@ -197,10 +198,7 @@ var (
 	// Status matching, e.g. "status=sent (250 2.0.0 Ok)".
 	statusRe = regexp.MustCompile(`\bstatus=([a-zA-Z]+)`)
 
-	// Queue removal marker, e.g. "4S123456789: removed".
-	removedRe = regexp.MustCompile(`\bremoved\b`)
-
-	// Queue expiry marker, e.g. "4S123456789: message expired".
+	// Queue expiry marker on qmgr lines, e.g. "4S123456789: message expired".
 	expiredRe = regexp.MustCompile(`\bexpired\b`)
 
 	// Bounce notification markers, e.g. "sender non-delivery notification: ...".
@@ -340,8 +338,9 @@ func ParsePostfixLogLineWithOptions(line string, opts ParserOptions) (*ParsedDel
 	if detail != "" {
 		event.ResponseDetail = detail
 	}
+	event.ExplicitStatus = rawStatus != ""
 
-	status, ok := resolveStatus(prefix, event, rawStatus, hasSender)
+	status, ok := resolveStatus(prefix, event, rawStatus, masked, hasSender)
 	if !ok {
 		// The line belongs to Postfix but carries no delivery milestone.
 		return nil, ErrNotPostfixLine
@@ -439,7 +438,7 @@ func maskAngleBracketSpans(rest string) string {
 // resolveStatus maps a parsed Postfix line onto one of the delivery statuses
 // accepted by the delivery_events table. The bool is false when the line
 // carries no delivery milestone at all and must not be stored.
-func resolveStatus(prefix postfixPrefix, event *ParsedDeliveryEvent, rawStatus string, hasSender bool) (string, bool) {
+func resolveStatus(prefix postfixPrefix, event *ParsedDeliveryEvent, rawStatus, masked string, hasSender bool) (string, bool) {
 	// Authentication metadata is parsed only from the canonical client record.
 	// A local-part containing "status=" cannot turn that record into an outcome.
 	if event.SMTPClientRecord {
@@ -452,12 +451,14 @@ func resolveStatus(prefix postfixPrefix, event *ParsedDeliveryEvent, rawStatus s
 		return mapDeliveryStatus(rawStatus), true
 	}
 
-	// 2. The bounce and error daemons report a permanent delivery failure.
-	switch prefix.component {
-	case "bounce", "error":
+	// 2. Permanent delivery failures: the error daemon always reports a bounce,
+	//    while bounce(8) also emits delay warnings ("sender delay notification")
+	//    and success DSNs ("sender delivery status notification"), so bounce(8)
+	//    must match explicit non-delivery / DSN failure wording.
+	if prefix.component == "error" {
 		return DeliveryStatusBounced, true
 	}
-	if bounceNotificationRe.MatchString(prefix.rest) {
+	if bounceNotificationRe.MatchString(masked) {
 		return DeliveryStatusBounced, true
 	}
 
@@ -471,12 +472,16 @@ func resolveStatus(prefix postfixPrefix, event *ParsedDeliveryEvent, rawStatus s
 		return DeliveryStatusQueued, true
 	}
 
-	// 4. The queue entry expired or was removed.
-	if expiredRe.MatchString(prefix.rest) {
-		return DeliveryStatusExpired, true
-	}
-	if removedRe.MatchString(prefix.rest) {
-		return DeliveryStatusRemoved, true
+	// 4. The queue entry expired or was removed. Restrict to qmgr so words like
+	//    "expired" or "removed" inside smtpd reject messages or cleanup header
+	//    warnings cannot misclassify failures or close queue lifecycle tracking.
+	if prefix.component == "qmgr" {
+		if expiredRe.MatchString(masked) {
+			return DeliveryStatusExpired, true
+		}
+		if strings.TrimSpace(prefix.rest) == "removed" {
+			return DeliveryStatusRemoved, true
+		}
 	}
 
 	// 5. Anything that carries correlation data is still an event, even if

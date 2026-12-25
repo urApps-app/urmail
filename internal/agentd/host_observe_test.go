@@ -1,9 +1,12 @@
 package agentd
 
 import (
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/config"
 )
@@ -45,5 +48,57 @@ func TestComposeDaemonChecksDoNotRequireSystemctl(t *testing.T) {
 	}
 	if !pathExistsAny(missing, present) {
 		t.Fatal("present file reported missing")
+	}
+}
+
+func TestProbeCaddyAdminSocket(t *testing.T) {
+	// Missing socket returns false.
+	missingSock := filepath.Join(t.TempDir(), "missing.sock")
+	if probeCaddyAdminSocket(missingSock) {
+		t.Fatal("missing socket reported alive")
+	}
+
+	// Stale/regular file at socket path (simulating crashed daemon) returns false.
+	staleSock := filepath.Join(t.TempDir(), "stale.sock")
+	if err := os.WriteFile(staleSock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if probeCaddyAdminSocket(staleSock) {
+		t.Fatal("stale socket file reported alive")
+	}
+
+	// Live Unix HTTP server returning 200 on /config/ returns true; after close returns false.
+	// Use /tmp so the Unix socket path stays well below macOS's 104-byte sun_path limit.
+	sockDir, err := os.MkdirTemp("/tmp", "urmail-caddy-probe-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	liveSock := filepath.Join(sockDir, "admin.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", liveSock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/config/" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	if !probeCaddyAdminSocket(liveSock) {
+		t.Fatal("live Caddy admin unix socket reported down")
+	}
+	_ = srv.Close()
+	if probeCaddyAdminSocket(liveSock) {
+		t.Fatal("closed Caddy admin unix socket reported alive")
 	}
 }

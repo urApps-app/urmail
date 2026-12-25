@@ -89,7 +89,7 @@ inhibit_rules:
   - source_matchers:
       - 'alertname="UrmailDatabaseUnreachable"'
     target_matchers:
-      - 'alertname=~"UrmailReconcileNotReady|UrmailBackupFailed|UrmailBackupStale|UrmailActiveAlert|UrmailAuditWriteFailed|UrmailDovecotAuthSnapshotStale"'
+      - 'alertname=~"UrmailReconcileNotReady|UrmailBackupFailed|UrmailBackupStale|UrmailBackupSchedulerFailing|UrmailActiveAlert|UrmailAuditWriteFailed|UrmailDovecotAuthSnapshotStale"'
   - source_matchers:
       - 'alertname="UrmailCertificateExpiringCritical"'
     target_matchers:
@@ -127,7 +127,7 @@ inhibit_rules:
   - source_matchers:
       - 'alertname="UrmailDatabaseUnreachable"'
     target_matchers:
-      - 'alertname=~"UrmailReconcileNotReady|UrmailBackupFailed|UrmailBackupStale|UrmailActiveAlert|UrmailAuditWriteFailed|UrmailDovecotAuthSnapshotStale"'
+      - 'alertname=~"UrmailReconcileNotReady|UrmailBackupFailed|UrmailBackupStale|UrmailBackupSchedulerFailing|UrmailActiveAlert|UrmailAuditWriteFailed|UrmailDovecotAuthSnapshotStale"'
   - source_matchers:
       - 'alertname="UrmailCertificateExpiringCritical"'
     target_matchers:

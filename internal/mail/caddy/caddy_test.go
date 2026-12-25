@@ -275,9 +275,12 @@ func TestCaddyHardeningAdminUnixSocketAndInternalRouteBlocks(t *testing.T) {
 		t.Fatalf("missing fallback reverse_proxy:\n%s", out)
 	}
 	for _, block := range []string{
+		"\thandle /internal {\n\t\trespond 404\n\t}",
 		"\thandle /internal/* {\n\t\trespond 404\n\t}",
+		"\thandle /api/v1/internal {\n\t\trespond 404\n\t}",
 		"\thandle /api/v1/internal/* {\n\t\trespond 404\n\t}",
 		"\thandle /metrics {\n\t\trespond 404\n\t}",
+		"\thandle /metrics/* {\n\t\trespond 404\n\t}",
 	} {
 		idx := strings.Index(out, block)
 		if idx < 0 || idx > proxyIdx {
@@ -303,7 +306,12 @@ func TestAdminIPPortHTTPSBlock(t *testing.T) {
 	for _, want := range []string{
 		":34567 {\n",
 		"\ttls /certs/panel/fullchain.pem /certs/panel/privkey.pem\n",
+		"site-admin-ip-34567.log",
+		"\t\tStrict-Transport-Security \"max-age=31536000\"\n",
+		"\thandle /api/v1/internal {\n\t\trespond 404\n\t}",
 		"\thandle /api/v1/internal/* {\n\t\trespond 404\n\t}",
+		"\thandle /api/plugin/v1/_host {\n\t\trespond 404\n\t}",
+		"\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}",
 		"\treverse_proxy 127.0.0.1:8080\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -645,8 +653,13 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	consoleBlock := out[consoleStart:mailStart]
 	for _, want := range []string{
 		"\ttls /certs/console.cert /certs/console.key\n",
+		"\t\tStrict-Transport-Security \"max-age=31536000\"\n",
+		"\t\tX-Content-Type-Options \"nosniff\"\n",
+		"\t\t?Referrer-Policy \"strict-origin-when-cross-origin\"\n",
 		"\thandle /dashboard/* {",
 		"\thandle /webmail/* {\n\t\trespond 404\n\t}\n",
+		"\thandle /workspace/* {\n\t\trespond 404\n\t}\n",
+		"\thandle /workspace {\n\t\trespond 404\n\t}\n",
 		"\t\troot * /srv/urmail/web\n",
 	} {
 		if !strings.Contains(consoleBlock, want) {
@@ -723,32 +736,37 @@ func TestPluginHostControlPlaneBlockedAheadOfAPI(t *testing.T) {
 		"static":    {StaticFrontend: true},
 		"dual-host": {StaticFrontend: true, ConsoleHost: "console.example.test", WebmailHost: "mail.example.test"},
 	}
-	block := "\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}\n"
+	blocks := []string{
+		"\thandle /api/plugin/v1/_host {\n\t\trespond 404\n\t}\n",
+		"\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}\n",
+	}
 	for name, cfg := range cases {
 		files, err := GenerateWithConfig(snap, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		out := files[FileName]
-		// Every site block that proxies the app must carry the block.
+		// Every site block that proxies the app must carry both bare and wildcard blocks.
 		sites := strings.Count(out, "\treverse_proxy 127.0.0.1:8080\n}\n")
-		if got := strings.Count(out, block); got < 1 || (name != "dual-host" && got != sites) {
-			t.Fatalf("%s: _host block count = %d, app site blocks = %d:\n%s", name, got, sites, out)
-		}
-		// In each block the 404 must precede /api/* and the catch-all proxy.
-		for _, siteBody := range strings.Split(out, "\n}\n") {
-			idx := strings.Index(siteBody, block)
-			if idx < 0 {
-				continue
+		for _, block := range blocks {
+			if got := strings.Count(out, block); got < 1 || (name != "dual-host" && got != sites) {
+				t.Fatalf("%s: _host block %q count = %d, app site blocks = %d:\n%s", name, block, got, sites, out)
 			}
-			if api := strings.Index(siteBody, "\thandle /api/* {"); api >= 0 && api < idx {
-				t.Fatalf("%s: /api/* precedes the _host block:\n%s", name, siteBody)
-			}
-			if api := strings.Index(siteBody, "\thandle /api/v1/* {"); api >= 0 && api < idx {
-				t.Fatalf("%s: /api/v1/* precedes the _host block:\n%s", name, siteBody)
-			}
-			if fb := strings.LastIndex(siteBody, "\treverse_proxy 127.0.0.1:8080"); fb >= 0 && fb < idx {
-				t.Fatalf("%s: catch-all proxy precedes the _host block:\n%s", name, siteBody)
+			// In each block the 404 must precede /api/* and the catch-all proxy.
+			for _, siteBody := range strings.Split(out, "\n}\n") {
+				idx := strings.Index(siteBody, block)
+				if idx < 0 {
+					continue
+				}
+				if api := strings.Index(siteBody, "\thandle /api/* {"); api >= 0 && api < idx {
+					t.Fatalf("%s: /api/* precedes the _host block:\n%s", name, siteBody)
+				}
+				if api := strings.Index(siteBody, "\thandle /api/v1/* {"); api >= 0 && api < idx {
+					t.Fatalf("%s: /api/v1/* precedes the _host block:\n%s", name, siteBody)
+				}
+				if fb := strings.LastIndex(siteBody, "\treverse_proxy 127.0.0.1:8080"); fb >= 0 && fb < idx {
+					t.Fatalf("%s: catch-all proxy precedes the _host block:\n%s", name, siteBody)
+				}
 			}
 		}
 	}
@@ -778,7 +796,7 @@ func TestAccessLogRedactsPluginSecrets(t *testing.T) {
 	for _, want := range []string{
 		"format filter {",
 		"wrap json",
-		"request>uri regexp (/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]* ${1}${2}***",
+		"request>uri regexp " + accessLogURIRedactPattern + " " + accessLogURIRedactReplacement,
 		`site-primary-box-example-test.log`,
 		`site-blog.log`,
 	} {
@@ -793,11 +811,13 @@ func TestAccessLogRedactsPluginSecrets(t *testing.T) {
 	}
 	re := regexp.MustCompile(accessLogURIRedactPattern)
 	for in, want := range map[string]string{
-		"/_plugin/telegram-bot/webhook/SECRET123":         "/_plugin/telegram-bot/webhook/***",
-		"/_plugin/telegram-bot/webhook/SECRET123/sub?x=1": "/_plugin/telegram-bot/webhook/***/sub?x=1",
-		"/_plugin/telegram-bot/app?access_token=abc&x=1":  "/_plugin/telegram-bot/app?access_token=***&x=1",
-		"/a?x=1&Token=t&code=c%2Fd/e&state=s":             "/a?x=1&Token=***&code=***&state=***",
-		"/a?tokenx=1&mytoken=2":                           "/a?tokenx=1&mytoken=2",
+		"/_plugin/telegram-bot/webhook/SECRET123":                        "/_plugin/telegram-bot/webhook/***",
+		"/_plugin/telegram-bot/webhook/SECRET123/sub?x=1":                "/_plugin/telegram-bot/webhook/***/sub?x=1",
+		"/_plugin/telegram-bot/app?access_token=abc&x=1":                 "/_plugin/telegram-bot/app?access_token=***&x=1",
+		"/a?x=1&Token=t&code=c%2Fd/e&state=s":                            "/a?x=1&Token=***&code=***&state=***",
+		"/a?refresh_token=r&client_secret=cs&api_key=k&code_verifier=cv": "/a?refresh_token=***&client_secret=***&api_key=***&code_verifier=***",
+		"/a?secret=s1":          "/a?secret=***",
+		"/a?tokenx=1&mytoken=2": "/a?tokenx=1&mytoken=2",
 	} {
 		if got := re.ReplaceAllString(in, "${1}${2}***"); got != want {
 			t.Fatalf("redact(%q) = %q, want %q", in, got, want)

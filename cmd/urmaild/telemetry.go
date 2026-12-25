@@ -59,5 +59,6 @@ func startMailObservability(ctx context.Context, cfg *config.Config, pool *db.Po
 		LocalOnlyBackupConfigured: strings.TrimSpace(os.Getenv("URMAIL_BACKUP_ALLOW_LOCAL_ONLY")) == "1",
 	}
 	evaluator.CertificateAddress = mailCertificateProbeAddress(cfg)
+	evaluator.CertificateServerName = strings.TrimSpace(cfg.MyHostname)
 	go evaluator.Start(ctx, logger)
 }

@@ -8,6 +8,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
@@ -100,7 +103,7 @@ func (m *ApplyManager) ObserveHost(raw json.RawMessage) (string, string, error) 
 		observation.ComposeMode = true
 		observation.Daemons["postfix"] = pathExistsAny("/var/spool/postfix/pid/master.pid", "/var/spool/postfix/public/pickup")
 		observation.Daemons["dovecot"] = pathExistsAny("/run/dovecot/master.pid", "/run/dovecot/stats-reader")
-		observation.Daemons["caddy"] = pathExistsAny("/run/urmail-caddy/admin.sock")
+		observation.Daemons["caddy"] = probeCaddyAdminSocket(caddyAdminSocketPath)
 	} else {
 		for _, unit := range []string{"postfix", "dovecot", "nginx", "opendkim", "nsd"} {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -187,4 +190,35 @@ func pathExistsAny(paths ...string) bool {
 		}
 	}
 	return false
+}
+
+// probeCaddyAdminSocket verifies that the running Caddy process actually
+// answers GET /config/ over its admin Unix socket rather than relying on
+// os.Stat, which returns true for stale socket files left behind after a crash.
+func probeCaddyAdminSocket(socketPath string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	dialer := &net.Dialer{Timeout: time.Second}
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(dialCtx, "unix", socketPath)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   time.Second,
+		Transport: transport,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/config/", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req) // #nosec G704 -- fixed local Caddy admin unix socket probe.
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }

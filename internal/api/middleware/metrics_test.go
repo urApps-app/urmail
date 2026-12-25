@@ -49,4 +49,42 @@ func TestHTTPMetricsUseTemplatesAndObserveRecoveredPanic(t *testing.T) {
 	if !panicObserved || !templateObserved {
 		t.Fatalf("missing metrics: panic=%v template=%v", panicObserved, templateObserved)
 	}
+
+	// Verify route-less urmail_http_responses_total and urmail_audit_write_failures_total
+	// are pre-initialized for Prometheus increase() cold-start accuracy.
+	httpClasses := map[string]float64{}
+	auditPhases := map[string]bool{}
+	for _, family := range families {
+		switch family.GetName() {
+		case "urmail_http_responses_total":
+			for _, m := range family.Metric {
+				for _, l := range m.Label {
+					if l.GetName() == "status_class" {
+						httpClasses[l.GetValue()] = m.GetCounter().GetValue()
+					}
+				}
+			}
+		case "urmail_audit_write_failures_total":
+			for _, m := range family.Metric {
+				for _, l := range m.Label {
+					if l.GetName() == "phase" {
+						auditPhases[l.GetValue()] = true
+					}
+				}
+			}
+		}
+	}
+	for _, class := range []string{"2xx", "3xx", "4xx", "5xx"} {
+		if _, ok := httpClasses[class]; !ok {
+			t.Fatalf("urmail_http_responses_total missing pre-initialized class %q", class)
+		}
+	}
+	if httpClasses["2xx"] < 1 || httpClasses["5xx"] < 1 {
+		t.Fatalf("urmail_http_responses_total did not record 2xx/5xx: %+v", httpClasses)
+	}
+	for _, phase := range []string{"transaction", "independent"} {
+		if !auditPhases[phase] {
+			t.Fatalf("urmail_audit_write_failures_total missing pre-initialized phase %q", phase)
+		}
+	}
 }

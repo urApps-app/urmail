@@ -352,6 +352,7 @@ type Evaluator struct {
 	// probe when the host observer cannot read the certificate file, for
 	// example "mail.example.cn:443". Empty disables the probe.
 	CertificateAddress        string
+	CertificateServerName     string
 	SMTPProbeAddr             string
 	IMAPSProbeAddr            string
 	OffsiteBackupConfigured   bool
@@ -446,7 +447,7 @@ func (e *Evaluator) Poll(ctx context.Context) error {
 	}
 	if e.CertificateAddress != "" && (observation.Host == nil || (observation.Host.CertificateExpiresAt == nil && observation.Host.CertificateUnavailable)) {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 6*time.Second)
-		if days, probeErr := ProbeCertificateDaysRemaining(probeCtx, e.CertificateAddress, time.Now().UTC()); probeErr == nil {
+		if days, probeErr := ProbeCertificateDaysRemainingWithSNI(probeCtx, e.CertificateAddress, e.CertificateServerName, time.Now().UTC()); probeErr == nil {
 			observation.CertificateProbedDays = &days
 		}
 		probeCancel()

@@ -554,6 +554,8 @@ func TestParseProcNetTCPAndSystemListeningPorts(t *testing.T) {
    1: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 102 1 0 0 0 10 -1
    2: 0100007F:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 103 1 0 0 0 10 -1
    3: 0100007F:1388 0100007F:9999 01 00000000:00000000 00:00000000 00000000 1000 0 104 1 0 0 0 10 -1
+   4: 0100007F:2385 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 105 1 0 0 0 10 -1
+   5: 0100007F:300D 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 106 1 0 0 0 10 -1
 `
 	tcp6Sample := `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000000000000000000001000000:0BB9 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 201 1 0 0 0 10 -1
@@ -576,6 +578,44 @@ func TestParseProcNetTCPAndSystemListeningPorts(t *testing.T) {
 	}
 	if _, _, err := m.SystemListeningPorts(json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("SystemListeningPorts: %v", err)
+	}
+	if _, _, err := m.SystemListeningPorts(json.RawMessage(`{"unexpected":true}`)); !errors.Is(err, ErrRejected) {
+		t.Fatalf("SystemListeningPorts unexpected params = %v, want ErrRejected", err)
+	}
+}
+
+func TestManageCertificateAndParameterlessOpsRejectInvalidInputs(t *testing.T) {
+	m, err := NewTestApplyManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// ManageCertificate reject paths: unknown fields, trailing JSON, bad action, missing/non-positive ID.
+	for _, raw := range []string{
+		`{"action":"delete","certificate_id":1,"extra":"nope"}`,
+		`{"action":"delete","certificate_id":1} {}`,
+		`{"action":"exec","certificate_id":1}`,
+		`{"action":"","certificate_id":1}`,
+		`{"action":"upload","certificate_id":0}`,
+		`{"action":"issue","certificate_id":-5}`,
+		`not-json`,
+	} {
+		if _, _, err := m.ManageCertificate(json.RawMessage(raw)); !errors.Is(err, ErrRejected) {
+			t.Errorf("ManageCertificate(%s) = %v, want ErrRejected", raw, err)
+		}
+	}
+
+	// Parameterless ops reject unexpected fields and trailing tokens.
+	for _, raw := range []string{`{"path":"/etc/passwd"}`, `{} {}`, `["a"]`} {
+		if _, _, err := m.CaddyCapabilities(json.RawMessage(raw)); !errors.Is(err, ErrRejected) {
+			t.Errorf("CaddyCapabilities(%s) = %v, want ErrRejected", raw, err)
+		}
+		if _, _, err := m.CertificateInventory(json.RawMessage(raw)); !errors.Is(err, ErrRejected) {
+			t.Errorf("CertificateInventory(%s) = %v, want ErrRejected", raw, err)
+		}
+		if _, _, err := m.SystemListeningPorts(json.RawMessage(raw)); !errors.Is(err, ErrRejected) {
+			t.Errorf("SystemListeningPorts(%s) = %v, want ErrRejected", raw, err)
+		}
 	}
 }
 

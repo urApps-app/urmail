@@ -650,3 +650,34 @@ func TestParsePostfixSubmissionTwoLevelSyslogTag(t *testing.T) {
 		t.Fatalf("unexpected parsed event: %+v", event)
 	}
 }
+
+func TestParsePostfixNonQMGRExpiredRemovedAndDelayNotifications(t *testing.T) {
+	// Non-qmgr lines containing "expired" or "removed" must not become expired/removed.
+	smtpdReject := "Dec 25 10:00:00 mail postfix/smtpd[1234]: NOQUEUE: reject: RCPT from remote[192.0.2.1]: 450 4.7.1 Client certificate expired; from=<a@example.org> to=<b@example.test>"
+	ev, err := mail.ParsePostfixLogLine(smtpdReject)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ev.Status != mail.DeliveryStatusUnknown || ev.ExplicitStatus {
+		t.Fatalf("smtpd reject with 'expired' misclassified: status=%q explicit=%v", ev.Status, ev.ExplicitStatus)
+	}
+
+	cleanupWarn := "Dec 25 10:00:01 mail postfix/cleanup[1234]: 4S123456789: warning: header Subject: Your item was removed from list from remote[192.0.2.1]; from=<a@example.org> to=<b@example.test>"
+	ev, err = mail.ParsePostfixLogLine(cleanupWarn)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ev.Status != mail.DeliveryStatusUnknown || ev.ExplicitStatus {
+		t.Fatalf("cleanup warning with 'removed' misclassified: status=%q explicit=%v", ev.Status, ev.ExplicitStatus)
+	}
+
+	// bounce(8) delay warnings and NOTIFY=SUCCESS notices are not bounces.
+	for _, line := range []string{
+		"Dec 25 10:00:02 mail postfix/bounce[1234]: 4S123456789: sender delay notification: 5A1B2C3D4E",
+		"Dec 25 10:00:03 mail postfix/bounce[1234]: 4S123456789: sender delivery status notification: 5A1B2C3D4E",
+	} {
+		if got, parseErr := mail.ParsePostfixLogLine(line); !errors.Is(parseErr, mail.ErrNotPostfixLine) {
+			t.Fatalf("bounce notice %q should not be classified as bounced: got %+v, err=%v", line, got, parseErr)
+		}
+	}
+}

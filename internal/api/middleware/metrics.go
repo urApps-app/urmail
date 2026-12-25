@@ -10,7 +10,16 @@ import (
 )
 
 var httpRequests = promauto.NewCounterVec(prometheus.CounterOpts{Name: "urmail_http_requests_total", Help: "Requests by bounded route template, method and status class."}, []string{"route", "method", "status_class"})
+var httpResponses = promauto.NewCounterVec(prometheus.CounterOpts{Name: "urmail_http_responses_total", Help: "Total HTTP responses by bounded status class."}, []string{"status_class"})
 var httpDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "urmail_http_request_duration_seconds", Help: "HTTP duration by bounded route template.", Buckets: prometheus.DefBuckets}, []string{"route", "method"})
+
+func init() {
+	// Pre-initialize fixed status-class series to 0 so Prometheus increase()
+	// observes the first 5xx responses without cold-start series creation loss.
+	for _, class := range []string{"1xx", "2xx", "3xx", "4xx", "5xx", "unknown"} {
+		httpResponses.WithLabelValues(class).Add(0)
+	}
+}
 
 // HTTPMetrics belongs outside Recover so a recovered panic is recorded as a
 // server error. Raw paths, queries, tenant identifiers and bodies are excluded.
@@ -34,6 +43,7 @@ func HTTPMetrics() gin.HandlerFunc {
 			class = strconv.Itoa(status/100) + "xx"
 		}
 		httpRequests.WithLabelValues(route, method, class).Inc()
+		httpResponses.WithLabelValues(class).Inc()
 		httpDuration.WithLabelValues(route, method).Observe(time.Since(started).Seconds())
 	}
 }

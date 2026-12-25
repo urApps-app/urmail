@@ -20,20 +20,41 @@ box.example.test {
 		}
 		format filter {
 			wrap json
-			request>uri regexp (/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]* ${1}${2}***
+			request>uri regexp (/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|refresh_token|client_secret|api_key|code_verifier|token|code|state|secret)=)[^&]* ${1}${2}***
 			request>headers>Cookie delete
 			request>headers>Authorization delete
 			request>headers>Proxy-Authorization delete
+			request>headers>X-Api-Key delete
+			request>headers>X-Urmail-Internal-Secret delete
+			request>headers>X-Internal-Secret delete
+			request>headers>X-Telegram-Bot-Api-Secret-Token delete
 			resp_headers>Set-Cookie delete
 		}
 	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	handle /internal {
+		respond 404
+	}
 	handle /internal/* {
+		respond 404
+	}
+	handle /api/v1/internal {
 		respond 404
 	}
 	handle /api/v1/internal/* {
 		respond 404
 	}
 	handle /metrics {
+		respond 404
+	}
+	handle /metrics/* {
+		respond 404
+	}
+	handle /api/plugin/v1/_host {
 		respond 404
 	}
 	handle /api/plugin/v1/_host/* {

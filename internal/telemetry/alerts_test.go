@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,7 +184,17 @@ func TestProbeCertificateDaysRemainingTLSEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}})
+	var observedSNI atomic.Value
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			observedSNI.Store(hello.ServerName)
+			return &tls.Config{
+				MinVersion:   tls.VersionTLS12,
+				Certificates: []tls.Certificate{certificate},
+			}, nil
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,14 +207,17 @@ func TestProbeCertificateDaysRemainingTLSEndpoint(t *testing.T) {
 			_ = connection.Close()
 		}
 	}()
-	days, err := ProbeCertificateDaysRemaining(context.Background(), listener.Addr().String(), now)
+	days, err := ProbeCertificateDaysRemainingWithSNI(context.Background(), listener.Addr().String(), "probe.example.test", now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := observedSNI.Load().(string); got != "probe.example.test" {
+		t.Fatalf("observed SNI = %q, want probe.example.test", got)
 	}
 	if days < 19.9 || days > 20.1 {
 		t.Fatalf("probed days = %f, want ~20", days)
 	}
-	if _, err = ProbeCertificateDaysRemaining(context.Background(), "127.0.0.1:1", now); err == nil {
+	if _, err = ProbeCertificateDaysRemainingWithSNI(context.Background(), "127.0.0.1:1", "probe.example.test", now); err == nil {
 		t.Fatal("closed endpoint must error")
 	}
 }
@@ -226,5 +240,22 @@ func TestPublishAlertSeverityDeletesStaleLabels(t *testing.T) {
 	PublishAlertSeverity(kind, false, "")
 	if v := testutil.ToFloat64(alertActive.WithLabelValues(kind, SeverityCritical)); v != 0 {
 		t.Fatalf("expected resolved critical=0, got %v", v)
+	}
+}
+
+func TestPublishConditionCoversCaddyAndAuthSnapshot(t *testing.T) {
+	for _, kind := range []string{
+		"telemetry_daemon_caddy_down",
+		"telemetry_auth_snapshot_dirty",
+		"telemetry_auth_snapshot_stale",
+	} {
+		PublishCondition(kind, true)
+		if v := testutil.ToFloat64(conditionMetric.WithLabelValues(kind)); v != 1 {
+			t.Fatalf("PublishCondition(%q, true) metric = %v, want 1", kind, v)
+		}
+		PublishCondition(kind, false)
+		if v := testutil.ToFloat64(conditionMetric.WithLabelValues(kind)); v != 0 {
+			t.Fatalf("PublishCondition(%q, false) metric = %v, want 0", kind, v)
+		}
 	}
 }

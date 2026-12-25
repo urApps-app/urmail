@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -115,7 +116,25 @@ func CertificateExpirySeverity(daysRemaining float64) string {
 // certificate's days remaining. Failures return an error; they never imply a
 // healthy long-lived certificate.
 func ProbeCertificateDaysRemaining(ctx context.Context, address string, now time.Time) (float64, error) {
-	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true}} // #nosec G402 -- expiry probe must observe untrusted chains too.
+	return ProbeCertificateDaysRemainingWithSNI(ctx, address, "", now)
+}
+
+// ProbeCertificateDaysRemainingWithSNI dials address over TLS while presenting
+// serverName as the TLS SNI hostname (falling back to the host portion of
+// address when it is a DNS name rather than a literal IP). This allows probing
+// SNI-only Caddy HTTPS listeners over loopback (127.0.0.1:443).
+func ProbeCertificateDaysRemainingWithSNI(ctx context.Context, address, serverName string, now time.Time) (float64, error) {
+	sni := strings.TrimSpace(serverName)
+	if sni == "" {
+		if host, _, err := net.SplitHostPort(address); err == nil && net.ParseIP(host) == nil {
+			sni = host
+		}
+	}
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: true, // #nosec G402 -- expiry probe must observe untrusted chains too.
+		ServerName:         sni,
+	}
+	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: tlsCfg}
 	raw, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return 0, err

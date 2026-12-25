@@ -188,7 +188,7 @@ groups:
           dashboard_path: "/d/urmail-imaps-auth"
 
       - alert: UrmailHTTP5xxRateHigh
-        expr: sum(increase(urmail_http_requests_total{status_class="5xx"}[5m])) >= 5 and (sum(rate(urmail_http_requests_total{status_class="5xx"}[5m])) / clamp_min(sum(rate(urmail_http_requests_total[5m])), 0.001)) > 0.05
+        expr: sum(increase(urmail_http_responses_total{status_class="5xx"}[5m])) >= 5 and (sum(rate(urmail_http_responses_total{status_class="5xx"}[5m])) / clamp_min(sum(rate(urmail_http_responses_total[5m])), 0.001)) > 0.05
         for: 5m
         labels:
           severity: warning
@@ -232,7 +232,7 @@ groups:
           dashboard_path: "/d/urmail-imaps-auth"
 
       - alert: UrmailActiveAlert
-        expr: urmail_alert_active{kind!~"telemetry_config_unready|spam_milter_unavailable|telemetry_queue_pressure|telemetry_certificate_expiring|telemetry_daemon_postfix_down|telemetry_daemon_dovecot_down|telemetry_backup_failed|telemetry_backup_stale|telemetry_auth_snapshot_dirty|telemetry_auth_snapshot_stale"} > 0
+        expr: urmail_alert_active{kind!~"telemetry_config_unready|spam_milter_unavailable|telemetry_queue_pressure|telemetry_queue_stuck|telemetry_certificate_expiring|telemetry_daemon_postfix_down|telemetry_daemon_dovecot_down|telemetry_backup_failed|telemetry_backup_stale|telemetry_backup_scheduler_failing|telemetry_auth_snapshot_dirty|telemetry_auth_snapshot_stale"} > 0
         for: 5m
         annotations:
           summary: "运行时异常：{{ $labels.kind }}"

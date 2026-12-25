@@ -37,6 +37,14 @@ var (
 	collectorFreshness = promauto.NewGauge(prometheus.GaugeOpts{Name: "urmail_collector_last_success_timestamp_seconds", Help: "Last successfully committed mail log observation."})
 )
 
+func init() {
+	// Pre-initialize all bounded delivery status series to 0 so Prometheus
+	// increase() observes the very first event after process start/restart.
+	for _, status := range domainMail.AcceptedDeliveryStatuses() {
+		collectorEvents.WithLabelValues(status).Add(0)
+	}
+}
+
 // Source returns a complete-line batch for a trusted source cursor.
 type Source interface {
 	Read(context.Context, string, int64) (agentd.MailLogBatch, error)
@@ -205,7 +213,7 @@ func (c *Collector) Apply(ctx context.Context, expected store.CollectorCheckpoin
 		if insertErr != nil {
 			return insertErr
 		}
-		if inserted > 0 && shouldCountDeliveryMetric(event) {
+		if inserted > 0 && shouldCountDeliveryMetric(event, sender) {
 			statuses[event.Status]++
 		}
 	}
@@ -235,7 +243,7 @@ func (c *Collector) Apply(ctx context.Context, expected store.CollectorCheckpoin
 	return nil
 }
 
-func shouldCountDeliveryMetric(event *domainMail.ParsedDeliveryEvent) bool {
+func shouldCountDeliveryMetric(event *domainMail.ParsedDeliveryEvent, sender string) bool {
 	if event == nil {
 		return false
 	}
@@ -244,6 +252,22 @@ func shouldCountDeliveryMetric(event *domainMail.ParsedDeliveryEvent) bool {
 	// or status=expired line. Keep the audit row in delivery_events, but skip
 	// incrementing urmail_delivery_events_total to avoid double-counting.
 	if event.Status == domainMail.DeliveryStatusBounced && event.Component == "bounce" && event.Recipient == "" {
+		return false
+	}
+	// Local LMTP/local delivery of a Postfix-generated DSN (null reverse-path
+	// from=<>) back to a local sender must not inflate sent counts or dilute
+	// bounce/failure ratios.
+	if event.Status == domainMail.DeliveryStatusSent && strings.TrimSpace(sender) == "" && (event.Component == "lmtp" || event.Component == "local") {
+		return false
+	}
+	// Skip non-delivery bookkeeping lines (smtpd client records, cleanup
+	// message-id correlation, NOQUEUE rejects, and implicit unknown events
+	// without an explicit status= field) so status="unknown" does not flood
+	// delivery-outcome graphs.
+	if event.SMTPClientRecord || event.Component == "cleanup" || event.QueueID == "NOQUEUE" {
+		return false
+	}
+	if event.Status == domainMail.DeliveryStatusUnknown && !event.ExplicitStatus {
 		return false
 	}
 	return true

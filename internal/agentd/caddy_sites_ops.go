@@ -491,9 +491,23 @@ func (m *ApplyManager) SiteReleasesRollback(raw json.RawMessage) (string, string
 	return string(out), "", nil
 }
 
+// strictEmptyParams enforces that a parameterless operation receives empty,
+// null, or "{}" JSON with no unknown fields or trailing tokens.
+func strictEmptyParams(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var empty struct{}
+	return strictParams(trimmed, &empty)
+}
+
 // CaddyCapabilities probes Caddy Admin API /adapt to detect optional modules
 // (coraza_waf and rate_limit) without mutating running configuration.
-func (m *ApplyManager) CaddyCapabilities(_ json.RawMessage) (string, string, error) {
+func (m *ApplyManager) CaddyCapabilities(raw json.RawMessage) (string, string, error) {
+	if err := strictEmptyParams(raw); err != nil {
+		return "", "", err
+	}
 	if caddyAdminAdaptURL == defaultCaddyAdaptURL {
 		if _, err := os.Stat(caddyAdminSocketPath); err != nil {
 			out, _ := json.Marshal(map[string]any{
@@ -512,7 +526,7 @@ func (m *ApplyManager) CaddyCapabilities(_ json.RawMessage) (string, string, err
 		})
 		return string(out), "", nil
 	}
-	corazaOK := validateCaddyAdmin([]byte("{\n\torder coraza_waf first\n}\n:80 {\n\tcoraza_waf {\n\t\tdirectives `SecRuleEngine DetectionOnly`\n\t}\n}\n")) == nil
+	corazaOK := validateCaddyAdmin([]byte("{\n\torder coraza_waf first\n}\n\n:80 {\n\tcoraza_waf {\n\t\tdirectives `SecRuleEngine DetectionOnly`\n\t}\n}\n")) == nil
 	rateLimitOK := validateCaddyAdmin([]byte(":80 {\n\trate_limit {\n\t\tzone static_zone {\n\t\t\tkey {remote_host}\n\t\t\tevents 100\n\t\t\twindow 1m\n\t\t}\n\t}\n}\n")) == nil
 	out, _ := json.Marshal(map[string]any{
 		"coraza":                corazaOK,
@@ -687,8 +701,13 @@ func (m *ApplyManager) ManageCertificate(raw json.RawMessage) (string, string, e
 		Action        string `json:"action"` // upload | issue | renew | delete
 		CertificateID int64  `json:"certificate_id"`
 	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return "", "", fmt.Errorf("%w: %w", ErrRejected, err)
+	if err := strictParams(raw, &p); err != nil {
+		return "", "", err
+	}
+	switch p.Action {
+	case "upload", "issue", "renew", "delete":
+	default:
+		return "", "", fmt.Errorf("%w: unsupported cert action %q", ErrRejected, p.Action)
 	}
 	if p.CertificateID <= 0 {
 		return "", "", fmt.Errorf("%w: certificate_id required", ErrRejected)
@@ -894,7 +913,10 @@ type CertificateInventoryItem struct {
 
 // CertificateInventory scans on-disk panel and mail-domain certificates so
 // the unified Console certificate view surfaces all existing ACME certificates.
-func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, error) {
+func (m *ApplyManager) CertificateInventory(raw json.RawMessage) (string, string, error) {
+	if err := strictEmptyParams(raw); err != nil {
+		return "", "", err
+	}
 	items := make([]CertificateInventoryItem, 0)
 	now := time.Now()
 	inspectFile := func(usage, fallbackDomain, canonicalPath string) {

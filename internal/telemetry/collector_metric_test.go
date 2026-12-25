@@ -3,22 +3,26 @@ package telemetry
 import (
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 )
 
 func TestShouldCountDeliveryMetric(t *testing.T) {
-	if shouldCountDeliveryMetric(nil) {
+	if shouldCountDeliveryMetric(nil, "") {
 		t.Fatal("nil event must not be counted")
 	}
 	cases := []struct {
-		name string
-		line string
-		want bool
+		name   string
+		line   string
+		sender string
+		want   bool
 	}{
 		{
-			name: "smtp bounced counted",
-			line: "Dec 25 09:14:47 box postfix/smtp[850309]: 2A094C48594: to=<admin@example.test>, relay=mx.example.test[192.0.2.1]:25, delay=6.4, dsn=5.5.2, status=bounced (500 5.5.2 Syntax error)",
-			want: true,
+			name:   "smtp bounced counted",
+			line:   "Dec 25 09:14:47 box postfix/smtp[850309]: 2A094C48594: to=<admin@example.test>, relay=mx.example.test[192.0.2.1]:25, delay=6.4, dsn=5.5.2, status=bounced (500 5.5.2 Syntax error)",
+			sender: "alice@example.test",
+			want:   true,
 		},
 		{
 			name: "bounce daemon sender non-delivery notification skipped",
@@ -34,6 +38,37 @@ func TestShouldCountDeliveryMetric(t *testing.T) {
 			name: "bounce daemon delivery status report skipped",
 			line: "Oct 23 14:00:03 mail postfix/bounce[1234]: 4S123456789: delivery status report: 5.1.1 User not found",
 			want: false,
+		},
+		{
+			name: "local lmtp null-sender DSN delivery skipped",
+			line: "Dec 25 09:14:48 box postfix/lmtp[850311]: 69A65C485A2: to=<alice@example.test>, relay=box.example.test[private/dovecot-lmtp], delay=0.1, dsn=2.0.0, status=sent (250 2.0.0 Saved)",
+			want: false,
+		},
+		{
+			name:   "local lmtp normal inbound delivery counted",
+			line:   "Dec 25 09:14:48 box postfix/lmtp[850311]: 69A65C485A2: to=<alice@example.test>, relay=box.example.test[private/dovecot-lmtp], delay=0.1, dsn=2.0.0, status=sent (250 2.0.0 Saved)",
+			sender: "bob@remote.example",
+			want:   true,
+		},
+		{
+			name: "smtpd client bookkeeping skipped",
+			line: "Dec 25 09:14:45 box postfix/submission/smtpd[850300]: 2A094C48594: client=localhost[127.0.0.1], sasl_method=PLAIN, sasl_username=alice@example.test",
+			want: false,
+		},
+		{
+			name: "cleanup message-id bookkeeping skipped",
+			line: "Dec 25 09:14:46 box postfix/cleanup[850301]: 2A094C48594: message-id=<msg-1@example.test>",
+			want: false,
+		},
+		{
+			name: "noqueue smtpd reject bookkeeping skipped",
+			line: "Dec 25 09:14:46 box postfix/smtpd[850302]: NOQUEUE: reject: RCPT from remote[192.0.2.1]: 550 5.1.1 User unknown; from=<a@remote.example> to=<bad@example.test>",
+			want: false,
+		},
+		{
+			name: "explicit unknown status word still counted",
+			line: "Oct 23 14:00:07 mail postfix/smtp[2345]: 4S123456789: to=<user@remote.example.com>, relay=mx[1.2.3.4]:25, delay=1.4, dsn=2.0.0, status=warning (250 Ok)",
+			want: true,
 		},
 		{
 			name: "error daemon with recipient bounced counted",
@@ -73,9 +108,38 @@ func TestShouldCountDeliveryMetric(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParsePostfixLogLine failed: %v", err)
 			}
-			if got := shouldCountDeliveryMetric(ev); got != tc.want {
-				t.Fatalf("shouldCountDeliveryMetric(%+v) = %v, want %v", ev, got, tc.want)
+			sender := tc.sender
+			if sender == "" {
+				sender = ev.Sender
+			}
+			if got := shouldCountDeliveryMetric(ev, sender); got != tc.want {
+				t.Fatalf("shouldCountDeliveryMetric(%+v, %q) = %v, want %v", ev, sender, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDeliveryEventsCounterPreInitialized(t *testing.T) {
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, fam := range families {
+		if fam.GetName() != "urmail_delivery_events_total" {
+			continue
+		}
+		for _, m := range fam.Metric {
+			for _, l := range m.Label {
+				if l.GetName() == "status" {
+					seen[l.GetValue()] = true
+				}
+			}
+		}
+	}
+	for _, status := range domainMail.AcceptedDeliveryStatuses() {
+		if !seen[status] {
+			t.Fatalf("urmail_delivery_events_total missing pre-initialized status %q", status)
+		}
 	}
 }

@@ -164,6 +164,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 		// Access logs for the mail host redact /_plugin webhook secrets and
 		// OAuth query tokens so a shared log cannot leak them.
 		writeAccessLog(&b, logsDirForSnapshot(snapshot), "primary-"+strings.ReplaceAll(lowerFQDN, ".", "-"))
+		writePrimarySecurityHeaders(&b)
 		writeInternalBlockRoutes(&b)
 		writeProtocolRoutes(&b, cfg.StaticFrontend)
 		if cfg.StaticFrontend {
@@ -173,7 +174,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 	}
 	if dualSubdomain {
 		consoleCert, consoleKey := resolveSubdomainCertPair(cfg.ConsoleTLSCertFile, cfg.ConsoleTLSKeyFile, domainCertByFQDN[consoleHost])
-		writeIsolatedSubdomainSite(&b, consoleHost, consoleCert, consoleKey, "console", webRoot, []string{"webmail"}, snapshot, &httpHosts)
+		writeIsolatedSubdomainSite(&b, consoleHost, consoleCert, consoleKey, "console", webRoot, []string{"webmail", "workspace"}, snapshot, &httpHosts)
 		webmailCert, webmailKey := resolveSubdomainCertPair(cfg.WebmailTLSCertFile, cfg.WebmailTLSKeyFile, domainCertByFQDN[webmailHost])
 		writeIsolatedSubdomainSite(&b, webmailHost, webmailCert, webmailKey, "webmail", webRoot, []string{"console"}, snapshot, &httpHosts)
 	}
@@ -216,6 +217,8 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 		if snapshot.GrafanaHostname != "" {
 			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend, webRoot)
 		}
+		writeAccessLog(&b, logsDirForSnapshot(snapshot), fmt.Sprintf("admin-ip-%d", snapshot.AdminIPPort))
+		writePrimarySecurityHeaders(&b)
 		writeInternalBlockRoutes(&b)
 		writeProtocolRoutes(&b, cfg.StaticFrontend)
 		if cfg.StaticFrontend {
@@ -261,10 +264,25 @@ func writeACMEChallengeHandler(b *strings.Builder) {
 	fmt.Fprintf(b, "\t}\n")
 }
 
+func writePrimarySecurityHeaders(b *strings.Builder) {
+	b.WriteString("\theader {\n")
+	b.WriteString("\t\tStrict-Transport-Security \"max-age=31536000\"\n")
+	b.WriteString("\t\tX-Content-Type-Options \"nosniff\"\n")
+	b.WriteString("\t\t?Referrer-Policy \"strict-origin-when-cross-origin\"\n")
+	b.WriteString("\t}\n")
+}
+
 func writeInternalBlockRoutes(b *strings.Builder) {
-	fmt.Fprintf(b, "\thandle /internal/* {\n\t\trespond 404\n\t}\n")
-	fmt.Fprintf(b, "\thandle /api/v1/internal/* {\n\t\trespond 404\n\t}\n")
-	fmt.Fprintf(b, "\thandle /metrics {\n\t\trespond 404\n\t}\n")
+	for _, p := range []string{
+		"/internal",
+		"/internal/*",
+		"/api/v1/internal",
+		"/api/v1/internal/*",
+		"/metrics",
+		"/metrics/*",
+	} {
+		fmt.Fprintf(b, "\thandle %s {\n\t\trespond 404\n\t}\n", p)
+	}
 }
 
 // pluginHostUpstream is the loopback address the plugin-host container
@@ -285,7 +303,12 @@ func writePluginNamespaceRoutes(b *strings.Builder) {
 // plugin unix socket; it must never be reachable through the generic /api/*
 // proxy, so it is answered with 404 ahead of every /api handler.
 func writePluginControlPlaneBlock(b *strings.Builder) {
-	fmt.Fprintf(b, "\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}\n")
+	for _, p := range []string{
+		"/api/plugin/v1/_host",
+		"/api/plugin/v1/_host/*",
+	} {
+		fmt.Fprintf(b, "\thandle %s {\n\t\trespond 404\n\t}\n", p)
+	}
 }
 
 func writeProtocolRoutes(b *strings.Builder, staticFrontend bool) {
@@ -365,6 +388,7 @@ func writeIsolatedSubdomainSite(
 		writeDashboardRoutes(b, authProxyTarget(snapshot), true, webRoot)
 	}
 	writeAccessLog(b, logsDirForSnapshot(snapshot), "primary-"+strings.ReplaceAll(strings.ToLower(host), ".", "-"))
+	writePrimarySecurityHeaders(b)
 	writeInternalBlockRoutes(b)
 	writeProtocolRoutes(b, true)
 	for _, blocked := range blockedApps {
@@ -534,9 +558,9 @@ func detectCustomSitePluginOrders(snapshot nginx.Snapshot, sites []nginx.CustomS
 
 // accessLogURIRedactPattern / accessLogURIRedactReplacement mask secrets in the
 // logged request URI: the segment under `/_plugin/<id>/webhook/<secret>` and the
-// values of the OAuth query parameters access_token, token, code and state.
+// values of credential/OAuth query parameters.
 const (
-	accessLogURIRedactPattern     = `(/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]*`
+	accessLogURIRedactPattern     = `(/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|refresh_token|client_secret|api_key|code_verifier|token|code|state|secret)=)[^&]*`
 	accessLogURIRedactReplacement = "${1}${2}***"
 )
 
@@ -555,14 +579,18 @@ func writeAccessLog(b *strings.Builder, logsDir, siteKey string) {
 	// Caddy keeps one filter per field (a second `request>uri` line silently
 	// replaces the first), so both redactions share a single regexp:
 	//   - path form: /_plugin/<id>/webhook/<secret>[/...] -> secret becomes ***
-	//   - query form: access_token / token / code / state values become ***
+	//   - query form: credential/OAuth query parameter values become ***
 	fmt.Fprintf(b, "\t\t\trequest>uri regexp %s %s\n", accessLogURIRedactPattern, accessLogURIRedactReplacement)
 	// Credential-bearing headers must never reach the access log: the JSON
-	// encoder includes request/resp header maps, so drop the session cookie,
-	// bearer/basic auth and Set-Cookie fields outright.
+	// encoder includes request/resp header maps, so drop session cookies,
+	// bearer/basic auth, API keys, internal/webhook secrets and Set-Cookie.
 	fmt.Fprintf(b, "\t\t\trequest>headers>Cookie delete\n")
 	fmt.Fprintf(b, "\t\t\trequest>headers>Authorization delete\n")
 	fmt.Fprintf(b, "\t\t\trequest>headers>Proxy-Authorization delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>X-Api-Key delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>X-Urmail-Internal-Secret delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>X-Internal-Secret delete\n")
+	fmt.Fprintf(b, "\t\t\trequest>headers>X-Telegram-Bot-Api-Secret-Token delete\n")
 	fmt.Fprintf(b, "\t\t\tresp_headers>Set-Cookie delete\n")
 	fmt.Fprintf(b, "\t\t}\n")
 	fmt.Fprintf(b, "\t}\n")
@@ -697,9 +725,7 @@ func writeCustomSiteBody(b *strings.Builder, cs nginx.CustomSiteConfig, snapshot
 		writeCustomRoute(b, cs.SiteKey, r)
 	}
 	if trimmed := strings.TrimSpace(cs.CustomDirectives); trimmed != "" {
-		for _, line := range strings.Split(trimmed, "\n") {
-			fmt.Fprintf(b, "\t%s\n", strings.TrimRight(line, " \t\r"))
-		}
+		writeNormalizedCustomDirectives(b, trimmed)
 	}
 	switch cs.Mode {
 	case "reverse_proxy":
@@ -713,6 +739,25 @@ func writeCustomSiteBody(b *strings.Builder, cs nginx.CustomSiteConfig, snapshot
 	}
 
 	writeSiteErrorPages(b, cs.SiteKey, cs.SecurityConfig.ErrorPages)
+}
+
+func writeNormalizedCustomDirectives(b *strings.Builder, raw string) {
+	depth := 1
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "}") && depth > 1 {
+			depth--
+		}
+		b.WriteString(strings.Repeat("\t", depth))
+		b.WriteString(trimmed)
+		b.WriteByte('\n')
+		if strings.HasSuffix(trimmed, "{") && !strings.HasPrefix(trimmed, "#") {
+			depth++
+		}
+	}
 }
 
 func writeSiteSecurityAndWAF(b *strings.Builder, cs nginx.CustomSiteConfig, snapshot nginx.Snapshot) {

@@ -71,7 +71,7 @@
             "type": "prometheus",
             "uid": "urmail-prometheus"
           },
-          "expr": "1 - (node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
+          "expr": "1 - (node_filesystem_avail_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
           "refId": "A",
           "instant": true
         }
@@ -136,7 +136,7 @@
             "type": "prometheus",
             "uid": "urmail-prometheus"
           },
-          "expr": "node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "expr": "node_filesystem_avail_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
           "refId": "A",
           "instant": true
         }
@@ -397,7 +397,7 @@
             "type": "prometheus",
             "uid": "urmail-prometheus"
           },
-          "expr": "node_filesystem_size_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} - node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "expr": "node_filesystem_size_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} - node_filesystem_avail_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
           "refId": "A",
           "legendFormat": "已用空间"
         },
@@ -406,7 +406,7 @@
             "type": "prometheus",
             "uid": "urmail-prometheus"
           },
-          "expr": "node_filesystem_avail_bytes{instance=\"127.0.0.1:9100\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "expr": "node_filesystem_avail_bytes{job=\"node_exporter\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
           "refId": "B",
           "legendFormat": "可用空间"
         }

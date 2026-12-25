@@ -47,7 +47,6 @@ services:
       retries: 30
     networks:
       - default
-      - urmail-plugins
 
   urmaild:
     logging: *default-logging
@@ -81,7 +80,7 @@ services:
       URMAIL_MAINTENANCE_ROOT: /srv/urmail/data/maintenance
       URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_HTTP_PORT:-8080}
       URMAIL_GATEWAY_PLUGIN_SOCKET: /run/urmail-plugin-gw/gateway-plugin.sock
-      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://127.0.0.1:18082}
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL-http://127.0.0.1:18082}
       # Plugin-plane secrets (D10 split). Only urmaild and plugin-host hold
       # all three: the legacy/KV secret, the CONTROL secret (plugin-host ->
       # gateway control plane, and core -> plugin-host /_internal/call,
@@ -175,7 +174,7 @@ services:
       # MTA/IMAP containers keep their narrow per-directory mounts.
       - ${URMAIL_DATA_ROOT:-./data}:/srv/urmail/data-root
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/healthz"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${URMAIL_HTTP_PORT:-8080}/api/v1/healthz"]
       interval: 10s
       timeout: 5s
       retries: 24
@@ -238,6 +237,10 @@ services:
       - "127.0.0.1:${URMAIL_SIGNER_PORT:-12301}:12301"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      urmail-plugin-host:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "urmail-milter", "healthcheck"]
       interval: 30s
@@ -248,7 +251,7 @@ services:
       URMAIL_DKIM_KEY_DIR: /srv/urmail/dkim/keys
       URMAIL_DKIM_SELECTOR: mail
       URMAIL_SENDER_LOGIN_MAP: /srv/urmail/config/postfix/urmail/sender_login.map
-      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL-http://urmail-plugin-host:18082}
       # Milters parse untrusted internet mail: they get ONLY the hook secret
       # (never the CONTROL / INTERNAL secrets, so they cannot reach
       # /_internal/call, /_internal/actions or /_internal/lifecycle). The nested
@@ -267,6 +270,12 @@ services:
     profiles: ["plugins"]
     command: ["urmail-milter", "inbound"]
     restart: unless-stopped
+    user: "5000:5000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - default
       - urmail-plugins
@@ -274,6 +283,10 @@ services:
       - "127.0.0.1:${URMAIL_INBOUND_MILTER_PORT:-12303}:12303"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      urmail-plugin-host:
+        condition: service_healthy
+        required: false
     healthcheck:
       test: ["CMD", "urmail-milter", "healthcheck"]
       interval: 30s
@@ -281,7 +294,7 @@ services:
       retries: 3
     environment:
       URMAIL_MILTER_LISTEN: 0.0.0.0:12303
-      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL-http://urmail-plugin-host:18082}
       # Milters parse untrusted internet mail: they get ONLY the hook secret
       # (never the CONTROL / INTERNAL secrets, so they cannot reach
       # /_internal/call, /_internal/actions or /_internal/lifecycle). The nested
@@ -296,6 +309,12 @@ services:
     profiles: ["milter"]
     command: ["urmail-milter", "spam"]
     restart: unless-stopped
+    user: "5000:5000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "urmail-milter", "healthcheck"]
       interval: 30s
@@ -469,7 +488,7 @@ services:
     volumes:
       - ${URMAIL_DATA_ROOT:-./data}/config/caddy:/srv/urmail/config/caddy:ro
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
-      - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs
+      - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs:ro
       - ${URMAIL_DATA_ROOT:-./data}/acme:/var/lib/urmail-acme:ro
       - ${URMAIL_DATA_ROOT:-./data}/caddy-admin:/run/urmail-caddy
       - ${URMAIL_DATA_ROOT:-./data}/logs/caddy:/var/log/urmail-caddy
@@ -477,10 +496,11 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/caddy-data:/data
       - ${URMAIL_DATA_ROOT:-./data}/caddy-config:/config
     healthcheck:
-      test: ["CMD", "caddy", "validate", "--config", "/srv/urmail/config/caddy/Caddyfile"]
+      test: ["CMD-SHELL", "pidof caddy >/dev/null && test -S /run/urmail-caddy/admin.sock && nc -z 127.0.0.1 80"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 15s
 
   node-exporter:
     image: prom/node-exporter:v1.8.2
@@ -577,6 +597,12 @@ services:
     # CIDR is empty (fail-closed, no listen, no upstream contact).
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     logging: *default-logging
+    user: "5000:5000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "curl -sS -o /dev/null http://127.0.0.1:9091/metrics || exit 1"]
       interval: 30s

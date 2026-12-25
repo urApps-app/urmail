@@ -352,6 +352,42 @@ func TestRunStagePolicyRefresherLoadsImmediatelyAndPolls(t *testing.T) {
 	}
 }
 
+func TestRunStagePolicyRefresherUsesShortColdStartBackoff(t *testing.T) {
+	origBackoff := stagePolicyColdStartBackoff
+	stagePolicyColdStartBackoff = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { stagePolicyColdStartBackoff = origBackoff })
+
+	c := NewStagePolicyCache(nil)
+	var calls atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Pass a very large steady-state interval to prove cold-start backoff
+		// drives retries before the first snapshot is synced.
+		RunStagePolicyRefresher(ctx, c, func(context.Context) ([]string, error) {
+			if calls.Add(1) < 3 {
+				return nil, errors.New("plugin host starting")
+			}
+			return []string{"smtp.submission@1"}, nil
+		}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !c.FailClosed("smtp.submission@1") {
+		if time.Now().After(deadline) {
+			t.Fatalf("cold-start backoff did not retry quickly (calls=%d)", calls.Load())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("refresher must stop with its context")
+	}
+}
+
 // H3: only 5xx and transport failures trip a breaker; 4xx never does.
 func TestBreakerReportStatusIgnores4xx(t *testing.T) {
 	b := New(Config{Threshold: 2})

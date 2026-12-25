@@ -501,6 +501,9 @@ func (m *ApplyManager) SiteFSDelete(raw json.RawMessage) (string, string, error)
 	if len(p.Paths) == 0 {
 		return "", "", fmt.Errorf("%w: paths is required", ErrRejected)
 	}
+	if len(p.Paths) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many paths (max %d)", ErrRejected, maxSiteFSSources)
+	}
 
 	type resolvedTarget struct {
 		abs   string
@@ -539,6 +542,9 @@ func (m *ApplyManager) SiteFSCopy(raw json.RawMessage) (string, string, error) {
 	if len(p.Sources) == 0 {
 		return "", "", fmt.Errorf("%w: sources is required", ErrRejected)
 	}
+	if len(p.Sources) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many sources (max %d)", ErrRejected, maxSiteFSSources)
+	}
 	siteRoot, destAbs, destClean, err := resolveSitePath(m, p.SiteKey, p.DestDir, true)
 	if err != nil {
 		return "", "", err
@@ -560,9 +566,6 @@ func (m *ApplyManager) SiteFSCopy(raw json.RawMessage) (string, string, error) {
 		srcAbs   string
 		srcClean string
 		dstAbs   string
-	}
-	if len(p.Sources) > maxSiteFSSources {
-		return "", "", fmt.Errorf("%w: too many sources (max %d)", ErrRejected, maxSiteFSSources)
 	}
 	items := make([]copyItem, 0, len(p.Sources))
 	var addCount int
@@ -684,6 +687,9 @@ func (m *ApplyManager) SiteFSMove(raw json.RawMessage) (string, string, error) {
 	if len(p.Sources) == 0 {
 		return "", "", fmt.Errorf("%w: sources is required", ErrRejected)
 	}
+	if len(p.Sources) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many sources (max %d)", ErrRejected, maxSiteFSSources)
+	}
 	_, destAbs, destClean, err := resolveSitePath(m, p.SiteKey, p.DestDir, true)
 	if err != nil {
 		return "", "", err
@@ -758,6 +764,9 @@ func (m *ApplyManager) SiteFSCompress(raw json.RawMessage) (string, string, erro
 	if len(p.Paths) == 0 {
 		return "", "", fmt.Errorf("%w: paths is required", ErrRejected)
 	}
+	if len(p.Paths) > maxSiteFSSources {
+		return "", "", fmt.Errorf("%w: too many paths (max %d)", ErrRejected, maxSiteFSSources)
+	}
 
 	var outAbs, outClean string
 	var siteRoot string
@@ -778,9 +787,6 @@ func (m *ApplyManager) SiteFSCompress(raw json.RawMessage) (string, string, erro
 	type srcItem struct {
 		abs   string
 		clean string
-	}
-	if len(p.Paths) > maxSiteFSSources {
-		return "", "", fmt.Errorf("%w: too many paths (max %d)", ErrRejected, maxSiteFSSources)
 	}
 	sources := make([]srcItem, 0, len(p.Paths))
 	seenPaths := make(map[string]struct{}, len(p.Paths))
@@ -1036,8 +1042,8 @@ func (m *ApplyManager) SiteFSExtract(raw json.RawMessage) (string, string, error
 	return string(out), "", nil
 }
 
-// maxSiteFSSources caps the per-request source/path list for site.fs.copy and
-// site.fs.compress so one small request cannot trigger unbounded tree walks.
+// maxSiteFSSources caps the per-request source/path list for site.fs.* batch
+// operations (copy, move, delete, compress) to bound per-request filesystem work.
 const maxSiteFSSources = 16
 
 // limitedBufferWriter writes into a bytes.Buffer until a byte budget is

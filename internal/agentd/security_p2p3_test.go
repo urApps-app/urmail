@@ -74,3 +74,22 @@ func TestSiteFSCompressCapsPathList(t *testing.T) {
 		t.Fatal("oversized path list accepted")
 	}
 }
+
+func TestSiteFSMoveAndDeleteCapSourceLists(t *testing.T) {
+	m, err := NewTestApplyManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := make([]string, maxSiteFSSources+1)
+	for i := range items {
+		items[i] = "a.txt"
+	}
+	movePayload, _ := json.Marshal(map[string]any{"site_key": "fs-site", "sources": items, "dest_dir": "out"})
+	if _, _, err := m.SiteFSMove(movePayload); err == nil {
+		t.Fatal("oversized move source list accepted")
+	}
+	delPayload, _ := json.Marshal(map[string]any{"site_key": "fs-site", "paths": items})
+	if _, _, err := m.SiteFSDelete(delPayload); err == nil {
+		t.Fatal("oversized delete path list accepted")
+	}
+}
