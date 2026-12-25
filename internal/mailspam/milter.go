@@ -678,7 +678,7 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 	// index 0 yields the request order top-down in the final message (each
 	// later insert at position 0 lands above the previous one).
 	for i := len(verdict.InsertHeaders) - 1; i >= 0; i-- {
-		name, value := verdict.InsertHeaders[i][0], verdict.InsertHeaders[i][1]
+		name, value := verdict.InsertHeaders[i][0], normalizeMilterHeaderValue(verdict.InsertHeaders[i][1])
 		payload := make([]byte, 0, 4+len(name)+1+len(value)+1)
 		var index [4]byte
 		binary.BigEndian.PutUint32(index[:], 0)
@@ -692,6 +692,31 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 		}
 	}
 	return writeResponse(w, resContinue)
+}
+
+// normalizeMilterHeaderValue enforces the libmilter/Postfix SMFIR_INSHEADER
+// wire contract: folded continuation lines use LF (\n), never CRLF (\r\n),
+// with no stray CR/NUL bytes and no trailing newline. Any LF not followed by
+// WSP (space or tab) is replaced with a single space to prevent header
+// injection.
+func normalizeMilterHeaderValue(value string) string {
+	value = strings.ReplaceAll(value, "\r\n", "\n")
+	value = strings.ReplaceAll(value, "\r", "")
+	value = strings.ReplaceAll(value, "\x00", "")
+	value = strings.TrimRight(value, "\n")
+	if !strings.ContainsRune(value, '\n') {
+		return value
+	}
+	var b strings.Builder
+	b.Grow(len(value))
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\n' && (i+1 >= len(value) || (value[i+1] != ' ' && value[i+1] != '\t')) {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteByte(value[i])
+	}
+	return b.String()
 }
 
 // serveConn runs one connection to completion.

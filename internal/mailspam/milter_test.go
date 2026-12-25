@@ -272,6 +272,40 @@ func TestMilterRoundTripInsertsHeaders(t *testing.T) {
 	}
 }
 
+func TestMilterNormalizesInsertedHeaderLineEndings(t *testing.T) {
+	sent := VerdictResponse{
+		InsertHeaders: [][2]string{
+			{"X-Folded", "part1\r\n part2\r\n\tpart3"},
+			{"X-Stray-CR", "foo\rbar\r\n"},
+			{"X-Inject", "ok\nInjected: evil"},
+		},
+	}
+	_, client := startMilter(t, staticHandler(sent), MilterConfig{})
+	client.handshake()
+	actions := client.deliver("sender@example.test", "victim@example.test", [][2]string{
+		{"From", "Sender <sender@example.test>"},
+	}, "body")
+	if len(actions) != 3 {
+		t.Fatalf("expected 3 INSHEADER actions, got %+v", actions)
+	}
+	got := make(map[string]string, len(actions))
+	for _, a := range actions {
+		if strings.Contains(a.value, "\r") {
+			t.Fatalf("header %s contains CR byte: %q", a.name, a.value)
+		}
+		got[a.name] = a.value
+	}
+	if got["X-Folded"] != "part1\n part2\n\tpart3" {
+		t.Fatalf("X-Folded = %q, want %q", got["X-Folded"], "part1\n part2\n\tpart3")
+	}
+	if got["X-Stray-CR"] != "foobar" {
+		t.Fatalf("X-Stray-CR = %q, want %q", got["X-Stray-CR"], "foobar")
+	}
+	if got["X-Inject"] != "ok Injected: evil" {
+		t.Fatalf("X-Inject = %q, want %q", got["X-Inject"], "ok Injected: evil")
+	}
+}
+
 func TestMilterDenyActionsDefaultOff(t *testing.T) {
 	// The handler asks for rejection; the default wire config must refuse to
 	// forward it (classification + Junk foldering is the v1 product action).

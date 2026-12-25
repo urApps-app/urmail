@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
@@ -282,5 +284,30 @@ func TestCollectorPollPersistsCheckpointFromBackgroundScope(t *testing.T) {
 	tenantCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopeTenant, TenantID: 1})
 	if _, err := db.Querier(pool.Pool).PlatformGetCollectorCheckpoint(tenantCtx, "poll-stream"); !errors.Is(err, isolation.ErrPlatformScopeRequired) {
 		t.Fatalf("tenant entry context read a platform checkpoint: %v", err)
+	}
+}
+
+func TestCollectorDoesNotDoubleCountBounceDaemonNotice(t *testing.T) {
+	pool, _ := collectorDatabase(t)
+	ctx := context.Background()
+	collector := &Collector{Pool: pool, Stream: "bounce-dedupe"}
+	data := strings.Join([]string{
+		"2026-12-25T09:14:47Z host postfix/smtp[850309]: 2A094C48594: to=<admin@example.test>, relay=mx.example.test[192.0.2.1]:25, delay=6.4, dsn=5.5.2, status=bounced (500 5.5.2 Syntax error)",
+		"2026-12-25T09:14:47Z host postfix/bounce[850310]: 2A094C48594: sender non-delivery notification: 69A65C485A2",
+	}, "\n") + "\n"
+	before := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	if err := collector.Apply(ctx, store.CollectorCheckpoints{Stream: "bounce-dedupe"}, sourceBatch(data)); err != nil {
+		t.Fatal(err)
+	}
+	after := testutil.ToFloat64(collectorEvents.WithLabelValues("bounced"))
+	var rows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM delivery_events WHERE queue_id='2A094C48594' AND status='bounced'").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Fatalf("expected 2 audit rows in delivery_events, got %d", rows)
+	}
+	if delta := after - before; delta != 1 {
+		t.Fatalf("urmail_delivery_events_total{status=bounced} delta = %v, want 1", delta)
 	}
 }

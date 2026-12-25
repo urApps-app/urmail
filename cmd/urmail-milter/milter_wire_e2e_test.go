@@ -51,7 +51,10 @@ func txtForWire(pub *rsa.PublicKey) string {
 }
 
 func signedWireMessage(sig string) string {
-	return "DKIM-Signature: " + sig + "\r\n" +
+	// Real Postfix cleanup + smtp splits SMFIR_INSHEADER values on LF and
+	// emits CRLF for every line.
+	wireSig := strings.Join(strings.Split(sig, "\n"), "\r\n")
+	return "DKIM-Signature: " + wireSig + "\r\n" +
 		"From: Alice <alice@example.test>\r\n" +
 		"To: Bob <bob@remote.test>\r\n" +
 		"Subject: wire probe\r\n" +
@@ -315,10 +318,15 @@ func TestWireEndToEndSignsAuthenticatedSubmission(t *testing.T) {
 		t.Fatal("no DKIM-Signature inserted")
 	}
 
-	// The message Postfix sends on: DKIM-Signature inserted at the top
-	// (value carries the folded continuation lines; the header terminator
-	// CRLF is Postfix's own insertion — same as TestSignAndVerifyRoundTrip).
+	// The message Postfix sends on: SMFIR_INSHEADER carries LF continuations
+	// with no CR bytes, and Postfix expands LF to CRLF on delivery.
+	if strings.Contains(sig, "\r") {
+		t.Fatalf("wire DKIM-Signature contains CR byte: %q", sig)
+	}
 	signed := signedWireMessage(sig)
+	if strings.Contains(signed, "\r\r") {
+		t.Fatalf("reconstructed message contains bare CR sequence: %q", signed)
+	}
 	txt := txtForWire(pub)
 	verifications, err := dkim.VerifyWithOptions(strings.NewReader(signed), &dkim.VerifyOptions{
 		LookupTXT: func(domain string) ([]string, error) {

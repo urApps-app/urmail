@@ -205,7 +205,7 @@ func (c *Collector) Apply(ctx context.Context, expected store.CollectorCheckpoin
 		if insertErr != nil {
 			return insertErr
 		}
-		if inserted > 0 {
+		if inserted > 0 && shouldCountDeliveryMetric(event) {
 			statuses[event.Status]++
 		}
 	}
@@ -233,6 +233,20 @@ func (c *Collector) Apply(ctx context.Context, expected store.CollectorCheckpoin
 		collectorFreshness.Set(float64(batch.ObservedAt.Unix()))
 	}
 	return nil
+}
+
+func shouldCountDeliveryMetric(event *domainMail.ParsedDeliveryEvent) bool {
+	if event == nil {
+		return false
+	}
+	// Postfix bounce(8) emits recipient-less DSN notices (e.g. "sender
+	// non-delivery notification") right after the recipient's status=bounced
+	// or status=expired line. Keep the audit row in delivery_events, but skip
+	// incrementing urmail_delivery_events_total to avoid double-counting.
+	if event.Status == domainMail.DeliveryStatusBounced && event.Component == "bounce" && event.Recipient == "" {
+		return false
+	}
+	return true
 }
 
 func canonicalTenant(ctx context.Context, q *store.Queries, address string) (pgtype.Int8, error) {

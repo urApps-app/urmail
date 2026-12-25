@@ -167,13 +167,16 @@ func TestSignHandlerSubmissionHookBeforeDKIM(t *testing.T) {
 			t.Fatalf("second inserted header = %+v", resp.InsertHeaders[1])
 		}
 
-		// Reconstruct the wire message as Postfix does after SMFIR_INSHEADER:
-		// DKIM-Signature + X-Company-Disclaimer + original headers + FullBody.
+		// Reconstruct the wire message as real Postfix does after SMFIR_INSHEADER:
+		// values carry LF continuations with no CR, and Postfix emits CRLF.
 		var msg bytes.Buffer
 		for _, hdr := range resp.InsertHeaders {
+			if strings.Contains(hdr[1], "\r") {
+				t.Fatalf("inserted header %s contains CR byte: %q", hdr[0], hdr[1])
+			}
 			msg.WriteString(hdr[0])
 			msg.WriteString(": ")
-			msg.WriteString(hdr[1])
+			msg.WriteString(strings.ReplaceAll(hdr[1], "\n", "\r\n"))
 			msg.WriteString("\r\n")
 		}
 		msg.Write(headersBytes(baseReq.Headers))

@@ -68,17 +68,25 @@ func TestSignAndVerifyRoundTrip(t *testing.T) {
 	if value == "" {
 		t.Fatal("empty signature header value")
 	}
-	// The value is a folded header (CRLF continuations are part of the
-	// canonical form — unfolding would break the b= verification). It must
-	// not contain a bare LF that is not part of a CRLF pair.
-	if strings.Count(value, "\n") != strings.Count(value, "\r\n") {
-		t.Fatalf("signature header contains a bare LF: %q", value)
+	// The value is a folded header using LF (\n) continuation separators per
+	// the Postfix/libmilter SMFIR_INSHEADER contract. It must contain no CR
+	// bytes and no trailing newline.
+	if !strings.Contains(value, "\n") {
+		t.Fatalf("expected folded signature header with LF continuations: %q", value)
+	}
+	if strings.Contains(value, "\r") {
+		t.Fatalf("signature header contains CR byte (causes bare CR on wire): %q", value)
+	}
+	if strings.HasSuffix(value, "\n") {
+		t.Fatalf("signature header contains trailing LF: %q", value)
 	}
 
-	// Postfix sends the message on with the DKIM-Signature inserted at the
-	// top of the header block: SMFIR_INSHEADER carries the value WITHOUT a
-	// trailing CRLF and Postfix appends the line terminator itself.
-	signed := "DKIM-Signature: " + value + "\r\n" + crlfMessage
+	// Reconstruct the wire message as real Postfix cleanup + smtp does:
+	// SMFIR_INSHEADER splits on LF and emits CRLF for each line.
+	signed := "DKIM-Signature: " + strings.ReplaceAll(value, "\n", "\r\n") + "\r\n" + crlfMessage
+	if strings.Contains(signed, "\r\r") || strings.Count(signed, "\r") != strings.Count(signed, "\r\n") {
+		t.Fatalf("reconstructed message contains malformed CR sequence: %q", signed)
+	}
 	txt := txtFor(&key.PublicKey)
 	verifications, err := dkim.VerifyWithOptions(strings.NewReader(signed), &dkim.VerifyOptions{
 		LookupTXT: func(domain string) ([]string, error) {

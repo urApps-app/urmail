@@ -147,10 +147,14 @@ func (s *Store) SignDomains() ([]string, error) {
 }
 
 // SignHeader produces the DKIM-Signature header VALUE (without the header
-// name) for a message. The message must use CRLF line endings — the milter
-// wire format already does. signedHeaders pins the RFC 6376 h= list to the
-// identity-bearing headers. When the From-domain has no provisioned key the
-// result is an empty string and the caller skips signing.
+// name) for a message. The input message must use CRLF line endings — the
+// milter wire format already does — while the returned value uses LF (\n)
+// between folded continuation lines with no CR bytes and no trailing newline,
+// matching the Postfix/libmilter SMFIR_INSHEADER wire contract (Postfix
+// expands LF to CRLF on delivery and leaves stray CR bytes as bare CR).
+// signedHeaders pins the RFC 6376 h= list to the identity-bearing headers.
+// When the From-domain has no provisioned key the result is an empty string
+// and the caller skips signing.
 func SignHeader(message []byte, key crypto.Signer, domain, selector string) (string, error) {
 	_, isRSA := key.(*rsa.PrivateKey)
 	// Canonicalization is pinned to relaxed/simple on purpose: that is the
@@ -193,15 +197,15 @@ func SignHeader(message []byte, key crypto.Signer, domain, selector string) (str
 	lines := strings.Split(body, "\r\n")
 	end := len(lines)
 	for i := 1; i < len(lines); i++ {
-		if lines[i] != "" && !strings.HasPrefix(lines[i], " ") && !strings.HasPrefix(lines[i], "\t") {
+		if lines[i] == "" || (!strings.HasPrefix(lines[i], " ") && !strings.HasPrefix(lines[i], "\t")) {
 			end = i
 			break
 		}
 	}
-	// No trailing CRLF: SMFIR_INSHEADER values are NUL-terminated and
-	// Postfix appends the header terminator itself — an extra CRLF here
-	// would inject a blank line and truncate the header block.
-	return strings.Join(lines[:end], "\r\n"), nil
+	// Use LF (\n) for folded continuation lines with no trailing newline:
+	// Postfix/libmilter SMFIR_INSHEADER splits on LF and appends CRLF itself
+	// on output, so embedded CR bytes become bare CR (\r\r\n) on the wire.
+	return strings.Join(lines[:end], "\n"), nil
 }
 
 func clampPreview(a, b int) int {
