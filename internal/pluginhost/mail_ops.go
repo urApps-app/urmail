@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -1651,9 +1652,10 @@ func setHostIMAPFlag(ic *hostIMAPConn, folder string, validity uint32, uids []ui
 }
 
 type decodedSMTPAttachment struct {
-	filename    string
-	contentType string
-	raw         []byte
+	filename  string
+	mediaType string
+	params    map[string]string
+	raw       []byte
 }
 
 func buildHostSMTPSendMIME(req plugingo.SMTPSendRequest, from string) ([]byte, error) {
@@ -1671,31 +1673,31 @@ func buildHostSMTPSendMIME(req plugingo.SMTPSendRequest, from string) ([]byte, e
 		ct, params, ctErr := mime.ParseMediaType(att.ContentType)
 		if ctErr != nil || strings.ContainsAny(ct, "\r\n") {
 			ct = "application/octet-stream"
+			params = map[string]string{}
 		} else {
 			delete(params, "name")
-			if formatted := mime.FormatMediaType(ct, params); formatted != "" {
-				ct = formatted
-			}
 		}
 		atts = append(atts, decodedSMTPAttachment{
-			filename:    sanitizeMIMEFilename(att.Filename),
-			contentType: ct,
-			raw:         raw,
+			filename:  sanitizeMIMEFilename(att.Filename),
+			mediaType: ct,
+			params:    params,
+			raw:       raw,
 		})
 	}
 
 	var b bytes.Buffer
 	writeMIMEHeader(&b, "Date", time.Now().UTC().Format(time.RFC1123Z))
-	writeMIMEHeader(&b, "From", from)
+	writeMIMEHeader(&b, "From", formatHostMIMEAddress(from))
 	if len(req.To) > 0 {
-		writeMIMEHeader(&b, "To", strings.Join(req.To, ", "))
+		writeFoldedMIMEHeader(&b, "To", foldHostAddressHeader("To", req.To))
 	}
 	if len(req.Cc) > 0 {
-		writeMIMEHeader(&b, "Cc", strings.Join(req.Cc, ", "))
+		writeFoldedMIMEHeader(&b, "Cc", foldHostAddressHeader("Cc", req.Cc))
 	}
 	if req.Subject != "" {
-		writeMIMEHeader(&b, "Subject", mime.QEncoding.Encode("utf-8", req.Subject))
+		writeFoldedMIMEHeader(&b, "Subject", foldHostSubjectHeader("Subject", req.Subject))
 	}
+	writeMIMEHeader(&b, "Message-ID", generateHostMessageID(from))
 	if rt := strings.TrimSpace(req.InReplyTo); rt != "" {
 		writeMIMEHeader(&b, "In-Reply-To", rt)
 	}
@@ -1717,11 +1719,21 @@ func buildHostSMTPSendMIME(req plugingo.SMTPSendRequest, from string) ([]byte, e
 		writeMIMEBodyPart(&b, hasText, hasHTML, req.TextBody, req.HTMLBody)
 		for _, att := range atts {
 			b.WriteString("--" + boundary + "\r\n")
-			writeMIMEHeader(&b, "Content-Type", att.contentType+`; name="`+att.filename+`"`)
-			writeMIMEHeader(&b, "Content-Transfer-Encoding", "base64")
-			writeMIMEHeader(&b, "Content-Disposition", `attachment; filename="`+att.filename+`"`)
+			ctHeader, dispHeader := formatHostAttachmentHeaders(att.mediaType, att.params, att.filename)
+			writeMIMEHeader(&b, "Content-Type", ctHeader)
+			isEML := strings.EqualFold(att.mediaType, "message/rfc822")
+			if isEML {
+				writeMIMEHeader(&b, "Content-Transfer-Encoding", "8bit")
+			} else {
+				writeMIMEHeader(&b, "Content-Transfer-Encoding", "base64")
+			}
+			writeMIMEHeader(&b, "Content-Disposition", dispHeader)
 			b.WriteString("\r\n")
-			b.WriteString(wrapMIMEBase64(base64.StdEncoding.EncodeToString(att.raw)))
+			if isEML {
+				b.WriteString(normalizeHostSMTPCRLF(string(att.raw)))
+			} else {
+				b.WriteString(wrapMIMEBase64(base64.StdEncoding.EncodeToString(att.raw)))
+			}
 			b.WriteString("\r\n")
 		}
 		b.WriteString("--" + boundary + "--\r\n")
@@ -1729,19 +1741,30 @@ func buildHostSMTPSendMIME(req plugingo.SMTPSendRequest, from string) ([]byte, e
 		writeMIMEBodyPart(&b, true, true, req.TextBody, req.HTMLBody)
 	case hasHTML:
 		writeMIMEHeader(&b, "Content-Type", "text/html; charset=UTF-8")
+		writeMIMEHeader(&b, "Content-Transfer-Encoding", "quoted-printable")
 		b.WriteString("\r\n")
-		b.WriteString(req.HTMLBody)
+		b.WriteString(encodeHostQuotedPrintable(req.HTMLBody))
+		b.WriteString("\r\n")
 	default:
 		writeMIMEHeader(&b, "Content-Type", "text/plain; charset=UTF-8")
+		writeMIMEHeader(&b, "Content-Transfer-Encoding", "quoted-printable")
 		b.WriteString("\r\n")
-		b.WriteString(req.TextBody)
+		b.WriteString(encodeHostQuotedPrintable(req.TextBody))
+		b.WriteString("\r\n")
 	}
-	return b.Bytes(), nil
+	return []byte(normalizeHostSMTPCRLF(b.String())), nil
 }
 
 func writeMIMEHeader(b *bytes.Buffer, k, v string) {
 	v = strings.ReplaceAll(v, "\r", "")
 	v = strings.ReplaceAll(v, "\n", "")
+	b.WriteString(k)
+	b.WriteString(": ")
+	b.WriteString(v)
+	b.WriteString("\r\n")
+}
+
+func writeFoldedMIMEHeader(b *bytes.Buffer, k, v string) {
 	b.WriteString(k)
 	b.WriteString(": ")
 	b.WriteString(v)
@@ -1754,23 +1777,240 @@ func writeMIMEBodyPart(b *bytes.Buffer, hasText, hasHTML bool, textBody, htmlBod
 		writeMIMEHeader(b, "Content-Type", "multipart/alternative; boundary="+boundary)
 		b.WriteString("\r\n")
 		b.WriteString("--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-		b.WriteString(textBody)
+		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		b.WriteString(encodeHostQuotedPrintable(textBody))
 		b.WriteString("\r\n--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		b.WriteString(htmlBody)
+		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		b.WriteString(encodeHostQuotedPrintable(htmlBody))
 		b.WriteString("\r\n--" + boundary + "--\r\n")
 		return
 	}
 	if hasHTML {
-		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		b.WriteString(htmlBody)
+		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		b.WriteString(encodeHostQuotedPrintable(htmlBody))
 		b.WriteString("\r\n")
 		return
 	}
-	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-	b.WriteString(textBody)
+	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	b.WriteString(encodeHostQuotedPrintable(textBody))
 	b.WriteString("\r\n")
+}
+
+func generateHostMessageID(from string) string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	domain := "localhost"
+	if parsed, err := mail.ParseAddress(strings.TrimSpace(from)); err == nil && parsed != nil {
+		if at := strings.LastIndexByte(parsed.Address, '@'); at >= 0 && at+1 < len(parsed.Address) {
+			dom := strings.TrimSpace(strings.ToLower(parsed.Address[at+1:]))
+			if dom != "" && !strings.ContainsAny(dom, " \t\r\n<>@") && !strings.HasPrefix(dom, ".") && !strings.HasSuffix(dom, ".") && !strings.Contains(dom, "..") {
+				domain = dom
+			}
+		}
+	}
+	return "<urmail-ext-" + hex.EncodeToString(buf[:]) + "@" + domain + ">"
+}
+
+func formatHostAttachmentHeaders(media string, params map[string]string, filename string) (ctHeader, dispHeader string) {
+	if isHostPrintableASCII(filename) {
+		baseCT := mime.FormatMediaType(media, params)
+		if baseCT == "" {
+			baseCT = media
+		}
+		return baseCT + `; name="` + filename + `"`, `attachment; filename="` + filename + `"`
+	}
+	cloned := make(map[string]string, len(params)+1)
+	for k, v := range params {
+		cloned[k] = v
+	}
+	cloned["name"] = filename
+	ctHeader = mime.FormatMediaType(media, cloned)
+	if ctHeader == "" {
+		ctHeader = media
+	}
+	dispHeader = mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if dispHeader == "" {
+		dispHeader = "attachment"
+	}
+	return ctHeader, dispHeader
+}
+
+func isHostPrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func encodeHostQuotedPrintable(s string) string {
+	normalized := strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	var buf bytes.Buffer
+	w := quotedprintable.NewWriter(&buf)
+	_, _ = io.WriteString(w, normalized)
+	_ = w.Close()
+	return buf.String()
+}
+
+func normalizeHostSMTPCRLF(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw) + 16)
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '\r':
+			b.WriteString("\r\n")
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+			}
+		case '\n':
+			b.WriteString("\r\n")
+		default:
+			b.WriteByte(raw[i])
+		}
+	}
+	out := b.String()
+	if !strings.HasSuffix(out, "\r\n") {
+		out += "\r\n"
+	}
+	return out
+}
+
+func formatHostMIMEAddress(raw string) string {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", ""), "\n", ""))
+	if cleaned == "" {
+		return ""
+	}
+	if parsed, err := mail.ParseAddress(cleaned); err == nil && parsed != nil && parsed.Address != "" {
+		if parsed.Name != "" {
+			return parsed.String()
+		}
+		return parsed.Address
+	}
+	return cleaned
+}
+
+func foldHostAddressHeader(name string, addrs []string) string {
+	const maxLine = 78
+	var b strings.Builder
+	col := len(name) + 2
+	first := true
+	for _, raw := range addrs {
+		item := formatHostMIMEAddress(raw)
+		if item == "" {
+			continue
+		}
+		if first {
+			b.WriteString(item)
+			col += len(item)
+			first = false
+			continue
+		}
+		if col+2+len(item) > maxLine {
+			b.WriteString(",\r\n ")
+			b.WriteString(item)
+			col = 1 + len(item)
+		} else {
+			b.WriteString(", ")
+			b.WriteString(item)
+			col += 2 + len(item)
+		}
+	}
+	return b.String()
+}
+
+func foldHostSubjectHeader(name, subject string) string {
+	const maxLine = 78
+	cleaned := strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", "")
+	encoded := mime.QEncoding.Encode("utf-8", cleaned)
+	if hasHostOverlongToken(encoded, 900) {
+		encoded = encodeHostForcedQWords(cleaned)
+	}
+	if len(name)+2+len(encoded) <= maxLine {
+		return encoded
+	}
+	var b strings.Builder
+	col := len(name) + 2
+	rest := encoded
+	for len(rest) > 0 {
+		sp := strings.IndexByte(rest, ' ')
+		var token string
+		hasSpace := sp >= 0
+		if hasSpace {
+			token = rest[:sp]
+			rest = rest[sp+1:]
+		} else {
+			token = rest
+			rest = ""
+		}
+		switch {
+		case b.Len() == 0:
+			b.WriteString(token)
+			col += len(token)
+		case col+1+len(token) > maxLine:
+			b.WriteString("\r\n ")
+			b.WriteString(token)
+			col = 1 + len(token)
+		default:
+			b.WriteByte(' ')
+			b.WriteString(token)
+			col += 1 + len(token)
+		}
+		if !hasSpace {
+			break
+		}
+	}
+	return b.String()
+}
+
+func hasHostOverlongToken(s string, limit int) bool {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' {
+			run = 0
+			continue
+		}
+		run++
+		if run > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func encodeHostForcedQWords(s string) string {
+	const maxPayload = 54
+	var parts []string
+	var cur strings.Builder
+	for _, r := range s {
+		var enc string
+		switch {
+		case r == ' ':
+			enc = "_"
+		case r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			enc = string(r)
+		default:
+			raw := string(r)
+			var eb strings.Builder
+			for i := 0; i < len(raw); i++ {
+				fmt.Fprintf(&eb, "=%02X", raw[i])
+			}
+			enc = eb.String()
+		}
+		if cur.Len()+len(enc) > maxPayload && cur.Len() > 0 {
+			parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+			cur.Reset()
+		}
+		cur.WriteString(enc)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+	}
+	return strings.Join(parts, " ")
 }
 
 func newMIMEBoundary(prefix string) string {

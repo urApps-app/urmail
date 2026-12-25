@@ -43,13 +43,19 @@ func ParseSenderLoginMap(raw string) map[string]map[string]bool {
 }
 
 // ExtractFromAddress parses exactly one RFC 5322 mailbox and returns its
-// canonical lowercase local@domain address. Group/list syntax, control
-// characters, and unsupported SMTPUTF8 local parts fail closed.
+// canonical lowercase local@domain address. Valid RFC 5322 §2.2.3 folding
+// whitespace (CRLF WSP, or LF WSP on the Postfix milter wire) is unfolded
+// before validation; non-FWS newlines, group/list syntax, control characters,
+// and unsupported SMTPUTF8 local parts fail closed.
 func ExtractFromAddress(headerValue string) string {
-	if len(headerValue) > 8192 || strings.ContainsAny(headerValue, "\x00\r\n") || hasGroupSyntax(headerValue) {
+	if len(headerValue) > 8192 {
 		return ""
 	}
-	parsed, err := mail.ParseAddress(strings.TrimSpace(headerValue))
+	unfolded := unfoldHeaderFWS(headerValue)
+	if strings.ContainsAny(unfolded, "\x00\r\n") || hasGroupSyntax(unfolded) {
+		return ""
+	}
+	parsed, err := mail.ParseAddress(strings.TrimSpace(unfolded))
 	if err != nil {
 		return ""
 	}
@@ -91,6 +97,32 @@ func AllowedFromDomains(allowedAddresses map[string]bool) map[string]bool {
 		}
 	}
 	return domains
+}
+
+// unfoldHeaderFWS replaces valid RFC 5322 §2.2.3 folding whitespace
+// (CRLF followed by SP/HTAB, or Postfix milter LF followed by SP/HTAB) with a
+// single space. Bare CR, non-FWS LF, and NUL bytes are preserved intact so the
+// caller fails closed on header injection attempts.
+func unfoldHeaderFWS(value string) string {
+	if !strings.ContainsAny(value, "\r\n") {
+		return value
+	}
+	var b strings.Builder
+	b.Grow(len(value))
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\r' && i+2 < len(value) && value[i+1] == '\n' && (value[i+2] == ' ' || value[i+2] == '\t') {
+			b.WriteByte(' ')
+			i += 2
+			continue
+		}
+		if value[i] == '\n' && i+1 < len(value) && (value[i+1] == ' ' || value[i+1] == '\t') {
+			b.WriteByte(' ')
+			i++
+			continue
+		}
+		b.WriteByte(value[i])
+	}
+	return b.String()
 }
 
 // The standard parser accepts a one-member RFC group as an Address. Groups

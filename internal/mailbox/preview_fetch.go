@@ -299,7 +299,7 @@ func (c *imapConn) readBoundedLogicalLine(maxKeep int) (string, error) {
 			return "", err
 		}
 		line = strings.TrimRight(line, "\r\n")
-		litSize, hasLit := trailingLiteralSize(line)
+		rawSize, hasLit := parseTrailingLiteralLine(line, !sawLiteral)
 		if !hasLit {
 			if sawLiteral && strings.TrimSpace(line) == "" && emptyAfterLiteral < 4 {
 				emptyAfterLiteral++
@@ -308,6 +308,10 @@ func (c *imapConn) readBoundedLogicalLine(maxKeep int) (string, error) {
 			b.WriteString(line)
 			return b.String(), nil
 		}
+		if rawSize > maxIMAPLiteral {
+			return "", fmt.Errorf("imap literal exceeds %d bytes", maxIMAPLiteral)
+		}
+		litSize := int(rawSize)
 		sawLiteral = true
 		emptyAfterLiteral = 0
 		cut := strings.LastIndex(line, "{")

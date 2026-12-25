@@ -56,14 +56,16 @@ const (
 	resAccept   = 'a'
 )
 
-// Protocol flag bits (SMFIP_*): events we ask the MTA NOT to send. Skipping
-// RCPT and BODY halves the traffic; header and EOH events must stay enabled
-// because the decision needs them.
+// Protocol flag bits (SMFIP_* per Sendmail mfdef.h / Postfix milter8.c):
+// events we ask the MTA NOT to send. Skipping RCPT and BODY halves the
+// traffic; MAIL, header and EOH events must stay enabled because the decision
+// needs per-message reset, auth macros, and From headers.
 const (
-	flagNoRcpt = 1 << 2
-	flagNoBody = 1 << 4
-	flagNoEOH  = 1 << 5
-	flagNoHDRS = 1 << 6
+	flagNoMail = 1 << 2 // SMFIP_NOMAIL
+	flagNoRcpt = 1 << 3 // SMFIP_NORCPT
+	flagNoBody = 1 << 4 // SMFIP_NOBODY
+	flagNoHDRS = 1 << 5 // SMFIP_NOHDRS
+	flagNoEOH  = 1 << 6 // SMFIP_NOEOH
 )
 
 const (
@@ -230,7 +232,8 @@ func (s *session) handlePacket(h Handler, pkt []byte, w io.Writer) (response byt
 		s.reset()
 		return resContinue, false, nil
 	case cmdQuit:
-		return resAccept, true, nil
+		// SMFIC_QUIT expects no reply per Milter v6; close cleanly.
+		return 0, true, nil
 	default:
 		return resContinue, false, nil
 	}

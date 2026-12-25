@@ -85,3 +85,35 @@ func TestSanitizeAttachmentName(t *testing.T) {
 		t.Fatalf("len=%d", len(got))
 	}
 }
+
+func TestExtractHookAttachmentsQuotedPrintableRFC2047AndBlankLines(t *testing.T) {
+	// 1. quoted-printable attachment + RFC 2047 encoded filename
+	qpBody := "--B\r\nContent-Type: text/html\r\n" +
+		"Content-Disposition: attachment; filename=\"=?UTF-8?B?5oql5ZGK?=.html\"\r\n" +
+		"Content-Transfer-Encoding: quoted-printable\r\n\r\n" +
+		"<script>alert(=22x=22)</script>\r\n--B--\r\n"
+	got := extractHookAttachments(hdrs(`multipart/mixed; boundary="B"`), []byte(qpBody))
+	if len(got) != 1 {
+		t.Fatalf("want 1 QP attachment, got %+v", got)
+	}
+	if got[0].Filename != "报告.html" {
+		t.Fatalf("RFC 2047 filename = %q, want 报告.html", got[0].Filename)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(got[0].ContentBase64)
+	if err != nil || string(decoded) != `<script>alert("x")</script>` {
+		t.Fatalf("QP decoded content = %q err=%v", decoded, err)
+	}
+
+	// 2. base64 with >120 blank lines must not hit io.ErrNoProgress
+	blankHeavy := strings.Repeat(" \t\r\n", 150) + base64.StdEncoding.EncodeToString([]byte("payload-after-blanks"))
+	b64Body := "--B\r\nContent-Disposition: attachment; filename=\"b.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		blankHeavy + "\r\n--B--\r\n"
+	gotB64 := extractHookAttachments(hdrs(`multipart/mixed; boundary="B"`), []byte(b64Body))
+	if len(gotB64) != 1 {
+		t.Fatalf("want 1 base64 attachment, got %+v", gotB64)
+	}
+	decodedB64, err := base64.StdEncoding.DecodeString(gotB64[0].ContentBase64)
+	if err != nil || string(decodedB64) != "payload-after-blanks" {
+		t.Fatalf("base64 after blanks = %q err=%v", decodedB64, err)
+	}
+}

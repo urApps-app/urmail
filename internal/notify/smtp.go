@@ -1,12 +1,15 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -112,8 +115,7 @@ func sendSMTP(ctx context.Context, cfg SMTPConfig, m Message, roots *x509.CertPo
 	if err != nil {
 		return ErrSubmissionUnknown
 	}
-	body := strings.ReplaceAll(strings.ReplaceAll(m.Body, "\r\n", "\n"), "\n", "\r\n")
-	raw := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: <notification-%d@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\nAuto-Submitted: auto-generated\r\n\r\n%s\r\n", cfg.From, m.To, mime.QEncoding.Encode("utf-8", m.Subject), m.ID, strings.Split(cfg.From, "@")[1], body)
+	raw := buildNotificationMIME(cfg, m, time.Now().UTC())
 	if _, err = data.Write([]byte(raw)); err != nil {
 		return ErrSubmissionUnknown
 	}
@@ -123,4 +125,121 @@ func sendSMTP(ctx context.Context, cfg SMTPConfig, m Message, roots *x509.CertPo
 	// A failed QUIT cannot undo a confirmed DATA acceptance.
 	_ = client.Quit()
 	return nil
+}
+
+func buildNotificationMIME(cfg SMTPConfig, m Message, now time.Time) string {
+	domain := "localhost"
+	if parsed, err := mail.ParseAddress(cfg.From); err == nil && parsed != nil {
+		if at := strings.LastIndexByte(parsed.Address, '@'); at >= 0 && at+1 < len(parsed.Address) {
+			if d := strings.TrimSpace(strings.ToLower(parsed.Address[at+1:])); d != "" {
+				domain = d
+			}
+		}
+	}
+	normalizedBody := strings.ReplaceAll(strings.ReplaceAll(m.Body, "\r\n", "\n"), "\r", "\n")
+	var qp bytes.Buffer
+	qpw := quotedprintable.NewWriter(&qp)
+	_, _ = io.WriteString(qpw, normalizedBody)
+	_ = qpw.Close()
+	subject := foldNotificationSubject("Subject", m.Subject)
+	return fmt.Sprintf(
+		"Date: %s\r\nFrom: %s\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: <notification-%d@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\nAuto-Submitted: auto-generated\r\n\r\n%s\r\n",
+		now.UTC().Format(time.RFC1123Z),
+		cfg.From,
+		m.To,
+		subject,
+		m.ID,
+		domain,
+		qp.String(),
+	)
+}
+
+func foldNotificationSubject(name, subject string) string {
+	const maxLine = 78
+	cleaned := strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", "")
+	encoded := mime.QEncoding.Encode("utf-8", cleaned)
+	if hasNotificationOverlongToken(encoded, 900) {
+		encoded = encodeNotificationForcedQWords(cleaned)
+	}
+	if len(name)+2+len(encoded) <= maxLine {
+		return encoded
+	}
+	var b strings.Builder
+	col := len(name) + 2
+	rest := encoded
+	for len(rest) > 0 {
+		sp := strings.IndexByte(rest, ' ')
+		var token string
+		hasSpace := sp >= 0
+		if hasSpace {
+			token = rest[:sp]
+			rest = rest[sp+1:]
+		} else {
+			token = rest
+			rest = ""
+		}
+		switch {
+		case b.Len() == 0:
+			b.WriteString(token)
+			col += len(token)
+		case col+1+len(token) > maxLine:
+			b.WriteString("\r\n ")
+			b.WriteString(token)
+			col = 1 + len(token)
+		default:
+			b.WriteByte(' ')
+			b.WriteString(token)
+			col += 1 + len(token)
+		}
+		if !hasSpace {
+			break
+		}
+	}
+	return b.String()
+}
+
+func hasNotificationOverlongToken(s string, limit int) bool {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' {
+			run = 0
+			continue
+		}
+		run++
+		if run > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func encodeNotificationForcedQWords(s string) string {
+	const maxPayload = 54
+	var parts []string
+	var cur strings.Builder
+	for _, r := range s {
+		var enc string
+		switch {
+		case r == ' ':
+			enc = "_"
+		case r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			enc = string(r)
+		default:
+			raw := string(r)
+			var eb strings.Builder
+			for i := 0; i < len(raw); i++ {
+				fmt.Fprintf(&eb, "=%02X", raw[i])
+			}
+			enc = eb.String()
+		}
+		if cur.Len()+len(enc) > maxPayload && cur.Len() > 0 {
+			parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+			cur.Reset()
+		}
+		cur.WriteString(enc)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+	}
+	return strings.Join(parts, " ")
 }

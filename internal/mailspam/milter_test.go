@@ -593,9 +593,44 @@ func TestMilterTempFailRejectReasonAndDeleteHeaders(t *testing.T) {
 		}
 	})
 
+	t.Run("tempfail_does_not_duplicate_existing_status_code", func(t *testing.T) {
+		sent := VerdictResponse{TempFail: true, TempFailReason: "451 4.7.1 Temporary plugin failure"}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts) != 1 || pkts[0].cmd != resReplyCode {
+			t.Fatalf("expected SMFIR_REPLYCODE, got %+v", pkts)
+		}
+		if got := string(pkts[0].payload); got != "451 4.7.1 Temporary plugin failure\x00" {
+			t.Fatalf("replycode = %q", got)
+		}
+	})
+
+	t.Run("reject_strips_control_and_non_ascii_and_falls_back_when_empty", func(t *testing.T) {
+		sent := VerdictResponse{Reject: true, RejectReason: "550 5.7.1 blocked\x07 内容违规 ok"}
+		client := startMilterPipe(t, staticHandler(sent), MilterConfig{DenyActions: true})
+		client.handshake()
+		pkts := client.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts) != 1 || pkts[0].cmd != resReplyCode {
+			t.Fatalf("expected SMFIR_REPLYCODE, got %+v", pkts)
+		}
+		if got := string(pkts[0].payload); got != "550 5.7.1 blocked ok\x00" {
+			t.Fatalf("replycode = %q", got)
+		}
+
+		// Pure non-ASCII reason falls back to standard SMFIR_REJECT.
+		pureNonASCII := VerdictResponse{Reject: true, RejectReason: "内容违规"}
+		client2 := startMilterPipe(t, staticHandler(pureNonASCII), MilterConfig{DenyActions: true})
+		client2.handshake()
+		pkts2 := client2.deliverWire("a@example.com", "b@example.test", nil, "body")
+		if len(pkts2) != 1 || pkts2[0].cmd != resReject {
+			t.Fatalf("expected SMFIR_REJECT fallback, got %+v", pkts2)
+		}
+	})
+
 	t.Run("delete_headers_strips_all_matching_occurrences", func(t *testing.T) {
 		sent := VerdictResponse{
-			DeleteHeaders: []string{"X-Urmail-Folder", "X-Urmail-Tags"},
+			DeleteHeaders: []string{"X-Urmail-Folder", "X-Urmail-Tags", "X-Custom-Tag"},
 			InsertHeaders: [][2]string{{"X-Urmail-Folder", "Work"}},
 		}
 		client := startMilterPipe(t, staticHandler(sent), MilterConfig{})
@@ -605,6 +640,7 @@ func TestMilterTempFailRejectReasonAndDeleteHeaders(t *testing.T) {
 			{"X-Urmail-Folder", "Inbox"},
 			{"x-urmail-folder", "Forged"},
 			{"X-Urmail-Tags", "vip"},
+			{"X-Custom-Tag", "old"},
 		}, "body")
 		var chgNames []string
 		var insNames []string
@@ -614,12 +650,13 @@ func TestMilterTempFailRejectReasonAndDeleteHeaders(t *testing.T) {
 				if len(p.payload) < 6 {
 					t.Fatalf("short CHGHEADER: %v", p.payload)
 				}
-				if idx := binary.BigEndian.Uint32(p.payload[0:4]); idx != 1 {
-					t.Fatalf("expected index 1 for DeleteHeaders, got %d", idx)
-				}
+				idx := binary.BigEndian.Uint32(p.payload[0:4])
 				parts := strings.SplitN(string(p.payload[4:]), "\x00", 3)
 				if len(parts) < 2 || parts[1] != "" {
 					t.Fatalf("expected empty value for DeleteHeaders, got %q", parts)
+				}
+				if idx == 0 {
+					t.Fatalf("expected 1-based CHGHEADER index, got 0 for %s", parts[0])
 				}
 				chgNames = append(chgNames, parts[0])
 			case resInsHeader:
@@ -627,8 +664,8 @@ func TestMilterTempFailRejectReasonAndDeleteHeaders(t *testing.T) {
 				insNames = append(insNames, parts[0])
 			}
 		}
-		if len(chgNames) != 3 {
-			t.Fatalf("expected 3 CHGHEADER deletions, got %v", chgNames)
+		if len(chgNames) != 4 {
+			t.Fatalf("expected 4 CHGHEADER deletions, got %v", chgNames)
 		}
 		if len(insNames) != 1 || insNames[0] != "X-Urmail-Folder" {
 			t.Fatalf("expected X-Urmail-Folder insert, got %v", insNames)

@@ -207,7 +207,7 @@ func TestWorkerDeliveryOutcome(t *testing.T) {
 			if st.row.Status != tc.status || st.requeued != tc.retry || submit.calls != 1 {
 				t.Fatalf("row=%+v retry=%v calls=%d", st.row, st.requeued, submit.calls)
 			}
-			if !strings.HasPrefix(submit.lastMessageID, "<urmail-") || !strings.HasSuffix(submit.lastMessageID, "@localhost>") {
+			if !strings.HasPrefix(submit.lastMessageID, "<urmail-") || !strings.HasSuffix(submit.lastMessageID, "@example.test>") {
 				t.Fatal("submission lacks stable reconciliation identity")
 			}
 			if st.row.SendAt != original {

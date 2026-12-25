@@ -3,10 +3,16 @@ package mailspam
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/emersion/go-msgauth/dkim"
 
 	"github.com/bushixiucai/urmail/internal/mailauth"
 	"github.com/bushixiucai/urmail/internal/secrets"
@@ -103,5 +109,100 @@ func TestReceiveMilterDoesNotAttestIncompleteBodyOrHeaders(t *testing.T) {
 				t.Fatal("incomplete content received authentication proof")
 			}
 		})
+	}
+}
+
+func TestReceiveMilterNegotiatesHdrLeadSpcForSimpleCanonicalization(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secrets.New(bytes.Repeat([]byte{6}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tab and omitted space after ':' are valid RFC 5322 and break c=simple
+	// verification unless SMFIP_HDR_LEADSPC is negotiated and preserved.
+	rawMsg := "From: Alice <alice@example.test>\r\nSubject:\tTab Header\r\nTo:bob@urmail.test\r\n\r\nExact body\r\n"
+	var signed bytes.Buffer
+	if err := dkim.Sign(&signed, strings.NewReader(rawMsg), &dkim.SignOptions{
+		Domain:                 "example.test",
+		Selector:               "s1",
+		Signer:                 priv,
+		HeaderCanonicalization: dkim.CanonicalizationSimple,
+		BodyCanonicalization:   dkim.CanonicalizationSimple,
+		HeaderKeys:             []string{"From", "Subject", "To"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	headerBlock, bodyBlock, ok := strings.Cut(signed.String(), "\r\n\r\n")
+	if !ok {
+		t.Fatal("missing header/body separator")
+	}
+	// Parse physical wire headers preserving exact post-colon bytes and LF folds
+	// exactly as Postfix milter8_header sends when SMFIP_HDR_LEADSPC is active.
+	var wireHeaders [][2]string
+	for _, line := range strings.Split(headerBlock, "\r\n") {
+		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') && len(wireHeaders) > 0 {
+			wireHeaders[len(wireHeaders)-1][1] += "\n" + line
+			continue
+		}
+		k, v, found := strings.Cut(line, ":")
+		if !found {
+			t.Fatalf("malformed signed header line: %q", line)
+		}
+		wireHeaders = append(wireHeaders, [2]string{k, v})
+	}
+
+	receiver := &mailauth.Receiver{
+		Secrets: box,
+		LookupTXT: func(_ context.Context, name string) ([]string, error) {
+			if name != "s1._domainkey.example.test" {
+				return nil, errors.New("unexpected dns query")
+			}
+			return []string{"v=DKIM1; k=ed25519; p=" + base64.StdEncoding.EncodeToString(pub)}, nil
+		},
+	}
+	s := &session{cfg: MilterConfig{Authentication: receiver}.withDefaults()}
+	t.Cleanup(s.resetMessage)
+
+	// Send OPTNEG offering SMFIP_HDR_LEADSPC.
+	optReq := make([]byte, 13)
+	optReq[0] = cmdOptNeg
+	binary.BigEndian.PutUint32(optReq[1:5], protoVersion)
+	binary.BigEndian.PutUint32(optReq[5:9], 0xff)
+	binary.BigEndian.PutUint32(optReq[9:13], protoHdrLeadSpc)
+	var optOut bytes.Buffer
+	if _, err := s.handlePacket(t.Context(), optReq, &optOut); err != nil {
+		t.Fatalf("OPTNEG: %v", err)
+	}
+	if !s.headerLeadSpace {
+		t.Fatal("expected session to negotiate SMFIP_HDR_LEADSPC")
+	}
+	replyFlags := binary.BigEndian.Uint32(optOut.Bytes()[13:17])
+	if replyFlags&protoHdrLeadSpc == 0 {
+		t.Fatalf("OPTNEG reply did not set SMFIP_HDR_LEADSPC: %#x", replyFlags)
+	}
+
+	var ignored bytes.Buffer
+	if _, err := s.handlePacket(t.Context(), pkt(cmdMail, "<alice@example.test>"), &ignored); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range wireHeaders {
+		if _, err := s.handlePacket(t.Context(), pkt(cmdHeader, h[0], h[1]), &ignored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.handlePacket(t.Context(), append([]byte{cmdBody}, bodyBlock...), &ignored); err != nil {
+		t.Fatal(err)
+	}
+	_, token := authenticationActions(t, s)
+	if token == "" {
+		t.Fatal("expected receive authentication proof")
+	}
+	fullWithProof := append([]byte(mailauth.HeaderName+": "+token+"\r\n"), signed.Bytes()...)
+	res := mailauth.Read(fullWithProof, box)
+	if res.Status != "pass" || res.Domain != "example.test" {
+		t.Fatalf("c=simple DKIM verification failed with SMFIP_HDR_LEADSPC: %+v", res)
 	}
 }

@@ -117,9 +117,27 @@ func TestFromParsingRejectsListsAndTrailingStructure(t *testing.T) {
 			t.Errorf("accepted invalid/unauthorized From structure %q", value)
 		}
 	}
-	for _, value := range []string{"A <a@A.TEST>", "\"Display @ outside.test\" <a@a.test>", "a@a.test (comment)", "\"Display: name\" <a@a.test>"} {
+	for _, value := range []string{
+		"A <a@A.TEST>",
+		"\"Display @ outside.test\" <a@a.test>",
+		"a@a.test (comment)",
+		"\"Display: name\" <a@a.test>",
+		"=?UTF-8?Q?Long_Display_Name?=\r\n <a@a.test>",
+		"=?UTF-8?Q?Long_Display_Name?=\n <a@a.test>",
+		"=?UTF-8?Q?Part_One?=\n\t=?UTF-8?Q?_Part_Two?= <a@a.test>",
+	} {
 		if decision, _ := Decide(true, allowed, []string{value}); decision != Allow {
 			t.Errorf("rejected valid authorized From %q", value)
+		}
+	}
+	for _, value := range []string{
+		"a@a.test\nBcc: x@outside.test",
+		"a@a.test\r <a@a.test>",
+		"a@a.test\n",
+		"a@a.test\r\n",
+	} {
+		if decision, _ := Decide(true, allowed, []string{value}); decision != RejectDomain {
+			t.Errorf("accepted injected/bare-newline From %q", value)
 		}
 	}
 }

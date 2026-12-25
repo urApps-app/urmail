@@ -286,10 +286,15 @@ func sanitizeHeaderName(name string) string {
 }
 
 // applyHeaderMutations applies AddHeaders and SetHeaders to a copy of headers
-// and returns the updated header slice, the headers to insert, and any existing
-// header names that must be deleted for SetHeaders.
+// and returns the updated header slice in exact Postfix index-0 wire order,
+// the headers to insert, and any existing original header names that must be
+// deleted for SetHeaders.
 func applyHeaderMutations(headers []mailspam.Header, addHeaders, setHeaders [][2]string) ([]mailspam.Header, [][2]string, []string) {
-	updated := append([]mailspam.Header(nil), headers...)
+	origNames := make(map[string]struct{}, len(headers))
+	for _, h := range headers {
+		origNames[strings.ToLower(h.Name)] = struct{}{}
+	}
+	base := append([]mailspam.Header(nil), headers...)
 	var insertHeaders [][2]string
 	var deleteHeaders []string
 	seenDelete := make(map[string]struct{})
@@ -303,7 +308,6 @@ func applyHeaderMutations(headers []mailspam.Header, addHeaders, setHeaders [][2
 			continue
 		}
 		val := sanitizeHeaderValue(kv[1])
-		updated = append(updated, mailspam.Header{Name: name, Value: val})
 		insertHeaders = append(insertHeaders, [2]string{name, val})
 	}
 
@@ -316,26 +320,41 @@ func applyHeaderMutations(headers []mailspam.Header, addHeaders, setHeaders [][2
 			continue
 		}
 		val := sanitizeHeaderValue(kv[1])
-		existed := false
-		filtered := make([]mailspam.Header, 0, len(updated)+1)
-		for _, h := range updated {
-			if strings.EqualFold(h.Name, name) {
-				existed = true
-				continue
+		key := strings.ToLower(name)
+		if _, inOrig := origNames[key]; inOrig {
+			filtered := make([]mailspam.Header, 0, len(base))
+			for _, h := range base {
+				if strings.EqualFold(h.Name, name) {
+					continue
+				}
+				filtered = append(filtered, h)
 			}
-			filtered = append(filtered, h)
-		}
-		filtered = append(filtered, mailspam.Header{Name: name, Value: val})
-		updated = filtered
-		if existed {
-			key := strings.ToLower(name)
+			base = filtered
 			if _, ok := seenDelete[key]; !ok {
 				seenDelete[key] = struct{}{}
 				deleteHeaders = append(deleteHeaders, name)
 			}
 		}
-		insertHeaders = append(insertHeaders, [2]string{name, val})
+		// Dedupe any earlier AddHeaders / SetHeaders entry for the same header
+		// within this mutation batch so only the final SetHeaders value is sent.
+		writeIdx := 0
+		for _, pair := range insertHeaders {
+			if !strings.EqualFold(pair[0], name) {
+				insertHeaders[writeIdx] = pair
+				writeIdx++
+			}
+		}
+		insertHeaders = append(insertHeaders[:writeIdx], [2]string{name, val})
 	}
+
+	// SMFIR_INSHEADER inserts InsertHeaders at index 0 (top) in slice order,
+	// above the remaining original headers. Mirror that exact top-down order
+	// so DKIM signing (RFC 6376 §5.4.2 bottom-up selection) matches the wire.
+	updated := make([]mailspam.Header, 0, len(insertHeaders)+len(base))
+	for _, kv := range insertHeaders {
+		updated = append(updated, mailspam.Header{Name: kv[0], Value: kv[1]})
+	}
+	updated = append(updated, base...)
 
 	return updated, insertHeaders, deleteHeaders
 }

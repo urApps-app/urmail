@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"testing"
@@ -332,6 +334,95 @@ func TestMailSMTPSendMockServer(t *testing.T) {
 	respOversized := env.handleMailSMTPSend(ctx, rawOversized)
 	if respOversized.OK || !strings.Contains(respOversized.Error, "25 MiB") {
 		t.Fatalf("expected 25 MiB limit error, got %+v", respOversized)
+	}
+}
+
+func TestBuildHostSMTPSendMIMEWireCompliance(t *testing.T) {
+	recipients := make([]string, 0, 20)
+	for i := 0; i < 20; i++ {
+		recipients = append(recipients, fmt.Sprintf("user-%02d@example.org", i))
+	}
+	longSubject := "外发邮件合规性验证 " + strings.Repeat("超长标题折叠检查", 10)
+	rawBytes, err := buildHostSMTPSendMIME(plugingo.SMTPSendRequest{
+		To:       recipients,
+		Subject:  longSubject,
+		TextBody: "line1\rline2\n" + strings.Repeat("a", 2000),
+		HTMLBody: "<p>" + strings.Repeat("<b>item</b>", 200) + "</p>",
+		Attachments: []plugingo.SMTPAttachment{
+			{
+				Filename:    "月度报表.pdf",
+				ContentType: "application/pdf",
+				ContentB64:  base64.StdEncoding.EncodeToString([]byte("%PDF-1.7")),
+			},
+		},
+	}, `"Sender" <sender@corp.example>`)
+	if err != nil {
+		t.Fatalf("buildHostSMTPSendMIME: %v", err)
+	}
+	raw := string(rawBytes)
+	if !strings.HasSuffix(raw, "\r\n") {
+		t.Fatal("missing trailing CRLF")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\r' && (i+1 >= len(raw) || raw[i+1] != '\n') {
+			t.Fatalf("bare CR at offset %d", i)
+		}
+		if raw[i] == '\n' && (i == 0 || raw[i-1] != '\r') {
+			t.Fatalf("bare LF at offset %d", i)
+		}
+	}
+	for idx, line := range strings.Split(raw, "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("line %d exceeds 998 octets (%d)", idx+1, len(line))
+		}
+	}
+	if !strings.Contains(raw, "Content-Transfer-Encoding: quoted-printable\r\n") {
+		t.Fatalf("expected quoted-printable text parts:\n%s", raw)
+	}
+	if !strings.Contains(raw, "filename*=utf-8''") || !strings.Contains(raw, "name*=utf-8''") {
+		t.Fatalf("expected RFC 2231 filename*/name*:\n%s", raw)
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage: %v", err)
+	}
+	if !strings.HasSuffix(msg.Header.Get("Message-ID"), "@corp.example>") {
+		t.Fatalf("Message-ID = %q, want @corp.example>", msg.Header.Get("Message-ID"))
+	}
+	dec := &mime.WordDecoder{}
+	gotSubject, err := dec.DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || gotSubject != longSubject {
+		t.Fatalf("Subject = %q (err=%v), want %q", gotSubject, err, longSubject)
+	}
+	gotTo, err := mail.ParseAddressList(msg.Header.Get("To"))
+	if err != nil || len(gotTo) != len(recipients) {
+		t.Fatalf("To len=%d err=%v, want %d", len(gotTo), err, len(recipients))
+	}
+
+	// Overlong no-space ASCII Subject (>1000 bytes) must be forced-Q-encoded and
+	// folded so no physical SMTP line exceeds 998 octets (RFC 5321 §4.5.3.1.6).
+	longNoSpace := "https://example.org/token/" + strings.Repeat("A1B2C3D4E5", 105)
+	rawNoSpaceBytes, err := buildHostSMTPSendMIME(plugingo.SMTPSendRequest{
+		To:       []string{"user@example.org"},
+		Subject:  longNoSpace,
+		TextBody: "ok",
+	}, "sender@corp.example")
+	if err != nil {
+		t.Fatalf("buildHostSMTPSendMIME (no-space subject): %v", err)
+	}
+	rawNoSpace := string(rawNoSpaceBytes)
+	for idx, line := range strings.Split(rawNoSpace, "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("no-space subject line %d exceeds 998 octets (%d)", idx+1, len(line))
+		}
+	}
+	msgNoSpace, err := mail.ReadMessage(strings.NewReader(rawNoSpace))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage (no-space subject): %v", err)
+	}
+	gotNoSpace, err := dec.DecodeHeader(msgNoSpace.Header.Get("Subject"))
+	if err != nil || gotNoSpace != longNoSpace {
+		t.Fatalf("no-space Subject round-trip mismatch: len=%d err=%v, want len=%d", len(gotNoSpace), err, len(longNoSpace))
 	}
 }
 

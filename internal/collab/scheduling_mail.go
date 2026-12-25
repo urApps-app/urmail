@@ -112,7 +112,7 @@ func ParseSchedulingMail(ctx context.Context, raw []byte, lookup TXTLookup) (Sch
 			}
 			reader := multipart.NewReader(body, params["boundary"])
 			for {
-				part, e := reader.NextPart()
+				part, e := reader.NextRawPart()
 				if errors.Is(e, io.EOF) {
 					break
 				}

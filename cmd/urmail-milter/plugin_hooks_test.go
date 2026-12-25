@@ -380,3 +380,168 @@ func TestPluginHookClientFromEnvUsesScopedHookSecret(t *testing.T) {
 		t.Fatalf("INTERNAL-only fallback must apply, got %q", got)
 	}
 }
+
+func TestApplyHeaderMutationsIndexZeroOrderAndDedupe(t *testing.T) {
+	orig := []mailspam.Header{
+		{Name: "From", Value: "Alice <alice@example.test>"},
+		{Name: "Subject", Value: "Original Subject"},
+		{Name: "X-Tag", Value: "old"},
+	}
+	updated, ins, dels := applyHeaderMutations(
+		orig,
+		[][2]string{{"Subject", "Added Subject"}, {"X-Tag", "from-add"}, {"X-Only-Add", "a"}},
+		[][2]string{{"X-Tag", "from-set-1"}, {"X-Tag", "from-set-2"}, {"X-New-Set", "v"}},
+	)
+	// X-Tag existed in orig so must be deleted; X-New-Set did not exist in orig.
+	if len(dels) != 1 || dels[0] != "X-Tag" {
+		t.Fatalf("dels = %v, want [X-Tag]", dels)
+	}
+	// insertHeaders must have deduped X-Tag to only its final SetHeaders value.
+	wantIns := [][2]string{
+		{"Subject", "Added Subject"},
+		{"X-Only-Add", "a"},
+		{"X-Tag", "from-set-2"},
+		{"X-New-Set", "v"},
+	}
+	if len(ins) != len(wantIns) {
+		t.Fatalf("ins = %+v, want %+v", ins, wantIns)
+	}
+	for i := range wantIns {
+		if ins[i] != wantIns[i] {
+			t.Fatalf("ins[%d] = %+v, want %+v", i, ins[i], wantIns[i])
+		}
+	}
+	// Updated must match Postfix index-0 top-down order: inserted headers first,
+	// then remaining original headers (Original Subject is bottom-most so RFC 6376
+	// picks the exact same Subject that Postfix puts at the bottom on the wire).
+	if updated[0].Name != "Subject" || updated[0].Value != "Added Subject" {
+		t.Fatalf("expected added Subject at top (index 0), got %+v", updated)
+	}
+	if last := updated[len(updated)-1]; last.Name != "Subject" || last.Value != "Original Subject" {
+		t.Fatalf("expected original Subject at bottom, got %+v", updated)
+	}
+}
+
+func TestSignHandlerAddSubjectHeaderStillVerifiesDKIM(t *testing.T) {
+	keyDir := t.TempDir()
+	domainDir := filepath.Join(keyDir, "example.test")
+	if err := os.MkdirAll(domainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(priv),
+	})
+	if err := os.WriteFile(filepath.Join(domainDir, "mail.private"), privPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txtRecord := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(pubDER)
+
+	baseReq := mailspam.VerdictRequest{
+		SASLUser:     "alice@example.test",
+		EnvelopeFrom: "alice@example.test",
+		Recipients:   []string{"bob@remote.test"},
+		PeerAddr:     "127.0.0.1:41234",
+		Headers: []mailspam.Header{
+			{Name: "From", Value: "Alice <alice@example.test>"},
+			{Name: "To", Value: "Bob <bob@remote.test>"},
+			{Name: "Subject", Value: "Original Subject"},
+		},
+		FullBody: []byte("body\r\n"),
+	}
+	hooks := &mockHookInvoker{
+		fn: func(context.Context, string, plugingo.HookRequest) (plugingo.HookPipelineResponse, error) {
+			return plugingo.HookPipelineResponse{
+				Action:     "add_header",
+				AddHeaders: [][2]string{{"Subject", "Extra Subject"}},
+			}, nil
+		},
+	}
+	h := &signHandler{store: dkimsign.NewStore(keyDir, "mail"), hooks: hooks}
+	resp := h.Decide(context.Background(), baseReq)
+
+	// Reconstruct the exact wire message Postfix sends after index-0 inserts.
+	var msg bytes.Buffer
+	for _, hdr := range resp.InsertHeaders {
+		msg.WriteString(hdr[0] + ": " + strings.ReplaceAll(hdr[1], "\n", "\r\n") + "\r\n")
+	}
+	msg.Write(headersBytes(baseReq.Headers))
+	msg.Write(baseReq.FullBody)
+
+	verifications, verifyErr := dkim.VerifyWithOptions(bytes.NewReader(msg.Bytes()), &dkim.VerifyOptions{
+		LookupTXT: func(domain string) ([]string, error) {
+			if strings.HasPrefix(domain, "mail._domainkey.example.test") {
+				return []string{txtRecord}, nil
+			}
+			return nil, os.ErrNotExist
+		},
+	})
+	if verifyErr != nil || len(verifications) != 1 || verifications[0].Err != nil {
+		t.Fatalf("DKIM verification failed after AddHeaders Subject: err=%v verifs=%+v", verifyErr, verifications)
+	}
+}
+
+func TestInboundServerWireExtractsAttachmentsForAttachmentScan(t *testing.T) {
+	var scanned []plugingo.HookAttachment
+	hooks := &mockHookInvoker{
+		fn: func(_ context.Context, stage string, req plugingo.HookRequest) (plugingo.HookPipelineResponse, error) {
+			if stage == attachmentScanStage {
+				scanned = append(scanned, req.Attachments...)
+			}
+			return plugingo.HookPipelineResponse{Action: "allow"}, nil
+		},
+	}
+	srv := newInboundServer("127.0.0.1:0", hooks)
+	if !srv.Config.KeepFullBody {
+		t.Fatal("newInboundServer must enable KeepFullBody for attachment.scan@1")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := srv.Listen(ctx); err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	bound, ok := srv.BoundAddr()
+	if !ok {
+		t.Fatal("BoundAddr unavailable")
+	}
+	go func() { _ = srv.Serve(ctx) }()
+
+	// Drive real milter TCP wire against newInboundServer.
+	client := startWireClientAt(t, bound)
+	client.handshake()
+	client.sendConnect("sender.remote", "4", []byte{198, 51, 100, 10})
+	client.expectContinue()
+	client.helo("sender.remote")
+	client.mail("sender@remote.test")
+	client.rcpt("alice@example.test")
+	client.data()
+	client.header("From", "sender@remote.test")
+	client.header("To", "alice@example.test")
+	client.header("Content-Type", `multipart/mixed; boundary="BOUND"`)
+	payload := "secret-attachment-bytes"
+	body := "--BOUND\r\nContent-Type: text/plain\r\n\r\nhello\r\n" +
+		"--BOUND\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"probe.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString([]byte(payload)) + "\r\n--BOUND--\r\n"
+	client.bodyChunk(body)
+	cmd, _ := client.eom()
+	if cmd != 'c' {
+		t.Fatalf("EOM reply = %q, want 'c'", cmd)
+	}
+	client.quit()
+
+	if len(scanned) != 1 || scanned[0].Filename != "probe.bin" || scanned[0].SHA256 == "" {
+		t.Fatalf("attachment.scan@1 did not receive attachment via newInboundServer wire: %+v", scanned)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(scanned[0].ContentBase64)
+	if err != nil || string(decoded) != payload {
+		t.Fatalf("attachment payload mismatch: %q err=%v", decoded, err)
+	}
+}

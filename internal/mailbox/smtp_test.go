@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +280,107 @@ func TestNetSubmitterSendAsMasterRejectsInvalid(t *testing.T) {
 				t.Fatal("DialContext should not have been called for rejected master submission")
 			}
 		})
+	}
+}
+
+func TestBuildMIMEWireCompliance(t *testing.T) {
+	recipients := make([]string, 0, 25)
+	for i := 0; i < 25; i++ {
+		recipients = append(recipients, fmt.Sprintf("recipient-%02d@example.test", i))
+	}
+	longSubject := "超长中文邮件标题测试 " + strings.Repeat("合同审批进度同步通知", 12)
+	longPlain := "first\rsecond\nthird " + strings.Repeat("word", 600)
+	longHTML := `<p>Hello ` + strings.Repeat("<span>content</span>", 150) + `<img src="cid:logo@example.test"></p>`
+
+	msg := Outgoing{
+		From:    `"Alice" <alice@corp.example>`,
+		To:      recipients,
+		Subject: longSubject,
+		Text:    longPlain,
+		HTML:    longHTML,
+		Attachments: []OutgoingAttachment{
+			{
+				Filename:    "logo.png",
+				ContentType: "image/png",
+				ContentID:   "logo@example.test",
+				Inline:      true,
+				Content:     []byte("png-bytes"),
+			},
+			{
+				Filename:    "合同_2026.pdf",
+				ContentType: "application/pdf",
+				Content:     []byte("%PDF-1.7"),
+			},
+		},
+	}
+
+	raw1 := BuildMIME("alice@corp.example", msg)
+	raw2 := BuildMIME("alice@corp.example", msg)
+
+	// Zero bare CR or bare LF anywhere on the wire (RFC 5321 §2.3.8).
+	for i := 0; i < len(raw1); i++ {
+		if raw1[i] == '\r' && (i+1 >= len(raw1) || raw1[i+1] != '\n') {
+			t.Fatalf("bare CR found at offset %d", i)
+		}
+		if raw1[i] == '\n' && (i == 0 || raw1[i-1] != '\r') {
+			t.Fatalf("bare LF found at offset %d", i)
+		}
+	}
+
+	// Every physical SMTP line must stay within RFC 5321's 998-octet limit.
+	for i, line := range strings.Split(raw1, "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("line %d exceeds 998 octets (%d bytes)", i+1, len(line))
+		}
+	}
+
+	// Boundaries must be randomized and never use the old hardcoded inner boundary.
+	if strings.Contains(raw1, "urmail-alt-inner") {
+		t.Fatal("hardcoded urmail-alt-inner boundary must not be used")
+	}
+	if raw1 == raw2 {
+		t.Fatal("expected distinct randomized boundaries/message-ids across builds")
+	}
+
+	// Inline CID attachment must be wrapped in multipart/related with type="text/html" (RFC 2387 §3.1).
+	if !strings.Contains(raw1, "multipart/mixed") || !strings.Contains(raw1, "multipart/alternative") || !strings.Contains(raw1, `multipart/related; type="text/html"; boundary=`) {
+		t.Fatalf("expected mixed + alternative + related (type=\"text/html\") MIME structure, got:\n%s", raw1)
+	}
+	// Non-ASCII filename must use RFC 2231 extended encoding.
+	if !strings.Contains(raw1, "filename*=utf-8''") || !strings.Contains(raw1, "name*=utf-8''") {
+		t.Fatalf("expected RFC 2231 filename*/name* encoding, got:\n%s", raw1)
+	}
+
+	parsed, err := mail.ReadMessage(strings.NewReader(raw1))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage failed: %v", err)
+	}
+	msgID := parsed.Header.Get("Message-ID")
+	if !strings.HasSuffix(msgID, "@corp.example>") {
+		t.Fatalf("Message-ID = %q, want sender domain @corp.example>", msgID)
+	}
+	dec := &mime.WordDecoder{}
+	gotSubject, err := dec.DecodeHeader(parsed.Header.Get("Subject"))
+	if err != nil || gotSubject != longSubject {
+		t.Fatalf("decoded Subject = %q (err=%v), want %q", gotSubject, err, longSubject)
+	}
+	gotTo, err := mail.ParseAddressList(parsed.Header.Get("To"))
+	if err != nil || len(gotTo) != len(recipients) {
+		t.Fatalf("parsed To len=%d err=%v, want %d", len(gotTo), err, len(recipients))
+	}
+
+	// Round-trip through our own MIME parser to confirm body and attachments survive intact.
+	text, htmlBody, atts, err := parseMIMEBodyStrict([]byte(raw1))
+	if err != nil {
+		t.Fatalf("parseMIMEBodyStrict failed: %v", err)
+	}
+	if !strings.Contains(text, "first\r\nsecond\r\nthird") {
+		t.Fatalf("plain body did not round-trip: %q", text[:min(80, len(text))])
+	}
+	if !strings.Contains(htmlBody, `<img src="cid:logo@example.test">`) {
+		t.Fatalf("html body did not round-trip: %q", htmlBody[:min(120, len(htmlBody))])
+	}
+	if len(atts) != 2 || atts[0].Filename != "logo.png" || !atts[0].Inline || atts[1].Filename != "合同_2026.pdf" {
+		t.Fatalf("attachments did not round-trip: %+v", atts)
 	}
 }

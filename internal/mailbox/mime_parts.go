@@ -2,6 +2,7 @@ package mailbox
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -99,19 +101,16 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	if ct == "" {
 		ct = "text/plain"
 	}
-	media, params, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return fmt.Errorf("%w: content type", ErrInvalidMIME)
-	}
+	media, params := parseMIMEContentTypeLenient(ct)
 	decoded := body
-	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
+	switch normalizeTransferEncoding(header.Get("Content-Transfer-Encoding")) {
 	case "base64":
 		decoded = base64.NewDecoder(base64.StdEncoding, &mimeBase64WhitespaceStripReader{r: body})
-	case "quoted-printable":
+	case "quoted-printable", "quoted_printable":
 		decoded = quotedprintable.NewReader(body)
-	case "", "7bit", "8bit", "binary":
 	default:
-		return fmt.Errorf("%w: transfer encoding", ErrInvalidMIME)
+		// 7bit, 8bit, binary, and legacy/unknown tokens (e.g. 8-bit, 7-bit)
+		// degrade to identity pass-through instead of failing the whole message.
 	}
 	if strings.HasPrefix(media, "multipart/") {
 		if params["boundary"] == "" {
@@ -138,10 +137,17 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	if id == "" {
 		id = "1"
 	}
-	filename := params["name"]
-	disp, dispParams, err := mime.ParseMediaType(header.Get("Content-Disposition"))
-	if err == nil && dispParams["filename"] != "" {
+	rawDisp := header.Get("Content-Disposition")
+	disp, dispParams := parseMIMEDispositionLenient(rawDisp)
+	filename := extractMIMEHeaderParam(rawDisp, "filename")
+	if filename == "" {
 		filename = dispParams["filename"]
+	}
+	if filename == "" {
+		filename = extractMIMEHeaderParam(ct, "name")
+	}
+	if filename == "" {
+		filename = params["name"]
 	}
 	filename = decodeMIMEHeader(filename)
 	contentID := strings.Trim(header.Get("Content-ID"), "<> \t\r\n")
@@ -159,9 +165,287 @@ func walkMIME(header textproto.MIMEHeader, body io.Reader, id string, depth int,
 	if len(data) > int(leafCap) {
 		return ErrAttachmentTooLarge
 	}
-	delete(params, "name")
+	cleanParams := make(map[string]string, len(params))
+	for k, v := range params {
+		if k == "name" || strings.HasPrefix(k, "name*") {
+			continue
+		}
+		cleanParams[k] = v
+	}
+	attCT := mime.FormatMediaType(media, cleanParams)
+	if attCT == "" {
+		attCT = media
+	}
 	attachment := disp == "attachment" || filename != "" || (media != "text/plain" && media != "text/html")
-	return visit(mimeLeaf{id: id, filename: filename, contentType: media, charset: params["charset"], contentID: contentID, inline: disp == "inline", attachmentContentType: mime.FormatMediaType(media, params), attachment: attachment, body: data})
+	return visit(mimeLeaf{id: id, filename: filename, contentType: media, charset: params["charset"], contentID: contentID, inline: disp == "inline", attachmentContentType: attCT, attachment: attachment, body: data})
+}
+
+func normalizeTransferEncoding(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.IndexAny(s, ";("); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return strings.ToLower(s)
+}
+
+func parseMIMEContentTypeLenient(raw string) (string, map[string]string) {
+	if media, params, err := mime.ParseMediaType(raw); err == nil {
+		if params == nil {
+			params = map[string]string{}
+		}
+		return media, params
+	}
+	base, rest := splitMIMEHeaderHead(raw)
+	base = strings.ToLower(strings.TrimSpace(base))
+	if !isValidMIMEMediaType(base) {
+		base = "application/octet-stream"
+	}
+	params := parseMIMEHeaderParamsLenient(rest)
+	return base, params
+}
+
+func parseMIMEDispositionLenient(raw string) (string, map[string]string) {
+	if strings.TrimSpace(raw) == "" {
+		return "", map[string]string{}
+	}
+	if disp, params, err := mime.ParseMediaType(raw); err == nil {
+		if params == nil {
+			params = map[string]string{}
+		}
+		return disp, params
+	}
+	base, rest := splitMIMEHeaderHead(raw)
+	return strings.ToLower(strings.TrimSpace(base)), parseMIMEHeaderParamsLenient(rest)
+}
+
+func isValidMIMEMediaType(s string) bool {
+	major, minor, ok := strings.Cut(s, "/")
+	if !ok || major == "" || minor == "" || strings.Contains(minor, "/") {
+		return false
+	}
+	for _, part := range []string{major, minor} {
+		for i := 0; i < len(part); i++ {
+			ch := part[i]
+			if ch <= 0x20 || ch >= 0x7f || strings.ContainsRune(`()<>@,;:\"/[]?=`, rune(ch)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func splitMIMEHeaderHead(raw string) (head, rest string) {
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuote {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inQuote = true
+			continue
+		}
+		if ch == ';' {
+			return raw[:i], raw[i+1:]
+		}
+	}
+	return raw, ""
+}
+
+func splitMIMEParamSegments(rest string) []string {
+	var segs []string
+	var cur strings.Builder
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if inQuote {
+			cur.WriteByte(ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inQuote = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inQuote = true
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ';' {
+			if s := strings.TrimSpace(cur.String()); s != "" {
+				segs = append(segs, s)
+			}
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		segs = append(segs, s)
+	}
+	return segs
+}
+
+func unquoteMIMEParamValue(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		var b strings.Builder
+		escaped := false
+		for i := 1; i < len(v)-1; i++ {
+			if escaped {
+				b.WriteByte(v[i])
+				escaped = false
+				continue
+			}
+			if v[i] == '\\' {
+				escaped = true
+				continue
+			}
+			b.WriteByte(v[i])
+		}
+		return b.String()
+	}
+	return v
+}
+
+func parseMIMEHeaderParamsLenient(rest string) map[string]string {
+	params := map[string]string{}
+	for _, seg := range splitMIMEParamSegments(rest) {
+		k, v, ok := strings.Cut(seg, "=")
+		if !ok {
+			continue
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "" {
+			continue
+		}
+		params[k] = unquoteMIMEParamValue(v)
+	}
+	return params
+}
+
+// extractMIMEHeaderParam extracts key ("filename" or "name") from a raw
+// Content-Disposition or Content-Type header with full RFC 2231 charset and
+// continuation support (including GBK/GB2312/GB18030/Shift_JIS/Big5, which
+// Go's mime.ParseMediaType drops). Extended parameters take precedence over
+// plain parameters per RFC 2231 §4.
+func extractMIMEHeaderParam(rawHeader, key string) string {
+	if strings.TrimSpace(rawHeader) == "" {
+		return ""
+	}
+	_, rest := splitMIMEHeaderHead(rawHeader)
+	if strings.TrimSpace(rest) == "" {
+		return ""
+	}
+	type contPart struct {
+		idx     int
+		val     string
+		encoded bool
+	}
+	var plainVal, extVal string
+	var conts []contPart
+	for _, seg := range splitMIMEParamSegments(rest) {
+		k, v, ok := strings.Cut(seg, "=")
+		if !ok {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(k))
+		val := unquoteMIMEParamValue(v)
+		if val == "" {
+			continue
+		}
+		if name == key {
+			if plainVal == "" {
+				plainVal = val
+			}
+			continue
+		}
+		if !strings.HasPrefix(name, key+"*") {
+			continue
+		}
+		suffix := name[len(key)+1:]
+		if suffix == "" {
+			if extVal == "" {
+				extVal = val
+			}
+			continue
+		}
+		encoded := strings.HasSuffix(suffix, "*")
+		numStr := strings.TrimSuffix(suffix, "*")
+		idx, err := strconv.Atoi(numStr)
+		if err != nil || idx < 0 {
+			continue
+		}
+		conts = append(conts, contPart{idx: idx, val: val, encoded: encoded})
+	}
+	if extVal != "" {
+		if decoded := strings.TrimSpace(decodeRFC2231Value(extVal)); decoded != "" {
+			return decoded
+		}
+	}
+	if len(conts) > 0 {
+		slices.SortFunc(conts, func(a, b contPart) int { return cmp.Compare(a.idx, b.idx) })
+		anyEncoded := false
+		for _, c := range conts {
+			if c.encoded {
+				anyEncoded = true
+				break
+			}
+		}
+		if anyEncoded {
+			charsetLabel := ""
+			var rawBytes bytes.Buffer
+			for i, c := range conts {
+				partVal := c.val
+				if i == 0 && c.encoded {
+					if cs, partRest, ok := splitRFC2231Header(partVal); ok {
+						charsetLabel = cs
+						partVal = partRest
+					}
+				}
+				if c.encoded {
+					rawBytes.Write(percentDecodeRFC2231(partVal))
+				} else {
+					rawBytes.WriteString(partVal)
+				}
+			}
+			if decoded := strings.TrimSpace(decodeBytesWithCharset(rawBytes.Bytes(), charsetLabel)); decoded != "" {
+				return decoded
+			}
+		} else {
+			var joined strings.Builder
+			for _, c := range conts {
+				joined.WriteString(c.val)
+			}
+			if decoded := strings.TrimSpace(decodeMIMEHeader(joined.String())); decoded != "" {
+				return decoded
+			}
+		}
+	}
+	if plainVal != "" {
+		return strings.TrimSpace(decodeMIMEHeader(plainVal))
+	}
+	return ""
 }
 
 // decodeMIMEText receives transfer-decoded bytes from one displayable leaf.

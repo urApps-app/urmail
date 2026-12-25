@@ -520,7 +520,8 @@ func (c *imapConn) GetAttachment(ctx context.Context, folder string, uid uint32,
 	return extractMIMEPart(rawBody, partID)
 }
 
-func (c *imapConn) uidFetchBody(ctx context.Context, uid uint32) ([]byte, error) {
+func (c *imapConn) uidFetchBody(ctx context.Context, uid uint32) (_ []byte, resultErr error) {
+	defer func() { c.finishIMAPError(ctx, resultErr) }()
 	finish := c.guardIO(ctx)
 	defer finish()
 	if err := ctx.Err(); err != nil {
@@ -542,19 +543,22 @@ func (c *imapConn) uidFetchBody(ctx context.Context, uid uint32) ([]byte, error)
 			return body, nil
 		}
 		if strings.HasPrefix(line, tag+" ") {
-			return nil, fmt.Errorf("%s", line)
+			return nil, imapCommandRejected(line)
 		}
 		if !strings.HasPrefix(line, "* ") || !strings.Contains(line, " FETCH ") {
 			continue
 		}
-		litSize, hasLit := trailingLiteralSize(line)
+		litSize, hasLit := parseTrailingLiteral(line)
 		if !hasLit {
 			continue
 		}
-		if budget, ok := ctx.Value(importBudgetKey{}).(*importReadBudget); ok && int64(litSize) > budget.remaining {
+		if litSize > maxIMAPLiteral {
+			return nil, fmt.Errorf("imap body literal exceeds %d bytes", maxIMAPLiteral)
+		}
+		if budget, ok := ctx.Value(importBudgetKey{}).(*importReadBudget); ok && litSize > budget.remaining {
 			return nil, fmt.Errorf("import literal exceeds remaining byte budget")
 		}
-		buf := make([]byte, litSize)
+		buf := make([]byte, int(litSize))
 		if _, err = io.ReadFull(c.r, buf); err != nil {
 			return nil, err
 		}
@@ -566,14 +570,14 @@ func (c *imapConn) uidFetchBody(ctx context.Context, uid uint32) ([]byte, error)
 				return nil, err
 			}
 			cont = strings.TrimRight(cont, "\r\n")
-			if strings.Contains(cont, ")") || cont == ")" {
+			if strings.Contains(cont, ")") {
 				break
 			}
 			if strings.HasPrefix(cont, tag+" ") {
 				if strings.HasPrefix(cont, tag+" OK") {
 					return body, nil
 				}
-				return nil, fmt.Errorf("%s", cont)
+				return nil, imapCommandRejected(cont)
 			}
 		}
 	}
@@ -723,6 +727,7 @@ func (c *imapConn) selectMailbox(ctx context.Context, folder string, required bo
 	}
 	finish := c.guardIO(ctx)
 	defer finish()
+	c.selected = false
 	tag := c.nextTag()
 	if _, err := io.WriteString(c.conn, tag+" SELECT "+quoteIMAP(encodeMailboxWire(folder))+"\r\n"); err != nil {
 		return 0, err
@@ -748,6 +753,7 @@ func (c *imapConn) selectMailbox(ctx context.Context, folder string, required bo
 			}
 		}
 		if strings.HasPrefix(line, tag+" OK") {
+			c.selected = true
 			expected := c.validities[folder]
 			if (required || expected != 0) && validity == 0 {
 				return 0, ErrDraftChanged
@@ -889,79 +895,99 @@ func (c *imapConn) uidFetchSummaryFields(ctx context.Context, uids []uint32, fie
 	return out, nil
 }
 
+const maxIMAPLiteral = 64 << 20
+
 // readLogicalLine reads one IMAP response line, inlining `{n}` literals.
 func (c *imapConn) readLogicalLine() (string, error) {
 	var b strings.Builder
+	firstLine := true
 	for {
 		line, err := c.r.ReadString('\n')
 		if err != nil {
 			return "", err
 		}
 		line = strings.TrimRight(line, "\r\n")
-		litSize, hasLit := trailingLiteralSize(line)
+		litSize, hasLit := parseTrailingLiteralLine(line, firstLine)
 		if !hasLit {
 			b.WriteString(line)
 			return b.String(), nil
 		}
-		// Drop the `{n}` suffix and append the literal as a quoted string so
-		// ENVELOPE/attr parsers keep token boundaries.
-		cut := strings.LastIndex(line, "{")
+		firstLine = false
+		if litSize > maxIMAPLiteral {
+			return "", fmt.Errorf("imap literal exceeds %d bytes", maxIMAPLiteral)
+		}
+		// Drop the `{n}` suffix and append the literal as a byte-exact quoted
+		// string so ENVELOPE/LIST/attr parsers keep token boundaries and raw
+		// 8-bit octets intact. The next ReadString('\n') reads the remainder of
+		// the same response line (just "\r\n" when the literal ended the line,
+		// or trailing tokens such as ")\r\n" in FETCH responses).
+		cut := strings.LastIndexByte(line, '{')
 		b.WriteString(line[:cut])
-		buf := make([]byte, litSize)
+		buf := make([]byte, int(litSize))
 		if _, err = io.ReadFull(c.r, buf); err != nil {
 			return "", err
 		}
-		b.WriteString(quoteIMAP(string(buf)))
-		// Consume the CRLF that follows the literal, then continue if the
-		// FETCH list is still open (more tokens on subsequent physical lines).
-		if peek, err := c.r.Peek(1); err == nil && (peek[0] == '\r' || peek[0] == '\n') {
-			_, _ = c.r.ReadByte()
-			if peek[0] == '\r' {
-				if peek2, err2 := c.r.Peek(1); err2 == nil && peek2[0] == '\n' {
-					_, _ = c.r.ReadByte()
-				}
-			}
-		}
-		// After a literal mid-FETCH, the server continues the same response on
-		// the next physical line (often just `)`). Keep reading into b.
-		cont, err := c.r.ReadString('\n')
-		if err != nil {
-			return "", err
-		}
-		cont = strings.TrimRight(cont, "\r\n")
-		if litSize2, hasLit2 := trailingLiteralSize(cont); hasLit2 {
-			cut2 := strings.LastIndex(cont, "{")
-			b.WriteString(cont[:cut2])
-			buf2 := make([]byte, litSize2)
-			if _, err = io.ReadFull(c.r, buf2); err != nil {
-				return "", err
-			}
-			b.WriteString(quoteIMAP(string(buf2)))
-			if peek, err := c.r.Peek(1); err == nil && (peek[0] == '\r' || peek[0] == '\n') {
-				_, _ = c.r.ReadByte()
-				if peek[0] == '\r' {
-					if peek2, err2 := c.r.Peek(1); err2 == nil && peek2[0] == '\n' {
-						_, _ = c.r.ReadByte()
-					}
-				}
-			}
-			continue
-		}
-		b.WriteString(cont)
-		return b.String(), nil
+		b.WriteString(quoteIMAPBytes(buf))
 	}
 }
 
-func trailingLiteralSize(line string) (int, bool) {
-	i := strings.LastIndex(line, "{")
+func isIMAPStatusResponseLine(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return false
+	}
+	second := strings.ToUpper(fields[1])
+	if fields[0] == "*" {
+		switch second {
+		case "OK", "NO", "BAD", "BYE", "PREAUTH":
+			return true
+		}
+		return false
+	}
+	switch second {
+	case "OK", "NO", "BAD":
+		return true
+	}
+	return false
+}
+
+func parseTrailingLiteral(line string) (int64, bool) {
+	return parseTrailingLiteralLine(line, true)
+}
+
+func parseTrailingLiteralLine(line string, checkStatus bool) (int64, bool) {
+	if checkStatus && isIMAPStatusResponseLine(line) {
+		return 0, false
+	}
+	i := strings.LastIndexByte(line, '{')
 	if i < 0 || !strings.HasSuffix(line, "}") {
 		return 0, false
 	}
-	n, err := strconv.Atoi(line[i+1 : len(line)-1])
-	if err != nil || n < 0 || n > 64<<20 {
+	if i > 0 && line[i-1] != ' ' && line[i-1] != '(' {
+		return 0, false
+	}
+	digits := line[i+1 : len(line)-1]
+	if digits == "" {
+		return 0, false
+	}
+	for j := 0; j < len(digits); j++ {
+		if digits[j] < '0' || digits[j] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || n < 0 {
 		return 0, false
 	}
 	return n, true
+}
+
+func trailingLiteralSize(line string) (int, bool) {
+	n, ok := parseTrailingLiteral(line)
+	if !ok || n > maxIMAPLiteral {
+		return 0, false
+	}
+	return int(n), true
 }
 
 // FolderCounts queries MESSAGES and UNSEEN counts for one selectable folder.

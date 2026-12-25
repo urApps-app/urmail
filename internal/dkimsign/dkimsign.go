@@ -168,7 +168,9 @@ func SignHeader(message []byte, key crypto.Signer, domain, selector string) (str
 		HeaderCanonicalization: dkim.CanonicalizationRelaxed,
 		BodyCanonicalization:   dkim.CanonicalizationSimple,
 		HeaderKeys: []string{
-			"from", "to", "subject", "date", "message-id", "mime-version",
+			"from", "to", "cc", "subject", "date", "message-id",
+			"reply-to", "in-reply-to", "references",
+			"mime-version", "content-type", "content-transfer-encoding",
 		},
 	}
 	// go-msgauth derives the algorithm from the key type (rsa-sha256 for

@@ -79,9 +79,10 @@ const (
 
 // Negotiated capability bits.
 const (
-	protoVersion  = 6
-	actionAddHdrs = 1 << 0
-	actionChgHdrs = 1 << 4 // Strip sender-supplied verdict headers before adding trusted ones.
+	protoVersion    = 6
+	actionAddHdrs   = 1 << 0
+	actionChgHdrs   = 1 << 4  // Strip sender-supplied verdict headers before adding trusted ones.
+	protoHdrLeadSpc = 1 << 20 // SMFIP_HDR_LEADSPC: preserve exact post-colon header whitespace.
 	// maxPacket bounds one wire packet; headers are small, body chunks are
 	// split by the MTA. Same bound as the frommilter transport.
 	maxPacket = 1 << 21 // 2 MiB
@@ -273,18 +274,27 @@ func writePayload(w io.Writer, response byte, payload []byte) error {
 	return err
 }
 
-// optNeg replies to SMFIC_OPTNEG: protocol v6, SMFIF_ADDHDRS, and NO skip
-// flags because RCPT and BODY events are required for the per-mailbox policy
-// lookup and the content sample.
-func optNeg(w io.Writer) error {
+// optNeg replies to SMFIC_OPTNEG: protocol v6, SMFIF_ADDHDRS|SMFIF_CHGHDRS,
+// and NO skip flags because RCPT and BODY events are required for the
+// per-mailbox policy lookup and the content sample. When the MTA offers
+// SMFIP_HDR_LEADSPC, negotiate it so receive-side c=simple DKIM verification
+// sees exact post-colon whitespace.
+func optNeg(w io.Writer, payload []byte) (bool, error) {
+	var protoFlags uint32
+	if len(payload) >= 12 {
+		offered := binary.BigEndian.Uint32(payload[8:12])
+		if offered&protoHdrLeadSpc != 0 {
+			protoFlags |= protoHdrLeadSpc
+		}
+	}
 	reply := make([]byte, 17)
 	reply[4] = cmdOptNeg
 	binary.BigEndian.PutUint32(reply[5:9], protoVersion)
 	binary.BigEndian.PutUint32(reply[9:13], actionAddHdrs|actionChgHdrs)
-	binary.BigEndian.PutUint32(reply[13:17], 0) // keep every event we need
+	binary.BigEndian.PutUint32(reply[13:17], protoFlags)
 	binary.BigEndian.PutUint32(reply[:4], 13)
 	_, err := w.Write(reply)
-	return err
+	return protoFlags&protoHdrLeadSpc != 0, err
 }
 
 // splitNUL decodes an NUL-separated payload into fields.
@@ -335,8 +345,10 @@ type session struct {
 	messageMacroBytes        int
 	connectionAddr           string
 	peerAddr                 string
+	headerLeadSpace          bool
 	recipients               []string
 	headers                  []Header
+	authHeaders              []mailauth.Header
 	body                     []byte
 	fullBody                 []byte
 	fullBodyIncomplete       bool
@@ -358,6 +370,7 @@ func (s *session) resetMessage() {
 	}
 	s.recipients = nil
 	s.headers = nil
+	s.authHeaders = nil
 	s.body = nil
 	s.fullBody = nil
 	s.fullBodyIncomplete = false
@@ -395,7 +408,11 @@ func (s *session) handlePacket(ctx context.Context, pkt []byte, w io.Writer) (do
 	cmd, payload := pkt[0], pkt[1:]
 	switch cmd {
 	case cmdOptNeg:
-		return false, optNeg(w)
+		leadSpace, err := optNeg(w, payload)
+		if err == nil {
+			s.headerLeadSpace = leadSpace
+		}
+		return false, err
 	case cmdMacro:
 		// SMFIC_MACRO packets expect NO reply; answering would desynchronize
 		// the response stream. The payload's FIRST byte is the stage the
@@ -531,9 +548,14 @@ func (s *session) handlePacket(ctx context.Context, pkt []byte, w io.Writer) (do
 		}
 		if len(fields) >= 1 && len(s.headers) < maxHeaders && s.headerBytes <= mailauth.MaxHeaderBytes {
 			name := fields[0]
-			value := ""
+			rawValue := ""
 			if len(fields) >= 2 {
-				value = fields[1]
+				rawValue = fields[1]
+			}
+			s.authHeaders = append(s.authHeaders, mailauth.Header{Name: name, Value: rawValue})
+			value := rawValue
+			if s.headerLeadSpace {
+				value = strings.TrimPrefix(value, " ")
 			}
 			s.headers = append(s.headers, Header{Name: name, Value: value})
 		}
@@ -614,11 +636,14 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 		}
 	}
 	if s.cfg.Authentication != nil && s.authenticationSlot && !s.authenticationIncomplete {
-		headers := make([]mailauth.Header, 0, len(s.headers))
-		for _, header := range s.headers {
-			headers = append(headers, mailauth.Header{Name: header.Name, Value: header.Value})
+		headers := s.authHeaders
+		if len(headers) == 0 && len(s.headers) > 0 {
+			headers = make([]mailauth.Header, 0, len(s.headers))
+			for _, header := range s.headers {
+				headers = append(headers, mailauth.Header{Name: header.Name, Value: header.Value})
+			}
 		}
-		if token, attestErr := s.cfg.Authentication.Attest(ctx, headers, s.authenticationBody); attestErr == nil && token != "" {
+		if token, attestErr := s.cfg.Authentication.AttestWire(ctx, headers, s.authenticationBody, s.headerLeadSpace); attestErr == nil && token != "" {
 			verdict.InsertHeaders = append(verdict.InsertHeaders, [2]string{mailauth.HeaderName, token})
 		}
 	}
@@ -626,9 +651,10 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 		verdict.Reject = false
 	}
 	// SMFIR_CHGHEADER uses a 32-bit network-order, one-based occurrence index.
-	// Delete every incoming verdict occurrence, including ones beyond the
-	// bounded classification header sample; clients must not forge delivery tags.
-	for _, name := range []string{HeaderNameSpam, HeaderNameScore, mailauth.HeaderName} {
+	// Delete every incoming verdict and internal routing occurrence, including
+	// ones beyond the bounded classification header sample; clients must not
+	// forge delivery tags or routing directives.
+	for _, name := range []string{HeaderNameSpam, HeaderNameScore, mailauth.HeaderName, headerNameFolder, headerNameTags} {
 		count := s.verdictHeaders[name]
 		for index := count; index > 0; index-- {
 			payload := make([]byte, 4, 4+len(name)+2)
@@ -640,10 +666,16 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 			}
 		}
 	}
+	seenDelete := make(map[string]struct{}, len(verdict.DeleteHeaders))
 	for _, name := range verdict.DeleteHeaders {
-		if name == "" {
+		if name == "" || isVerdictHeader(name) {
 			continue
 		}
+		lower := strings.ToLower(name)
+		if _, dup := seenDelete[lower]; dup {
+			continue
+		}
+		seenDelete[lower] = struct{}{}
 		for _, hdr := range s.headers {
 			if strings.EqualFold(hdr.Name, name) {
 				payload := make([]byte, 4, 4+len(name)+2)
@@ -663,14 +695,14 @@ func (s *session) finishMessage(ctx context.Context, w io.Writer) error {
 	s.messageMacroBytes = 0
 	if verdict.Reject {
 		recordVerdict(Verdict{Class: ClassSpam}, true)
-		if reason := sanitizeReplyReason(verdict.RejectReason); reason != "" {
-			return writePayload(w, resReplyCode, append([]byte("550 5.7.1 "+reason), 0))
+		if reply := formatReplyCode("550", "5.7.1", verdict.RejectReason); reply != "" {
+			return writePayload(w, resReplyCode, append([]byte(reply), 0))
 		}
 		return writeResponse(w, resReject)
 	}
 	if verdict.TempFail {
-		if reason := sanitizeReplyReason(verdict.TempFailReason); reason != "" {
-			return writePayload(w, resReplyCode, append([]byte("451 4.7.1 "+reason), 0))
+		if reply := formatReplyCode("451", "4.7.1", verdict.TempFailReason); reply != "" {
+			return writePayload(w, resReplyCode, append([]byte(reply), 0))
 		}
 		return writeResponse(w, resTempFail)
 	}
@@ -796,13 +828,79 @@ func (s *session) clientAddr() string {
 	return s.messageMacros["{client_addr}"]
 }
 
+// sanitizeReplyReason strips non-printable and non-ASCII characters so the
+// resulting text complies with RFC 5321 §4.2 textstring (%d32-126) and
+// collapses whitespace to single spaces.
 func sanitizeReplyReason(s string) string {
-	s = strings.ReplaceAll(s, "\x00", "")
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 400 {
-		s = s[:400]
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 0x20 && c <= 0x7e:
+			b.WriteByte(c)
+		case c == '\t' || c == '\r' || c == '\n':
+			b.WriteByte(' ')
+		}
 	}
-	return s
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	if len(clean) > 400 {
+		clean = strings.TrimRight(clean[:400], " ")
+	}
+	return clean
+}
+
+// formatReplyCode builds a Milter v6 SMFIR_REPLYCODE payload ("NNN X.Y.Z text")
+// without duplicating leading SMTP status / RFC 3463 enhanced status codes.
+func formatReplyCode(defaultCode, defaultEnhanced, rawReason string) string {
+	reason := sanitizeReplyReason(rawReason)
+	if reason == "" {
+		return ""
+	}
+	wantClass := defaultCode[0]
+	fields := strings.Fields(reason)
+	if len(fields) == 0 {
+		return ""
+	}
+	if isSMTPCode(fields[0], wantClass) {
+		code := fields[0]
+		rest := fields[1:]
+		if len(rest) == 0 {
+			return ""
+		}
+		if isEnhancedStatusCode(rest[0], wantClass) {
+			if len(rest) < 2 {
+				return ""
+			}
+			return code + " " + rest[0] + " " + strings.Join(rest[1:], " ")
+		}
+		return code + " " + defaultEnhanced + " " + strings.Join(rest, " ")
+	}
+	return defaultCode + " " + defaultEnhanced + " " + reason
+}
+
+func isSMTPCode(tok string, class byte) bool {
+	return len(tok) == 3 && tok[0] == class &&
+		tok[1] >= '0' && tok[1] <= '9' &&
+		tok[2] >= '0' && tok[2] <= '9'
+}
+
+func isEnhancedStatusCode(tok string, class byte) bool {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 || len(parts[0]) != 1 || parts[0][0] != class {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if len(p) == 0 || len(p) > 3 {
+			return false
+		}
+		for i := 0; i < len(p); i++ {
+			if p[i] < '0' || p[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func decideSafely(ctx context.Context, h VerdictHandler, req VerdictRequest) (resp VerdictResponse, err error) {

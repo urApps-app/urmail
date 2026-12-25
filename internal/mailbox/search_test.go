@@ -117,8 +117,8 @@ func TestBuildSearchPlanLabelAndFilename(t *testing.T) {
 	if !hasAtt || fn != ".pdf" {
 		t.Fatalf("expected attachment filename filter, got hasAtt=%v fn=%q", hasAtt, fn)
 	}
-	if !strings.Contains(criteria, `KEYWORD "$urmail_l_7"`) {
-		t.Fatalf("missing KEYWORD criterion: %q", criteria)
+	if !strings.Contains(criteria, `KEYWORD $urmail_l_7`) || strings.Contains(criteria, `KEYWORD "`) {
+		t.Fatalf("expected unquoted KEYWORD atom criterion, got: %q", criteria)
 	}
 	if _, _, _, _, err := buildSearchPlanWithMeta(`label:bad!name`); !errors.Is(err, ErrInvalidSearchQuery) {
 		t.Fatalf("expected invalid label rejection, got %v", err)

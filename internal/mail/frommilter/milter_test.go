@@ -218,3 +218,50 @@ func TestMilterSessionResetsBetweenSuccessfulMessages(t *testing.T) {
 		t.Fatal("authentication leaked between MAIL macros")
 	}
 }
+
+func TestOptNegBitmasksAndQuietQuit(t *testing.T) {
+	if flagNoMail != 1<<2 || flagNoRcpt != 1<<3 || flagNoBody != 1<<4 || flagNoHDRS != 1<<5 || flagNoEOH != 1<<6 {
+		t.Fatalf("SMFIP bitmasks mismatch: mail=%#x rcpt=%#x body=%#x hdrs=%#x eoh=%#x",
+			flagNoMail, flagNoRcpt, flagNoBody, flagNoHDRS, flagNoEOH)
+	}
+	clientConn, serverConn := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- serveConn(serverConn, fakeHandler{mapRaw: testMap}) }()
+	t.Cleanup(func() { _ = clientConn.Close() })
+
+	cl := &client{t: t, c: clientConn}
+	cl.send(append([]byte{cmdOptNeg}, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0xff))
+
+	var lenBuf [4]byte
+	if _, err := ioReadFull(clientConn, lenBuf[:]); err != nil {
+		t.Fatalf("read optneg len: %v", err)
+	}
+	n := binary.BigEndian.Uint32(lenBuf[:])
+	if n != 13 {
+		t.Fatalf("optneg reply length = %d, want 13", n)
+	}
+	payload := make([]byte, n)
+	if _, err := ioReadFull(clientConn, payload); err != nil {
+		t.Fatalf("read optneg payload: %v", err)
+	}
+	if payload[0] != cmdOptNeg {
+		t.Fatalf("optneg cmd = %q", payload[0])
+	}
+	protoFlags := binary.BigEndian.Uint32(payload[9:13])
+	if protoFlags&flagNoMail != 0 {
+		t.Fatalf("OPTNEG must not set SMFIP_NOMAIL, got %#x", protoFlags)
+	}
+	if protoFlags != (flagNoRcpt | flagNoBody) {
+		t.Fatalf("OPTNEG protoFlags = %#x, want %#x (SMFIP_NORCPT|SMFIP_NOBODY)", protoFlags, flagNoRcpt|flagNoBody)
+	}
+
+	// SMFIC_QUIT must NOT produce a response packet before closing.
+	cl.send([]byte{cmdQuit})
+	var extra [1]byte
+	if readN, err := clientConn.Read(extra[:]); readN != 0 || err == nil {
+		t.Fatalf("expected clean EOF with no reply after SMFIC_QUIT, got n=%d bytes=%x err=%v", readN, extra[:readN], err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("serveConn error: %v", err)
+	}
+}

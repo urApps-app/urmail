@@ -90,17 +90,31 @@ func digest(headers mail.Header, body []byte) string {
 // Postfix milter protocol. Sender-supplied authentication headers are ignored.
 // A missing key, incomplete capture or verification error never blocks delivery.
 func (r *Receiver) Attest(ctx context.Context, headers []Header, body []byte) (string, error) {
+	return r.AttestWire(ctx, headers, body, false)
+}
+
+// AttestWire verifies DKIM over headers observed on the milter wire. When
+// preserveLeadSpace is true (SMFIP_HDR_LEADSPC negotiated), header.Value
+// already carries the exact post-colon whitespace from the MTA and is written
+// verbatim after ":" so RFC 6376 c=simple header canonicalization preserves
+// tabs, multiple spaces, or omitted spaces faithfully.
+func (r *Receiver) AttestWire(ctx context.Context, headers []Header, body []byte, preserveLeadSpace bool) (string, error) {
 	if r == nil || r.Secrets == nil || len(body) > MaxBodyBytes || len(headers) > MaxHeaders {
 		return "", nil
 	}
 	var raw bytes.Buffer
 	total := 0
 	for _, header := range headers {
-		total += len(header.Name) + len(header.Value) + 4
+		sep := ": "
+		if preserveLeadSpace {
+			sep = ":"
+		}
+		value := strings.ReplaceAll(strings.ReplaceAll(header.Value, "\r\n", "\n"), "\n", "\r\n")
+		total += len(header.Name) + len(sep) + len(value) + 2
 		if total > MaxHeaderBytes || strings.ContainsAny(header.Name, ":\r\n\x00") {
 			return "", nil
 		}
-		raw.WriteString(header.Name + ": " + header.Value + "\r\n")
+		raw.WriteString(header.Name + sep + value + "\r\n")
 	}
 	raw.WriteString("\r\n")
 	raw.Write(body)

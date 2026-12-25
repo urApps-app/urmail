@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -255,6 +257,9 @@ func BuildMIME(from string, msg Outgoing) string {
 	if len(msg.Raw) > 0 {
 		return string(msg.Raw)
 	}
+	if strings.TrimSpace(msg.From) == "" && strings.TrimSpace(from) != "" {
+		msg.From = from
+	}
 	return canonicalSMTPPayload(buildMIME(from, FreezeOutgoing(msg), false))
 }
 
@@ -268,27 +273,56 @@ func FreezeOutgoing(msg Outgoing) Outgoing {
 		if _, err := rand.Read(identity[:]); err != nil {
 			panic("message identity entropy unavailable")
 		}
-		msg.MessageID = "<urmail-" + hex.EncodeToString(identity[:]) + "@localhost>"
+		msg.MessageID = "<urmail-" + hex.EncodeToString(identity[:]) + "@" + messageIDDomain(msg.From) + ">"
 	}
 	return msg
+}
+
+func messageIDDomain(from string) string {
+	from = strings.TrimSpace(from)
+	if from == "" {
+		return "localhost"
+	}
+	addr := from
+	if parsed, err := mail.ParseAddress(from); err == nil && parsed.Address != "" {
+		addr = parsed.Address
+	}
+	if at := strings.LastIndexByte(addr, '@'); at >= 0 && at+1 < len(addr) {
+		dom := strings.TrimSpace(strings.ToLower(addr[at+1:]))
+		if dom != "" && !strings.ContainsAny(dom, " \t\r\n<>@") && !strings.HasPrefix(dom, ".") && !strings.HasSuffix(dom, ".") && !strings.Contains(dom, "..") {
+			return dom
+		}
+	}
+	return "localhost"
 }
 
 // BuildDraftMIME is BuildMIME plus a Bcc header so drafts can resume recipients.
 func BuildDraftMIME(from string, msg Outgoing) string {
 	if msg.From != "" {
 		from = msg.From
+	} else if strings.TrimSpace(from) != "" {
+		msg.From = from
 	}
 	return canonicalSMTPPayload(buildMIME(from, FreezeOutgoing(msg), true))
 }
 
-// canonicalSMTPPayload matches SMTP DATA newline handling before hashing or APPEND.
+// canonicalSMTPPayload normalizes all line endings (CRLF, bare CR, bare LF)
+// to CRLF before hashing, SMTP DATA submission, or IMAP APPEND.
 func canonicalSMTPPayload(raw string) string {
 	var b strings.Builder
+	b.Grow(len(raw) + 16)
 	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\n' && (i == 0 || raw[i-1] != '\r') {
-			b.WriteByte('\r')
+		switch raw[i] {
+		case '\r':
+			b.WriteString("\r\n")
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+			}
+		case '\n':
+			b.WriteString("\r\n")
+		default:
+			b.WriteByte(raw[i])
 		}
-		b.WriteByte(raw[i])
 	}
 	result := b.String()
 	if !strings.HasSuffix(result, "\r\n") {
@@ -307,21 +341,27 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 		b.WriteString(v)
 		b.WriteString("\r\n")
 	}
+	writeFoldedHeader := func(k, v string) {
+		b.WriteString(k)
+		b.WriteString(": ")
+		b.WriteString(v)
+		b.WriteString("\r\n")
+	}
 	writeHeader("Date", msg.Date.Format(time.RFC1123Z))
-	writeHeader("From", from)
+	writeHeader("From", formatHeaderAddress(from))
 	if rt := strings.TrimSpace(msg.ReplyTo); rt != "" {
-		writeHeader("Reply-To", rt)
+		writeHeader("Reply-To", formatHeaderAddress(rt))
 	}
 	if len(msg.To) > 0 {
-		writeHeader("To", strings.Join(msg.To, ", "))
+		writeFoldedHeader("To", foldAddressHeader("To", msg.To))
 	}
 	if len(msg.Cc) > 0 {
-		writeHeader("Cc", strings.Join(msg.Cc, ", "))
+		writeFoldedHeader("Cc", foldAddressHeader("Cc", msg.Cc))
 	}
 	if includeBcc && len(msg.Bcc) > 0 {
-		writeHeader("Bcc", strings.Join(msg.Bcc, ", "))
+		writeFoldedHeader("Bcc", foldAddressHeader("Bcc", msg.Bcc))
 	}
-	writeHeader("Subject", mime.QEncoding.Encode("utf-8", msg.Subject))
+	writeFoldedHeader("Subject", foldSubjectHeader("Subject", msg.Subject))
 	id := strings.TrimSpace(msg.MessageID)
 	if strings.HasPrefix(id, "<") && strings.HasSuffix(id, ">") && strings.Contains(id, "@") && !strings.ContainsAny(id, "\r\n\t ") {
 		writeHeader("Message-ID", id)
@@ -330,7 +370,7 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 		writeHeader("In-Reply-To", msg.InReplyTo)
 	}
 	if msg.References != "" {
-		writeHeader("References", msg.References)
+		writeFoldedHeader("References", foldSpaceHeader("References", msg.References))
 	}
 	for _, hdr := range msg.ExtraHeaders {
 		k := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(hdr[0], "\r", ""), "\n", ""))
@@ -341,7 +381,6 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 	}
 	writeHeader("MIME-Version", "1.0")
 
-	hasAtt := len(msg.Attachments) > 0
 	hasHTML := strings.TrimSpace(msg.HTML) != ""
 	hasText := strings.TrimSpace(msg.Text) != ""
 	if !hasText && !hasHTML {
@@ -349,103 +388,331 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 		msg.Text = ""
 	}
 
+	var inlineAtts, regularAtts []OutgoingAttachment
+	for _, att := range msg.Attachments {
+		if hasHTML && att.Inline && strings.TrimSpace(att.ContentID) != "" {
+			inlineAtts = append(inlineAtts, att)
+		} else {
+			regularAtts = append(regularAtts, att)
+		}
+	}
+
 	switch {
-	case hasAtt:
-		boundary := "urmail-mix-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	case len(regularAtts) > 0:
+		boundary := newMIMEBoundary("urmail-mix")
 		writeHeader("Content-Type", "multipart/mixed; boundary="+boundary)
 		b.WriteString("\r\n")
 		b.WriteString("--" + boundary + "\r\n")
-		writeBodyPart(&b, hasText, hasHTML, msg)
-		for _, att := range msg.Attachments {
+		writeBodyPart(&b, hasText, hasHTML, msg, inlineAtts)
+		for _, att := range regularAtts {
 			b.WriteString("--" + boundary + "\r\n")
-			ct, params, ctErr := mime.ParseMediaType(att.ContentType)
-			if ctErr != nil || strings.ContainsAny(ct, "\r\n") {
-				ct = "application/octet-stream"
-			} else {
-				delete(params, "name")
-				ct = mime.FormatMediaType(ct, params)
-			}
-			name := att.Filename
-			if name == "" {
-				name = "attachment"
-			}
-			b.WriteString("Content-Type: " + ct + "; name=\"" + sanitizeFilename(name) + "\"\r\n")
-			// RFC 2046 section 5.2.1 forbids base64 for message/rfc822.
-			eml := strings.EqualFold(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]), "message/rfc822")
-			if eml {
-				b.WriteString("Content-Transfer-Encoding: 8bit\r\n")
-			} else {
-				b.WriteString("Content-Transfer-Encoding: base64\r\n")
-			}
-			disposition := "attachment"
-			if att.Inline {
-				disposition = "inline"
-			}
-			b.WriteString("Content-Disposition: " + disposition + "; filename=\"" + sanitizeFilename(name) + "\"\r\n")
-			if att.ContentID != "" {
-				writeHeader("Content-ID", "<"+strings.Trim(att.ContentID, "<>")+">")
-			}
-			b.WriteString("\r\n")
-			if eml {
-				b.Write(att.Content)
-			} else {
-				b.WriteString(wrapBase64(base64.StdEncoding.EncodeToString(att.Content)))
-			}
-			b.WriteString("\r\n")
+			writeAttachmentPart(&b, att)
 		}
 		b.WriteString("--" + boundary + "--\r\n")
 	case hasHTML && hasText:
-		boundary := "urmail-alt-" + fmt.Sprintf("%d", time.Now().UnixNano())
-		writeHeader("Content-Type", "multipart/alternative; boundary="+boundary)
-		b.WriteString("\r\n")
-		b.WriteString("--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-		b.WriteString(msg.Text)
-		b.WriteString("\r\n--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		b.WriteString(msg.HTML)
-		b.WriteString("\r\n--" + boundary + "--\r\n")
+		writeAlternativeBody(&b, msg, inlineAtts)
+	case hasHTML && len(inlineAtts) > 0:
+		writeRelatedHTML(&b, msg.HTML, inlineAtts)
 	case hasHTML:
-		writeHeader("Content-Type", "text/html; charset=UTF-8")
-		b.WriteString("\r\n")
-		b.WriteString(msg.HTML)
+		writeHTMLPart(&b, msg.HTML)
 	default:
-		writeHeader("Content-Type", "text/plain; charset=UTF-8")
-		b.WriteString("\r\n")
-		b.WriteString(msg.Text)
+		writePlainPart(&b, msg.Text)
 	}
 	return b.String()
 }
 
-func writeBodyPart(b *strings.Builder, hasText, hasHTML bool, msg Outgoing) {
+func writeBodyPart(b *strings.Builder, hasText, hasHTML bool, msg Outgoing, inlineAtts []OutgoingAttachment) {
 	if hasHTML && hasText {
-		boundary := "urmail-alt-inner"
-		b.WriteString("Content-Type: multipart/alternative; boundary=" + boundary + "\r\n\r\n")
-		b.WriteString("--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-		b.WriteString(msg.Text)
-		b.WriteString("\r\n--" + boundary + "\r\n")
-		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		b.WriteString(msg.HTML)
-		b.WriteString("\r\n--" + boundary + "--\r\n")
+		writeAlternativeBody(b, msg, inlineAtts)
 		return
 	}
 	if hasHTML {
-		b.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		b.WriteString(msg.HTML)
+		if len(inlineAtts) > 0 {
+			writeRelatedHTML(b, msg.HTML, inlineAtts)
+			return
+		}
+		writeHTMLPart(b, msg.HTML)
 		b.WriteString("\r\n")
 		return
 	}
-	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-	b.WriteString(msg.Text)
+	writePlainPart(b, msg.Text)
 	b.WriteString("\r\n")
+}
+
+func writeAlternativeBody(b *strings.Builder, msg Outgoing, inlineAtts []OutgoingAttachment) {
+	boundary := newMIMEBoundary("urmail-alt")
+	b.WriteString("Content-Type: multipart/alternative; boundary=" + boundary + "\r\n\r\n")
+	b.WriteString("--" + boundary + "\r\n")
+	writePlainPart(b, msg.Text)
+	b.WriteString("\r\n--" + boundary + "\r\n")
+	if len(inlineAtts) > 0 {
+		writeRelatedHTML(b, msg.HTML, inlineAtts)
+	} else {
+		writeHTMLPart(b, msg.HTML)
+		b.WriteString("\r\n")
+	}
+	b.WriteString("--" + boundary + "--\r\n")
+}
+
+func writeRelatedHTML(b *strings.Builder, htmlBody string, inlineAtts []OutgoingAttachment) {
+	boundary := newMIMEBoundary("urmail-rel")
+	b.WriteString("Content-Type: multipart/related; type=\"text/html\"; boundary=" + boundary + "\r\n\r\n")
+	b.WriteString("--" + boundary + "\r\n")
+	writeHTMLPart(b, htmlBody)
+	b.WriteString("\r\n")
+	for _, att := range inlineAtts {
+		b.WriteString("--" + boundary + "\r\n")
+		writeAttachmentPart(b, att)
+	}
+	b.WriteString("--" + boundary + "--\r\n")
+}
+
+func writePlainPart(b *strings.Builder, text string) {
+	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	b.WriteString(encodeQuotedPrintable(text))
+}
+
+func writeHTMLPart(b *strings.Builder, htmlBody string) {
+	b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	b.WriteString(encodeQuotedPrintable(htmlBody))
+}
+
+func writeAttachmentPart(b *strings.Builder, att OutgoingAttachment) {
+	ctHeader, dispHeader, isEML := formatAttachmentMIMEHeaders(att.ContentType, att.Filename, att.Inline)
+	b.WriteString("Content-Type: " + ctHeader + "\r\n")
+	// RFC 2046 section 5.2.1 forbids base64 for message/rfc822.
+	if isEML {
+		b.WriteString("Content-Transfer-Encoding: 8bit\r\n")
+	} else {
+		b.WriteString("Content-Transfer-Encoding: base64\r\n")
+	}
+	b.WriteString("Content-Disposition: " + dispHeader + "\r\n")
+	if att.ContentID != "" {
+		cid := strings.ReplaceAll(strings.ReplaceAll(strings.Trim(att.ContentID, "<>"), "\r", ""), "\n", "")
+		b.WriteString("Content-ID: <" + cid + ">\r\n")
+	}
+	b.WriteString("\r\n")
+	if isEML {
+		b.Write(att.Content)
+	} else {
+		b.WriteString(wrapBase64(base64.StdEncoding.EncodeToString(att.Content)))
+	}
+	b.WriteString("\r\n")
+}
+
+func formatAttachmentMIMEHeaders(rawCT, rawName string, inline bool) (ctHeader, dispHeader string, isEML bool) {
+	media, params, ctErr := mime.ParseMediaType(rawCT)
+	if ctErr != nil || strings.ContainsAny(media, "\r\n") {
+		media = "application/octet-stream"
+		params = map[string]string{}
+	} else {
+		delete(params, "name")
+	}
+	isEML = strings.EqualFold(media, "message/rfc822")
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+	}
+	name := sanitizeFilename(rawName)
+	if name == "" {
+		name = "attachment"
+	}
+	if isPrintableASCII(name) {
+		baseCT := mime.FormatMediaType(media, params)
+		if baseCT == "" {
+			baseCT = media
+		}
+		return baseCT + `; name="` + name + `"`, disposition + `; filename="` + name + `"`, isEML
+	}
+	params["name"] = name
+	ctHeader = mime.FormatMediaType(media, params)
+	if ctHeader == "" {
+		ctHeader = media
+	}
+	dispHeader = mime.FormatMediaType(disposition, map[string]string{"filename": name})
+	if dispHeader == "" {
+		dispHeader = disposition
+	}
+	return ctHeader, dispHeader, isEML
+}
+
+func newMIMEBoundary(prefix string) string {
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic("mime boundary entropy unavailable")
+	}
+	return prefix + "-" + hex.EncodeToString(buf[:])
+}
+
+func encodeQuotedPrintable(s string) string {
+	// Normalize CRLF and bare CR to LF before feeding quotedprintable.Writer,
+	// which emits canonical CRLF line breaks and soft-wraps lines at <= 76 octets.
+	normalized := strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	var buf bytes.Buffer
+	w := quotedprintable.NewWriter(&buf)
+	_, _ = io.WriteString(w, normalized)
+	_ = w.Close()
+	return buf.String()
+}
+
+func formatHeaderAddress(raw string) string {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", ""), "\n", ""))
+	if cleaned == "" {
+		return ""
+	}
+	if parsed, err := mail.ParseAddress(cleaned); err == nil && parsed != nil && parsed.Address != "" {
+		if parsed.Name != "" {
+			return parsed.String()
+		}
+		return parsed.Address
+	}
+	return cleaned
+}
+
+func foldAddressHeader(name string, addrs []string) string {
+	const maxLine = 78
+	var b strings.Builder
+	col := len(name) + 2
+	first := true
+	for _, raw := range addrs {
+		item := formatHeaderAddress(raw)
+		if item == "" {
+			continue
+		}
+		if first {
+			b.WriteString(item)
+			col += len(item)
+			first = false
+			continue
+		}
+		if col+2+len(item) > maxLine {
+			b.WriteString(",\r\n ")
+			b.WriteString(item)
+			col = 1 + len(item)
+		} else {
+			b.WriteString(", ")
+			b.WriteString(item)
+			col += 2 + len(item)
+		}
+	}
+	return b.String()
+}
+
+func foldSubjectHeader(name, subject string) string {
+	cleaned := strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", "")
+	encoded := mime.QEncoding.Encode("utf-8", cleaned)
+	if hasOverlongToken(encoded, 900) {
+		encoded = encodeForcedQWords(cleaned)
+	}
+	return foldSpaceHeader(name, encoded)
+}
+
+func foldSpaceHeader(name, value string) string {
+	const maxLine = 78
+	cleaned := strings.ReplaceAll(strings.ReplaceAll(value, "\r", ""), "\n", "")
+	if len(name)+2+len(cleaned) <= maxLine {
+		return cleaned
+	}
+	var b strings.Builder
+	col := len(name) + 2
+	rest := cleaned
+	for len(rest) > 0 {
+		sp := strings.IndexByte(rest, ' ')
+		var token string
+		hasSpace := sp >= 0
+		if hasSpace {
+			token = rest[:sp]
+			rest = rest[sp+1:]
+		} else {
+			token = rest
+			rest = ""
+		}
+		switch {
+		case b.Len() == 0:
+			b.WriteString(token)
+			col += len(token)
+		case col+1+len(token) > maxLine:
+			b.WriteString("\r\n ")
+			b.WriteString(token)
+			col = 1 + len(token)
+		default:
+			b.WriteByte(' ')
+			b.WriteString(token)
+			col += 1 + len(token)
+		}
+		if !hasSpace {
+			break
+		}
+	}
+	return b.String()
+}
+
+func hasOverlongToken(s string, limit int) bool {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' {
+			run = 0
+			continue
+		}
+		run++
+		if run > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func encodeForcedQWords(s string) string {
+	const maxPayload = 54
+	var parts []string
+	var cur strings.Builder
+	for _, r := range s {
+		var enc string
+		switch {
+		case r == ' ':
+			enc = "_"
+		case r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			enc = string(r)
+		default:
+			raw := string(r)
+			var eb strings.Builder
+			for i := 0; i < len(raw); i++ {
+				fmt.Fprintf(&eb, "=%02X", raw[i])
+			}
+			enc = eb.String()
+		}
+		if cur.Len()+len(enc) > maxPayload && cur.Len() > 0 {
+			parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+			cur.Reset()
+		}
+		cur.WriteString(enc)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, "=?utf-8?q?"+cur.String()+"?=")
+	}
+	return strings.Join(parts, " ")
+}
+
+func isPrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func sanitizeFilename(name string) string {
 	name = strings.ReplaceAll(name, `\`, "_")
 	name = strings.ReplaceAll(name, `"`, "_")
-	name = strings.ReplaceAll(name, "\r", "")
-	name = strings.ReplaceAll(name, "\n", "")
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, name)
 	return name
 }
 

@@ -128,3 +128,48 @@ func TestMIMEBase64IgnoresASCIIWhitespace(t *testing.T) {
 		t.Fatalf("html = %q, want %q", html, htmlPayload)
 	}
 }
+
+func TestMIMERFC2231NonUTF8FilenamesAndLenientQuirks(t *testing.T) {
+	raw := []byte("MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=b1;\r\n\r\n" +
+		"--b1\r\n" +
+		"Content-Type: text/plain; charset=\"utf-8\";\r\n" +
+		"Content-Transfer-Encoding: 8-bit\r\n\r\n" +
+		"Hello quirky MIME\r\n" +
+		"--b1\r\n" +
+		"Content-Type: application/pdf\r\n" +
+		"Content-Disposition: attachment; filename*=gbk''%BA%CF%CD%AC.pdf\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString([]byte("%PDF-1")) + "\r\n" +
+		"--b1\r\n" +
+		"Content-Type: application/pdf\r\n" +
+		"Content-Disposition: attachment; filename*0*=gb18030''%BA%CF; filename*1*=%CD%AC2.pdf\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString([]byte("%PDF-2")) + "\r\n" +
+		"--b1\r\n" +
+		"Content-Type: application/pdf; name*=shift_jis''%83%65%83%58%83%67.pdf\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString([]byte("%PDF-3")) + "\r\n" +
+		"--b1--\r\n")
+
+	text, _, atts, err := parseMIMEBodyStrict(raw)
+	if err != nil {
+		t.Fatalf("parseMIMEBodyStrict failed: %v", err)
+	}
+	if strings.TrimSpace(text) != "Hello quirky MIME" {
+		t.Fatalf("text = %q", text)
+	}
+	if len(atts) != 3 {
+		t.Fatalf("atts len = %d, want 3 (%+v)", len(atts), atts)
+	}
+	wantNames := []string{"合同.pdf", "合同2.pdf", "テスト.pdf"}
+	for i, want := range wantNames {
+		if atts[i].Filename != want {
+			t.Fatalf("atts[%d].Filename = %q, want %q", i, atts[i].Filename, want)
+		}
+		gotName, _, _, extractErr := extractMIMEPart(raw, atts[i].PartID)
+		if extractErr != nil || gotName != want {
+			t.Fatalf("extractMIMEPart(%s) = (%q, %v), want %q", atts[i].PartID, gotName, extractErr, want)
+		}
+	}
+}

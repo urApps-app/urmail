@@ -149,3 +149,61 @@ func TestFolderSubscriptionFailureDoesNotUndoNamespaceSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteFolderOnlySendsUNSELECTWhenSelected(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	var cmds []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = server.Close() }()
+		r := bufio.NewReader(server)
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			tag, verb := fields[0], strings.ToUpper(fields[1])
+			cmds = append(cmds, verb)
+			switch verb {
+			case "SELECT":
+				_, _ = fmt.Fprintf(server, "* OK [UIDVALIDITY 7] valid\r\n%s OK selected\r\n", tag)
+			case "UNSELECT":
+				_, _ = fmt.Fprintf(server, "%s OK unselected\r\n", tag)
+			case "DELETE":
+				_, _ = fmt.Fprintf(server, "%s OK deleted\r\n", tag)
+			default:
+				_, _ = fmt.Fprintf(server, "%s BAD unexpected %s\r\n", tag, verb)
+			}
+		}
+	}()
+
+	c := &imapConn{conn: client, r: bufio.NewReader(client), timeout: time.Second}
+	// 1) Authenticated (unselected) state: must NOT send UNSELECT.
+	if err := c.DeleteFolder(context.Background(), "TempA"); err != nil {
+		t.Fatalf("unselected DeleteFolder failed: %v", err)
+	}
+	// 2) Selected state: must send UNSELECT before DELETE, clearing selected state.
+	if err := c.selectFolder(context.Background(), "TempB"); err != nil {
+		t.Fatalf("selectFolder failed: %v", err)
+	}
+	if err := c.DeleteFolder(context.Background(), "TempB"); err != nil {
+		t.Fatalf("selected DeleteFolder failed: %v", err)
+	}
+	// 3) After UNSELECT, connection is unselected again: must NOT send UNSELECT.
+	if err := c.DeleteFolder(context.Background(), "TempC"); err != nil {
+		t.Fatalf("post-unselect DeleteFolder failed: %v", err)
+	}
+	_ = client.Close()
+	<-done
+
+	want := []string{"DELETE", "SELECT", "UNSELECT", "DELETE", "DELETE"}
+	if strings.Join(cmds, ",") != strings.Join(want, ",") {
+		t.Fatalf("IMAP command sequence = %v, want %v", cmds, want)
+	}
+}

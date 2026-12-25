@@ -119,6 +119,19 @@ func startWireSigner(t *testing.T, handler mailspam.VerdictHandler) *wireClient 
 	return &wireClient{t: t, conn: conn, r: bufio.NewReader(conn)}
 }
 
+func startWireClientAt(t *testing.T, addr string) *wireClient {
+	t.Helper()
+	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("dial %s: %v", addr, err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return &wireClient{t: t, conn: conn, r: bufio.NewReader(conn)}
+}
+
 func (c *wireClient) send(data []byte) {
 	c.t.Helper()
 	buf := make([]byte, 4+len(data))

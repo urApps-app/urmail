@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Default relay addresses and bounds.
@@ -335,7 +336,9 @@ func (s *Server) relayMessage(ctx context.Context, mailFrom string, rcpts []stri
 		return err
 	}
 	if _, err := wc.Write(rewritten); err != nil {
-		_ = wc.Close()
+		// Do not Close the DATA writer after a partial write: closing emits
+		// "\r\n.\r\n" and would commit a truncated message upstream. The outer
+		// defer closes the TCP connection instead.
 		return err
 	}
 	if err := wc.Close(); err != nil {
@@ -419,8 +422,7 @@ func RewriteForDMARC(ctx context.Context, raw []byte, envelopeFrom string, looku
 		displayLabel = parsed.Address
 	}
 	newDisplay := fmt.Sprintf("%s (via %s)", displayLabel, envelopeFrom)
-	encodedDisplay := mime.BEncoding.Encode("UTF-8", newDisplay)
-	newFromLine := fmt.Sprintf("From: %s <%s>", encodedDisplay, envelopeFrom)
+	newFromLine := "From: " + (&mail.Address{Name: newDisplay, Address: envelopeFrom}).String()
 
 	out := make([]string, 0, len(lines)+2)
 	replacedFrom := false
@@ -672,12 +674,20 @@ func (d *DNSDMARCLookup) LookupPolicy(ctx context.Context, domain string) DMARCP
 	return policy
 }
 
-func (d *DNSDMARCLookup) queryDomain(ctx context.Context, domain string) DMARCPolicy {
-	candidates := []string{"_dmarc." + domain}
-	parts := strings.Split(domain, ".")
-	if len(parts) > 2 {
-		candidates = append(candidates, "_dmarc."+strings.Join(parts[len(parts)-2:], "."))
+func dmarcLookupCandidates(domain string) []string {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return nil
 	}
+	candidates := []string{"_dmarc." + domain}
+	if orgDomain, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil && orgDomain != "" && orgDomain != domain {
+		candidates = append(candidates, "_dmarc."+orgDomain)
+	}
+	return candidates
+}
+
+func (d *DNSDMARCLookup) queryDomain(ctx context.Context, domain string) DMARCPolicy {
+	candidates := dmarcLookupCandidates(domain)
 	resolver := net.Resolver{}
 	for i, name := range candidates {
 		qctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
@@ -696,18 +706,22 @@ func (d *DNSDMARCLookup) queryDomain(ctx context.Context, domain string) DMARCPo
 }
 
 func parseDMARCRecord(txt string, subdomain bool) (DMARCPolicy, bool) {
-	lower := strings.ToLower(txt)
-	if !strings.Contains(lower, "v=dmarc1") {
+	tags := strings.Split(txt, ";")
+	if len(tags) == 0 {
+		return PolicyNone, false
+	}
+	vk, vv, ok := strings.Cut(strings.TrimSpace(tags[0]), "=")
+	if !ok || !strings.EqualFold(strings.TrimSpace(vk), "v") || strings.TrimSpace(vv) != "DMARC1" {
 		return PolicyNone, false
 	}
 	var p, sp DMARCPolicy
-	for _, tag := range strings.Split(lower, ";") {
+	for _, tag := range tags[1:] {
 		k, v, ok := strings.Cut(strings.TrimSpace(tag), "=")
 		if !ok {
 			continue
 		}
-		k = strings.TrimSpace(k)
-		v = strings.TrimSpace(v)
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.ToLower(strings.TrimSpace(v))
 		switch k {
 		case "p":
 			if v == "reject" || v == "quarantine" || v == "none" {

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"net"
+	"net/mail"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,4 +288,125 @@ func countHeader(raw, name string) int {
 		}
 	}
 	return count
+}
+
+func TestRewriteForDMARCValidRFC5322FromWithASCIIAddressAndSpecials(t *testing.T) {
+	lookup := stubDMARCLookup{policies: map[string]DMARCPolicy{
+		"gmail.com": PolicyReject,
+		"acme.com":  PolicyQuarantine,
+	}}
+	for _, tc := range []struct {
+		name     string
+		fromHdr  string
+		wantName string
+	}{
+		{
+			name:     "bare ascii address without display name",
+			fromHdr:  "alice@gmail.com",
+			wantName: "alice@gmail.com (via bob@urmail.cn)",
+		},
+		{
+			name:     "display name with comma and period",
+			fromHdr:  `"Acme, Inc." <info@acme.com>`,
+			wantName: "Acme, Inc. (via bob@urmail.cn)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "From: " + tc.fromHdr + "\r\nTo: bob@urmail.cn\r\nSubject: Hi\r\n\r\nBody\r\n"
+			out := RewriteForDMARC(context.Background(), []byte(raw), "bob@urmail.cn", lookup)
+			msg, err := mail.ReadMessage(strings.NewReader(string(out)))
+			if err != nil {
+				t.Fatalf("mail.ReadMessage failed: %v", err)
+			}
+			parsed, err := mail.ParseAddress(msg.Header.Get("From"))
+			if err != nil {
+				t.Fatalf("rewritten From %q is not valid RFC 5322: %v", msg.Header.Get("From"), err)
+			}
+			if parsed.Address != "bob@urmail.cn" || parsed.Name != tc.wantName {
+				t.Fatalf("parsed From = %+v, want Name=%q Address=bob@urmail.cn", parsed, tc.wantName)
+			}
+		})
+	}
+}
+
+func TestDMARCLookupCandidatesUsesPublicSuffixList(t *testing.T) {
+	cases := []struct {
+		domain string
+		want   []string
+	}{
+		{"mail.bank.co.uk", []string{"_dmarc.mail.bank.co.uk", "_dmarc.bank.co.uk"}},
+		{"bank.co.uk", []string{"_dmarc.bank.co.uk"}},
+		{"sub.example.com", []string{"_dmarc.sub.example.com", "_dmarc.example.com"}},
+		{"example.com", []string{"_dmarc.example.com"}},
+	}
+	for _, tc := range cases {
+		got := dmarcLookupCandidates(tc.domain)
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("dmarcLookupCandidates(%q) = %v, want %v", tc.domain, got, tc.want)
+		}
+	}
+}
+
+func TestParseDMARCRecordRequiresInitialVersionTag(t *testing.T) {
+	for _, invalid := range []string{
+		"p=reject; v=DMARC1",
+		"note=contains v=DMARC1; p=reject",
+		"v=dmarc1; p=reject",
+		"v=SPF1; p=reject",
+	} {
+		if p, ok := parseDMARCRecord(invalid, false); ok {
+			t.Fatalf("invalid DMARC record %q accepted as %q", invalid, p)
+		}
+	}
+	if p, ok := parseDMARCRecord("v=DMARC1; p=reject; sp=quarantine", false); !ok || p != PolicyReject {
+		t.Fatalf("root policy = (%q, %v), want (reject, true)", p, ok)
+	}
+	if p, ok := parseDMARCRecord("v=DMARC1; p=reject; sp=quarantine", true); !ok || p != PolicyQuarantine {
+		t.Fatalf("subdomain policy = (%q, %v), want (quarantine, true)", p, ok)
+	}
+}
+
+func TestRelayMessagePartialWriteDoesNotSendDataTerminator(t *testing.T) {
+	sawDotTerminator := make(chan bool, 1)
+	srv := New(Config{
+		Hostname:    "box.example.test",
+		DMARCLookup: stubDMARCLookup{},
+		Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
+			upClient, upServer := net.Pipe()
+			go func() {
+				defer func() { _ = upServer.Close() }()
+				r := bufio.NewReader(upServer)
+				_, _ = upServer.Write([]byte("220 upstream ESMTP\r\n"))
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						sawDotTerminator <- false
+						return
+					}
+					upper := strings.ToUpper(line)
+					switch {
+					case strings.HasPrefix(upper, "EHLO"):
+						_, _ = upServer.Write([]byte("250 upstream\r\n"))
+					case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+						_, _ = upServer.Write([]byte("250 Ok\r\n"))
+					case strings.HasPrefix(upper, "DATA"):
+						_, _ = upServer.Write([]byte("354 Go\r\n"))
+						// Read only the first chunk then drop the connection so wc.Write fails mid-stream.
+						buf := make([]byte, 16)
+						_, _ = r.Read(buf)
+						sawDotTerminator <- false
+						return
+					}
+				}
+			}()
+			return upClient, nil
+		},
+	})
+	large := "From: alice@example.org\r\nTo: bob@example.org\r\nSubject: Big\r\n\r\n" + strings.Repeat("x", 128*1024) + "\r\n"
+	if err := srv.relayMessage(context.Background(), "alice@example.org", []string{"bob@example.org"}, []byte(large)); err == nil {
+		t.Fatal("expected error when upstream closes mid-DATA write")
+	}
+	if <-sawDotTerminator {
+		t.Fatal("partial DATA write must not send dot terminator")
+	}
 }

@@ -1,10 +1,18 @@
 package collab
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
+	"mime/quotedprintable"
 	"strings"
 	"testing"
+
+	"github.com/bushixiucai/urmail/internal/dkimsign"
 )
 
 const sampleGoogleICS = "BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Asia/Shanghai:20261210T093000\r\nDTEND;TZID=Asia/Shanghai:20261210T103000\r\nRRULE:FREQ=WEEKLY;WKST=MO;BYDAY=MO,TU,WE,TH,FR\r\nDTSTAMP:20261209T010000Z\r\nORGANIZER;CN=snow:mailto:snow@dforce.network\r\nUID:google-sync-1@google.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:tiger@urmail.cn\r\nSUMMARY:Unified team meeting room.\r\nSEQUENCE:0\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
@@ -86,5 +94,68 @@ func TestParseSchedulingMailPublishAttachment(t *testing.T) {
 	}
 	if parsed.Message.Event == nil || parsed.Message.Event.Summary != "Published Event" {
 		t.Fatalf("unexpected event: %+v", parsed.Message.Event)
+	}
+}
+
+func TestParseSchedulingMailQuotedPrintableAndDKIMSignRoundTrip(t *testing.T) {
+	// 1. Quoted-printable text/calendar part (common from Gmail/Outlook/Exchange)
+	// must NOT be double-decoded.
+	icsWithEquals := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Remote//EN\r\nMETHOD:REQUEST\r\n" +
+		"BEGIN:VEVENT\r\nUID:qp-1@sender.test\r\nDTSTAMP:20261209T010000Z\r\n" +
+		"DTSTART;TZID=Asia/Shanghai:20261210T093000\r\nDTEND;TZID=Asia/Shanghai:20261210T103000\r\n" +
+		"ORGANIZER;CN=Alice:mailto:alice@sender.test\r\n" +
+		"ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:tiger@urmail.cn\r\n" +
+		"SUMMARY:QP Meeting ?id=123&pwd=ab\r\nSEQUENCE:0\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	var qpBuf bytes.Buffer
+	qpw := quotedprintable.NewWriter(&qpBuf)
+	if _, err := qpw.Write([]byte(icsWithEquals)); err != nil {
+		t.Fatal(err)
+	}
+	if err := qpw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := "From: Alice <alice@sender.test>\r\n" +
+		"To: tiger@urmail.cn\r\n" +
+		"Subject: Invitation: QP Meeting\r\n" +
+		"Date: Wed, 09 Dec 2026 01:00:00 +0000\r\n" +
+		"Message-ID: <qp-1@sender.test>\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/alternative; boundary=\"qp-b\"\r\n\r\n" +
+		"--qp-b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nInvite\r\n" +
+		"--qp-b\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n" +
+		"Content-Transfer-Encoding: quoted-printable\r\n\r\n" +
+		qpBuf.String() + "\r\n--qp-b--\r\n"
+
+	// 2. Sign with urMail's own dkimsign.SignHeader and verify ParseSchedulingMail
+	// accepts the DKIM signature as Verified=true (requires content-type in h=).
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigVal, err := dkimsign.SignHeader([]byte(raw), key, "sender.test", "mail")
+	if err != nil {
+		t.Fatalf("SignHeader: %v", err)
+	}
+	signedRaw := "DKIM-Signature: " + strings.ReplaceAll(sigVal, "\n", "\r\n") + "\r\n" + raw
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(pubDER)
+
+	parsed, err := ParseSchedulingMail(context.Background(), []byte(signedRaw), func(_ context.Context, name string) ([]string, error) {
+		if name == "mail._domainkey.sender.test" {
+			return []string{txt}, nil
+		}
+		return nil, fmt.Errorf("unexpected lookup %s", name)
+	})
+	if err != nil {
+		t.Fatalf("ParseSchedulingMail failed on QP+DKIM invite: %v", err)
+	}
+	if parsed.Message.Event == nil || parsed.Message.Event.Summary != "QP Meeting ?id=123&pwd=ab" {
+		t.Fatalf("QP event corrupted: %+v", parsed.Message.Event)
+	}
+	if !parsed.Verified || parsed.VerificationReason != "DKIM_VERIFIED" {
+		t.Fatalf("expected Verified=true (DKIM_VERIFIED), got verified=%v reason=%q", parsed.Verified, parsed.VerificationReason)
 	}
 }

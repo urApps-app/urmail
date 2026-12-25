@@ -172,6 +172,7 @@ type imapConn struct {
 	tag                   int
 	timeout               time.Duration
 	validities            map[string]uint32
+	selected              bool
 	selectedUIDNext       uint32
 	selectedUIDValidity   uint32
 }
@@ -265,6 +266,9 @@ func (c *imapConn) commandCaptureOK(ctx context.Context, verb string, args ...st
 			continue
 		}
 		if len(parts) >= 2 && parts[0] == tag && strings.EqualFold(parts[1], "OK") {
+			if strings.EqualFold(verb, "UNSELECT") || strings.EqualFold(verb, "CLOSE") {
+				c.selected = false
+			}
 			if wantCopyUID {
 				if len(parts) == 3 {
 					captureCopyUID(parts[2])
@@ -299,11 +303,10 @@ func (c *imapConn) ListFolders(ctx context.Context) (_ []Folder, resultErr error
 	}
 	var folders []Folder
 	for {
-		line, err := c.r.ReadString('\n')
+		line, err := c.readLogicalLine()
 		if err != nil {
 			return nil, err
 		}
-		line = strings.TrimRight(line, "\r\n")
 		if strings.HasPrefix(line, "* LIST ") {
 			folder, ok := parseLIST(line)
 			if ok {

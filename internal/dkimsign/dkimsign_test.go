@@ -105,6 +105,16 @@ func TestSignAndVerifyRoundTrip(t *testing.T) {
 	if err := verifications[0].Err; err != nil {
 		t.Fatalf("signature did not verify: %v (sig=%q)", err, value)
 	}
+	// Verify RFC 6376 §5.4.1 MIME/routing headers are covered by h=.
+	signedHeaders := make(map[string]bool)
+	for _, k := range verifications[0].HeaderKeys {
+		signedHeaders[strings.ToLower(k)] = true
+	}
+	for _, want := range []string{"from", "to", "cc", "subject", "date", "message-id", "mime-version", "content-type", "content-transfer-encoding"} {
+		if !signedHeaders[want] {
+			t.Fatalf("DKIM h= missing required header %q (got %v)", want, verifications[0].HeaderKeys)
+		}
+	}
 }
 
 // TestUnknownDomainSkipsSigning pins the degrade posture: a From-domain

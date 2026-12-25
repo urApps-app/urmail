@@ -76,6 +76,33 @@ func TestSendMailMIME(t *testing.T) {
 	}
 }
 
+func TestSendMailMIMEPreservesCalendarContentTypeParams(t *testing.T) {
+	inviteMIME := "From: a@eas.test\r\n" +
+		"To: b@example.test\r\n" +
+		"Subject: Meeting\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=cal\r\n\r\n" +
+		"--cal\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+		"See invite\r\n" +
+		"--cal\r\n" +
+		"Content-Type: text/calendar; charset=utf-8; method=REQUEST; name=invite.ics\r\n" +
+		"Content-Disposition: attachment; filename=invite.ics\r\n\r\n" +
+		"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n" +
+		"--cal--\r\n"
+	msg, err := parseOutgoingMIME([]byte(inviteMIME))
+	if err != nil {
+		t.Fatalf("parseOutgoingMIME: %v", err)
+	}
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("attachments = %d, want 1", len(msg.Attachments))
+	}
+	gotCT := msg.Attachments[0].ContentType
+	if !strings.Contains(gotCT, "text/calendar") || !strings.Contains(gotCT, "method=REQUEST") || !strings.Contains(gotCT, "charset=utf-8") || strings.Contains(gotCT, "name=") {
+		t.Fatalf("ContentType = %q, want text/calendar with method=REQUEST and charset=utf-8 (without name)", gotCT)
+	}
+}
+
 type sendFake struct {
 	calls int
 	last  mailbox.Outgoing

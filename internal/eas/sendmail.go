@@ -337,7 +337,12 @@ func decodeMIMEPart(h mail.Header, r io.Reader, out *mailbox.Outgoing, depth int
 		if filename == "" {
 			filename = "attachment"
 		}
-		out.Attachments = append(out.Attachments, mailbox.OutgoingAttachment{Filename: filename, ContentType: media, Content: data, ContentID: strings.Trim(h.Get("Content-ID"), "<>"), Inline: disposition == "inline"})
+		delete(params, "name")
+		attCT := mime.FormatMediaType(media, params)
+		if attCT == "" {
+			attCT = media
+		}
+		out.Attachments = append(out.Attachments, mailbox.OutgoingAttachment{Filename: filename, ContentType: attCT, Content: data, ContentID: strings.Trim(h.Get("Content-ID"), "<>"), Inline: disposition == "inline"})
 		return nil
 	}
 	if label := params["charset"]; label != "" {

@@ -114,7 +114,8 @@ func buildSearchPlanWithMeta(q string) (string, bool, string, bool, error) {
 			if !isValidLabelKeyword(kw) {
 				return "", false, "", false, fmt.Errorf("%w: invalid label", ErrInvalidSearchQuery)
 			}
-			parts = append(parts, "KEYWORD "+quoteIMAP(kw))
+			// RFC 3501 §9: KEYWORD takes a flag-keyword atom (not a quoted string).
+			parts = append(parts, "KEYWORD "+kw)
 		case hasSearchField(tok, "filename"):
 			val := strings.TrimSpace(searchFieldValue(tok, "filename"))
 			if val == "" {

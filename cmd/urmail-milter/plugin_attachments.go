@@ -8,10 +8,12 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net/mail"
 	"strings"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+	"golang.org/x/net/html/charset"
 
 	"github.com/bushixiucai/urmail/internal/mailspam"
 )
@@ -68,6 +70,12 @@ func walkMIME(contentType, disposition, encoding string, body io.Reader, depth i
 	if filename == "" {
 		filename = params["name"]
 	}
+	if filename != "" {
+		dec := &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+		if decoded, err := dec.DecodeHeader(filename); err == nil && decoded != "" {
+			filename = decoded
+		}
+	}
 	isAttachment := strings.EqualFold(dispType, "attachment") || filename != ""
 	if !isAttachment {
 		return
@@ -89,8 +97,11 @@ func walkMIME(contentType, disposition, encoding string, body io.Reader, depth i
 // 返回已读到的字节与（解码后）大小，超过上限时大小为 maxScanAttachmentBytes+1（只表示「超限」）。
 func readDecoded(r io.Reader, encoding string) ([]byte, int64) {
 	var src = r
-	if strings.EqualFold(strings.TrimSpace(encoding), "base64") {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "base64":
 		src = base64.NewDecoder(base64.StdEncoding, &newlineStripper{r: r})
+	case "quoted-printable":
+		src = quotedprintable.NewReader(r)
 	}
 	data, _ := io.ReadAll(io.LimitReader(src, maxScanAttachmentBytes+1))
 	return data, int64(len(data))
@@ -100,17 +111,24 @@ func readDecoded(r io.Reader, encoding string) ([]byte, int64) {
 type newlineStripper struct{ r io.Reader }
 
 func (n *newlineStripper) Read(p []byte) (int, error) {
-	count, err := n.r.Read(p)
-	w := 0
-	for i := 0; i < count; i++ {
-		switch p[i] {
-		case '\r', '\n', ' ', '\t':
-		default:
-			p[w] = p[i]
-			w++
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		count, err := n.r.Read(p)
+		w := 0
+		for i := 0; i < count; i++ {
+			switch p[i] {
+			case '\r', '\n', ' ', '\t':
+			default:
+				p[w] = p[i]
+				w++
+			}
+		}
+		if w > 0 || err != nil {
+			return w, err
 		}
 	}
-	return w, err
 }
 
 func sanitizeAttachmentName(name string) string {

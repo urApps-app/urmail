@@ -278,7 +278,7 @@ func newInboundServer(listen string, hooks PluginHookInvoker) *mailspam.Server {
 	return &mailspam.Server{
 		Addr:    listen,
 		Handler: &inboundHandler{hooks: hooks},
-		Config:  mailspam.MilterConfig{DenyActions: true},
+		Config:  mailspam.MilterConfig{KeepFullBody: true, MaxFullBodyBytes: 32 << 20, DenyActions: true},
 	}
 }
 

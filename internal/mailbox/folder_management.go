@@ -96,8 +96,11 @@ func (c *imapConn) DeleteFolder(ctx context.Context, name string) error {
 	}
 	// UNSELECT never expunges another client's deleted messages. Deleting a
 	// selected Dovecot mailbox would otherwise disconnect this IMAP session.
-	if err := c.command(ctx, "UNSELECT"); err != nil {
-		return err
+	// RFC 3691 §3 allows UNSELECT only in Selected state; skip when unselected.
+	if c.selected {
+		if err := c.command(ctx, "UNSELECT"); err != nil {
+			return err
+		}
 	}
 	return c.command(ctx, "DELETE", quoteIMAP(encodeMailboxWire(name)))
 }
