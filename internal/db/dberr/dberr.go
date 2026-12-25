@@ -1,9 +1,9 @@
-// Package dberr classifies database failures without depending on a driver.
+// Package dberr classifies database failures into transport-neutral classes.
 //
-// The S7 frozen rule: a constraint conflict is 409, a permission denial is
-// 403, a genuinely unavailable database is 503, and anything unclassifiable is
-// 500 with the raw driver error logged. Handlers use one mapping helper so a
-// new driver or SQLite cannot silently turn every failure into "unavailable".
+// A constraint conflict is 409, a permission denial is 403, a genuinely
+// unavailable database is 503, and anything unclassifiable is 500 with the
+// raw driver error logged. Handlers use one mapping helper so PostgreSQL
+// driver errors cannot silently turn every failure into "unavailable".
 package dberr
 
 import (
@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"modernc.org/sqlite"
 )
 
 // Class is the transport-neutral class of a database failure.
@@ -58,10 +57,6 @@ func Classify(err error) Class {
 	if errors.As(err, &pg) {
 		return classifyPostgres(pg.Code)
 	}
-	var lite *sqlite.Error
-	if errors.As(err, &lite) {
-		return classifySQLite(lite.Code())
-	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return Unavailable
 	}
@@ -80,18 +75,6 @@ func classifyPostgres(code string) Class {
 		return Unavailable
 	}
 	if strings.HasPrefix(code, "08") {
-		return Unavailable
-	}
-	return Unknown
-}
-
-func classifySQLite(code int) Class {
-	switch code & 0xff { // extended codes carry the primary code in the low byte
-	case 19: // SQLITE_CONSTRAINT
-		return Constraint
-	case 3, 8, 23: // SQLITE_PERM, SQLITE_READONLY, SQLITE_AUTH
-		return Forbidden
-	case 1, 5, 6, 10, 11, 13, 14: // INTERNAL, BUSY, LOCKED, IOERR, CORRUPT, FULL, CANTOPEN
 		return Unavailable
 	}
 	return Unknown

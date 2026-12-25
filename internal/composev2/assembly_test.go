@@ -2,8 +2,9 @@ package composev2
 
 // End-to-end assembly test: ONE test-reachable entry binds watcher, by-ID
 // lookup, issuance and the three probes; the full release round runs green
-// over local synthetic fixtures (loopback responders + in-memory SQLite
-// ledger + synthetic key). Reuses the probe fixtures from probes_test.go.
+// over local synthetic fixtures (loopback responders + in-memory
+// database/sql/driver ledger + synthetic key). Reuses the probe fixtures from
+// probes_test.go.
 
 import (
 	"context"
@@ -17,22 +18,16 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 func newLedgerWithGoodRow(t *testing.T, id int64) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if _, err := db.ExecContext(t.Context(), `CREATE TABLE backup_runs (id INTEGER PRIMARY KEY, run_uid TEXT, state TEXT, offsite_state TEXT);
-INSERT INTO backup_runs (id, run_uid, state, offsite_state) VALUES ($1, 'run-good', 'success', 'uploaded');`, id); err != nil {
-		t.Fatalf("fixture ledger: %v", err)
-	}
-	return db
+	return openFakeBackupLedger(t, fakeBackupRunRow{
+		id:           id,
+		runUID:       "run-good",
+		state:        strPtr("success"),
+		offsiteState: strPtr("uploaded"),
+	})
 }
 
 func TestAssembleReleaseWiringEndToEnd(t *testing.T) {

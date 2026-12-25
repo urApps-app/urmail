@@ -1,40 +1,22 @@
 package composev2
 
-// By-ID backup state lookup tests over a REAL in-memory SQLite ledger
-// (modernc.org/sqlite, same driver family as production bookkeeping).
+// By-ID backup state lookup tests over an in-memory database/sql/driver
+// backup_runs ledger fixture (zero external DB driver dependency).
 
 import (
 	"context"
 	"database/sql"
 	"strings"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
 func newBackupLedgerFixture(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	schema := `
-CREATE TABLE backup_runs (
-  id INTEGER PRIMARY KEY,
-  run_uid TEXT,
-  state TEXT,
-  offsite_state TEXT
-);
-INSERT INTO backup_runs (id, run_uid, state, offsite_state) VALUES
-  (1, 'run-1', 'success', 'uploaded'),
-  (2, 'run-2', 'success', 'pending_local_only'),
-  (3, 'run-3', 'failed', 'uploaded');
-`
-	if _, err := db.ExecContext(t.Context(), schema); err != nil {
-		t.Fatalf("fixture schema: %v", err)
-	}
-	return db
+	return openFakeBackupLedger(t,
+		fakeBackupRunRow{id: 1, runUID: "run-1", state: strPtr("success"), offsiteState: strPtr("uploaded")},
+		fakeBackupRunRow{id: 2, runUID: "run-2", state: strPtr("success"), offsiteState: strPtr("pending_local_only")},
+		fakeBackupRunRow{id: 3, runUID: "run-3", state: strPtr("failed"), offsiteState: strPtr("uploaded")},
+	)
 }
 
 func TestSQLBackupLookupStates(t *testing.T) {

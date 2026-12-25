@@ -43,8 +43,7 @@ func SQLBackupLookup(q SQLQuerier) BackupStateQuery {
 	}
 }
 
-// PoolBackupLookup binds the production db.Pool (both engines; $1
-// placeholders are translated for SQLite internally). No-rows and empty
+// PoolBackupLookup binds the production PostgreSQL db.Pool. No-rows and empty
 // states are errors — never silently "success".
 func PoolBackupLookup(pool *db.Pool) BackupStateQuery {
 	return func(ctx context.Context, id int64) (string, string, error) {
