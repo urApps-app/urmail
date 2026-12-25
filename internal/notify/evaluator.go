@@ -126,6 +126,9 @@ type alertEventCandidate struct {
 	Key       string
 	TenantID  int64
 	EventType string
+	AlertKey  string
+	EpisodeAt time.Time
+	RunUID    string
 	Payload   map[string]any
 }
 
@@ -160,19 +163,22 @@ func emitPluginOutboxAlerts(ctx context.Context, pool *db.Pool) {
 
 	var current []alertEventCandidate
 	rows, err := tx.Query(ctx,
-		`SELECT alert_key, kind, state
+		`SELECT alert_key, kind, state, GREATEST(first_seen_at, COALESCE(resolved_at, first_seen_at))
 		 FROM public.operational_alerts
 		 WHERE state = 'firing'`,
 	)
 	if err == nil {
 		for rows.Next() {
 			var alertKey, kind, state string
-			if rows.Scan(&alertKey, &kind, &state) == nil {
+			var episodeAt time.Time
+			if rows.Scan(&alertKey, &kind, &state, &episodeAt) == nil {
 				if evType, ok := mapOperationalAlertEvent(alertKey, kind); ok {
 					current = append(current, alertEventCandidate{
 						Key:       "oa:" + alertKey,
 						TenantID:  0,
 						EventType: evType,
+						AlertKey:  alertKey,
+						EpisodeAt: episodeAt,
 						Payload: map[string]any{
 							"alert_key": alertKey,
 							"kind":      kind,
@@ -186,10 +192,19 @@ func emitPluginOutboxAlerts(ctx context.Context, pool *db.Pool) {
 	}
 
 	bRows, err := tx.Query(ctx,
-		`SELECT run_uid, scope, error
-		 FROM public.backup_runs
-		 WHERE state = 'failed' AND started_at > now() - interval '24 hours'
-		 ORDER BY id DESC LIMIT 10`,
+		`SELECT br.run_uid, br.scope, br.error
+		 FROM public.backup_runs br
+		 WHERE br.state = 'failed'
+		   AND br.started_at > now() - interval '24 hours'
+		   AND br.id > COALESCE((SELECT MAX(id) FROM public.backup_runs WHERE state = 'success'), 0)
+		   AND NOT EXISTS (
+		     SELECT 1
+		     FROM integration.outbox_events oe
+		     WHERE oe.event_type = 'backup.failed.v1'
+		       AND oe.payload->>'run_uid' = br.run_uid
+		   )
+		 ORDER BY br.id DESC
+		 LIMIT 10`,
 	)
 	if err == nil {
 		for bRows.Next() {
@@ -199,6 +214,7 @@ func emitPluginOutboxAlerts(ctx context.Context, pool *db.Pool) {
 					Key:       "backup:" + runUID,
 					TenantID:  0,
 					EventType: "backup.failed.v1",
+					RunUID:    runUID,
 					Payload: map[string]any{
 						"run_uid": runUID,
 						"scope":   scope,
@@ -214,10 +230,42 @@ func emitPluginOutboxAlerts(ctx context.Context, pool *db.Pool) {
 	if len(toEmit) == 0 {
 		return
 	}
+	inserted := 0
 	for _, ev := range toEmit {
-		_ = insertOutboxEventTx(ctx, tx, ev.TenantID, ev.EventType, ev.Payload)
+		if ev.AlertKey != "" {
+			already, checkErr := operationalAlertAlreadyEmittedTx(ctx, tx, ev.EventType, ev.AlertKey, ev.EpisodeAt)
+			if checkErr == nil && already {
+				continue
+			}
+		}
+		if insertOutboxEventTx(ctx, tx, ev.TenantID, ev.EventType, ev.Payload) == nil {
+			inserted++
+		}
 	}
-	_ = tx.Commit(ctx)
+	if inserted > 0 {
+		_ = tx.Commit(ctx)
+	}
+}
+
+func operationalAlertAlreadyEmittedTx(ctx context.Context, tx pgx.Tx, eventType, alertKey string, episodeAt time.Time) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1
+		   FROM integration.outbox_events oe
+		   WHERE oe.event_type = $1
+		     AND oe.payload->>'alert_key' = $2
+		     AND oe.created_at >= $3
+		 )`,
+		eventType, alertKey, episodeAt,
+	).Scan(&exists)
+	return exists, err
+}
+
+func resetPluginAlertsForTest() {
+	pluginAlertMu.Lock()
+	defer pluginAlertMu.Unlock()
+	activePluginAlert = make(map[string]bool)
 }
 
 func diffPluginAlerts(current []alertEventCandidate) []alertEventCandidate {
