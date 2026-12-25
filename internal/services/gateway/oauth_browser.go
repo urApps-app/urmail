@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -248,21 +250,23 @@ func (m *MemoryDeviceCodeStore) UpdateDeviceCodeDecision(_ context.Context, user
 
 // OAuthBrowserOptions configures OAuthBrowserHandler.
 type OAuthBrowserOptions struct {
-	Issuer          string
-	DeviceStore     DeviceCodeStore
-	SessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
-	MCPServerSource plugin.MCPServerSource
-	Now             func() time.Time
+	Issuer                     string
+	DeviceStore                DeviceCodeStore
+	SessionResolver            func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	MCPServerSource            plugin.MCPServerSource
+	DynamicRegistrationEnabled func(ctx context.Context) bool
+	Now                        func() time.Time
 }
 
 // OAuthBrowserHandler implements browser-facing OAuth endpoints, RFC 8414/9728
 // discovery metadata, and RFC 8628 device authorization flow skeletons.
 type OAuthBrowserHandler struct {
-	issuer          string
-	deviceStore     DeviceCodeStore
-	sessionResolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
-	mcpServerSource plugin.MCPServerSource
-	now             func() time.Time
+	issuer                     string
+	deviceStore                DeviceCodeStore
+	sessionResolver            func(ctx context.Context, r *http.Request) (*principal.Principal, error)
+	mcpServerSource            plugin.MCPServerSource
+	dynamicRegistrationEnabled func(ctx context.Context) bool
+	now                        func() time.Time
 }
 
 // NewOAuthBrowserHandler constructs an OAuthBrowserHandler.
@@ -276,11 +280,12 @@ func NewOAuthBrowserHandler(opts OAuthBrowserOptions) *OAuthBrowserHandler {
 		now = time.Now
 	}
 	return &OAuthBrowserHandler{
-		issuer:          strings.TrimRight(strings.TrimSpace(opts.Issuer), "/"),
-		deviceStore:     store,
-		sessionResolver: opts.SessionResolver,
-		mcpServerSource: opts.MCPServerSource,
-		now:             now,
+		issuer:                     strings.TrimRight(strings.TrimSpace(opts.Issuer), "/"),
+		deviceStore:                store,
+		sessionResolver:            opts.SessionResolver,
+		mcpServerSource:            opts.MCPServerSource,
+		dynamicRegistrationEnabled: opts.DynamicRegistrationEnabled,
+		now:                        now,
 	}
 }
 
@@ -289,6 +294,14 @@ func NewOAuthBrowserHandler(opts OAuthBrowserOptions) *OAuthBrowserHandler {
 func (h *OAuthBrowserHandler) SetMCPServerSource(src plugin.MCPServerSource) {
 	if h != nil {
 		h.mcpServerSource = src
+	}
+}
+
+// SetDynamicRegistrationChecker configures the predicate controlling whether
+// registration_endpoint is advertised in RFC 8414 metadata.
+func (h *OAuthBrowserHandler) SetDynamicRegistrationChecker(fn func(ctx context.Context) bool) {
+	if h != nil {
+		h.dynamicRegistrationEnabled = fn
 	}
 }
 
@@ -405,19 +418,22 @@ func (h *OAuthBrowserHandler) isMailboxConsentTarget(c *gin.Context, q url.Value
 // GET /.well-known/oauth-authorization-server.
 func (h *OAuthBrowserHandler) HandleAuthorizationServerMetadata(c *gin.Context) {
 	issuer := h.resolveIssuer(c)
-	c.JSON(http.StatusOK, gin.H{
+	meta := gin.H{
 		"issuer":                                issuer,
 		"authorization_endpoint":                issuer + "/oauth/authorize",
 		"token_endpoint":                        issuer + "/api/open/v1/oauth/token",
 		"revocation_endpoint":                   issuer + "/api/open/v1/oauth/revoke",
-		"registration_endpoint":                 issuer + "/api/open/v1/oauth/register",
 		"device_authorization_endpoint":         issuer + "/api/open/v1/oauth/device/code",
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "client_credentials", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 		"scopes_supported":                      oauth.SupportedMemberScopes(),
-	})
+	}
+	if h.dynamicRegistrationEnabled != nil && h.dynamicRegistrationEnabled(c.Request.Context()) {
+		meta["registration_endpoint"] = issuer + "/api/open/v1/oauth/register"
+	}
+	c.JSON(http.StatusOK, meta)
 }
 
 // HandleProtectedResourceMetadata serves RFC 9728
@@ -573,17 +589,86 @@ func (h *OAuthBrowserHandler) resolveIssuer(c *gin.Context) string {
 		return h.issuer
 	}
 	scheme := "http"
-	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+	if c.Request.TLS != nil || strings.EqualFold(firstCommaToken(c.GetHeader("X-Forwarded-Proto")), "https") {
 		scheme = "https"
 	}
-	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
-	if host == "" {
-		host = strings.TrimSpace(c.Request.Host)
+	return scheme + "://" + sanitizeRequestHost(c)
+}
+
+func firstCommaToken(v string) string {
+	v = strings.TrimSpace(v)
+	if idx := strings.IndexByte(v, ','); idx >= 0 {
+		v = strings.TrimSpace(v[:idx])
 	}
-	if host == "" {
-		host = "localhost"
+	return v
+}
+
+// sanitizeRequestHost returns a validated host[:port] from X-Forwarded-Host or
+// Request.Host, rejecting whitespace, control chars, quotes, slashes, or
+// embedded credentials that could corrupt WWW-Authenticate or discovery URLs.
+func sanitizeRequestHost(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if candidate := firstCommaToken(c.GetHeader("X-Forwarded-Host")); isSafeHTTPHost(candidate) {
+			return candidate
+		}
+		if candidate := strings.TrimSpace(c.Request.Host); isSafeHTTPHost(candidate) {
+			return candidate
+		}
 	}
-	return scheme + "://" + host
+	return "localhost"
+}
+
+func isSafeHTTPHost(raw string) bool {
+	if raw == "" || len(raw) > 255 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch <= 0x20 || ch >= 0x7f {
+			return false
+		}
+		switch ch {
+		case '"', '\\', '/', '@', '?', '#', ';', ',':
+			return false
+		}
+	}
+	host := raw
+	if strings.HasPrefix(raw, "[") {
+		if strings.HasSuffix(raw, "]") {
+			return net.ParseIP(raw[1:len(raw)-1]) != nil
+		}
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil || net.ParseIP(h) == nil {
+			return false
+		}
+		portNum, err := strconv.Atoi(p)
+		return err == nil && portNum >= 1 && portNum <= 65535
+	}
+	if strings.ContainsRune(raw, ':') {
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil || h == "" {
+			return false
+		}
+		portNum, err := strconv.Atoi(p)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return false
+		}
+		host = h
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	for i := 0; i < len(host); i++ {
+		ch := host[i]
+		isValid := (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') ||
+			ch == '.' || ch == '-'
+		if !isValid {
+			return false
+		}
+	}
+	return !strings.HasPrefix(host, ".") && !strings.HasPrefix(host, "-") && !strings.HasSuffix(host, "-")
 }
 
 func randomHex(numBytes int) (string, error) {

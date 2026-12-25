@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,9 +27,8 @@ func newOAuthPGFixture(t *testing.T) *oauthPGFixture {
 	t.Helper()
 	ctx := context.Background()
 	dsn := testdb.New(t)
-	// Migrate only to the latest committed migration. Later migration files
-	// may exist untracked in a working tree; fixtures must not depend on them.
-	testdb.MigrateTo(t, dsn, 273)
+	// Migrate through 0304 (oauth_device_codes device/poll/domain_scope columns).
+	testdb.MigrateTo(t, dsn, 304)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("open fixture pool: %v", err)
@@ -443,5 +443,147 @@ func TestPGRevokeUserAuthorizationForSubject(t *testing.T) {
 	}
 	if _, err := svc.VerifyAccessToken(ctx, otherPair.AccessToken); err != nil {
 		t.Fatalf("other client token must stay valid: %v", err)
+	}
+}
+
+func TestPGStoreDeviceCodeBindingAndSubjectDeviceRevocation(t *testing.T) {
+	f := newOAuthPGFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const pepper = "pg-device-binding-pepper"
+
+	clientID := "cli-pg-device-binding"
+	if _, err := f.store.CreateClient(ctx, &ClientRecord{
+		ClientID:      clientID,
+		TenantID:      &f.tenantID,
+		Name:          "PG Device Binding App",
+		RedirectURIs:  []string{"https://app.example.com/cb"},
+		GrantTypes:    []string{GrantAuthorizationCode, GrantRefreshToken, GrantDeviceCode},
+		AllowedScopes: []string{"mail:read", "domains:read", "offline_access"},
+		Approved:      true,
+		TrustTier:     TrustTierApproved,
+		CreatedAt:     now,
+	}); err != nil {
+		t.Fatalf("CreateClient: %v", err)
+	}
+
+	// 1. Verify migration 0304 persists device_id, last_polled_at, is_super_admin,
+	// domain_scope, and allowed_domain_ids across Get/Update/Consume.
+	polledAt := now.Add(2 * time.Second)
+	rec := &DeviceCodeRecord{
+		DeviceCodeHash:   hashValue("dc-pg-0304", pepper),
+		UserCode:         "BIND-0304",
+		ClientID:         clientID,
+		SubType:          SubTypeAdmin,
+		Scopes:           []string{"domains:read"},
+		Status:           DeviceStatusPending,
+		TenantID:         f.tenantID,
+		DeviceID:         "cli-dev-99",
+		LastPolledAt:     &polledAt,
+		IsSuperAdmin:     false,
+		DomainScope:      "selected",
+		AllowedDomainIDs: []int64{f.domainID},
+		ExpiresAt:        now.Add(10 * time.Minute),
+		IntervalSeconds:  5,
+		CreatedAt:        now,
+	}
+	if err := f.store.CreateDeviceCode(ctx, rec); err != nil {
+		t.Fatalf("CreateDeviceCode: %v", err)
+	}
+	gotByHash, err := f.store.GetDeviceCodeByHash(ctx, rec.DeviceCodeHash)
+	if err != nil {
+		t.Fatalf("GetDeviceCodeByHash: %v", err)
+	}
+	if gotByHash.DeviceID != "cli-dev-99" || gotByHash.LastPolledAt == nil || !gotByHash.LastPolledAt.Equal(polledAt) || gotByHash.DomainScope != "selected" || !slices.Equal(gotByHash.AllowedDomainIDs, []int64{f.domainID}) {
+		t.Fatalf("GetDeviceCodeByHash lost 0304 fields: %+v", gotByHash)
+	}
+	gotByUser, err := f.store.GetDeviceCodeByUserCode(ctx, "BIND-0304")
+	if err != nil {
+		t.Fatalf("GetDeviceCodeByUserCode: %v", err)
+	}
+	if gotByUser.DeviceID != "cli-dev-99" || gotByUser.DomainScope != "selected" {
+		t.Fatalf("GetDeviceCodeByUserCode lost 0304 fields: %+v", gotByUser)
+	}
+
+	polledAt2 := polledAt.Add(10 * time.Second)
+	gotByHash.Status = DeviceStatusAuthorized
+	gotByHash.UserID = f.userID
+	gotByHash.DeviceID = "cli-dev-approved"
+	gotByHash.LastPolledAt = &polledAt2
+	gotByHash.IsSuperAdmin = true
+	gotByHash.DomainScope = "all"
+	gotByHash.AllowedDomainIDs = []int64{f.domainID, 999}
+	if err := f.store.UpdateDeviceCode(ctx, gotByHash); err != nil {
+		t.Fatalf("UpdateDeviceCode: %v", err)
+	}
+	consumed, err := f.store.ConsumeDeviceCode(ctx, rec.DeviceCodeHash)
+	if err != nil {
+		t.Fatalf("ConsumeDeviceCode: %v", err)
+	}
+	if consumed.DeviceID != "cli-dev-approved" || !consumed.IsSuperAdmin || consumed.DomainScope != "all" || !slices.Equal(consumed.AllowedDomainIDs, []int64{f.domainID, 999}) || consumed.LastPolledAt == nil || !consumed.LastPolledAt.Equal(polledAt2) {
+		t.Fatalf("ConsumeDeviceCode lost updated 0304 fields: %+v", consumed)
+	}
+
+	// 2. Verify PGStore.RevokeTokensByDeviceForSubject isolates two mailboxes using the same device_id.
+	var mb2ID, prof2ID int64
+	if err := f.pool.QueryRow(ctx,
+		`INSERT INTO public.mailboxes(tenant_id, domain_id, local_part, address, password_hash, status)
+		 VALUES($1, $2, 'bob', 'bob@oauth-fix.example', 'hash', 'active') RETURNING id`,
+		f.tenantID, f.domainID).Scan(&mb2ID); err != nil {
+		t.Fatalf("insert second mailbox: %v", err)
+	}
+	if err := f.pool.QueryRow(ctx,
+		`INSERT INTO mailbox.account_profiles(tenant_id, primary_mailbox_id, email_identifier, status)
+		 VALUES($1, $2, 'bob@oauth-fix.example', 'active') RETURNING id`,
+		f.tenantID, mb2ID).Scan(&prof2ID); err != nil {
+		t.Fatalf("insert second profile: %v", err)
+	}
+
+	svc, err := NewService(f.store, pepper,
+		WithClock(func() time.Time { return now }),
+		WithSubjectStatusResolver(f.store),
+	)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	pairA, err := svc.issueTokenPair(ctx, tokenIssueParams{
+		ClientID:         clientID,
+		TenantID:         f.tenantID,
+		SubType:          SubTypeMailbox,
+		MailboxID:        f.mailboxID,
+		AccountProfileID: f.accountProfileID,
+		DeviceID:         "shared-phone-1",
+		Scopes:           []string{"mail:read"},
+		WithRefresh:      true,
+	})
+	if err != nil {
+		t.Fatalf("issue pairA: %v", err)
+	}
+	pairB, err := svc.issueTokenPair(ctx, tokenIssueParams{
+		ClientID:         clientID,
+		TenantID:         f.tenantID,
+		SubType:          SubTypeMailbox,
+		MailboxID:        mb2ID,
+		AccountProfileID: prof2ID,
+		DeviceID:         "shared-phone-1",
+		Scopes:           []string{"mail:read"},
+		WithRefresh:      true,
+	})
+	if err != nil {
+		t.Fatalf("issue pairB: %v", err)
+	}
+
+	revoked, err := svc.RevokeDeviceTokensForSubject(ctx, f.tenantID, SubTypeMailbox, 0, f.mailboxID, f.accountProfileID, "shared-phone-1")
+	if err != nil {
+		t.Fatalf("RevokeDeviceTokensForSubject: %v", err)
+	}
+	if revoked != 1 {
+		t.Fatalf("revoked = %d, want 1", revoked)
+	}
+	if _, err := svc.VerifyAccessToken(ctx, pairA.AccessToken); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("pairA VerifyAccessToken = %v, want ErrTokenRevoked", err)
+	}
+	if _, err := svc.VerifyAccessToken(ctx, pairB.AccessToken); err != nil {
+		t.Fatalf("pairB VerifyAccessToken must remain valid: %v", err)
 	}
 }

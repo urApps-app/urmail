@@ -462,6 +462,9 @@ func serializeCaddySite(s store.CaddySite, routes []store.CaddySiteRoute, certsB
 
 // List returns custom Caddy sites with their routes, supporting optional server-side pagination and search.
 func (h *CaddySitesHandler) List(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -499,6 +502,9 @@ func (h *CaddySitesHandler) List(c *gin.Context) {
 
 // Get returns a single custom Caddy site by ID.
 func (h *CaddySitesHandler) Get(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -525,6 +531,9 @@ func (h *CaddySitesHandler) Get(c *gin.Context) {
 
 // Create creates a new custom Caddy site and schedules config reconcile.
 func (h *CaddySitesHandler) Create(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -653,6 +662,9 @@ func (h *CaddySitesHandler) Create(c *gin.Context) {
 
 // Update updates an existing custom Caddy site and schedules config reconcile.
 func (h *CaddySitesHandler) Update(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -830,6 +842,9 @@ func replaceCaddySiteRoutes(ctx context.Context, q *store.Queries, tenantID, sit
 
 // Delete removes a custom Caddy site, optionally cleaning up matching A/AAAA/CNAME DNS records.
 func (h *CaddySitesHandler) Delete(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -1448,6 +1463,9 @@ func (h *CaddySitesHandler) ClearFiles(c *gin.Context) {
 
 // Toggle enables or disables a custom Caddy site and schedules config reconcile.
 func (h *CaddySitesHandler) Toggle(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return

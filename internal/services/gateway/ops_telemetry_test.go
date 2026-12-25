@@ -120,6 +120,20 @@ func TestOpsSnapshotPostgres(t *testing.T) {
 	if counts["sent"] != 92 || counts["bounced"] != 3 || counts["deferred"] != 1 || counts["deferred_attempts"] != 3 {
 		t.Fatalf("recipient identity: %v", counts)
 	}
+	// Null-sender local LMTP/dovecot DSN deliveries (including transiently
+	// deferred-then-delivered DSNs) must NOT inflate sent or deferred counts,
+	// whereas genuine local LMTP deliveries with a non-empty sender still count.
+	run(`INSERT INTO delivery_events(instance,queue_id,lifecycle_id,sender,relay,status,recipient,occurred_at)
+ VALUES('a','DSN1','1','','mail.fixture.test[private/dovecot-lmtp]','sent','user1@fixture.test',now()),
+ ('a','DSN2','1','','127.0.0.1[127.0.0.1]:10025','sent','user1@fixture.test',now()),
+ ('a','DSN3','1','','mail.fixture.test[private/dovecot-lmtp]','deferred','user1@fixture.test',now()-interval '2 seconds'),
+ ('a','DSN3','1','','mail.fixture.test[private/dovecot-lmtp]','sent','user1@fixture.test',now()-interval '1 second'),
+ ('a','LOCAL1','1','alice@remote.test','mail.fixture.test[private/dovecot-lmtp]','sent','user1@fixture.test',now());`)
+	s = snapshot()
+	counts = s["delivery_24h"].(map[string]int)
+	if counts["sent"] != 93 || counts["deferred"] != 1 {
+		t.Fatalf("local LMTP DSN distorted sent/deferred counts: %v (want sent=93 deferred=1)", counts)
+	}
 	if s["mailbox_unlimited"] != 44 || s["mailbox_zero_quota"] != 0 || s["mailbox_quota_bytes"] != int64(1342177280) || s["mailbox_over_quota"] != 1 || s["mailbox_usage_unknown"] != 1 {
 		t.Fatalf("usage boundary: %+v", s)
 	}

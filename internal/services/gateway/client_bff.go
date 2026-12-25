@@ -489,6 +489,15 @@ func (h *ClientBFFHandler) handleSyncDelta(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_COLLECTIONS", "Bad Request", err.Error()))
 		return
 	}
+	if p.AuthType == principal.AuthTypeOAuth {
+		for _, col := range collections {
+			reqScope := requiredDeltaScope(col)
+			if reqScope == "" || !slices.Contains(p.Scopes, reqScope) {
+				problem.Write(c, problem.Forbidden("INSUFFICIENT_SCOPE", "Forbidden", "missing required scope "+reqScope))
+				return
+			}
+		}
+	}
 
 	// Only the source can produce a valid composite checkpoint. Re-read
 	// from the same input with a smaller limit if the encoded page (including
@@ -690,16 +699,19 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 			}
 			continue
 		}
-		if reqScope := requiredBatchScope(op.Collection, op.Action); reqScope != "" && len(p.Scopes) > 0 && !slices.Contains(p.Scopes, reqScope) {
-			finalResults[i] = SyncBatchOperationResult{
-				OpID:       op.OpID,
-				Collection: op.Collection,
-				Status:     "forbidden",
-				Code:       "INSUFFICIENT_SCOPE",
-				ErrorCode:  "INSUFFICIENT_SCOPE",
-				Detail:     "missing required scope " + reqScope,
+		if p.AuthType == principal.AuthTypeOAuth {
+			reqScope := requiredBatchScope(op.Collection, op.Action)
+			if reqScope == "" || !slices.Contains(p.Scopes, reqScope) {
+				finalResults[i] = SyncBatchOperationResult{
+					OpID:       op.OpID,
+					Collection: op.Collection,
+					Status:     "forbidden",
+					Code:       "INSUFFICIENT_SCOPE",
+					ErrorCode:  "INSUFFICIENT_SCOPE",
+					Detail:     "missing required scope " + reqScope,
+				}
+				continue
 			}
-			continue
 		}
 		execOps = append(execOps, op)
 		execIndexes = append(execIndexes, i)
@@ -768,6 +780,9 @@ func (h *ClientBFFHandler) handleSyncBatch(c *gin.Context) {
 func (h *ClientBFFHandler) handleEventsTicket(c *gin.Context) {
 	p, ok := requireClientProfilePrincipal(c)
 	if !ok {
+		return
+	}
+	if !requireClientOAuthSyncScope(c, p) {
 		return
 	}
 
@@ -872,7 +887,18 @@ func (h *ClientBFFHandler) resolveEventStreamIdentity(c *gin.Context) (streamAut
 	}
 
 	// Native client direct OAuth Bearer connection: no Origin or ticket required.
-	if p, ok := principal.FromContext(c.Request.Context()); ok && p.AccountProfileID > 0 {
+	if p, ok := principal.FromContext(c.Request.Context()); ok {
+		if !isAllowedClientBFFPrincipalType(p) {
+			problem.Write(c, problem.Forbidden("UNSUPPORTED_AUTH_TYPE", "Forbidden", "client API requires a mailbox OAuth token or interactive mailbox session"))
+			return streamAuthIdentity{}, false
+		}
+		if p.AccountProfileID <= 0 {
+			problem.Write(c, problem.Forbidden("PROFILE_REQUIRED", "Forbidden", "account_profile_id is required"))
+			return streamAuthIdentity{}, false
+		}
+		if !requireClientOAuthSyncScope(c, p) {
+			return streamAuthIdentity{}, false
+		}
 		subType := p.SubType
 		if subType == "" {
 			subType = principal.SubTypeMailbox
@@ -1076,6 +1102,9 @@ func (h *ClientBFFHandler) handleListDevices(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireClientOAuthSyncScope(c, p) {
+		return
+	}
 	mgr, ok := h.deviceStore.(ClientDeviceManager)
 	if !ok {
 		c.JSON(http.StatusOK, gin.H{"devices": []DeviceRegistration{}})
@@ -1095,6 +1124,9 @@ func (h *ClientBFFHandler) handleListDevices(c *gin.Context) {
 func (h *ClientBFFHandler) handleRegisterDevice(c *gin.Context) {
 	p, ok := requireClientProfilePrincipal(c)
 	if !ok {
+		return
+	}
+	if !requireClientOAuthSyncScope(c, p) {
 		return
 	}
 
@@ -1152,6 +1184,9 @@ func (h *ClientBFFHandler) handlePatchDevice(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireClientOAuthSyncScope(c, p) {
+		return
+	}
 	deviceID := strings.TrimSpace(c.Param("device_id"))
 	if deviceID == "" {
 		problem.Write(c, problem.BadRequest("INVALID_DEVICE_ID", "Bad Request", "device_id is required"))
@@ -1206,6 +1241,9 @@ func (h *ClientBFFHandler) handleDeleteDevice(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireClientOAuthSyncScope(c, p) {
+		return
+	}
 
 	deviceID := strings.TrimSpace(c.Param("device_id"))
 	if deviceID == "" {
@@ -1229,10 +1267,24 @@ func (h *ClientBFFHandler) handleDeleteDevice(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func isAllowedClientBFFPrincipalType(p principal.Principal) bool {
+	if p.AuthType != principal.AuthTypeOAuth && p.AuthType != principal.AuthTypeSession {
+		return false
+	}
+	if p.SubType == principal.SubTypeAdmin || isAdminRole(p) {
+		return false
+	}
+	return p.SubType == "" || p.SubType == principal.SubTypeMailbox
+}
+
 func requireClientProfilePrincipal(c *gin.Context) (principal.Principal, bool) {
 	p, ok := principal.FromContext(c.Request.Context())
 	if !ok {
 		problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "authentication required"))
+		return principal.Principal{}, false
+	}
+	if !isAllowedClientBFFPrincipalType(p) {
+		problem.Write(c, problem.Forbidden("UNSUPPORTED_AUTH_TYPE", "Forbidden", "client API requires a mailbox OAuth token or interactive mailbox session"))
 		return principal.Principal{}, false
 	}
 	if p.AccountProfileID <= 0 {
@@ -1240,6 +1292,51 @@ func requireClientProfilePrincipal(c *gin.Context) (principal.Principal, bool) {
 		return principal.Principal{}, false
 	}
 	return p, true
+}
+
+func requiredDeltaScope(collection string) string {
+	switch collection {
+	case "mail", "folders":
+		return "mail:read"
+	case "calendar":
+		return "calendar:read"
+	case "contacts":
+		return "contacts:read"
+	case "tasks":
+		return "tasks:read"
+	case "notes":
+		return "notes:read"
+	case "notifications", "trash":
+		return "workspace:read"
+	case "directory":
+		return "directory:read"
+	default:
+		return ""
+	}
+}
+
+func hasAnyClientSyncScope(scopes []string) bool {
+	for _, sc := range scopes {
+		switch sc {
+		case "mail:read", "mail:write",
+			"calendar:read", "calendar:write",
+			"contacts:read", "contacts:write",
+			"tasks:read", "tasks:write",
+			"notes:read", "notes:write",
+			"workspace:read", "workspace:write",
+			"directory:read":
+			return true
+		}
+	}
+	return false
+}
+
+func requireClientOAuthSyncScope(c *gin.Context, p principal.Principal) bool {
+	if p.AuthType == principal.AuthTypeOAuth && !hasAnyClientSyncScope(p.Scopes) {
+		problem.Write(c, problem.Forbidden("INSUFFICIENT_SCOPE", "Forbidden", "missing required client sync scope"))
+		return false
+	}
+	return true
 }
 
 func isValidBatchActionForCollection(collection, action string) bool {

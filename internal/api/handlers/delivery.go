@@ -210,7 +210,7 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 			visible = append(visible, entry)
 		}
 	}
-	visible = filterQueueByDomainScope(c, h.Platform, tenantID, visible)
+	visible = filterQueueByDomainScope(c, h.Platform, tenantID, h.Stream, visible)
 	if domainFQDN != "" {
 		visible = filterQueueByFQDN(visible, domainFQDN)
 	}
@@ -332,7 +332,28 @@ func addrInFQDNSet(addr string, allowedFQDNs map[string]struct{}) bool {
 	return ok
 }
 
-func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID int64, entries []agentd.QueueEntry) []agentd.QueueEntry {
+func queueEntryAuthenticatedInScope(c *gin.Context, platform *store.Queries, tenantID int64, stream string, entry agentd.QueueEntry, allowedFQDNs map[string]struct{}) bool {
+	if platform == nil || stream == "" {
+		return false
+	}
+	owner, ownerErr := platform.PlatformQueueAuthenticatedTenant(c.Request.Context(), store.PlatformQueueAuthenticatedTenantParams{
+		Stream:   stream,
+		Instance: stream + "/postfix",
+		QueueID:  entry.QueueID,
+		Column4:  timeutil.Micro(time.Unix(entry.ArrivalTime, 0)),
+	})
+	if ownerErr != nil || owner != tenantID {
+		return false
+	}
+	qctx, ctxErr := platform.PlatformGetDeliveryQueueContext(c.Request.Context(), store.PlatformGetDeliveryQueueContextParams{
+		Stream:   stream,
+		Instance: stream + "/postfix",
+		QueueID:  entry.QueueID,
+	})
+	return ctxErr == nil && addrInFQDNSet(qctx.AuthenticatedMailbox, allowedFQDNs)
+}
+
+func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID int64, stream string, entries []agentd.QueueEntry) []agentd.QueueEntry {
 	access := middleware.GetAdminAccess(c)
 	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected || platform == nil {
 		return entries
@@ -343,7 +364,10 @@ func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID 
 	}
 	filtered := make([]agentd.QueueEntry, 0, len(entries))
 	for _, entry := range entries {
-		if addrInFQDNSet(entry.Sender, allowedFQDNs) {
+		// Never trust the forgeable envelope MAIL FROM sender for domain-scope
+		// authorization; only a verified SASL-authenticated sender mailbox or
+		// in-scope envelope recipients authorize visibility.
+		if queueEntryAuthenticatedInScope(c, platform, tenantID, stream, entry, allowedFQDNs) {
 			filtered = append(filtered, entry)
 			continue
 		}
@@ -504,9 +528,6 @@ func (h *DeliveryHandler) queueEntryInScope(c *gin.Context, tenantID int64, queu
 	if err != nil {
 		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
 		return false
-	}
-	if addrInFQDNSet(target.Sender, allowedFQDNs) {
-		return true
 	}
 	for _, r := range target.Recipients {
 		if addrInFQDNSet(r.Address, allowedFQDNs) {

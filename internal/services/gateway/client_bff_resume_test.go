@@ -29,7 +29,14 @@ func resumeTestRouter(t *testing.T, backend ClientSyncBackend) *gin.Engine {
 	h.idempotency = newFakeBatchIdempotencyStore()
 	r := gin.New()
 	group := r.Group("/api/client/v1", func(c *gin.Context) {
-		p := principal.Principal{TenantID: 1, MailboxID: 501, AccountProfileID: 123, SubType: principal.SubTypeMailbox, Scopes: []string{"notes:write", "mail:write"}}
+		p := principal.Principal{
+			TenantID:         1,
+			MailboxID:        501,
+			AccountProfileID: 123,
+			SubType:          principal.SubTypeMailbox,
+			AuthType:         principal.AuthTypeOAuth,
+			Scopes:           []string{"mail:read", "mail:write", "notes:write"},
+		}
 		c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
 		c.Next()
 	})

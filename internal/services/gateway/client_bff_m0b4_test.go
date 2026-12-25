@@ -141,6 +141,8 @@ func newM0B4TestServer(t *testing.T, broker *CoalescingClientEventBroker) (*gin.
 				MailboxID:        501,
 				AccountProfileID: 123,
 				SubType:          principal.SubTypeMailbox,
+				AuthType:         principal.AuthTypeOAuth,
+				Scopes:           []string{"mail:read", "workspace:read"},
 				ClientID:         "urmail-official-app",
 				DeviceID:         "ios-dev-1",
 			})

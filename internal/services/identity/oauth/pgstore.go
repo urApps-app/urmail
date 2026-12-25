@@ -18,6 +18,7 @@ var (
 	_ Store                     = (*PGStore)(nil)
 	_ deviceFlowStore           = (*PGStore)(nil)
 	_ deviceTokenStore          = (*PGStore)(nil)
+	_ subjectDeviceTokenStore   = (*PGStore)(nil)
 	_ mailboxTokenStore         = (*PGStore)(nil)
 	_ AdminProfileResolver      = (*PGStore)(nil)
 	_ SubjectStatusResolver     = (*PGStore)(nil)
@@ -870,9 +871,10 @@ func (s *PGStore) CreateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 		`INSERT INTO identity.oauth_device_codes (
 			device_code_hash, user_code, client_id, sub_type, scopes, status,
 			tenant_id, user_id, mailbox_id, account_profile_id,
+			device_id, last_polled_at, is_super_admin, domain_scope, allowed_domain_ids,
 			expires_at, interval_seconds, created_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), $11, $12, $13)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), $11, $12, $13, $14, $15, $16, $17, $18)`,
 		rec.DeviceCodeHash,
 		rec.UserCode,
 		rec.ClientID,
@@ -883,6 +885,11 @@ func (s *PGStore) CreateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 		rec.UserID,
 		rec.MailboxID,
 		rec.AccountProfileID,
+		strings.TrimSpace(rec.DeviceID),
+		rec.LastPolledAt,
+		rec.IsSuperAdmin,
+		rec.DomainScope,
+		nonNilInt64s(rec.AllowedDomainIDs),
 		rec.ExpiresAt,
 		rec.IntervalSeconds,
 		createdAt,
@@ -899,6 +906,7 @@ func (s *PGStore) GetDeviceCodeByHash(ctx context.Context, deviceCodeHash string
 	err := s.pool.QueryRow(ctx,
 		`SELECT device_code_hash, user_code, client_id, sub_type, scopes, status,
 		        tenant_id, COALESCE(user_id, 0), COALESCE(mailbox_id, 0), COALESCE(account_profile_id, 0),
+		        device_id, last_polled_at, is_super_admin, domain_scope, allowed_domain_ids,
 		        expires_at, interval_seconds, created_at
 		 FROM identity.oauth_device_codes
 		 WHERE device_code_hash = $1`,
@@ -906,6 +914,7 @@ func (s *PGStore) GetDeviceCodeByHash(ctx context.Context, deviceCodeHash string
 	).Scan(
 		&out.DeviceCodeHash, &out.UserCode, &out.ClientID, &out.SubType, &out.Scopes, &out.Status,
 		&out.TenantID, &out.UserID, &out.MailboxID, &out.AccountProfileID,
+		&out.DeviceID, &out.LastPolledAt, &out.IsSuperAdmin, &out.DomainScope, &out.AllowedDomainIDs,
 		&out.ExpiresAt, &out.IntervalSeconds, &out.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -926,6 +935,7 @@ func (s *PGStore) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 	err := s.pool.QueryRow(ctx,
 		`SELECT device_code_hash, user_code, client_id, sub_type, scopes, status,
 		        tenant_id, COALESCE(user_id, 0), COALESCE(mailbox_id, 0), COALESCE(account_profile_id, 0),
+		        device_id, last_polled_at, is_super_admin, domain_scope, allowed_domain_ids,
 		        expires_at, interval_seconds, created_at
 		 FROM identity.oauth_device_codes
 		 WHERE user_code = $1`,
@@ -933,6 +943,7 @@ func (s *PGStore) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 	).Scan(
 		&out.DeviceCodeHash, &out.UserCode, &out.ClientID, &out.SubType, &out.Scopes, &out.Status,
 		&out.TenantID, &out.UserID, &out.MailboxID, &out.AccountProfileID,
+		&out.DeviceID, &out.LastPolledAt, &out.IsSuperAdmin, &out.DomainScope, &out.AllowedDomainIDs,
 		&out.ExpiresAt, &out.IntervalSeconds, &out.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -944,7 +955,7 @@ func (s *PGStore) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 	return &out, nil
 }
 
-// UpdateDeviceCode updates the status and subject fields of a device code record.
+// UpdateDeviceCode updates the status, device binding, poll timestamp, and subject fields of a device code record.
 func (s *PGStore) UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) error {
 	if s == nil || s.pool == nil {
 		return errors.New("oauth: nil pgx pool")
@@ -960,7 +971,12 @@ func (s *PGStore) UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 		     user_id = NULLIF($5, 0),
 		     mailbox_id = NULLIF($6, 0),
 		     account_profile_id = NULLIF($7, 0),
-		     interval_seconds = $8
+		     device_id = $8,
+		     last_polled_at = $9,
+		     is_super_admin = $10,
+		     domain_scope = $11,
+		     allowed_domain_ids = $12,
+		     interval_seconds = $13
 		 WHERE device_code_hash = $1`,
 		rec.DeviceCodeHash,
 		rec.Status,
@@ -969,6 +985,11 @@ func (s *PGStore) UpdateDeviceCode(ctx context.Context, rec *DeviceCodeRecord) e
 		rec.UserID,
 		rec.MailboxID,
 		rec.AccountProfileID,
+		strings.TrimSpace(rec.DeviceID),
+		rec.LastPolledAt,
+		rec.IsSuperAdmin,
+		rec.DomainScope,
+		nonNilInt64s(rec.AllowedDomainIDs),
 		rec.IntervalSeconds,
 	)
 	if err != nil {
@@ -993,11 +1014,13 @@ func (s *PGStore) ConsumeDeviceCode(ctx context.Context, deviceCodeHash string) 
 		   AND status = 'authorized'
 		 RETURNING device_code_hash, user_code, client_id, sub_type, scopes, status,
 		           tenant_id, COALESCE(user_id, 0), COALESCE(mailbox_id, 0), COALESCE(account_profile_id, 0),
+		           device_id, last_polled_at, is_super_admin, domain_scope, allowed_domain_ids,
 		           expires_at, interval_seconds, created_at`,
 		deviceCodeHash,
 	).Scan(
 		&out.DeviceCodeHash, &out.UserCode, &out.ClientID, &out.SubType, &out.Scopes, &out.Status,
 		&out.TenantID, &out.UserID, &out.MailboxID, &out.AccountProfileID,
+		&out.DeviceID, &out.LastPolledAt, &out.IsSuperAdmin, &out.DomainScope, &out.AllowedDomainIDs,
 		&out.ExpiresAt, &out.IntervalSeconds, &out.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1077,6 +1100,69 @@ func (s *PGStore) RevokeTokensByDevice(ctx context.Context, tenantID int64, devi
 		return nil
 	})
 	return revoked, err
+}
+
+// RevokeTokensByDeviceForSubject revokes active OAuth tokens and refresh
+// families bound to deviceID belonging strictly to the identified subject.
+func (s *PGStore) RevokeTokensByDeviceForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, deviceID string, revokedAt time.Time) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, errors.New("oauth: nil pgx pool")
+	}
+	if tenantID <= 0 || strings.TrimSpace(deviceID) == "" {
+		return 0, ErrInvalidInput
+	}
+	normSubType, err := normalizeSubType(subType)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateSubjectIdentity(normSubType, userID, mailboxID, accountProfileID); err != nil {
+		return 0, err
+	}
+	var revoked int64
+	err = s.withTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`WITH target_families AS (
+				SELECT DISTINCT family_id
+				FROM identity.oauth_tokens
+				WHERE tenant_id = $1
+				  AND sub_type = $2
+				  AND device_id = $3
+				  AND family_id IS NOT NULL
+				  AND family_id <> ''
+				  AND (($4::bigint <> 0 AND user_id = $4)
+				    OR ($5::bigint <> 0 AND mailbox_id = $5)
+				    OR ($6::bigint <> 0 AND account_profile_id = $6))
+			)
+			UPDATE identity.oauth_tokens
+			SET revoked_at = COALESCE(revoked_at, $7)
+			WHERE tenant_id = $1
+			  AND sub_type = $2
+			  AND revoked_at IS NULL
+			  AND (($4::bigint <> 0 AND user_id = $4)
+			    OR ($5::bigint <> 0 AND mailbox_id = $5)
+			    OR ($6::bigint <> 0 AND account_profile_id = $6))
+			  AND (device_id = $3 OR family_id IN (SELECT family_id FROM target_families))`,
+			tenantID, normSubType, strings.TrimSpace(deviceID), userID, mailboxID, accountProfileID, revokedAt,
+		)
+		if err != nil {
+			return err
+		}
+		revoked = tag.RowsAffected()
+		notifyPayload := `{"reason":"device"}`
+		if normSubType == SubTypeMailbox && mailboxID > 0 {
+			notifyPayload = `{"reason":"device","mailbox_id":` + strconv.FormatInt(mailboxID, 10) + `}`
+		}
+		_, _ = tx.Exec(ctx, `SELECT pg_notify('urmail_oauth_revoked', $1)`, notifyPayload)
+		return nil
+	})
+	return revoked, err
+}
+
+func nonNilInt64s(in []int64) []int64 {
+	if in == nil {
+		return []int64{}
+	}
+	return in
 }
 
 // RevokeTokensByMailbox revokes all active OAuth tokens and refresh families for mailboxID.

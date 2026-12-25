@@ -456,7 +456,7 @@ func (s *PGClientDeviceStore) DeleteDevice(ctx context.Context, profileID int64,
 		return err
 	}
 	if s.oauth != nil {
-		_, _ = s.oauth.RevokeDeviceTokens(ctx, tenantID, deviceID)
+		_, _ = s.oauth.RevokeDeviceTokensForSubject(ctx, tenantID, oauth.SubTypeMailbox, 0, mailboxID, profileID, deviceID)
 	}
 	if s.logger != nil {
 		s.logger.Info("client device revoked",

@@ -530,7 +530,9 @@ func New(opts Options) *gin.Engine {
 	protocolAuth := mailboxNative.ProtocolAuth()
 	if platformQueries != nil && protocolEnabled(opts.CardDAVEnabled) {
 		carddavServer := &carddav.Handler{Service: appcollab.Service{Q: platformQueries}, Sessions: nativeStore, Prefix: "/api/v1/carddav"}
-		engine.Any("/.well-known/carddav", gin.WrapH(carddavServer))
+		for _, m := range []string{"GET", "HEAD", "OPTIONS", "PROPFIND", "REPORT"} {
+			engine.Handle(m, "/.well-known/carddav", gin.WrapH(carddavServer))
+		}
 		v1Any := func(method, path string) {
 			engine.Handle(method, path, protocolAuth, reconcileDAV, gin.WrapH(carddavServer))
 		}
@@ -1243,17 +1245,18 @@ func New(opts Options) *gin.Engine {
 			protected.DELETE("/mail/queue/:queue_id", middleware.RequirePermission(rbac.PermDeliveryManage), deliveryHandler.DeleteQueueEntry)
 			protected.GET("/notifications", middleware.RequirePermission(rbac.PermNotificationsRead, rbac.PermNotificationsManage), notificationHandler.List)
 
-			// ACME, TLS certificates & Caddy custom sites (RBAC system:read / system:manage)
-			protected.GET("/system/acme-settings", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.GetACMESettings)
-			protected.PUT("/system/acme-settings", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UpdateACMESettings)
-			protected.GET("/system/certificates", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.ListCertificates)
-			protected.DELETE("/system/certificates/:id", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.DeleteCertificate)
-			protected.GET("/system/caddy-sites", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.List)
-			protected.GET("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.Get)
-			protected.POST("/system/caddy-sites", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Create)
-			protected.PUT("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Update)
-			protected.PATCH("/system/caddy-sites/:id/toggle", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Toggle)
-			protected.DELETE("/system/caddy-sites/:id", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Delete)
+			// ACME, TLS certificates & Caddy custom sites (RBAC system:read / system:manage;
+			// host-global controls require an active admin profile and all-domain scope).
+			protected.GET("/system/acme-settings", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.GetACMESettings)
+			protected.PUT("/system/acme-settings", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UpdateACMESettings)
+			protected.GET("/system/certificates", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), systemCertHandler.ListCertificates)
+			protected.DELETE("/system/certificates/:id", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.DeleteCertificate)
+			protected.GET("/system/caddy-sites", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.List)
+			protected.GET("/system/caddy-sites/:id", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.Get)
+			protected.POST("/system/caddy-sites", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Create)
+			protected.PUT("/system/caddy-sites/:id", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Update)
+			protected.PATCH("/system/caddy-sites/:id/toggle", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Toggle)
+			protected.DELETE("/system/caddy-sites/:id", middleware.RequireAdminProfile(), handlers.RequireAllDomainsScope(), middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.Delete)
 
 			protected.GET("/support/announcements", supportHandler.Announcements)
 			handlers.RegisterDNSAuthorityRoutes(protected, &handlers.DNSAuthorityHandler{App: opts.AppPool, Agent: opts.DNSAuthorityAgent, Reconcile: opts.Reconcile})

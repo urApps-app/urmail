@@ -320,6 +320,10 @@ func setupClientBFFRouter(t *testing.T) (*gin.Engine, *conformanceSyncBackend, *
 					SubType:          principal.SubTypeMailbox,
 					AccountProfileID: pid,
 					AuthType:         principal.AuthTypeOAuth,
+					Scopes: []string{
+						"mail:read", "mail:write", "mail:delete",
+						"workspace:read", "workspace:write",
+					},
 				}
 				c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
 			}

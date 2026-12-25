@@ -1,4 +1,5 @@
 import { useDeclarativeWidgets } from "@/features/declarative-apps/use-declarative-widgets";
+import { shouldRetryQueryError } from "@/lib/query-client";
 import { useProviderWidgets } from "./provider-widgets";
 import {
   useEffect,
@@ -492,7 +493,7 @@ export function WorkspaceHomeWidgets({
         "/api/v1/mailbox/preferences/appearance",
       ),
     staleTime: 30_000,
-    retry: 1,
+    retry: shouldRetryQueryError,
   });
 
   const providerWidgets = useProviderWidgets(mailboxScope);

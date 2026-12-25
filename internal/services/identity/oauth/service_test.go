@@ -322,6 +322,38 @@ func (f *fakeStore) RevokeTokensByDevice(_ context.Context, tenantID int64, devi
 	return count, nil
 }
 
+func (f *fakeStore) RevokeTokensByDeviceForSubject(_ context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, deviceID string, revokedAt time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	matchesSubject := func(rec *TokenRecord) bool {
+		if rec.TenantID != tenantID || rec.SubType != subType {
+			return false
+		}
+		return (userID != 0 && rec.UserID == userID) ||
+			(mailboxID != 0 && rec.MailboxID == mailboxID) ||
+			(accountProfileID != 0 && rec.AccountProfileID == accountProfileID)
+	}
+	families := make(map[string]struct{})
+	for _, rec := range f.tokensByID {
+		if matchesSubject(rec) && rec.DeviceID == deviceID && rec.FamilyID != "" {
+			families[rec.FamilyID] = struct{}{}
+		}
+	}
+	t := revokedAt
+	var count int64
+	for _, rec := range f.tokensByID {
+		if !matchesSubject(rec) || rec.RevokedAt != nil {
+			continue
+		}
+		_, inFamily := families[rec.FamilyID]
+		if rec.DeviceID == deviceID || inFamily {
+			rec.RevokedAt = &t
+			count++
+		}
+	}
+	return count, nil
+}
+
 func s256Challenge(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
@@ -1173,5 +1205,156 @@ func TestRFC8252LoopbackAndReverseDomainRedirectURI(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("ExchangeAuthorizationCode %q: %v", uri, err)
 		}
+	}
+}
+
+func TestRevokeDeviceTokensForSubjectIsolatesMailboxesWithSameDeviceID(t *testing.T) {
+	st := newFakeStore()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	svc, err := NewService(st, "oauth-pepper", WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	verifier := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	challenge := s256Challenge(verifier)
+
+	issue := func(mbID, profID int64) *TokenPair {
+		t.Helper()
+		authRes, err := svc.Authorize(context.Background(), AuthorizeRequest{
+			ClientID:            OfficialPublicClientID,
+			TenantID:            1,
+			SubType:             SubTypeMailbox,
+			MailboxID:           mbID,
+			AccountProfileID:    profID,
+			DeviceID:            "shared-device-id",
+			RedirectURI:         "http://127.0.0.1:53121/callback",
+			Scopes:              []string{"mail:read", "offline_access"},
+			CodeChallenge:       challenge,
+			CodeChallengeMethod: CodeChallengeMethodS256,
+		})
+		if err != nil {
+			t.Fatalf("Authorize mailbox %d: %v", mbID, err)
+		}
+		pair, err := svc.ExchangeAuthorizationCode(context.Background(), AuthorizationCodeTokenRequest{
+			ClientID:     OfficialPublicClientID,
+			Code:         authRes.Code,
+			RedirectURI:  "http://127.0.0.1:53121/callback",
+			CodeVerifier: verifier,
+		})
+		if err != nil {
+			t.Fatalf("Exchange mailbox %d: %v", mbID, err)
+		}
+		if pair.Scope != "mail:read offline_access" {
+			t.Fatalf("TokenPair.Scope = %q, want %q", pair.Scope, "mail:read offline_access")
+		}
+		return pair
+	}
+
+	pairA := issue(101, 201)
+	pairB := issue(102, 202)
+
+	revoked, err := svc.RevokeDeviceTokensForSubject(context.Background(), 1, SubTypeMailbox, 0, 101, 201, "shared-device-id")
+	if err != nil {
+		t.Fatalf("RevokeDeviceTokensForSubject: %v", err)
+	}
+	if revoked != 1 {
+		t.Fatalf("revoked = %d, want 1", revoked)
+	}
+	if _, err := svc.VerifyAccessToken(context.Background(), pairA.AccessToken); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("mailbox A token expected ErrTokenRevoked, got %v", err)
+	}
+	if _, err := svc.VerifyAccessToken(context.Background(), pairB.AccessToken); err != nil {
+		t.Fatalf("mailbox B token should remain valid, got %v", err)
+	}
+}
+
+func TestRevokeTokenForClientEnforcesAuthAndOwnership(t *testing.T) {
+	st := newFakeStore()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	svc, err := NewService(st, "oauth-pepper", WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	tid := int64(1)
+	clientA, err := svc.RegisterInternalClient(context.Background(), DynamicClientRegistrationRequest{
+		TenantID:                &tid,
+		ClientName:              "client-a",
+		GrantTypes:              []string{GrantClientCredentials},
+		Scopes:                  []string{"mail:read"},
+		TokenEndpointAuthMethod: TokenAuthMethodClientSecretBasic,
+	})
+	if err != nil {
+		t.Fatalf("RegisterInternalClient A: %v", err)
+	}
+	clientB, err := svc.RegisterInternalClient(context.Background(), DynamicClientRegistrationRequest{
+		TenantID:                &tid,
+		ClientName:              "client-b",
+		GrantTypes:              []string{GrantClientCredentials},
+		Scopes:                  []string{"mail:read"},
+		TokenEndpointAuthMethod: TokenAuthMethodClientSecretBasic,
+	})
+	if err != nil {
+		t.Fatalf("RegisterInternalClient B: %v", err)
+	}
+	tokA, err := svc.ClientCredentials(context.Background(), ClientCredentialsRequest{
+		ClientID:     clientA.Client.ClientID,
+		ClientSecret: clientA.ClientSecret,
+		TenantID:     tid,
+		Scopes:       []string{"mail:read"},
+	})
+	if err != nil {
+		t.Fatalf("ClientCredentials A: %v", err)
+	}
+
+	// Unauthenticated revocation of confidential client's token must fail.
+	if err := svc.RevokeTokenForClient(context.Background(), "", "", tokA.AccessToken); !errors.Is(err, ErrInvalidClient) {
+		t.Fatalf("unauthenticated revoke err = %v, want ErrInvalidClient", err)
+	}
+	// Wrong secret must fail.
+	if err := svc.RevokeTokenForClient(context.Background(), clientA.Client.ClientID, "wrong-secret", tokA.AccessToken); !errors.Is(err, ErrInvalidClient) {
+		t.Fatalf("wrong secret revoke err = %v, want ErrInvalidClient", err)
+	}
+	// Client B cannot revoke client A's token.
+	if err := svc.RevokeTokenForClient(context.Background(), clientB.Client.ClientID, clientB.ClientSecret, tokA.AccessToken); !errors.Is(err, ErrInvalidClient) {
+		t.Fatalf("cross-client revoke err = %v, want ErrInvalidClient", err)
+	}
+	// Token must still be valid.
+	if _, err := svc.VerifyAccessToken(context.Background(), tokA.AccessToken); err != nil {
+		t.Fatalf("token A should remain valid after rejected revocations: %v", err)
+	}
+	// Client A with valid credentials can revoke its own token.
+	if err := svc.RevokeTokenForClient(context.Background(), clientA.Client.ClientID, clientA.ClientSecret, tokA.AccessToken); err != nil {
+		t.Fatalf("own client revoke err = %v, want nil", err)
+	}
+	if _, err := svc.VerifyAccessToken(context.Background(), tokA.AccessToken); !errors.Is(err, ErrTokenRevoked) {
+		t.Fatalf("token A expected ErrTokenRevoked, got %v", err)
+	}
+	// Unknown token with valid client auth succeeds per RFC 7009 §2.2.
+	if err := svc.RevokeTokenForClient(context.Background(), clientA.Client.ClientID, clientA.ClientSecret, "uro_at_does_not_exist"); err != nil {
+		t.Fatalf("unknown token revoke err = %v, want nil", err)
+	}
+
+	// Unauthenticated revocation must fail closed if client lookup fails (e.g. client deleted/store error).
+	tokB, err := svc.ClientCredentials(context.Background(), ClientCredentialsRequest{
+		ClientID:     clientB.Client.ClientID,
+		ClientSecret: clientB.ClientSecret,
+		TenantID:     tid,
+		Scopes:       []string{"mail:read"},
+	})
+	if err != nil {
+		t.Fatalf("ClientCredentials B: %v", err)
+	}
+	st.mu.Lock()
+	delete(st.clients, clientB.Client.ClientID)
+	st.mu.Unlock()
+	if err := svc.RevokeTokenForClient(context.Background(), "", "", tokB.AccessToken); !errors.Is(err, ErrInvalidClient) {
+		t.Fatalf("unauthenticated revoke when owner client lookup fails = %v, want ErrInvalidClient", err)
+	}
+	st.mu.Lock()
+	tokRec := st.byAccess[hashValue(tokB.AccessToken, "oauth-pepper")]
+	revoked := tokRec != nil && tokRec.RevokedAt != nil
+	st.mu.Unlock()
+	if revoked {
+		t.Fatal("token B was revoked despite failed owner client lookup")
 	}
 }

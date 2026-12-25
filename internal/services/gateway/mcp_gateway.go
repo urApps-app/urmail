@@ -161,17 +161,10 @@ func (s *Service) resolveMCPBaseURL(c *gin.Context) string {
 		return base
 	}
 	scheme := "http"
-	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+	if c.Request.TLS != nil || strings.EqualFold(firstCommaToken(c.GetHeader("X-Forwarded-Proto")), "https") {
 		scheme = "https"
 	}
-	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
-	if host == "" {
-		host = strings.TrimSpace(c.Request.Host)
-	}
-	if host == "" {
-		host = "localhost"
-	}
-	return scheme + "://" + host
+	return scheme + "://" + sanitizeRequestHost(c)
 }
 
 func (s *Service) writeMCPUnauthorized(c *gin.Context, code, detail string) {

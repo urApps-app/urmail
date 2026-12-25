@@ -183,6 +183,19 @@ func TestOAuthDiscoveryMetadata(t *testing.T) {
 	if asMeta["issuer"] != "https://mail.example.com" || asMeta["device_authorization_endpoint"] != "https://mail.example.com/api/open/v1/oauth/device/code" {
 		t.Fatalf("unexpected RFC 8414 metadata: %+v", asMeta)
 	}
+	if _, hasReg := asMeta["registration_endpoint"]; hasReg {
+		t.Fatalf("registration_endpoint should be omitted when DCR is not enabled: %+v", asMeta)
+	}
+	h.SetDynamicRegistrationChecker(func(context.Context) bool { return true })
+	recASOn := httptest.NewRecorder()
+	r.ServeHTTP(recASOn, reqAS)
+	var asMetaOn map[string]any
+	if err := json.Unmarshal(recASOn.Body.Bytes(), &asMetaOn); err != nil {
+		t.Fatalf("unmarshal RFC 8414 (DCR on): %v", err)
+	}
+	if asMetaOn["registration_endpoint"] != "https://mail.example.com/api/open/v1/oauth/register" {
+		t.Fatalf("registration_endpoint missing when DCR enabled: %+v", asMetaOn)
+	}
 
 	// RFC 9728 (root)
 	reqPR := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/oauth-protected-resource", nil)

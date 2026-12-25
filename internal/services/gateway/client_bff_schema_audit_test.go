@@ -128,6 +128,10 @@ func TestClientBFFDeltaEmptyMailDeltaNever500(t *testing.T) {
 			AccountProfileID: 7,
 			SubType:          principal.SubTypeMailbox,
 			AuthType:         principal.AuthTypeOAuth,
+			Scopes: []string{
+				"mail:read", "calendar:read", "contacts:read",
+				"tasks:read", "notes:read", "workspace:read", "directory:read",
+			},
 		}
 		c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
 		c.Next()

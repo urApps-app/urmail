@@ -160,6 +160,15 @@ func New(opts Options) (*Service, error) {
 		mcpSrc = openAPI.Plugins
 	}
 
+	var dcrChecker func(ctx context.Context) bool
+	if openAPI != nil && openAPI.OAuth != nil {
+		oauthSvc := openAPI.OAuth
+		dcrChecker = func(ctx context.Context) bool {
+			st, err := oauthSvc.GetSettings(ctx)
+			return err == nil && st.DynamicRegistrationEnabled
+		}
+	}
+
 	oauthBrowser := opts.OAuthBrowser
 	if oauthBrowser == nil {
 		var resolver func(ctx context.Context, r *http.Request) (*principal.Principal, error)
@@ -171,13 +180,19 @@ func New(opts Options) (*Service, error) {
 			}
 		}
 		oauthBrowser = NewOAuthBrowserHandler(OAuthBrowserOptions{
-			Issuer:          opts.MCPResourceBaseURL,
-			DeviceStore:     deviceStore,
-			SessionResolver: resolver,
-			MCPServerSource: mcpSrc,
+			Issuer:                     opts.MCPResourceBaseURL,
+			DeviceStore:                deviceStore,
+			SessionResolver:            resolver,
+			MCPServerSource:            mcpSrc,
+			DynamicRegistrationEnabled: dcrChecker,
 		})
-	} else if oauthBrowser.mcpServerSource == nil && mcpSrc != nil {
-		oauthBrowser.SetMCPServerSource(mcpSrc)
+	} else {
+		if oauthBrowser.mcpServerSource == nil && mcpSrc != nil {
+			oauthBrowser.SetMCPServerSource(mcpSrc)
+		}
+		if oauthBrowser.dynamicRegistrationEnabled == nil && dcrChecker != nil {
+			oauthBrowser.SetDynamicRegistrationChecker(dcrChecker)
+		}
 	}
 
 	clientBFF := opts.ClientBFF
@@ -469,6 +484,11 @@ func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 		clientV1.Use(func(c *gin.Context) {
 			if _, ok := principal.FromContext(c.Request.Context()); !ok && s.openAPI != nil {
 				if p, ok := s.tryResolvePrincipal(c); ok {
+					if !isAllowedClientBFFPrincipalType(p) {
+						problem.Write(c, problem.Forbidden("UNSUPPORTED_AUTH_TYPE", "Forbidden", "client API requires a mailbox OAuth token or interactive mailbox session"))
+						c.Abort()
+						return
+					}
 					c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
 				}
 			}

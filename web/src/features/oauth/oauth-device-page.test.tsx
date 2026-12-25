@@ -13,13 +13,20 @@ import {
 } from "@/features/mailbox/mailbox-api";
 import { OAuthDevicePage } from "./oauth-device-page";
 
+const mockAuthState: {
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  user: { email: string } | null;
+  mailbox: { address: string } | null;
+} = {
+  isAuthenticated: false,
+  isLoading: false,
+  user: null,
+  mailbox: null,
+};
+
 vi.mock("@/app/auth-context", () => ({
-  useAuth: () => ({
-    isAuthenticated: false,
-    isLoading: false,
-    user: null,
-    mailbox: null,
-  }),
+  useAuth: () => mockAuthState,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -38,6 +45,10 @@ function LoginEcho() {
 describe("OAuthDevicePage", () => {
   beforeEach(() => {
     clearMailboxSession({ silent: true });
+    mockAuthState.isAuthenticated = false;
+    mockAuthState.isLoading = false;
+    mockAuthState.user = null;
+    mockAuthState.mailbox = null;
     vi.restoreAllMocks();
   });
 
@@ -82,7 +93,10 @@ describe("OAuthDevicePage", () => {
           { status: 200 },
         );
       }
-      if (url === "/api/open/v1/oauth/device/approve" && init?.method === "POST") {
+      if (
+        url === "/api/open/v1/oauth/device/approve" &&
+        init?.method === "POST"
+      ) {
         return new Response(
           JSON.stringify({ status: "approved", user_code: "ABCD-EFGH" }),
           { status: 200 },
@@ -129,10 +143,14 @@ describe("OAuthDevicePage", () => {
       expires_at: "2099-01-01T00:00:00Z",
     });
 
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ status: "denied", user_code: "WXYZ-1234" }), {
-        status: 200,
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ status: "denied", user_code: "WXYZ-1234" }),
+          {
+            status: 200,
+          },
+        ),
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -151,6 +169,70 @@ describe("OAuthDevicePage", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("device-denied-banner")).toBeTruthy();
+    });
+  });
+
+  it("sends a single-encoded JSON object body when approving with a console admin session", async () => {
+    mockAuthState.isAuthenticated = true;
+    mockAuthState.user = { email: "admin@example.test" };
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/open/v1/oauth/device/lookup")) {
+        return new Response(
+          JSON.stringify({
+            user_code: "ADM1-2345",
+            client_id: "admin-cli",
+            client_name: "Admin CLI",
+            sub_type: "admin",
+            scopes: ["domains:read"],
+            status: "pending",
+            expires_at: "2099-01-01T00:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (
+        url === "/api/open/v1/oauth/device/approve" &&
+        init?.method === "POST"
+      ) {
+        return new Response(
+          JSON.stringify({ status: "approved", user_code: "ADM1-2345" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/oauth/device?user_code=ADM1-2345"]}>
+        <Routes>
+          <Route path="/oauth/device" element={<OAuthDevicePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("device-lookup-summary")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "批准授权" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("device-approved-banner")).toBeTruthy();
+    });
+
+    const approveCall = fetchMock.mock.calls.find(
+      ([u]) => u === "/api/open/v1/oauth/device/approve",
+    );
+    expect(approveCall).toBeTruthy();
+    const parsedBody: unknown = JSON.parse(approveCall![1]!.body as string);
+    // Regression guard: body must be a JSON object, never a double-stringified JSON string.
+    expect(typeof parsedBody).toBe("object");
+    expect(parsedBody).toEqual({
+      user_code: "ADM1-2345",
+      approved: true,
+      deny: false,
     });
   });
 });

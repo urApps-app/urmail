@@ -147,6 +147,16 @@ type aliasSenderLoginsStore interface {
 	UpdateAliasSenderLogins(context.Context, store.UpdateAliasSenderLoginsParams) (store.MailboxAliases, error)
 }
 
+func filterMailboxesInDomainScope(c *gin.Context, mailboxes []store.ListMailboxesByTenantRow) []store.ListMailboxesByTenantRow {
+	out := make([]store.ListMailboxesByTenantRow, 0, len(mailboxes))
+	for _, m := range mailboxes {
+		if domainAllowed(c, m.DomainID) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func validateTenantSenderLogins(kind string, raw []string, mailboxes []store.ListMailboxesByTenantRow) ([]string, bool) {
 	if len(raw) > 50 || (kind == "catchall" && len(raw) > 0) {
 		return nil, false
@@ -320,7 +330,7 @@ func (h *AliasHandler) Create(c *gin.Context) {
 	var validatedLogins []string
 	if req.SenderLogins != nil {
 		var okLogins bool
-		validatedLogins, okLogins = validateTenantSenderLogins(kind, *req.SenderLogins, existingMailboxes)
+		validatedLogins, okLogins = validateTenantSenderLogins(kind, *req.SenderLogins, filterMailboxesInDomainScope(c, existingMailboxes))
 		if !okLogins {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
 			return
@@ -528,7 +538,7 @@ func (h *AliasHandler) Update(c *gin.Context) {
 	var validatedLogins []string
 	if in.SenderLogins != nil {
 		var okLogins bool
-		validatedLogins, okLogins = validateTenantSenderLogins(kind, *in.SenderLogins, mailboxes)
+		validatedLogins, okLogins = validateTenantSenderLogins(kind, *in.SenderLogins, filterMailboxesInDomainScope(c, mailboxes))
 		if !okLogins {
 			c.JSON(400, gin.H{"error": gin.H{"code": "INVALID_SENDER_LOGIN"}})
 			return

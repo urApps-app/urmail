@@ -15,7 +15,7 @@ func (r *pgPluginOpsReader) readOpsDelivery(ctx context.Context, status map[stri
 	var raw []byte
 	err := r.pool.QueryRow(ctx, `
  WITH events AS (
-  SELECT id, instance, queue_id, lifecycle_id, recipient, recipient_domain, dsn, status, occurred_at,
+  SELECT id, instance, queue_id, lifecycle_id, sender, relay, recipient, recipient_domain, dsn, status, occurred_at,
     CASE WHEN lifecycle_id IN ('legacy','') THEN
      COUNT(*) FILTER (WHERE status='removed') OVER
      (PARTITION BY instance, queue_id, lifecycle_id ORDER BY occurred_at,id)
@@ -24,20 +24,34 @@ func (r *pgPluginOpsReader) readOpsDelivery(ctx context.Context, status map[stri
   WHERE occurred_at >= now()-interval '24 hours' AND status IN ('sent','deferred','expired','bounced','removed')
  ), outcomes AS (
   SELECT DISTINCT ON (instance, queue_id, lifecycle_id, generation, recipient)
-   status, recipient_domain, dsn, occurred_at, id
+   status, sender, relay, recipient_domain, dsn, occurred_at, id
   FROM events
   WHERE NULLIF(btrim(recipient),'') IS NOT NULL AND status<>'removed'
   ORDER BY instance, queue_id, lifecycle_id, generation, recipient, occurred_at DESC, id DESC
+ ), filtered_outcomes AS (
+  SELECT status, recipient_domain, dsn, occurred_at, id
+  FROM outcomes
+  WHERE NOT (
+    status = 'sent'
+    AND NULLIF(btrim(sender), '') IS NULL
+    AND (
+      COALESCE(relay, '') ILIKE '%dovecot%'
+      OR COALESCE(relay, '') ILIKE '%lmtp%'
+      OR COALESCE(relay, '') LIKE '%[127.0.0.1]:10025%'
+      OR COALESCE(relay, '') LIKE '%[::1]:10025%'
+      OR lower(COALESCE(relay, '')) = 'local'
+    )
+  )
  ), failures AS (
   SELECT status, COALESCE(recipient_domain,'') AS recipient_domain, COALESCE(dsn,'') AS dsn, occurred_at
-  FROM outcomes WHERE status<>'sent' ORDER BY occurred_at DESC,id DESC LIMIT 5
+  FROM filtered_outcomes WHERE status<>'sent' ORDER BY occurred_at DESC,id DESC LIMIT 5
  )
  SELECT COUNT(*) FILTER(WHERE status='sent'), COUNT(*) FILTER(WHERE status IN ('bounced','expired')),
   COUNT(*) FILTER(WHERE status='deferred'),
   (SELECT COUNT(*) FROM events WHERE status<>'removed' AND NULLIF(btrim(recipient),'') IS NULL),
   (SELECT COUNT(*) FROM events WHERE status='deferred' AND NULLIF(btrim(recipient),'') IS NOT NULL),
   COALESCE((SELECT json_agg(failures) FROM failures),'[]'::json)
- FROM outcomes`).Scan(&sent, &failed, &waiting, &unassigned, &attempts, &raw)
+ FROM filtered_outcomes`).Scan(&sent, &failed, &waiting, &unassigned, &attempts, &raw)
 	var details []map[string]any
 	if err != nil || json.Unmarshal(raw, &details) != nil {
 		return false

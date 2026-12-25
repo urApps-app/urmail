@@ -122,14 +122,20 @@ func HashSessionToken(raw string) string {
 }
 
 // Resolve implements the OpenAPIDeps.SessionResolver signature. It inspects
-// admin cookies, mailbox cookies, or Authorization Bearer tokens and returns a
-// populated Principal without calling urmaild over HTTP.
+// Authorization Bearer tokens first (when an Authorization header is present,
+// cookies are NEVER inspected so a bad Bearer header cannot silently fall back
+// to a cookie session without CSRF checks), and otherwise inspects admin or
+// mailbox session cookies.
 func (r *LocalSessionResolver) Resolve(ctx context.Context, req *http.Request) (*principal.Principal, error) {
 	if r == nil || r.lookup == nil {
 		return nil, ErrSessionNotFound
 	}
 	if req == nil {
 		return nil, ErrMissingSessionCredentials
+	}
+
+	if strings.TrimSpace(req.Header.Get("Authorization")) != "" {
+		return r.ResolveBearer(ctx, req)
 	}
 
 	if adminToken := extractCookieToken(req, CookieAdminSIDHost, CookieAdminSID); adminToken != "" {
@@ -140,19 +146,31 @@ func (r *LocalSessionResolver) Resolve(ctx context.Context, req *http.Request) (
 		return r.resolveMailbox(ctx, req, HashSessionToken(mailToken))
 	}
 
-	if bearer := extractBearerToken(req); bearer != "" {
-		hash := HashSessionToken(bearer)
-		p, err := r.resolveAdmin(ctx, req, hash)
-		if err == nil {
-			return p, nil
-		}
-		if !errors.Is(err, ErrSessionNotFound) {
-			return nil, err
-		}
-		return r.resolveMailbox(ctx, req, hash)
-	}
-
 	return nil, ErrMissingSessionCredentials
+}
+
+// ResolveBearer resolves ONLY an Authorization: Bearer session token and never
+// inspects cookies.
+func (r *LocalSessionResolver) ResolveBearer(ctx context.Context, req *http.Request) (*principal.Principal, error) {
+	if r == nil || r.lookup == nil {
+		return nil, ErrSessionNotFound
+	}
+	if req == nil {
+		return nil, ErrMissingSessionCredentials
+	}
+	bearer := extractBearerToken(req)
+	if bearer == "" {
+		return nil, ErrMissingSessionCredentials
+	}
+	hash := HashSessionToken(bearer)
+	p, err := r.resolveAdmin(ctx, req, hash)
+	if err == nil {
+		return p, nil
+	}
+	if !errors.Is(err, ErrSessionNotFound) {
+		return nil, err
+	}
+	return r.resolveMailbox(ctx, req, hash)
 }
 
 // ResolveMailboxCookie resolves ONLY a mailbox session cookie

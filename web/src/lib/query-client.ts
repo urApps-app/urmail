@@ -1,12 +1,32 @@
 import { QueryClient } from "@tanstack/react-query";
-import { clearApiEtagCache } from "@/lib/api/client";
+import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { subscribeAuthSync } from "@/lib/auth-sync";
+
+export function shouldRetryQueryError(
+  failureCount: number,
+  error: unknown,
+): boolean {
+  if (failureCount >= 1) return false;
+  if (error instanceof ApiRequestError) {
+    return error.status < 400 || error.status >= 500;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    typeof (error as { status?: unknown }).status === "number"
+  ) {
+    const status = (error as { status: number }).status;
+    if (status >= 400 && status < 500) return false;
+  }
+  return true;
+}
 
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
-      retry: 1,
+      retry: shouldRetryQueryError,
       refetchOnWindowFocus: false,
     },
   },

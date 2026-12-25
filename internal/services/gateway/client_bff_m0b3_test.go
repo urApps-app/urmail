@@ -369,6 +369,7 @@ func newM0B3TestRouter(t *testing.T, scopes []string) (*gin.Engine, *fakeBatchWo
 			MailboxID:        501,
 			AccountProfileID: 123,
 			SubType:          principal.SubTypeMailbox,
+			AuthType:         principal.AuthTypeOAuth,
 			Scopes:           scopes,
 		})
 		c.Request = c.Request.WithContext(ctx)

@@ -192,6 +192,7 @@ type TokenPair struct {
 	AccessToken      string   `json:"access_token"`
 	RefreshToken     string   `json:"refresh_token,omitempty"`
 	ExpiresIn        int64    `json:"expires_in"`
+	Scope            string   `json:"scope,omitempty"`
 	Scopes           []string `json:"scopes"`
 	TenantID         int64    `json:"tenant_id"`
 	SubType          string   `json:"sub_type"`
@@ -1125,6 +1126,89 @@ func (s *Service) RevokeToken(ctx context.Context, rawToken string) error {
 	return s.store.RevokeTokenByHash(ctx, tokenHash, now)
 }
 
+// RevokeTokenForClient implements RFC 7009 §2.1 client authentication and
+// client-to-token ownership binding for POST /oauth/revoke.
+//   - If clientID is supplied, it must refer to an active client and pass
+//     verifyClientSecret (confidential clients must supply their secret).
+//   - If the token exists and belongs to a confidential client, caller
+//     authentication as that exact client is mandatory.
+//   - A client may never revoke a token issued to a different client.
+//   - Unknown or already-revoked tokens return nil (HTTP 200 OK per RFC 7009 §2.2)
+//     after any supplied client credentials are verified.
+func (s *Service) RevokeTokenForClient(ctx context.Context, clientID, clientSecret, rawToken string) error {
+	rawToken = strings.TrimSpace(rawToken)
+	if rawToken == "" {
+		return ErrInvalidInput
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID != "" {
+		caller, err := s.loadClientForRevocation(ctx, clientID)
+		if err != nil {
+			return err
+		}
+		if err := verifyClientSecret(caller, clientSecret, s.pepper); err != nil {
+			return err
+		}
+	}
+
+	now := s.now()
+	tokenHash := hashValue(rawToken, s.pepper)
+
+	var (
+		tok       *TokenRecord
+		isRefresh bool
+	)
+	if rt, err := s.store.GetTokenByRefreshHash(ctx, tokenHash); err == nil && rt != nil {
+		tok = rt
+		isRefresh = true
+	} else if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	} else if at, aErr := s.store.GetTokenByAccessHash(ctx, tokenHash); aErr == nil && at != nil {
+		tok = at
+	} else if aErr != nil && !errors.Is(aErr, ErrNotFound) {
+		return aErr
+	}
+	if tok == nil {
+		return nil
+	}
+
+	if clientID != "" {
+		if tok.ClientID != clientID {
+			return ErrInvalidClient
+		}
+	} else if tok.ClientID != "" {
+		owner, err := s.loadClientForRevocation(ctx, tok.ClientID)
+		if err != nil {
+			return err
+		}
+		if owner != nil && owner.ClientSecretHash != "" {
+			return ErrInvalidClient
+		}
+	}
+
+	if isRefresh && tok.FamilyID != "" {
+		return s.store.RevokeTokenFamily(ctx, tok.FamilyID, now)
+	}
+	return s.store.RevokeTokenByHash(ctx, tokenHash, now)
+}
+
+func (s *Service) loadClientForRevocation(ctx context.Context, clientID string) (*ClientRecord, error) {
+	client, err := s.store.GetClientByID(ctx, clientID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) && clientID == OfficialPublicClientID {
+			return OfficialPublicClientRecord(s.now()), nil
+		}
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrInvalidClient
+		}
+		return nil, err
+	}
+	if client.RevokedAt != nil {
+		return nil, ErrInvalidClient
+	}
+	return client, nil
+}
+
 func filterScopesByAllowedSet(scopes []string, allowed map[string]struct{}) []string {
 	if len(scopes) == 0 {
 		return nil
@@ -1245,6 +1329,7 @@ func (s *Service) issueTokenPair(ctx context.Context, params tokenIssueParams) (
 		AccessToken:      accessToken,
 		RefreshToken:     refreshToken,
 		ExpiresIn:        int64(s.policy.AccessTokenTTL.Seconds()),
+		Scope:            strings.Join(params.Scopes, " "),
 		Scopes:           append([]string(nil), params.Scopes...),
 		TenantID:         params.TenantID,
 		SubType:          subType,
@@ -2372,6 +2457,10 @@ type deviceTokenStore interface {
 	RevokeTokensByDevice(ctx context.Context, tenantID int64, deviceID string, revokedAt time.Time) (int64, error)
 }
 
+type subjectDeviceTokenStore interface {
+	RevokeTokensByDeviceForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, deviceID string, revokedAt time.Time) (int64, error)
+}
+
 // ListDeviceTokens returns active (non-revoked, non-expired) tokens bound to deviceID.
 func (s *Service) ListDeviceTokens(ctx context.Context, tenantID int64, deviceID string) ([]*TokenRecord, error) {
 	ds, ok := s.store.(deviceTokenStore)
@@ -2396,6 +2485,31 @@ func (s *Service) RevokeDeviceTokens(ctx context.Context, tenantID int64, device
 		return 0, ErrInvalidInput
 	}
 	return ds.RevokeTokensByDevice(ctx, tenantID, deviceID, s.now())
+}
+
+// RevokeDeviceTokensForSubject revokes active OAuth tokens and refresh families
+// bound to deviceID strictly for the identified subject (mailbox or admin)
+// within tenantID. Never falls back to tenant-wide revocation.
+func (s *Service) RevokeDeviceTokensForSubject(ctx context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, deviceID string) (int64, error) {
+	if tenantID <= 0 {
+		return 0, ErrInvalidInput
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return 0, ErrInvalidInput
+	}
+	normSubType, err := normalizeSubType(subType)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateSubjectIdentity(normSubType, userID, mailboxID, accountProfileID); err != nil {
+		return 0, err
+	}
+	ds, ok := s.store.(subjectDeviceTokenStore)
+	if !ok {
+		return 0, errors.New("oauth: subject-scoped device token revocation unsupported by store")
+	}
+	return ds.RevokeTokensByDeviceForSubject(ctx, tenantID, normSubType, userID, mailboxID, accountProfileID, deviceID, s.now())
 }
 
 type mailboxTokenStore interface {

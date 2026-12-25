@@ -64,6 +64,9 @@ func (h *SupportHandler) Diagnostics(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	role, _ := c.Get(middleware.ContextRole)
 	if role != "owner" && role != "admin" {
 		authError(c, 403, "FORBIDDEN")

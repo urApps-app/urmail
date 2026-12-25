@@ -97,7 +97,17 @@ func TestClientBFFDeltaV11MultiCollectionAndV10Compatibility(t *testing.T) {
 
 	r := gin.New()
 	rg := r.Group("/api/client/v1", func(c *gin.Context) {
-		p := principal.Principal{TenantID: 1, MailboxID: 42, AccountProfileID: 123, SubType: principal.SubTypeMailbox}
+		p := principal.Principal{
+			TenantID:         1,
+			MailboxID:        42,
+			AccountProfileID: 123,
+			SubType:          principal.SubTypeMailbox,
+			AuthType:         principal.AuthTypeOAuth,
+			Scopes: []string{
+				"mail:read", "calendar:read", "contacts:read",
+				"tasks:read", "notes:read", "workspace:read", "directory:read",
+			},
+		}
 		c.Request = c.Request.WithContext(principal.WithContext(c.Request.Context(), p))
 		c.Next()
 	})

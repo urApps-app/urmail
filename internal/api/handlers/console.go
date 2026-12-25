@@ -117,52 +117,70 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	// 3. Domain-scoped assets
+	// 3. Domain-scoped & RBAC-gated assets
 	var domainsTotal, domainsActive, domainsPending, domainsAttention int64
 	var mailboxesTotal, mailboxesActive, aliasesTotal int64
+	var allowedDomainFQDNs []string
+	canReadDomains := hasAnyPerm(c, rbac.PermDomainsRead, rbac.PermDomainsWrite)
+	canReadMailboxes := hasAnyPerm(c, rbac.PermMailboxesRead, rbac.PermMailboxesWrite)
+	canReadAliases := hasAnyPerm(c, rbac.PermAliasesRead, rbac.PermAliasesWrite)
+	canReadDelivery := hasAnyPerm(c, rbac.PermDeliveryRead, rbac.PermDeliveryManage)
+	hasPlatformScope := callerHasPlatformScope(c)
+
 	wfHealthByID := map[int64]string{}
 	if q != nil {
-		if wfRows, wfErr := q.ListDomainsWorkflowFields(c.Request.Context(), tenantID); wfErr == nil {
-			for _, wf := range wfRows {
-				wfHealthByID[wf.ID] = wf.DnsHealthStatus
+		if canReadDomains {
+			if wfRows, wfErr := q.ListDomainsWorkflowFields(c.Request.Context(), tenantID); wfErr == nil {
+				for _, wf := range wfRows {
+					wfHealthByID[wf.ID] = wf.DnsHealthStatus
+				}
 			}
 		}
-		if domains, err := q.ListDomainsByTenant(c.Request.Context(), tenantID); err == nil {
-			for _, d := range domains {
-				if !domainAllowed(c, d.ID) {
-					continue
-				}
-				domainsTotal++
-				if d.Status == "active" {
-					domainsActive++
-				}
-				if d.Status == "pending" || d.Status == "pending_dns" {
-					domainsPending++
-				}
-				if d.Status != "disabled" {
-					if hs := wfHealthByID[d.ID]; hs == "drifted" || hs == "warning" {
-						domainsAttention++
+		if canReadDomains || (!hasPlatformScope && canReadDelivery) {
+			if domains, err := q.ListDomainsByTenant(c.Request.Context(), tenantID); err == nil {
+				for _, d := range domains {
+					if !domainAllowed(c, d.ID) {
+						continue
+					}
+					allowedDomainFQDNs = append(allowedDomainFQDNs, strings.ToLower(d.Fqdn))
+					if canReadDomains {
+						domainsTotal++
+						if d.Status == "active" {
+							domainsActive++
+						}
+						if d.Status == "pending" || d.Status == "pending_dns" {
+							domainsPending++
+						}
+						if d.Status != "disabled" {
+							if hs := wfHealthByID[d.ID]; hs == "drifted" || hs == "warning" {
+								domainsAttention++
+							}
+						}
 					}
 				}
 			}
 		}
-		if mailboxes, err := q.ListMailboxesByTenant(c.Request.Context(), tenantID); err == nil {
-			for _, m := range mailboxes {
-				if !domainAllowed(c, m.DomainID) {
-					continue
-				}
-				mailboxesTotal++
-				if m.Status == "active" {
-					mailboxesActive++
+		if canReadMailboxes {
+			if mailboxes, err := q.ListMailboxesByTenant(c.Request.Context(), tenantID); err == nil {
+				for _, m := range mailboxes {
+					if !domainAllowed(c, m.DomainID) {
+						continue
+					}
+					mailboxesTotal++
+					if m.Status == "active" {
+						mailboxesActive++
+					}
 				}
 			}
 		}
-		if aliases, err := q.ListAliasesByTenant(c.Request.Context(), tenantID); err == nil {
-			for _, a := range aliases {
-				if !domainAllowed(c, a.DomainID) {
-					continue
+		if canReadAliases {
+			if aliases, err := q.ListAliasesByTenant(c.Request.Context(), tenantID); err == nil {
+				for _, a := range aliases {
+					if !domainAllowed(c, a.DomainID) {
+						continue
+					}
+					aliasesTotal++
 				}
-				aliasesTotal++
 			}
 		}
 	}
@@ -175,12 +193,12 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	// Storage usage
+	// Storage usage (tenant-wide query is restricted to platform-scope callers)
 	var storageUsed *int64
 	var storageAllocated int64
 	var storageMeasuredAt any
 	var storageError *string
-	if q != nil {
+	if q != nil && hasPlatformScope {
 		if row, err := q.GetTenantStorageUsage(c.Request.Context(), tenantID); err == nil {
 			storageAllocated = row.BytesAllocated
 			if row.Unlimited {
@@ -196,19 +214,36 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	// 4. Health metrics (RBAC gated)
+	// 4. Health metrics (RBAC & domain_scope gated)
 	healthPayload := gin.H{}
-	if hasAnyPerm(c, rbac.PermDeliveryRead, rbac.PermDeliveryManage) {
+	if canReadDelivery {
 		var acceptanceRate *float64
 		var terminalRecipients, acceptedRecipients int64
 		if q != nil {
 			now := time.Now().UTC()
 			start := now.Add(-24 * time.Hour)
-			if counts, err := q.TenantDeliveryOutcomeCounts(c.Request.Context(), store.TenantDeliveryOutcomeCountsParams{
-				TenantID:   pgtype.Int8{Int64: tenantID, Valid: true},
-				OccurredAt: timeutil.Micro(start),
-				WindowEnd:  timeutil.Micro(now),
-			}); err == nil {
+			var counts []store.TenantDeliveryOutcomeCountsRow
+			var countErr error
+			if !hasPlatformScope {
+				scoped, scopedErr := q.TenantDeliveryOutcomeCountsForDomains(c.Request.Context(), store.TenantDeliveryOutcomeCountsForDomainsParams{
+					TenantID:    pgtype.Int8{Int64: tenantID, Valid: true},
+					OccurredAt:  timeutil.Micro(start),
+					WindowEnd:   timeutil.Micro(now),
+					DomainFqdns: allowedDomainFQDNs,
+				})
+				countErr = scopedErr
+				counts = make([]store.TenantDeliveryOutcomeCountsRow, 0, len(scoped))
+				for _, row := range scoped {
+					counts = append(counts, store.TenantDeliveryOutcomeCountsRow(row))
+				}
+			} else {
+				counts, countErr = q.TenantDeliveryOutcomeCounts(c.Request.Context(), store.TenantDeliveryOutcomeCountsParams{
+					TenantID:   pgtype.Int8{Int64: tenantID, Valid: true},
+					OccurredAt: timeutil.Micro(start),
+					WindowEnd:  timeutil.Micro(now),
+				})
+			}
+			if countErr == nil {
 				var sent int64
 				for _, row := range counts {
 					if row.Status == "sent" {
@@ -228,7 +263,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		var queueDepth *int
 		if h.Queue != nil {
 			if snap, err := h.Queue.QueueSnapshot(c.Request.Context()); err == nil {
-				visible := filterQueueByDomainScope(c, h.Platform, tenantID, snap.Entries)
+				visible := filterQueueByDomainScope(c, h.Platform, tenantID, h.Stream, snap.Entries)
 				n := len(visible)
 				queueDepth = &n
 			}
@@ -241,7 +276,7 @@ func (h *ConsoleHandler) Overview(c *gin.Context) {
 		healthPayload["queue_depth"] = queueDepth
 	}
 
-	if hasAnyPerm(c, rbac.PermSystemRead, rbac.PermSystemManage) && q != nil {
+	if hasAnyPerm(c, rbac.PermSystemRead, rbac.PermSystemManage) && q != nil && hasPlatformScope {
 		var expiringCerts, errorCerts int64
 		if certs, err := q.ListTLSCertificates(c.Request.Context(), tenantID); err == nil {
 			cutoff := time.Now().UTC().Add(30 * 24 * time.Hour)

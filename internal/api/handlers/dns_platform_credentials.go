@@ -39,11 +39,12 @@ func requirePlatformDNSCredentialWriteAccess(c *gin.Context) bool {
 	if access == nil {
 		return true
 	}
-	if rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemManage) {
-		return true
+	if !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
+		authError(c, http.StatusForbidden, "DOMAIN_OUT_OF_SCOPE")
+		return false
 	}
-	if rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermDomainsWrite) &&
-		(access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected) {
+	if rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermSystemManage) ||
+		rbac.HasPermission(access.IsSuperAdmin, access.Permissions, rbac.PermDomainsWrite) {
 		return true
 	}
 	authError(c, http.StatusForbidden, "DOMAIN_OUT_OF_SCOPE")
@@ -65,6 +66,9 @@ func probeMatchingZone(ctx context.Context, manager dnsprovider.RecordManager, f
 
 // List returns masked metadata for platform DNS credentials; secrets are never returned.
 func (h *PlatformDNSCredentialHandler) List(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return

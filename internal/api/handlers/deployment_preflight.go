@@ -91,35 +91,38 @@ func (h *DeploymentPreflightHandler) Get(c *gin.Context) {
 	}
 
 	var domainsTotal, domainsReady, mailboxesTotal int64
-	if h.Pool != nil {
-		tx, err := h.Pool.TenantTx(c.Request.Context(), tenant)
-		if err == nil {
-			defer func() { _ = tx.Rollback(c.Request.Context()) }()
-			q := store.NewCompat(tx)
-			if domains, listErr := q.ListDomainsByTenant(c.Request.Context(), tenant); listErr == nil {
-				domainsTotal = int64(len(domains))
-				for _, d := range domains {
-					if d.Status == "active" && d.ProvisioningState == "ready" {
-						domainsReady++
-					}
-				}
-			}
-			if count, countErr := q.CountMailboxesByTenant(c.Request.Context(), tenant); countErr == nil {
-				mailboxesTotal = count
-			}
-		}
-	} else if h.Store != nil {
-		if domains, listErr := h.Store.ListDomainsByTenant(c.Request.Context(), tenant); listErr == nil {
-			domainsTotal = int64(len(domains))
+	countScoped := func(q *store.Queries) {
+		if domains, listErr := q.ListDomainsByTenant(c.Request.Context(), tenant); listErr == nil {
 			for _, d := range domains {
+				if !domainAllowed(c, d.ID) {
+					continue
+				}
+				domainsTotal++
 				if d.Status == "active" && d.ProvisioningState == "ready" {
 					domainsReady++
 				}
 			}
 		}
-		if count, countErr := h.Store.CountMailboxesByTenant(c.Request.Context(), tenant); countErr == nil {
-			mailboxesTotal = count
+		if callerHasPlatformScope(c) {
+			if count, countErr := q.CountMailboxesByTenant(c.Request.Context(), tenant); countErr == nil {
+				mailboxesTotal = count
+			}
+		} else if mailboxes, listErr := q.ListMailboxesByTenant(c.Request.Context(), tenant); listErr == nil {
+			for _, m := range mailboxes {
+				if m.Status != "deleted" && domainAllowed(c, m.DomainID) {
+					mailboxesTotal++
+				}
+			}
 		}
+	}
+	if h.Pool != nil {
+		tx, err := h.Pool.TenantTx(c.Request.Context(), tenant)
+		if err == nil {
+			defer func() { _ = tx.Rollback(c.Request.Context()) }()
+			countScoped(store.NewCompat(tx))
+		}
+	} else if h.Store != nil {
+		countScoped(h.Store)
 	}
 
 	var publicIP, ipv6 string

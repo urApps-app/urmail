@@ -115,6 +115,8 @@ func TestClientBFFM0B1DevicesHarmonyOSAndDeviceMismatch(t *testing.T) {
 		AccountProfileID: 10,
 		DeviceID:         "harmony-phone-1",
 		SubType:          principal.SubTypeMailbox,
+		AuthType:         principal.AuthTypeOAuth,
+		Scopes:           []string{"mail:read", "workspace:read"},
 	}
 
 	// 1. Register HarmonyOS device with hms_push_kit + 32-byte HPKE pubkey + X-Client-Protocol echo.

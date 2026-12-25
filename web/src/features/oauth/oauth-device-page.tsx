@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, MonitorSmartphone, ShieldCheck, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  MonitorSmartphone,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import {
   getMailboxAddress,
@@ -39,7 +44,10 @@ interface DeviceCodeApproveResponse {
 }
 
 function normalizeUserCode(raw: string): string {
-  return raw.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 16);
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, "")
+    .slice(0, 16);
 }
 
 /**
@@ -54,7 +62,8 @@ export function OAuthDevicePage() {
   const errorMessage = useApiErrorMessage();
 
   const hasMailSess = hasMailboxSession();
-  const mailboxAddress = getMailboxAddress() || auth.mailbox?.address || auth.user?.email || "";
+  const mailboxAddress =
+    getMailboxAddress() || auth.mailbox?.address || auth.user?.email || "";
   const isSignedIn = hasMailSess || auth.isAuthenticated;
 
   const initialCode = normalizeUserCode(searchParams.get("user_code") ?? "");
@@ -78,7 +87,7 @@ export function OAuthDevicePage() {
       }
       return request<T>(path, {
         method: init?.method ?? "GET",
-        body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+        body: init?.body,
       });
     },
     [hasMailSess],
@@ -260,11 +269,17 @@ export function OAuthDevicePage() {
                   {lookup.scopes?.length > 0 && (
                     <div className="space-y-1">
                       <span className="text-xs text-muted-foreground">
-                        {t("oauth.mailbox_scopes", { defaultValue: "请求的权限" })}
+                        {t("oauth.mailbox_scopes", {
+                          defaultValue: "请求的权限",
+                        })}
                       </span>
                       <div className="flex flex-wrap gap-1">
                         {lookup.scopes.map((sc) => (
-                          <Badge key={sc} variant="secondary" className="font-mono text-xs">
+                          <Badge
+                            key={sc}
+                            variant="secondary"
+                            className="font-mono text-xs"
+                          >
                             {sc}
                           </Badge>
                         ))}

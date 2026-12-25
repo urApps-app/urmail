@@ -110,9 +110,9 @@ func TestDNSWorkflowPlatformCredentialRBAC(t *testing.T) {
 			want:   false,
 		},
 		{
-			name:   "system manage selected scope allowed",
+			name:   "system manage selected scope denied",
 			access: &middleware.AdminAccess{Permissions: []string{rbac.PermSystemManage}, DomainScope: rbac.DomainScopeSelected},
-			want:   true,
+			want:   false,
 		},
 		{
 			name:   "domains read only denied",

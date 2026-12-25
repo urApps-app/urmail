@@ -69,6 +69,9 @@ func (h *SystemCertificateHandler) agentClient() *agent.Client {
 
 // GetACMESettings returns the platform ACME settings (masking EAB HMAC).
 func (h *SystemCertificateHandler) GetACMESettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -105,6 +108,9 @@ func (h *SystemCertificateHandler) GetACMESettings(c *gin.Context) {
 
 // UpdateACMESettings validates and persists ACME configuration.
 func (h *SystemCertificateHandler) UpdateACMESettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -191,6 +197,9 @@ func (h *SystemCertificateHandler) UpdateACMESettings(c *gin.Context) {
 
 // ListCertificates lists all managed TLS certificates without exposing private keys.
 func (h *SystemCertificateHandler) ListCertificates(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return
@@ -637,6 +646,9 @@ func (h *SystemCertificateHandler) RenewDomainCertificate(c *gin.Context) {
 
 // DeleteCertificate removes an unreferenced TLS certificate.
 func (h *SystemCertificateHandler) DeleteCertificate(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenant, ok := marketingTenant(c)
 	if !ok {
 		return

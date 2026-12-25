@@ -27,6 +27,7 @@ type v2TestOAuthStore struct {
 	noopOAuthStore
 	mu          sync.Mutex
 	clients     map[string]*oauth.ClientRecord
+	authCodes   map[string]*oauth.AuthCodeRecord
 	tokens      map[string]*oauth.TokenRecord
 	deviceCodes map[string]*oauth.DeviceCodeRecord
 	byUserCode  map[string]*oauth.DeviceCodeRecord
@@ -35,10 +36,37 @@ type v2TestOAuthStore struct {
 func newV2TestOAuthStore() *v2TestOAuthStore {
 	return &v2TestOAuthStore{
 		clients:     make(map[string]*oauth.ClientRecord),
+		authCodes:   make(map[string]*oauth.AuthCodeRecord),
 		tokens:      make(map[string]*oauth.TokenRecord),
 		deviceCodes: make(map[string]*oauth.DeviceCodeRecord),
 		byUserCode:  make(map[string]*oauth.DeviceCodeRecord),
 	}
+}
+
+func (s *v2TestOAuthStore) CreateAuthCode(_ context.Context, rec *oauth.AuthCodeRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := *rec
+	cp.Scopes = append([]string(nil), rec.Scopes...)
+	s.authCodes[cp.CodeHash] = &cp
+	return nil
+}
+
+func (s *v2TestOAuthStore) ConsumeAuthCode(_ context.Context, codeHash string, consumedAt time.Time) (*oauth.AuthCodeRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.authCodes[codeHash]
+	if !ok {
+		return nil, oauth.ErrNotFound
+	}
+	if rec.ConsumedAt != nil {
+		return nil, oauth.ErrInvalidGrant
+	}
+	t := consumedAt
+	rec.ConsumedAt = &t
+	cp := *rec
+	cp.Scopes = append([]string(nil), rec.Scopes...)
+	return &cp, nil
 }
 
 func (s *v2TestOAuthStore) CreateClient(_ context.Context, rec *oauth.ClientRecord) (*oauth.ClientRecord, error) {
@@ -80,6 +108,88 @@ func (s *v2TestOAuthStore) GetTokenByAccessHash(_ context.Context, accessHash st
 	}
 	cp := *rec
 	return &cp, nil
+}
+
+func (s *v2TestOAuthStore) GetTokenByRefreshHash(_ context.Context, refreshHash string) (*oauth.TokenRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range s.tokens {
+		if rec.RefreshTokenHash != "" && rec.RefreshTokenHash == refreshHash {
+			cp := *rec
+			return &cp, nil
+		}
+	}
+	return nil, oauth.ErrNotFound
+}
+
+func (s *v2TestOAuthStore) RevokeTokenByHash(_ context.Context, tokenHash string, revokedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := revokedAt
+	for _, rec := range s.tokens {
+		if rec.AccessTokenHash == tokenHash || rec.RefreshTokenHash == tokenHash {
+			rec.RevokedAt = &t
+		}
+	}
+	return nil
+}
+
+func (s *v2TestOAuthStore) RevokeTokenFamily(_ context.Context, familyID string, revokedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := revokedAt
+	for _, rec := range s.tokens {
+		if rec.FamilyID == familyID {
+			rec.RevokedAt = &t
+		}
+	}
+	return nil
+}
+
+func (s *v2TestOAuthStore) ListTokensByDevice(_ context.Context, tenantID int64, deviceID string) ([]*oauth.TokenRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*oauth.TokenRecord
+	for _, rec := range s.tokens {
+		if rec.TenantID == tenantID && rec.DeviceID == deviceID && rec.RevokedAt == nil {
+			cp := *rec
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (s *v2TestOAuthStore) RevokeTokensByDevice(_ context.Context, tenantID int64, deviceID string, revokedAt time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := revokedAt
+	var count int64
+	for _, rec := range s.tokens {
+		if rec.TenantID == tenantID && rec.DeviceID == deviceID && rec.RevokedAt == nil {
+			rec.RevokedAt = &t
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *v2TestOAuthStore) RevokeTokensByDeviceForSubject(_ context.Context, tenantID int64, subType string, userID, mailboxID, accountProfileID int64, deviceID string, revokedAt time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := revokedAt
+	var count int64
+	for _, rec := range s.tokens {
+		if rec.TenantID != tenantID || rec.SubType != subType || rec.DeviceID != deviceID || rec.RevokedAt != nil {
+			continue
+		}
+		if (userID != 0 && rec.UserID == userID) ||
+			(mailboxID != 0 && rec.MailboxID == mailboxID) ||
+			(accountProfileID != 0 && rec.AccountProfileID == accountProfileID) {
+			rec.RevokedAt = &t
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (s *v2TestOAuthStore) CreateDeviceCode(_ context.Context, rec *oauth.DeviceCodeRecord) error {

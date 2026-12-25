@@ -196,6 +196,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusCreated, resp)
 		})
 		oauthPub.POST("/token", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
 			var req struct {
 				GrantType    string   `json:"grant_type" form:"grant_type"`
 				Code         string   `json:"code" form:"code"`
@@ -211,7 +213,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				Scopes       []string `json:"scopes"`
 			}
 			if err := c.ShouldBind(&req); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":             "invalid_request",
+					"error_description": err.Error(),
+				})
 				return
 			}
 			if req.ClientID == "" || req.ClientSecret == "" {
@@ -262,39 +267,49 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					DeviceID:     req.DeviceID,
 				})
 			default:
-				problem.Write(c, problem.BadRequest("UNSUPPORTED_GRANT_TYPE", "Bad Request", "unsupported grant_type"))
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":             "unsupported_grant_type",
+					"error_description": "unsupported grant_type",
+				})
 				return
 			}
 			if err != nil {
-				switch {
-				case errors.Is(err, oauth.ErrAuthorizationPending),
-					errors.Is(err, oauth.ErrSlowDown),
-					errors.Is(err, oauth.ErrAccessDenied),
-					errors.Is(err, oauth.ErrExpiredToken):
-					c.JSON(http.StatusBadRequest, gin.H{
-						"error":             err.Error(),
-						"error_description": err.Error(),
-					})
-					return
-				}
-				writeDomainError(c, err)
+				writeOAuthTokenError(c, err)
 				return
 			}
 			c.JSON(http.StatusOK, pair)
 		})
 		oauthPub.POST("/revoke", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
 			var req struct {
-				Token string `json:"token"`
+				Token         string `json:"token" form:"token"`
+				TokenTypeHint string `json:"token_type_hint" form:"token_type_hint"`
+				ClientID      string `json:"client_id" form:"client_id"`
+				ClientSecret  string `json:"client_secret" form:"client_secret"`
 			}
-			if err := c.ShouldBindJSON(&req); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
+			if err := c.ShouldBind(&req); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":             "invalid_request",
+					"error_description": err.Error(),
+				})
 				return
 			}
-			if err := deps.OAuth.RevokeToken(c.Request.Context(), req.Token); err != nil {
-				writeDomainError(c, err)
+			if req.ClientID == "" || req.ClientSecret == "" {
+				if basicID, basicSecret, ok := c.Request.BasicAuth(); ok {
+					if req.ClientID == "" {
+						req.ClientID = basicID
+					}
+					if req.ClientSecret == "" {
+						req.ClientSecret = basicSecret
+					}
+				}
+			}
+			if err := deps.OAuth.RevokeTokenForClient(c.Request.Context(), req.ClientID, req.ClientSecret, req.Token); err != nil {
+				writeOAuthTokenError(c, err)
 				return
 			}
-			c.Status(http.StatusNoContent)
+			c.Status(http.StatusOK)
 		})
 		oauthPub.POST("/device/code", func(c *gin.Context) {
 			if deps.OAuth != nil {
@@ -944,10 +959,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 	}
 
-	// Webhook endpoints & replay.
+	// Webhook endpoints & replay (tenant-wide resources; selected-domain admins are forbidden).
 	if deps.Webhooks != nil {
 		authed.GET("/webhooks", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:read")
 			if !ok {
 				return
@@ -961,6 +980,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.POST("/webhooks", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:write")
 			if !ok {
 				return
@@ -986,6 +1009,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.PATCH("/webhooks/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:write")
 			if !ok {
 				return
@@ -1010,6 +1037,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.DELETE("/webhooks/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:write")
 			if !ok {
 				return
@@ -1026,6 +1057,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		replay := func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:write")
 			if !ok {
 				return
@@ -1078,6 +1113,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		authed.GET("/webhooks/deliveries/:delivery_id/replay", replay)
 		authed.GET("/webhooks/:id/deliveries", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "webhooks:read")
 			if !ok {
 				return
@@ -1143,6 +1182,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 		})
 		authed.GET("/sso/saml/metadata", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
+			if isSelectedDomainAdmin(p) {
+				writeForbidden(c)
+				return
+			}
 			tenantID, ok := resolveAdminTenantID(c, p, "sso:read")
 			if !ok {
 				return
@@ -1419,6 +1462,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeForbidden(c)
 				return
 			}
+			// OAuth 2.1 authorization code issuance MUST come from an interactive
+			// session (admin or mailbox): non-interactive credentials (urk_ API key,
+			// urp_ PAT, or OAuth bearer token) must never mint authorization codes
+			// or escalate across scopes / RBAC roles.
+			if p.AuthType != principal.AuthTypeSession {
+				writeForbidden(c)
+				return
+			}
 			var body struct {
 				oauth.AuthorizeRequest
 				SubjectType string `json:"subject_type,omitempty"`
@@ -1456,12 +1507,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				req.DomainScope = p.DomainScope
 				req.AllowedDomainIDs = p.AllowedDomainIDs
 			} else {
-				// 同意页代邮箱主体签发授权码必须来自交互会话：低权限 OAuth
-				// 令牌或 PAT 不得借此换取超出其 scope 的邮箱授权码。
-				if p.AuthType == principal.AuthTypeOAuth || p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeAPIKey {
-					writeForbidden(c)
-					return
-				}
 				if p.AuthType == principal.AuthTypeSession && p.MailboxID <= 0 && deps.MailboxSessionResolver != nil {
 					if mbP, err := deps.MailboxSessionResolver(c.Request.Context(), c.Request); err == nil && mbP != nil && mbP.MailboxID > 0 && mbP.TenantID == p.TenantID {
 						p = *mbP
@@ -1500,6 +1545,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "device flow unavailable"))
 				return
 			}
+			p, _ := principal.FromContext(c.Request.Context())
+			if p.AuthType != principal.AuthTypeSession {
+				writeForbidden(c)
+				return
+			}
 			userCode := strings.ToUpper(strings.TrimSpace(c.Query("user_code")))
 			if userCode == "" {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "user_code is required"))
@@ -1513,8 +1563,13 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.JSON(http.StatusOK, info)
 		})
 		authed.POST("/oauth/device/approve", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			// 设备授权批准只接受交互会话主体（无论走 deps.OAuth 还是 oauthBrowser 兜底）。
+			if p.AuthType != principal.AuthTypeSession {
+				writeForbidden(c)
+				return
+			}
 			if deps.OAuth != nil {
-				p, _ := principal.FromContext(c.Request.Context())
 				var req struct {
 					UserCode string `json:"user_code"`
 					Approved *bool  `json:"approved"`
@@ -1523,11 +1578,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 				if err := c.ShouldBindJSON(&req); err != nil {
 					problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-					return
-				}
-				// 设备授权批准同样只接受交互会话主体。
-				if p.AuthType == principal.AuthTypeOAuth || p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeAPIKey {
-					writeForbidden(c)
 					return
 				}
 				userCode := strings.ToUpper(strings.TrimSpace(req.UserCode))
@@ -1628,7 +1678,43 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", "device_id is required"))
 				return
 			}
-			revoked, err := deps.OAuth.RevokeDeviceTokens(c.Request.Context(), p.TenantID, deviceID)
+			var (
+				revoked int64
+				err     error
+			)
+			if isPlatformAdmin(p) && p.HasScope("oauth:write") && !isSelectedDomainAdmin(p) {
+				revoked, err = deps.OAuth.RevokeDeviceTokens(c.Request.Context(), effectiveTenantID(p), deviceID)
+			} else {
+				// Non-platform self-revocation strictly requires either an interactive
+				// session or an OAuth token bound to this exact device_id (an unbound
+				// OAuth token with DeviceID == "", a PAT, or an API key must never
+				// revoke user devices).
+				if p.AuthType != principal.AuthTypeSession && (p.AuthType != principal.AuthTypeOAuth || p.DeviceID != deviceID) {
+					writeForbidden(c)
+					return
+				}
+				subType := p.SubType
+				if subType == "" {
+					if p.MailboxID > 0 || p.AccountProfileID > 0 {
+						subType = oauth.SubTypeMailbox
+					} else {
+						subType = oauth.SubTypeAdmin
+					}
+				}
+				accountProfileID := p.AccountProfileID
+				if subType == oauth.SubTypeMailbox && accountProfileID <= 0 && p.MailboxID > 0 && s.platformPool != nil {
+					var profID int64
+					if scanErr := s.platformPool.QueryRow(c.Request.Context(),
+						`SELECT id FROM mailbox.account_profiles WHERE tenant_id = $1 AND primary_mailbox_id = $2`,
+						p.TenantID, p.MailboxID,
+					).Scan(&profID); scanErr == nil && profID > 0 {
+						accountProfileID = profID
+					}
+				}
+				revoked, err = deps.OAuth.RevokeDeviceTokensForSubject(
+					c.Request.Context(), p.TenantID, subType, p.UserID, p.MailboxID, accountProfileID, deviceID,
+				)
+			}
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -3057,7 +3143,12 @@ func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Princ
 			oauthErr = err
 		}
 		if deps.SessionResolver != nil {
-			sp, serr := deps.SessionResolver(c.Request.Context(), c.Request)
+			// When an Authorization: Bearer header is present, never allow the
+			// session resolver to fall back to cookies (which would bypass
+			// CSRF validation for an invalid Bearer token + valid Cookie).
+			reqNoCookie := c.Request.Clone(c.Request.Context())
+			reqNoCookie.Header.Del("Cookie")
+			sp, serr := deps.SessionResolver(c.Request.Context(), reqNoCookie)
 			if serr == nil && sp != nil {
 				return *sp, nil
 			}
@@ -3407,6 +3498,53 @@ func loadVerifiedCatalogIndex(ctx context.Context, cat *catalog.Service, src cat
 		return cat.SyncSource(ctx, src.ID)
 	}
 	return cat.VerifiedIndex(ctx, src)
+}
+
+func writeOAuthTokenError(c *gin.Context, err error) {
+	status := http.StatusBadRequest
+	var code string
+	desc := err.Error()
+
+	switch {
+	case errors.Is(err, oauth.ErrInvalidClient):
+		code = "invalid_client"
+		if _, _, hasBasic := c.Request.BasicAuth(); hasBasic {
+			status = http.StatusUnauthorized
+			c.Header("WWW-Authenticate", `Basic realm="oauth"`)
+		}
+	case errors.Is(err, oauth.ErrClientRevoked),
+		errors.Is(err, oauth.ErrClientNotApproved):
+		code = "unauthorized_client"
+	case errors.Is(err, oauth.ErrUnsupportedGrantType):
+		code = "unsupported_grant_type"
+	case errors.Is(err, oauth.ErrInvalidScope):
+		code = "invalid_scope"
+	case errors.Is(err, oauth.ErrInvalidInput),
+		errors.Is(err, oauth.ErrInvalidRedirectURI),
+		errors.Is(err, oauth.ErrPKCERequired),
+		errors.Is(err, oauth.ErrUnsupportedChallengeMethod):
+		code = "invalid_request"
+	case errors.Is(err, oauth.ErrInvalidGrant),
+		errors.Is(err, oauth.ErrRefreshTokenReuse),
+		errors.Is(err, oauth.ErrTokenRevoked),
+		errors.Is(err, oauth.ErrTokenExpired),
+		errors.Is(err, oauth.ErrInvalidToken):
+		code = "invalid_grant"
+	case errors.Is(err, oauth.ErrAuthorizationPending),
+		errors.Is(err, oauth.ErrSlowDown),
+		errors.Is(err, oauth.ErrAccessDenied),
+		errors.Is(err, oauth.ErrExpiredToken):
+		code = err.Error()
+	default:
+		status = http.StatusInternalServerError
+		code = "server_error"
+		desc = "internal server error"
+	}
+
+	c.JSON(status, gin.H{
+		"error":             code,
+		"error_description": desc,
+	})
 }
 
 func writeDomainError(c *gin.Context, err error) {
