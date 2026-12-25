@@ -2,6 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.16.4] - 2026-12-25
+
+### 协议合规、安全与运维加固
+- **邮件与 DNS 协议合规**：加固 Postfix、Dovecot、NSD 与 DNS Provider 配置生成合规性；加固入站 Milter（头部统一输出 `LF` 并去重退信指标）、DKIM、出站 MIME 与 IMAP 线格式处理。
+- **CardDAV / CalDAV 合规修复**：修复 CardDAV、CalDAV、`VTIMEZONE` 与 vCard 编解码与协议合规问题。
+- **安全与 OAuth 2.1 / RBAC 加固**：加固 OAuth 2.1（含迁移 `0304` 设备码绑定）、增量同步 BFF、RBAC Scope 校验与前端安全边界。
+- **容器安全、运维与告警去重**：`urmail-signer` 容器切换为非 root `5000:5001` 运行并支持全新安装；加固 Caddy（含移除生成配置头多余空行）、`agentd`、Compose 与投递遥测；持久化去重备份与插件运维告警；彻底移除已废弃的 `modernc.org/sqlite` 依赖与旧 cutover 包。
+- **数据库迁移（`0303`–`0304`）**：补齐 `change_log_id_seq` 与备份默认授权（`0303`）及 OAuth 设备码绑定（`0304`）。生产实例（`URMAIL_AUTO_MIGRATE=0`）升级前请先备份并执行 `urmailctl migrate up` 确认 `dirty=false`。
+
 ## [2.16.3] - 2026-12-24
 
 ### 修复
