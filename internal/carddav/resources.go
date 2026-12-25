@@ -1,6 +1,7 @@
 package carddav
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -38,16 +39,35 @@ func contactUID(contactID int64) string {
 // contactFromRow converts one stored row into the domain contact.
 func contactFromRow(row store.MailboxContacts) (collab.Contact, error) {
 	contact := collab.Contact{
-		DisplayName: row.DisplayName,
-		GivenName:   row.GivenName,
-		FamilyName:  row.FamilyName,
-		Note:        row.Note,
+		DisplayName:  row.DisplayName,
+		GivenName:    row.GivenName,
+		FamilyName:   row.FamilyName,
+		Note:         row.Note,
+		Organization: row.Organization,
+		Department:   row.Department,
+		JobTitle:     row.JobTitle,
+		Birthday:     row.Birthday,
+		Photo:        row.Photo,
 	}
-	if err := json.Unmarshal(row.Emails, &contact.Emails); err != nil {
-		return collab.Contact{}, err
+	if len(row.Emails) > 0 {
+		if err := json.Unmarshal(row.Emails, &contact.Emails); err != nil {
+			return collab.Contact{}, err
+		}
 	}
-	if err := json.Unmarshal(row.Phones, &contact.Phones); err != nil {
-		return collab.Contact{}, err
+	if len(row.Phones) > 0 {
+		if err := json.Unmarshal(row.Phones, &contact.Phones); err != nil {
+			return collab.Contact{}, err
+		}
+	}
+	if len(row.Addresses) > 0 {
+		if err := json.Unmarshal(row.Addresses, &contact.Addresses); err != nil {
+			return collab.Contact{}, err
+		}
+	}
+	if len(row.VcardExtra) > 0 {
+		if err := json.Unmarshal(row.VcardExtra, &contact.VcardExtra); err != nil {
+			return collab.Contact{}, err
+		}
 	}
 	return contact, nil
 }
@@ -111,12 +131,13 @@ func (h *Handler) serveGet(w http.ResponseWriter, r *http.Request, p principal, 
 // addressbook collection, or a single contact resource.
 func (h *Handler) servePropfind(w http.ResponseWriter, r *http.Request, p principal, mailboxID int64, rest string) {
 	var req propfindReq
-	if r.ContentLength > 0 {
-		raw, err := readBody(w, r)
-		if err == nil {
-			err = parseBody(raw, &req)
-		}
-		if err != nil {
+	raw, err := readBody(w, r)
+	if err != nil {
+		http.Error(w, "bad propfind body", http.StatusBadRequest)
+		return
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := parseBody(raw, &req); err != nil {
 			http.Error(w, "bad propfind body", http.StatusBadRequest)
 			return
 		}
@@ -162,12 +183,13 @@ func (h *Handler) servePropfind(w http.ResponseWriter, r *http.Request, p princi
 // servePrincipalPropfind answers PROPFIND depth 0 on the principal URL.
 func (h *Handler) servePrincipalPropfind(w http.ResponseWriter, r *http.Request, p principal) {
 	var req propfindReq
-	if r.ContentLength > 0 {
-		raw, err := readBody(w, r)
-		if err == nil {
-			err = parseBody(raw, &req)
-		}
-		if err != nil {
+	raw, err := readBody(w, r)
+	if err != nil {
+		http.Error(w, "bad propfind body", http.StatusBadRequest)
+		return
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := parseBody(raw, &req); err != nil {
 			http.Error(w, "bad propfind body", http.StatusBadRequest)
 			return
 		}
@@ -263,19 +285,20 @@ func requestedProps(names []xml.Name) map[string]bool {
 }
 
 // filterProps narrows the emitted set to the request. propname returns only
-// the names with empty values.
+// the qualified element names with empty values so XML namespaces are
+// preserved (RFC 4918 §9.1).
 func filterProps(props []string, requested map[string]bool, propname bool) []string {
 	if requested == nil && !propname {
 		return props
 	}
 	out := make([]string, 0, len(props))
 	for _, prop := range props {
-		name := propLocalName(prop)
+		qualified, name := propTagName(prop)
 		if requested != nil && !requested[name] {
 			continue
 		}
 		if propname {
-			out = append(out, "<"+name+"/>")
+			out = append(out, "<"+qualified+"/>")
 			continue
 		}
 		out = append(out, prop)
@@ -283,17 +306,21 @@ func filterProps(props []string, requested map[string]bool, propname bool) []str
 	return out
 }
 
-// propLocalName extracts the local name from one generated property fragment.
-func propLocalName(prop string) string {
-	open := 1
-	if len(prop) > 2 && prop[2] == ':' {
-		open = 3
+// propTagName extracts the qualified element name (e.g. "D:resourcetype") and
+// local name (e.g. "resourcetype") from one generated property fragment.
+func propTagName(prop string) (qualified, local string) {
+	if len(prop) < 2 || prop[0] != '<' {
+		return "", ""
 	}
-	end := open
+	end := 1
 	for end < len(prop) && prop[end] != '>' && prop[end] != ' ' && prop[end] != '/' {
 		end++
 	}
-	return prop[open:end]
+	qualified = prop[1:end]
+	if _, after, ok := strings.Cut(qualified, ":"); ok {
+		return qualified, after
+	}
+	return qualified, qualified
 }
 
 func depthOf(header string) (int, bool) {

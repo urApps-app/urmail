@@ -3,6 +3,7 @@ package collab
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,29 +19,195 @@ const maxUnfoldedLineBytes = 1 << 20
 
 // ICalendar renders a series and its exceptions in the same RFC 5545 resource.
 func ICalendar(in Event) (string, error) {
-	event, err := NormalizeEvent(in)
+	event, err := normalizeForExport(in)
 	if err != nil {
 		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(calendarHeader)
+	if eventNeedsVTimezone(event) {
+		minRef, maxRef := eventTimeSpan(event)
+		writeVTimezone(&b, event.Timezone, minRef, maxRef)
+	}
+	writeICalSeries(&b, event)
+	b.WriteString("END:VCALENDAR\r\n")
+	return b.String(), nil
+}
+
+func normalizeForExport(in Event) (Event, error) {
+	event, err := NormalizeEvent(in)
+	if err != nil {
+		return Event{}, err
 	}
 	if event.UID == "" {
 		sum := sha256.Sum256([]byte(event.Summary + event.StartsAt.Format(time.RFC3339Nano) + event.EndsAt.Format(time.RFC3339Nano)))
 		event.UID = hex.EncodeToString(sum[:16]) + "@urmail"
 	}
-	var b strings.Builder
-	b.WriteString(calendarHeader)
-	writeICalEvent(&b, event, "", false)
+	return event, nil
+}
+
+func writeICalSeries(b *strings.Builder, event Event) {
+	writeICalEvent(b, event, "", false)
 	for _, override := range event.Overrides {
 		child := InstanceAt(event, override.StartsAt)
 		// A canceled instance still needs a component, although it does not expand.
 		child.Status = override.Status
-		writeICalEvent(&b, child, override.RecurrenceID.UTC().Format("20060102T150405Z"), event.AllDay)
+		writeICalEvent(b, child, override.RecurrenceID.UTC().Format("20060102T150405Z"), event.AllDay)
 	}
-	b.WriteString("END:VCALENDAR\r\n")
-	return b.String(), nil
+}
+
+func eventNeedsVTimezone(event Event) bool {
+	if event.Timezone == "" || event.Timezone == "UTC" {
+		return false
+	}
+	if !event.AllDay {
+		return true
+	}
+	for _, o := range event.Overrides {
+		if !o.AllDay {
+			return true
+		}
+	}
+	return false
+}
+
+func eventTimeSpan(event Event) (minRef, maxRef time.Time) {
+	minRef, maxRef = event.StartsAt, event.EndsAt
+	for _, o := range event.Overrides {
+		if o.StartsAt.Before(minRef) {
+			minRef = o.StartsAt
+		}
+		if o.EndsAt.After(maxRef) {
+			maxRef = o.EndsAt
+		}
+	}
+	return minRef, maxRef
+}
+
+type tzObsKey struct {
+	isDST      bool
+	fromOffset int
+	toOffset   int
+	name       string
+}
+
+type tzObsGroup struct {
+	key    tzObsKey
+	starts []string
+}
+
+// writeVTimezone emits an RFC 5545 §3.6.5 VTIMEZONE definition synthesized from
+// Go's IANA time.Location transition table covering [minRef-1y, maxRef+5y].
+func writeVTimezone(b *strings.Builder, tz string, minRef, maxRef time.Time) {
+	if tz == "" || tz == "UTC" {
+		return
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil || loc == nil {
+		return
+	}
+	line := func(value string) { b.WriteString(foldICal(value)); b.WriteString("\r\n") }
+	if minRef.IsZero() {
+		minRef = time.Now().UTC()
+	}
+	if maxRef.Before(minRef) {
+		maxRef = minRef
+	}
+	winStart := minRef.AddDate(-1, 0, 0).In(loc)
+	winEnd := maxRef.AddDate(5, 0, 0).In(loc)
+
+	var groups []*tzObsGroup
+	byKey := map[tzObsKey]*tzObsGroup{}
+	addObs := func(isDST bool, fromOff, toOff int, name, dtstart string) {
+		k := tzObsKey{isDST: isDST, fromOffset: fromOff, toOffset: toOff, name: name}
+		g, ok := byKey[k]
+		if !ok {
+			g = &tzObsGroup{key: k}
+			byKey[k] = g
+			groups = append(groups, g)
+		}
+		if len(g.starts) == 0 || g.starts[len(g.starts)-1] != dtstart {
+			g.starts = append(g.starts, dtstart)
+		}
+	}
+
+	cur := winStart
+	obsStart, obsEnd := cur.ZoneBounds()
+	name, offset := cur.Zone()
+	if obsEnd.IsZero() {
+		// Fixed-offset timezone with no future transitions.
+		addObs(cur.IsDST(), offset, offset, name, "19700101T000000")
+	} else {
+		fromOff := offset
+		dtstart := "19700101T000000"
+		if !obsStart.IsZero() {
+			_, fromOff = obsStart.Add(-time.Second).In(loc).Zone()
+			dtstart = obsStart.In(time.FixedZone("", fromOff)).Format("20060102T150405")
+		}
+		addObs(cur.IsDST(), fromOff, offset, name, dtstart)
+		prevOff := offset
+		for range 32 {
+			if obsEnd.IsZero() || !obsEnd.Before(winEnd) {
+				break
+			}
+			next := obsEnd.In(loc)
+			nextName, nextOff := next.Zone()
+			nextDTStart := obsEnd.In(time.FixedZone("", prevOff)).Format("20060102T150405")
+			addObs(next.IsDST(), prevOff, nextOff, nextName, nextDTStart)
+			prevOff = nextOff
+			_, nextEnd := next.ZoneBounds()
+			if nextEnd.IsZero() || !nextEnd.After(obsEnd) {
+				break
+			}
+			obsEnd = nextEnd
+		}
+	}
+
+	line("BEGIN:VTIMEZONE")
+	line("TZID:" + tz)
+	for _, g := range groups {
+		kind := "STANDARD"
+		if g.key.isDST {
+			kind = "DAYLIGHT"
+		}
+		line("BEGIN:" + kind)
+		line("DTSTART:" + g.starts[0])
+		if len(g.starts) > 1 {
+			line("RDATE:" + strings.Join(g.starts[1:], ","))
+		}
+		line("TZOFFSETFROM:" + formatICalUTCOffset(g.key.fromOffset))
+		line("TZOFFSETTO:" + formatICalUTCOffset(g.key.toOffset))
+		if g.key.name != "" && !hasControlChar(g.key.name) {
+			line("TZNAME:" + escapeVCard(g.key.name))
+		}
+		line("END:" + kind)
+	}
+	line("END:VTIMEZONE")
+}
+
+func formatICalUTCOffset(seconds int) string {
+	sign := "+"
+	if seconds < 0 {
+		sign = "-"
+		seconds = -seconds
+	}
+	h := seconds / 3600
+	m := (seconds % 3600) / 60
+	s := seconds % 60
+	if s != 0 {
+		return fmt.Sprintf("%s%02d%02d%02d", sign, h, m, s)
+	}
+	return fmt.Sprintf("%s%02d%02d", sign, h, m)
 }
 
 func writeICalEvent(b *strings.Builder, event Event, recurrenceID string, recurrenceAllDay bool) {
 	line := func(value string) { b.WriteString(foldICal(value)); b.WriteString("\r\n") }
+	tz := event.Timezone
+	loc, err := time.LoadLocation(tz)
+	if err != nil || loc == nil {
+		loc = time.UTC
+		tz = "UTC"
+	}
 	line("BEGIN:VEVENT")
 	line("UID:" + escapeVCard(event.UID))
 	if event.Organizer != "" {
@@ -50,25 +217,27 @@ func writeICalEvent(b *strings.Builder, event Event, recurrenceID string, recurr
 	if recurrenceID != "" {
 		if recurrenceAllDay {
 			stamp, _ := time.Parse("20060102T150405Z", recurrenceID)
-			loc, _ := time.LoadLocation(event.Timezone)
 			line("RECURRENCE-ID;VALUE=DATE:" + stamp.In(loc).Format("20060102"))
 		} else {
 			line("RECURRENCE-ID:" + recurrenceID)
 		}
 	}
-	if event.AllDay {
-		loc, _ := time.LoadLocation(event.Timezone)
-		if loc == nil {
-			loc = time.UTC
-		}
+	switch {
+	case event.AllDay:
 		line("DTSTART;VALUE=DATE:" + event.StartsAt.In(loc).Format("20060102"))
 		line("DTEND;VALUE=DATE:" + event.EndsAt.In(loc).Format("20060102"))
-	} else {
+		if tz != "" && tz != "UTC" {
+			line("X-WR-TIMEZONE:" + tz)
+		}
+	case tz != "" && tz != "UTC":
+		line("DTSTART;TZID=" + tz + ":" + event.StartsAt.In(loc).Format("20060102T150405"))
+		line("DTEND;TZID=" + tz + ":" + event.EndsAt.In(loc).Format("20060102T150405"))
+		if recurrenceAllDay {
+			line("X-WR-TIMEZONE:" + tz)
+		}
+	default:
 		line("DTSTART:" + event.StartsAt.UTC().Format("20060102T150405Z"))
 		line("DTEND:" + event.EndsAt.UTC().Format("20060102T150405Z"))
-	}
-	if event.Timezone != "UTC" {
-		line("X-WR-TIMEZONE:" + event.Timezone)
 	}
 	line("SUMMARY:" + escapeVCard(event.Summary))
 	if event.Description != "" {
@@ -440,14 +609,32 @@ func parseEventLines(lines []string) (Event, error) {
 }
 
 func parseICalDuration(raw string) (time.Duration, bool) {
+	raw = strings.TrimPrefix(raw, "+")
 	if !strings.HasPrefix(raw, "P") {
 		return 0, false
 	}
-	rest := strings.TrimPrefix(raw, "P")
+	d, ok := parseICalDurationBody(strings.TrimPrefix(raw, "P"), 365)
+	return d, ok && d > 0
+}
+
+// parseICalDurationBody parses the unsigned portion of an RFC 5545 §3.3.6
+// duration (after "[+/-]P"), supporting week durations ("1W") as well as
+// day/time forms ("1DT2H30M", "T0S").
+func parseICalDurationBody(rest string, maxDays int) (time.Duration, bool) {
+	if rest == "" {
+		return 0, false
+	}
+	if weeks, ok := strings.CutSuffix(rest, "W"); ok {
+		n, ok := parseNonNegDigits(weeks, maxDays/7)
+		if !ok {
+			return 0, false
+		}
+		return time.Duration(n) * 7 * 24 * time.Hour, true
+	}
 	var total time.Duration
 	if days, after, ok := strings.Cut(rest, "D"); ok {
-		n, err := strconv.Atoi(days)
-		if err != nil || n < 0 || n > 365 {
+		n, ok := parseNonNegDigits(days, maxDays)
+		if !ok {
 			return 0, false
 		}
 		total += time.Duration(n) * 24 * time.Hour
@@ -457,29 +644,115 @@ func parseICalDuration(raw string) (time.Duration, bool) {
 		if !strings.HasPrefix(rest, "T") {
 			return 0, false
 		}
-		d, err := time.ParseDuration(strings.ToLower(strings.TrimPrefix(rest, "T")))
-		if err != nil || d < 0 {
+		d, ok := parseICalClock(strings.TrimPrefix(rest, "T"))
+		if !ok {
 			return 0, false
 		}
 		total += d
 	}
-	return total, total > 0
+	return total, true
 }
 
-// Calendar exports a bounded set of complete series with their exceptions.
+func parseNonNegDigits(raw string, maxVal int) (int, bool) {
+	if raw == "" {
+		return 0, false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 || n > maxVal {
+		return 0, false
+	}
+	return n, true
+}
+
+func parseICalClock(clock string) (time.Duration, bool) {
+	if clock == "" {
+		return 0, false
+	}
+	var total time.Duration
+	order := 0
+	for i := 0; i < len(clock); {
+		start := i
+		for i < len(clock) && clock[i] >= '0' && clock[i] <= '9' {
+			i++
+		}
+		if i == start || i >= len(clock) {
+			return 0, false
+		}
+		n, err := strconv.Atoi(clock[start:i])
+		if err != nil || n < 0 || n > 100000 {
+			return 0, false
+		}
+		unit := clock[i]
+		i++
+		var nextOrder int
+		var mult time.Duration
+		switch unit {
+		case 'H', 'h':
+			nextOrder, mult = 1, time.Hour
+		case 'M', 'm':
+			nextOrder, mult = 2, time.Minute
+		case 'S', 's':
+			nextOrder, mult = 3, time.Second
+		default:
+			return 0, false
+		}
+		if nextOrder <= order {
+			return 0, false
+		}
+		order = nextOrder
+		total += time.Duration(n) * mult
+	}
+	return total, true
+}
+
+// Calendar exports a bounded set of complete series with their exceptions,
+// deduplicating any emitted VTIMEZONE components across events.
 func Calendar(events []Event) (string, error) {
 	if len(events) > 1000 {
 		return "", ErrInvalidEvent
 	}
-	var b strings.Builder
-	b.WriteString(calendarHeader)
-	for _, event := range events {
-		one, err := ICalendar(event)
+	normalized := make([]Event, 0, len(events))
+	type span struct{ min, max time.Time }
+	tzSpans := map[string]span{}
+	for _, in := range events {
+		event, err := normalizeForExport(in)
 		if err != nil {
 			return "", err
 		}
-		one = strings.TrimSuffix(strings.TrimPrefix(one, calendarHeader), "END:VCALENDAR\r\n")
-		b.WriteString(one)
+		normalized = append(normalized, event)
+		if eventNeedsVTimezone(event) {
+			minRef, maxRef := eventTimeSpan(event)
+			if prev, ok := tzSpans[event.Timezone]; ok {
+				if minRef.Before(prev.min) {
+					prev.min = minRef
+				}
+				if maxRef.After(prev.max) {
+					prev.max = maxRef
+				}
+				tzSpans[event.Timezone] = prev
+			} else {
+				tzSpans[event.Timezone] = span{min: minRef, max: maxRef}
+			}
+		}
+	}
+	tzList := make([]string, 0, len(tzSpans))
+	for tz := range tzSpans {
+		tzList = append(tzList, tz)
+	}
+	sort.Strings(tzList)
+	var b strings.Builder
+	b.WriteString(calendarHeader)
+	for _, tz := range tzList {
+		s := tzSpans[tz]
+		writeVTimezone(&b, tz, s.min, s.max)
+	}
+	for _, event := range normalized {
+		writeICalSeries(&b, event)
 	}
 	b.WriteString("END:VCALENDAR\r\n")
 	return b.String(), nil
@@ -525,36 +798,21 @@ func parseDisplayAlarm(lines []string) (int, bool) {
 	}
 	switch {
 	case strings.HasPrefix(trigger, "-P"):
-		trigger = strings.TrimPrefix(trigger, "-P")
-	case trigger == "PT0M":
-		return 0, true
+		duration, ok := parseICalDurationBody(strings.TrimPrefix(trigger, "-P"), 28)
+		if !ok || duration%time.Minute != 0 || duration < 0 || duration > 28*24*time.Hour {
+			return 0, false
+		}
+		return int(duration / time.Minute), true
+	case strings.HasPrefix(trigger, "P") || strings.HasPrefix(trigger, "+P"):
+		rest := strings.TrimPrefix(strings.TrimPrefix(trigger, "+"), "P")
+		duration, ok := parseICalDurationBody(rest, 28)
+		if ok && duration == 0 {
+			return 0, true
+		}
+		return 0, false
 	default:
 		return 0, false
 	}
-	duration := time.Duration(0)
-	if days, rest, ok := strings.Cut(trigger, "D"); ok {
-		n, err := strconv.Atoi(days)
-		if err != nil || n < 0 || n > 28 {
-			return 0, false
-		}
-		duration = time.Duration(n) * 24 * time.Hour
-		trigger = rest
-	}
-	if trigger != "" {
-		if !strings.HasPrefix(trigger, "T") {
-			return 0, false
-		}
-		clock := strings.ToLower(strings.TrimPrefix(trigger, "T"))
-		d, err := time.ParseDuration(clock)
-		if err != nil || d < 0 {
-			return 0, false
-		}
-		duration += d
-	}
-	if duration%time.Minute != 0 || duration < 0 || duration > 28*24*time.Hour {
-		return 0, false
-	}
-	return int(duration / time.Minute), true
 }
 
 // cutICalProperty respects quoted parameter values containing a colon. A

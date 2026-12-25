@@ -260,6 +260,10 @@ func ResponseICS(event Event, organizer, replier, status string, sequence int, s
 	var b strings.Builder
 	b.WriteString(calendarHeader)
 	b.WriteString("METHOD:REPLY\r\n")
+	if eventNeedsVTimezone(normalized) {
+		minRef, maxRef := eventTimeSpan(normalized)
+		writeVTimezone(&b, normalized.Timezone, minRef, maxRef)
+	}
 	writeICalEvent(&b, normalized, recurrence, event.AllDay)
 	b.WriteString("END:VCALENDAR\r\n")
 	if stamp.IsZero() {

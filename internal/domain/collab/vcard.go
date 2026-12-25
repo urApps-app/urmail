@@ -345,7 +345,7 @@ func escapeVCard(value string) string {
 }
 
 func unescapeVCard(value string) string {
-	replacer := strings.NewReplacer("\\n", "\n", "\\,", ",", "\\;", ";", "\\\\", "\\")
+	replacer := strings.NewReplacer("\\\\", "\\", "\\n", "\n", "\\N", "\n", "\\,", ",", "\\;", ";")
 	return replacer.Replace(value)
 }
 

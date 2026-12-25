@@ -18,112 +18,26 @@ import (
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
-// crlf is the iCalendar line separator built from byte codes so the
-// source stays plain.
-var crlf = string([]byte{13, 10})
-
 // xmlHeader opens every XML body.
 const xmlHeader = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
 
 // quote is the DQUOTE character as a string.
 var quote = string([]byte{34})
 
-// backslash is the escape character of iCalendar text values.
-var backslash = string([]byte{92})
-
-// icalUnescape reverses icalEscape on one value.
-func icalUnescape(s string) string {
-	var b strings.Builder
-	escaped := false
-	for _, r := range s {
-		if escaped {
-			switch r {
-			case 110:
-				b.WriteRune(10)
-			case 92, 59, 44:
-				b.WriteRune(r)
-			default:
-				b.WriteRune(92)
-				b.WriteRune(r)
-			}
-			escaped = false
-			continue
-		}
-		if r == 92 {
-			escaped = true
-			continue
-		}
-		b.WriteRune(r)
-	}
-	if escaped {
-		b.WriteString(backslash)
-	}
-	return b.String()
-}
-
-// eventExtras carries the fields the shared minimal parser ignores.
+// eventExtras carries the adapter-level fields extracted from the parsed event.
 type eventExtras struct {
-	UID         string
-	Description string
-	Location    string
-	Status      string
+	UID string
 }
 
-// unfold rejoins RFC 5545 folded lines so both parsers see whole lines.
-func unfold(raw string) string {
-	raw = strings.ReplaceAll(raw, crlf+" ", "")
-	raw = strings.ReplaceAll(raw, crlf+string([]byte{9}), "")
-	lines := strings.Split(raw, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimRight(line, "\r")
-		if len(line) > 0 && (line[0] == 32 || line[0] == 9) && len(out) > 0 {
-			out[len(out)-1] += line[1:]
-			continue
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, crlf)
-}
-
-// parseEventWithExtras reads one event plus the adapter-level fields.
+// parseEventWithExtras reads one event through the shared iCalendar parser so
+// property parameters (e.g. DESCRIPTION;LANGUAGE=...) and VALARM scoping are
+// handled per RFC 5545.
 func parseEventWithExtras(raw string) (collab.Event, eventExtras, error) {
-	flat := unfold(raw)
-	var extras eventExtras
-	for _, line := range strings.Split(flat, crlf) {
-		name, value, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		value = icalUnescape(value)
-		switch strings.ToUpper(strings.TrimSpace(name)) {
-		case "UID":
-			if extras.UID == "" {
-				extras.UID = strings.TrimSpace(value)
-			}
-		case "DESCRIPTION":
-			if extras.Description == "" {
-				extras.Description = value
-			}
-		case "LOCATION":
-			if extras.Location == "" {
-				extras.Location = value
-			}
-		case "STATUS":
-			if extras.Status == "" {
-				extras.Status = strings.ToLower(strings.TrimSpace(value))
-			}
-		}
-	}
-	event, err := collab.ParseICalendar(flat)
+	event, err := collab.ParseICalendar(raw)
 	if err != nil {
-		return collab.Event{}, extras, err
+		return collab.Event{}, eventExtras{}, err
 	}
-	event.Description = extras.Description
-	event.Location = extras.Location
-	event.Status = extras.Status
-	event, err = collab.NormalizeEvent(event)
-	return event, extras, err
+	return event, eventExtras{UID: event.UID}, nil
 }
 
 // eventBody renders one stored event as an iCalendar resource.

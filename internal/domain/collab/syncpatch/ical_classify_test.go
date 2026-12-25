@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/bushixiucai/urmail/internal/domain/collab"
 	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 )
 
@@ -70,5 +72,43 @@ func TestClassifyMalformedIsError(t *testing.T) {
 		if _, err := NewICalPatcher(nil).Classify(synctypes.KindCalendar, []byte(raw), nil); err == nil {
 			t.Errorf("expected error for %q", raw)
 		}
+	}
+}
+
+func TestClassifyAndPatchSynthesizedVTimezone(t *testing.T) {
+	start := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
+	baseEv := collab.Event{
+		UID:      "vtz-patch@example.test",
+		Summary:  "Standup",
+		StartsAt: start,
+		EndsAt:   start.Add(time.Hour),
+		Timezone: "America/New_York",
+		RRule:    "FREQ=DAILY;COUNT=3",
+	}
+	raw, err := collab.ICalendar(baseEv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewICalPatcher(nil)
+	cls, err := p.Classify(synctypes.KindCalendar, []byte(raw), nil)
+	if err != nil || cls.Class != "personal" || cls.LockReason != "" {
+		t.Fatalf("Classify synthesized VTIMEZONE: %+v err=%v", cls, err)
+	}
+	edited := baseEv
+	edited.Summary = "Updated Standup"
+	out, err := p.Patch(synctypes.PatchInput{
+		Kind:       synctypes.KindCalendar,
+		BaseRaw:    []byte(raw),
+		BaseEvent:  &baseEv,
+		LocalEvent: &edited,
+		Class:      "personal",
+		Now:        start,
+	})
+	if err != nil {
+		t.Fatalf("Patch synthesized VTIMEZONE failed: %v\nraw:\n%s", err, raw)
+	}
+	got, err := collab.ParseICalendar(string(out.Raw))
+	if err != nil || got.Summary != "Updated Standup" || got.Timezone != "America/New_York" {
+		t.Fatalf("roundtrip after patch failed: %+v err=%v", got, err)
 	}
 }

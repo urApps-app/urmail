@@ -36,14 +36,19 @@ func parsePreconditions(r *http.Request) (preconditions, bool) {
 	return p, true
 }
 
-// checkETag compares one If-Match value with the stored ETag. Weak and list
-// forms are accepted per RFC 7232 because clients send either.
+// etagMatches applies strong ETag comparison for If-Match (RFC 9110 §13.1.1).
+// Weak entity tags (W/...) never match under strong comparison.
 func etagMatches(header string, version int64) bool {
 	current := etag(version)
 	for _, candidate := range strings.Split(header, ",") {
 		candidate = strings.TrimSpace(candidate)
-		candidate = strings.TrimPrefix(candidate, "W/")
-		if candidate == "*" || candidate == current {
+		if candidate == "*" {
+			return true
+		}
+		if strings.HasPrefix(candidate, "W/") {
+			continue
+		}
+		if candidate == current {
 			return true
 		}
 	}

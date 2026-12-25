@@ -424,37 +424,113 @@ func displayAlarmMinutes(d *doc, k *comp) (int, bool) {
 	if action != "DISPLAY" || description == "" || trigger == "" {
 		return 0, false
 	}
+	var rest string
+	zeroOnly := false
 	switch {
 	case strings.HasPrefix(trigger, "-P"):
-		trigger = strings.TrimPrefix(trigger, "-P")
-	case trigger == "PT0M":
-		return 0, true
+		rest = strings.TrimPrefix(trigger, "-P")
+	case strings.HasPrefix(trigger, "P") || strings.HasPrefix(trigger, "+P"):
+		rest = strings.TrimPrefix(strings.TrimPrefix(trigger, "+"), "P")
+		zeroOnly = true
 	default:
 		return 0, false
 	}
-	duration := time.Duration(0)
-	if days, rest, ok := strings.Cut(trigger, "D"); ok {
-		n, err := strconv.Atoi(days)
-		if err != nil || n < 0 || n > 28 {
-			return 0, false
-		}
-		duration = time.Duration(n) * 24 * time.Hour
-		trigger = rest
+	if rest == "" {
+		return 0, false
 	}
-	if trigger != "" {
-		if !strings.HasPrefix(trigger, "T") {
-			return 0, false
+	duration, ok := parseAlarmDurationBody(rest)
+	if !ok {
+		return 0, false
+	}
+	if zeroOnly {
+		if duration == 0 {
+			return 0, true
 		}
-		dd, err := time.ParseDuration(strings.ToLower(strings.TrimPrefix(trigger, "T")))
-		if err != nil || dd < 0 {
-			return 0, false
-		}
-		duration += dd
+		return 0, false
 	}
 	if duration%time.Minute != 0 || duration < 0 || duration > 28*24*time.Hour {
 		return 0, false
 	}
 	return int(duration / time.Minute), true
+}
+
+func parseAlarmDurationBody(rest string) (time.Duration, bool) {
+	isDigits := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	if weeks, ok := strings.CutSuffix(rest, "W"); ok {
+		if !isDigits(weeks) {
+			return 0, false
+		}
+		n, err := strconv.Atoi(weeks)
+		if err != nil || n < 0 || n > 4 {
+			return 0, false
+		}
+		return time.Duration(n) * 7 * 24 * time.Hour, true
+	}
+	var total time.Duration
+	if days, after, ok := strings.Cut(rest, "D"); ok {
+		if !isDigits(days) {
+			return 0, false
+		}
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 || n > 28 {
+			return 0, false
+		}
+		total += time.Duration(n) * 24 * time.Hour
+		rest = after
+	}
+	if rest != "" {
+		if !strings.HasPrefix(rest, "T") {
+			return 0, false
+		}
+		clock := strings.TrimPrefix(rest, "T")
+		if clock == "" {
+			return 0, false
+		}
+		order := 0
+		for i := 0; i < len(clock); {
+			start := i
+			for i < len(clock) && clock[i] >= '0' && clock[i] <= '9' {
+				i++
+			}
+			if i == start || i >= len(clock) {
+				return 0, false
+			}
+			n, err := strconv.Atoi(clock[start:i])
+			if err != nil || n < 0 || n > 100000 {
+				return 0, false
+			}
+			unit := clock[i]
+			i++
+			var nextOrder int
+			var mult time.Duration
+			switch unit {
+			case 'H', 'h':
+				nextOrder, mult = 1, time.Hour
+			case 'M', 'm':
+				nextOrder, mult = 2, time.Minute
+			case 'S', 's':
+				nextOrder, mult = 3, time.Second
+			default:
+				return 0, false
+			}
+			if nextOrder <= order {
+				return 0, false
+			}
+			order = nextOrder
+			total += time.Duration(n) * mult
+		}
+	}
+	return total, true
 }
 
 func parseStampForm(val string, f tform) (time.Time, error) {

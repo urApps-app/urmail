@@ -55,13 +55,19 @@ type multigetReq struct {
 type syncCollectionReq struct {
 	Token string `xml:"sync-token"`
 	Level string `xml:"sync-level"`
-	Prop  struct {
+	Limit *struct {
+		NResults *int `xml:"nresults"`
+	} `xml:"limit"`
+	Prop struct {
 		Names []xml.Name `xml:",any"`
 	} `xml:"prop"`
 }
 
 // readBody reads an XML request body of at most 1 MiB.
 func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
 	return io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 }
 
@@ -124,6 +130,19 @@ func (m *multistatusBuilder) addResponse(href string, okProps, missingProps []st
 		m.b.WriteString("</D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>")
 	}
 	m.b.WriteString("</D:response>")
+}
+
+// addErrorResponse appends a status + DAV:error response (for example RFC 6578
+// section 3.7 507 number-of-matches-within-limits truncation notices).
+func (m *multistatusBuilder) addErrorResponse(href, status, errElem string) {
+	m.entries++
+	m.b.WriteString("<D:response><D:href>")
+	m.b.WriteString(escapeXML(href))
+	m.b.WriteString("</D:href><D:status>")
+	m.b.WriteString(escapeXML(status))
+	m.b.WriteString("</D:status><D:error>")
+	m.b.WriteString(errElem)
+	m.b.WriteString("</D:error></D:response>")
 }
 
 // setToken records the DAV:sync-token trailer value.

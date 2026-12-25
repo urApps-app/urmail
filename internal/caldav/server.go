@@ -115,6 +115,35 @@ func (s ServiceStore) ListEventChanges(ctx context.Context, p appcollab.Principa
 	return out, nil
 }
 
+// LatestChangeCursor pages the unfiltered mailbox_changes log so non-event rows
+// (contacts, tasks, notes) never stop pagination early when computing
+// PROPFIND DAV:sync-token.
+func (s ServiceStore) LatestChangeCursor(ctx context.Context, p appcollab.Principal) (int64, error) {
+	cursor := int64(0)
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		raw, err := s.Q.PlatformListChanges(ctx, store.PlatformListChangesParams{
+			TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor, PageLimit: syncBatch,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if len(raw) == 0 {
+			return cursor, nil
+		}
+		last := raw[len(raw)-1].ID
+		if last <= cursor {
+			return cursor, nil
+		}
+		cursor = last
+		if len(raw) < syncBatch {
+			return cursor, nil
+		}
+	}
+}
+
 // Server serves CalDAV for exactly one authenticated mailbox principal.
 type Server struct{ Store EventStore }
 
@@ -176,7 +205,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case path == "/caldav" || path == "/caldav/":
-		s.servePrincipal(w, r)
+		s.servePrincipal(w, r, p)
 	case path == "/caldav/calendar" || path == "/caldav/calendar/":
 		s.serveCalendar(w, r, p)
 	case resourcePattern.MatchString(path):
@@ -187,21 +216,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // servePrincipal answers PROPFIND on the principal and calendar home.
-func (s *Server) servePrincipal(w http.ResponseWriter, r *http.Request) {
+func (s *Server) servePrincipal(w http.ResponseWriter, r *http.Request, p appcollab.Principal) {
 	if r.Method != "PROPFIND" {
 		w.Header().Set("Allow", "OPTIONS, PROPFIND")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	depth := requestDepth(r)
+	props := requestProps(r.Body)
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">` + "\n")
-	b.WriteString("<D:response><D:href>/caldav/</D:href><D:propstat><D:prop>\n")
-	b.WriteString("<D:resourcetype><D:collection/><D:principal/></D:resourcetype>\n")
-	b.WriteString("<D:current-user-principal><D:href>/caldav/</D:href></D:current-user-principal>\n")
-	b.WriteString("<C:calendar-home-set><D:href>/caldav/</D:href></C:calendar-home-set>\n")
-	b.WriteString("<D:displayname>caldav</D:displayname>\n")
-	b.WriteString("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>\n")
+	writePropResponse(&b, "/caldav/", principalProps(props))
+	if depth == 1 {
+		var token string
+		if len(props) == 0 || props["sync-token"] {
+			var err error
+			token, err = s.currentSyncToken(r.Context(), p)
+			if err != nil {
+				http.Error(w, "calendar unavailable", http.StatusBadGateway)
+				return
+			}
+		}
+		writePropResponse(&b, "/caldav/calendar/", calendarCollectionProps(token, props))
+	}
 	b.WriteString("</D:multistatus>\n")
 	writeXML(w, http.StatusMultiStatus, b.String())
 }

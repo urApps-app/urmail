@@ -1,9 +1,11 @@
 package carddav
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -22,13 +24,13 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, p principa
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if r.ContentLength <= 0 {
-		http.Error(w, "missing report body", http.StatusBadRequest)
-		return
-	}
 	raw, err := readBody(w, r)
 	if err != nil {
 		http.Error(w, "bad report body", http.StatusBadRequest)
+		return
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		http.Error(w, "missing report body", http.StatusBadRequest)
 		return
 	}
 	root, err := peekRoot(raw)
@@ -205,15 +207,17 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 		http.Error(w, "bad report body", http.StatusBadRequest)
 		return
 	}
-	var limitProbe struct {
-		Limit *struct {
-			NResults *int `xml:"nresults"`
-		} `xml:"limit"`
+	hasLimit := false
+	limit := 0
+	if req.Limit != nil && req.Limit.NResults != nil {
+		if *req.Limit.NResults <= 0 {
+			http.Error(w, "invalid nresults", http.StatusBadRequest)
+			return
+		}
+		hasLimit = true
+		limit = *req.Limit.NResults
 	}
-	if err := parseBody(raw, &limitProbe); err == nil && limitProbe.Limit != nil && limitProbe.Limit.NResults != nil && *limitProbe.Limit.NResults <= 0 {
-		http.Error(w, "invalid nresults", http.StatusBadRequest)
-		return
-	}
+	requested := requestedProps(req.Prop.Names)
 	epoch, epochErr := h.restoreEpoch(r.Context())
 	if epochErr != nil {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -240,6 +244,7 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 	// Cursor 0 (a fresh sync) is always valid.
 	owner := trash.Owner{TenantID: p.TenantID, MailboxID: p.MailboxID}
 	pageLimit := int32(1000)
+	syncFloor := int64(0)
 	if cursor > 0 {
 		stale, ferr := trash.CursorStale(r.Context(), owner, cursor, trash.ResourceContact, trash.ResourceAddressbook)
 		if ferr != nil {
@@ -252,13 +257,22 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 			_, _ = w.Write([]byte(`<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`))
 			return
 		}
-	} else if floor, ferr := trash.FloorOf(r.Context(), owner, trash.ResourceContact); ferr != nil {
-		http.Error(w, "unavailable", http.StatusBadGateway)
-		return
-	} else if floor > 0 {
-		// A fresh sync must be able to finish below the floor in one report, otherwise its continuation
-		// token would already be stale.
-		pageLimit = trash.ExtendedFreshBatch
+	} else {
+		for _, rt := range []string{trash.ResourceContact, trash.ResourceAddressbook} {
+			f, ferr := trash.FloorOf(r.Context(), owner, rt)
+			if ferr != nil {
+				http.Error(w, "unavailable", http.StatusBadGateway)
+				return
+			}
+			if f > syncFloor {
+				syncFloor = f
+			}
+		}
+		if syncFloor > 0 {
+			// A fresh sync must be able to finish below the floor in one report, otherwise its continuation
+			// token would already be stale.
+			pageLimit = trash.ExtendedFreshBatch
+		}
 	}
 	changes, err := h.Service.Q.PlatformListChanges(r.Context(), store.PlatformListChangesParams{
 		TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor, PageLimit: pageLimit,
@@ -284,6 +298,32 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 		}
 		final[change.ResourceID] = change
 	}
+	// Order deduplicated contacts by their latest change id so nresults
+	// truncation advances the cursor monotonically without skipping earlier
+	// changes.
+	sort.Slice(order, func(i, j int) bool {
+		return final[order[i]].ID < final[order[j]].ID
+	})
+	truncated := false
+	if hasLimit && len(order) > limit {
+		cut := limit
+		if cursor == 0 && syncFloor > 0 {
+			// Never hand out a continuation token below the trash sync floor:
+			// include every contact <= syncFloor in the first fresh-sync page.
+			for cut < len(order) && final[order[cut]].ID <= syncFloor {
+				cut++
+			}
+		}
+		if cut < len(order) {
+			order = order[:cut]
+			truncated = true
+			newCursor = final[order[len(order)-1]].ID
+			if cursor == 0 && syncFloor > 0 && newCursor < syncFloor {
+				newCursor = syncFloor
+			}
+		}
+	}
+	needCard := requested == nil || requested["address-data"]
 	for _, id := range order {
 		change := final[id]
 		if change.Deleted {
@@ -302,17 +342,23 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 			http.Error(w, "unavailable", http.StatusBadGateway)
 			return
 		}
-		contact, err := contactFromRow(row)
-		if err != nil {
-			http.Error(w, "unavailable", http.StatusBadGateway)
-			return
+		var card string
+		if needCard {
+			contact, err := contactFromRow(row)
+			if err != nil {
+				http.Error(w, "unavailable", http.StatusBadGateway)
+				return
+			}
+			card, err = renderCard(row.ID, contact)
+			if err != nil {
+				http.Error(w, "unavailable", http.StatusBadGateway)
+				return
+			}
 		}
-		card, err := renderCard(row.ID, contact)
-		if err != nil {
-			http.Error(w, "unavailable", http.StatusBadGateway)
-			return
-		}
-		h.addCardResponse(m, row, card, nil)
+		h.addCardResponse(m, row, card, requested)
+	}
+	if truncated {
+		m.addErrorResponse(h.bookHref(p.MailboxID), "HTTP/1.1 507 Insufficient Storage", "<D:number-of-matches-within-limits/>")
 	}
 	// When the cursor would land below the floor in the purged hole, hand out the floor instead; lossless
 	// because no contact change rows exist inside the hole.
@@ -331,7 +377,9 @@ func (h *Handler) addCardResponse(m *multistatusBuilder, row store.MailboxContac
 		propResourcetypeContact,
 		propGetetag(row.Version),
 		propContentTypeCard,
-		propAddressData(card),
+	}
+	if card != "" {
+		props = append(props, propAddressData(card))
 	}
 	props = filterProps(props, requested, false)
 	m.addResponse(h.contactHref(row.MailboxID, row.ID), props, nil, "")

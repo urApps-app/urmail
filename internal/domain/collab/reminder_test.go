@@ -33,4 +33,27 @@ func TestDisplayReminderRoundTripAndLimits(t *testing.T) {
 	if minutes, ok := parseDisplayAlarm([]string{"ACTION:DISPLAY", "TRIGGER:-P1DT2H30M", "DESCRIPTION:bounded"}); !ok || minutes != 1590 {
 		t.Fatalf("day duration %d %v", minutes, ok)
 	}
+	for _, tc := range []struct {
+		trigger string
+		want    int
+		ok      bool
+	}{
+		{"-P1W", 10080, true},
+		{"-P2W", 20160, true},
+		{"-P4W", 40320, true},
+		{"-P5W", 0, false},
+		{"PT0S", 0, true},
+		{"PT0M", 0, true},
+		{"-PT0S", 0, true},
+		{"+PT0S", 0, true},
+		{"P0D", 0, true},
+		{"P0W", 0, true},
+		{"PT15M", 0, false},
+		{"P1W", 0, false},
+	} {
+		got, ok := parseDisplayAlarm([]string{"ACTION:DISPLAY", "TRIGGER:" + tc.trigger, "DESCRIPTION:rem"})
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Fatalf("TRIGGER:%s -> (%d, %v), want (%d, %v)", tc.trigger, got, ok, tc.want, tc.ok)
+		}
+	}
 }

@@ -30,6 +30,17 @@ func TestParseVCardRejectsTwoCards(t *testing.T) {
 	}
 }
 
+func TestParseVCardUppercaseNewlineEscape(t *testing.T) {
+	raw := "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada\r\nNOTE:First\\NSecond\\nThird\\\\NLiteral\r\nEND:VCARD\r\n"
+	got, err := ParseVCard(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Note != "First\nSecond\nThird\\NLiteral" {
+		t.Fatalf("Note = %q, want %q", got.Note, "First\nSecond\nThird\\NLiteral")
+	}
+}
+
 func containsText(s, part string) bool {
 	return strings.Contains(s, part)
 }
