@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
@@ -43,6 +47,54 @@ const OpConfigStatus = "config.status"
 
 // StateRoot is the default private state directory for the agent.
 const StateRoot = "/var/lib/urmail-agent"
+
+const (
+	composeSignerGroupName   = "urmail-mail"
+	composeSignerFallbackGID = 5001
+)
+
+func composeSignerGID() int {
+	if group, err := user.LookupGroup(composeSignerGroupName); err == nil {
+		if gid, parseErr := strconv.Atoi(group.Gid); parseErr == nil && gid >= 0 {
+			return gid
+		}
+	}
+	return composeSignerFallbackGID
+}
+
+type fdChownFunc func(fd int, path string) error
+
+func fchownComposeSignerGroup(fd int, path string) error {
+	if err := unix.Fchown(fd, 0, composeSignerGID()); err != nil {
+		return fmt.Errorf("%w: chown %s to root:%s: %w", ErrFailed, path, composeSignerGroupName, err)
+	}
+	return nil
+}
+
+// isComposeDKIMPrivateKeyPath checks that logicalPath has the exact Compose
+// DKIM private-key shape <configRoot>/dkim/keys/<domain>/<selector>.private.
+func (m *ApplyManager) isComposeDKIMPrivateKeyPath(logicalPath string) bool {
+	if !m.isComposeRendered() {
+		return false
+	}
+	keysRoot := filepath.Join(m.configRoot(), "dkim", "keys")
+	rel, err := filepath.Rel(keysRoot, filepath.Clean(logicalPath))
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 2 {
+		return false
+	}
+	domain, file := parts[0], parts[1]
+	if domain == "" || domain == "." || domain == ".." {
+		return false
+	}
+	if file == "" || file == "." || file == ".." || !strings.HasSuffix(file, ".private") || file == ".private" {
+		return false
+	}
+	return true
+}
 
 func resolveStateRootPath(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -219,7 +271,6 @@ func NewTestApplyManager(tempDir string, cfg *config.Config) (*ApplyManager, err
 		targetRoot:     filepath.Join(root, "system"),
 		webroot:        filepath.Join(root, "acme"),
 		cfg:            cfg,
-		fileWriter:     writeFileAtomic,
 		readinessProbe: func(context.Context) error { return nil },
 	}
 	m.run = func(_ context.Context, path string, args ...string) error {
@@ -262,7 +313,7 @@ func NewApplyManager(cfg *config.Config) (*ApplyManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &ApplyManager{cfg: cfg, root: stateRoot, run: runCommand, automaticCertificates: true, fileWriter: writeFileAtomic}
+	m := &ApplyManager{cfg: cfg, root: stateRoot, run: runCommand, automaticCertificates: true}
 	if cfg != nil && cfg.DNSSecondaryOnly {
 		if err := os.MkdirAll(m.root, 0700); err != nil {
 			return nil, fmt.Errorf("agent state root %s: %w", m.root, err)
@@ -985,6 +1036,23 @@ func runtimeMode(path string) os.FileMode {
 	return 0644
 }
 func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
+	logicalPath := path
+	isComposeDKIM := m.isComposeDKIMPrivateKeyPath(logicalPath)
+	isComposeOtherPrivate := m.isComposeRendered() && strings.HasSuffix(logicalPath, ".private") && !isComposeDKIM
+
+	writeMode := mode
+	writeUID, writeGID := -1, -1
+	switch {
+	case isComposeDKIM:
+		writeMode = 0o640
+		if os.Geteuid() == 0 {
+			writeUID = 0
+			writeGID = composeSignerGID()
+		}
+	case isComposeOtherPrivate:
+		writeMode = 0o600
+	}
+
 	roots, err := writeRootsForConfig(m.cfg)
 	if err != nil {
 		return err
@@ -993,19 +1061,21 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 	// /etc/nginx/conf.d write root for other agent operations.
 	// Likewise, appliedManifestBackupPath() may live under AgentStateRoot in
 	// Compose mode, which must be writable during apply rollback as well as staging.
-	if path == brandManagedNginxPath || path == m.appliedManifestBackupPath() {
-		roots = []string{filepath.Dir(m.target(path))}
+	if logicalPath == brandManagedNginxPath || logicalPath == m.appliedManifestBackupPath() {
+		roots = []string{filepath.Dir(m.target(logicalPath))}
 	}
-	path = m.target(path)
+	path = m.target(logicalPath)
 	if m.targetRoot != "" {
 		roots = []string{m.targetRoot}
 	}
-	writer := m.fileWriter
-	if writer == nil {
-		writer = writeFileAtomic
-	}
-	if _, err := writer(path, data, mode, roots); err != nil {
-		return err
+	if m.fileWriter != nil {
+		if _, err := m.fileWriter(path, data, writeMode, roots); err != nil {
+			return err
+		}
+	} else {
+		if _, err := writeFileAtomicOwned(path, data, writeMode, roots, writeUID, writeGID); err != nil {
+			return err
+		}
 	}
 	if strings.HasSuffix(path, "/urmail-spam/execute/outbound-check") {
 		if os.Geteuid() == 0 {
@@ -1040,16 +1110,26 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 		}
 		return os.Chmod(filepath.Dir(path), 0750)
 	}
-	if strings.HasSuffix(path, ".private") {
-		if m.isComposeRendered() {
-			if err := os.Chmod(path, 0600); err != nil {
-				return err
-			}
-			if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
-				return err
-			}
-			return os.Chmod(filepath.Dir(filepath.Dir(path)), 0700)
+	if isComposeDKIM {
+		domain := filepath.Base(filepath.Dir(filepath.Clean(logicalPath)))
+		var chownFn fdChownFunc
+		if os.Geteuid() == 0 {
+			chownFn = fchownComposeSignerGroup
 		}
+		if m.fileWriter != nil && chownFn != nil {
+			if err := m.normalizeComposeDKIMKeyFileFD(domain, filepath.Base(filepath.Clean(logicalPath)), chownFn); err != nil {
+				return err
+			}
+		}
+		return m.normalizeComposeDKIMDirsForDomain(domain, chownFn)
+	}
+	if isComposeOtherPrivate {
+		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.Chmod(filepath.Dir(filepath.Dir(path)), 0o700)
+	}
+	if strings.HasSuffix(logicalPath, ".private") {
 		if os.Geteuid() == 0 {
 			if err := chownGroup(path, "opendkim"); err != nil {
 				return err
@@ -1076,6 +1156,299 @@ func (m *ApplyManager) write(path string, data []byte, mode os.FileMode) error {
 
 func (m *ApplyManager) isComposeRendered() bool {
 	return m.cfg != nil && strings.TrimSpace(m.cfg.RenderedConfigDir) != ""
+}
+
+// NormalizeComposeDKIMKeyPermissions ensures rendered Compose DKIM key
+// directories (0:5001 0750) and private keys (0:5001 0640) are readable by the
+// non-root urmail-signer (5000:5001) on agent boot before any mail is signed.
+func (m *ApplyManager) NormalizeComposeDKIMKeyPermissions() error {
+	if !m.isComposeRendered() || os.Geteuid() != 0 {
+		return nil
+	}
+	return m.normalizeComposeDKIMKeyPermissions(fchownComposeSignerGroup)
+}
+
+func applyFDPerm(fd int, path string, mode uint32, chownFn fdChownFunc) error {
+	if chownFn != nil {
+		if err := chownFn(fd, path); err != nil {
+			return err
+		}
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("%w: chmod %s: %w", ErrFailed, path, err)
+	}
+	return nil
+}
+
+func openDirAtNoFollow(parentFD int, name, fullPath string) (fd int, exists bool, err error) {
+	fd, err = unix.Openat(parentFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return -1, false, nil
+		}
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return -1, false, fmt.Errorf("%w: %s is not a real directory: %w", ErrRejected, fullPath, err)
+		}
+		return -1, false, fmt.Errorf("%w: open %s: %w", ErrFailed, fullPath, err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return -1, false, fmt.Errorf("%w: stat %s: %w", ErrFailed, fullPath, err)
+	}
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
+		_ = unix.Close(fd)
+		return -1, false, fmt.Errorf("%w: %s is not a directory", ErrRejected, fullPath)
+	}
+	return fd, true, nil
+}
+
+func readDirNamesFromFD(dirFD int) ([]string, error) {
+	if dirFD < 0 {
+		return nil, fmt.Errorf("%w: invalid directory descriptor", ErrFailed)
+	}
+	dupFD, err := unix.FcntlInt(uintptr(dirFD), unix.F_DUPFD_CLOEXEC, 0) // #nosec G115 -- dirFD is verified non-negative above.
+	if err != nil {
+		return nil, err
+	}
+	if dupFD < 0 {
+		return nil, fmt.Errorf("%w: invalid duplicated directory descriptor", ErrFailed)
+	}
+	f := os.NewFile(uintptr(dupFD), "dirfd") // #nosec G115 -- dupFD is verified non-negative above.
+	if f == nil {
+		_ = unix.Close(dupFD)
+		return nil, fmt.Errorf("%w: wrap duplicated directory descriptor", ErrFailed)
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func (m *ApplyManager) openComposeConfigRootFD() (int, bool, error) {
+	basePath := "/"
+	if m.targetRoot != "" {
+		basePath = filepath.Clean(m.targetRoot)
+	}
+	fd, err := unix.Open(basePath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return -1, false, nil
+		}
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return -1, false, fmt.Errorf("%w: %s is not a real directory: %w", ErrRejected, basePath, err)
+		}
+		return -1, false, fmt.Errorf("%w: open %s: %w", ErrFailed, basePath, err)
+	}
+	cfgRoot := filepath.Clean(m.configRoot())
+	rel := strings.TrimPrefix(cfgRoot, string(filepath.Separator))
+	if rel == "" || rel == "." {
+		return fd, true, nil
+	}
+	current := basePath
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		nextFD, exists, openErr := openDirAtNoFollow(fd, part, current)
+		_ = unix.Close(fd)
+		if openErr != nil || !exists {
+			return -1, false, openErr
+		}
+		fd = nextFD
+	}
+	return fd, true, nil
+}
+
+func (m *ApplyManager) normalizeComposeDKIMDirsForDomain(domain string, chownFn fdChownFunc) error {
+	cfgFD, exists, err := m.openComposeConfigRootFD()
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(cfgFD) }()
+
+	dkimPath := m.target(filepath.Join(m.configRoot(), "dkim"))
+	dkimFD, exists, err := openDirAtNoFollow(cfgFD, "dkim", dkimPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(dkimFD) }()
+	if err := applyFDPerm(dkimFD, dkimPath, 0o750, chownFn); err != nil {
+		return err
+	}
+
+	keysPath := filepath.Join(dkimPath, "keys")
+	keysFD, exists, err := openDirAtNoFollow(dkimFD, "keys", keysPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(keysFD) }()
+	if err := applyFDPerm(keysFD, keysPath, 0o750, chownFn); err != nil {
+		return err
+	}
+
+	domainPath := filepath.Join(keysPath, domain)
+	domainFD, exists, err := openDirAtNoFollow(keysFD, domain, domainPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(domainFD) }()
+	return applyFDPerm(domainFD, domainPath, 0o750, chownFn)
+}
+
+func (m *ApplyManager) normalizeComposeDKIMKeyFileFD(domain, fileName string, chownFn fdChownFunc) error {
+	cfgFD, exists, err := m.openComposeConfigRootFD()
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(cfgFD) }()
+
+	dkimPath := m.target(filepath.Join(m.configRoot(), "dkim"))
+	dkimFD, exists, err := openDirAtNoFollow(cfgFD, "dkim", dkimPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(dkimFD) }()
+
+	keysPath := filepath.Join(dkimPath, "keys")
+	keysFD, exists, err := openDirAtNoFollow(dkimFD, "keys", keysPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(keysFD) }()
+
+	domainPath := filepath.Join(keysPath, domain)
+	domainFD, exists, err := openDirAtNoFollow(keysFD, domain, domainPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(domainFD) }()
+
+	keyPath := filepath.Join(domainPath, fileName)
+	keyFD, openErr := unix.Openat(domainFD, fileName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if openErr != nil {
+		if errors.Is(openErr, unix.ELOOP) {
+			return fmt.Errorf("%w: %s is a symlink", ErrRejected, keyPath)
+		}
+		return fmt.Errorf("%w: open %s: %w", ErrFailed, keyPath, openErr)
+	}
+	defer func() { _ = unix.Close(keyFD) }()
+	var kst unix.Stat_t
+	if err := unix.Fstat(keyFD, &kst); err != nil {
+		return fmt.Errorf("%w: stat %s: %w", ErrFailed, keyPath, err)
+	}
+	if uint32(kst.Mode)&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%w: %s is not a regular file", ErrRejected, keyPath)
+	}
+	return applyFDPerm(keyFD, keyPath, 0o640, chownFn)
+}
+
+func normalizeComposeDKIMDomainFD(domainFD int, domainPath string, chownFn fdChownFunc) error {
+	defer func() { _ = unix.Close(domainFD) }()
+	if err := applyFDPerm(domainFD, domainPath, 0o750, chownFn); err != nil {
+		return err
+	}
+	keyNames, err := readDirNamesFromFD(domainFD)
+	if err != nil {
+		return fmt.Errorf("%w: read %s: %w", ErrFailed, domainPath, err)
+	}
+	for _, keyName := range keyNames {
+		if !strings.HasSuffix(keyName, ".private") {
+			continue
+		}
+		keyPath := filepath.Join(domainPath, keyName)
+		keyFD, openErr := unix.Openat(domainFD, keyName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+		if openErr != nil {
+			if errors.Is(openErr, unix.ELOOP) {
+				return fmt.Errorf("%w: %s is a symlink", ErrRejected, keyPath)
+			}
+			return fmt.Errorf("%w: open %s: %w", ErrFailed, keyPath, openErr)
+		}
+		var kst unix.Stat_t
+		if err := unix.Fstat(keyFD, &kst); err != nil {
+			_ = unix.Close(keyFD)
+			return fmt.Errorf("%w: stat %s: %w", ErrFailed, keyPath, err)
+		}
+		if uint32(kst.Mode)&unix.S_IFMT != unix.S_IFREG {
+			_ = unix.Close(keyFD)
+			return fmt.Errorf("%w: %s is not a regular file", ErrRejected, keyPath)
+		}
+		err := applyFDPerm(keyFD, keyPath, 0o640, chownFn)
+		_ = unix.Close(keyFD)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *ApplyManager) normalizeComposeDKIMKeyPermissions(chownFn fdChownFunc) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.isComposeRendered() {
+		return nil
+	}
+	cfgFD, exists, err := m.openComposeConfigRootFD()
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(cfgFD) }()
+
+	dkimPath := m.target(filepath.Join(m.configRoot(), "dkim"))
+	dkimFD, exists, err := openDirAtNoFollow(cfgFD, "dkim", dkimPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(dkimFD) }()
+	if err := applyFDPerm(dkimFD, dkimPath, 0o750, chownFn); err != nil {
+		return err
+	}
+
+	keysPath := filepath.Join(dkimPath, "keys")
+	keysFD, exists, err := openDirAtNoFollow(dkimFD, "keys", keysPath)
+	if err != nil || !exists {
+		return err
+	}
+	defer func() { _ = unix.Close(keysFD) }()
+	if err := applyFDPerm(keysFD, keysPath, 0o750, chownFn); err != nil {
+		return err
+	}
+
+	names, err := readDirNamesFromFD(keysFD)
+	if err != nil {
+		return fmt.Errorf("%w: read %s: %w", ErrFailed, keysPath, err)
+	}
+	for _, name := range names {
+		entryPath := filepath.Join(keysPath, name)
+		entryFD, openErr := unix.Openat(keysFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+		if openErr != nil {
+			if errors.Is(openErr, unix.ELOOP) {
+				return fmt.Errorf("%w: %s is a symlink", ErrRejected, entryPath)
+			}
+			return fmt.Errorf("%w: open %s: %w", ErrFailed, entryPath, openErr)
+		}
+		var st unix.Stat_t
+		if err := unix.Fstat(entryFD, &st); err != nil {
+			_ = unix.Close(entryFD)
+			return fmt.Errorf("%w: stat %s: %w", ErrFailed, entryPath, err)
+		}
+		switch uint32(st.Mode) & unix.S_IFMT {
+		case unix.S_IFREG:
+			_ = unix.Close(entryFD)
+		case unix.S_IFDIR:
+			if err := normalizeComposeDKIMDomainFD(entryFD, entryPath, chownFn); err != nil {
+				return err
+			}
+		default:
+			_ = unix.Close(entryFD)
+			return fmt.Errorf("%w: %s has unsupported file type", ErrRejected, entryPath)
+		}
+	}
+	return nil
 }
 
 func (m *ApplyManager) reloadComposeServices(reason string) error {
@@ -1508,6 +1881,17 @@ func (m *ApplyManager) detectDiskDrift() (bool, string) {
 	sort.Strings(sortedPaths)
 	for _, path := range sortedPaths {
 		expected := m.manifestFiles[path]
+		if m.isComposeDKIMPrivateKeyPath(path) {
+			if expected.Mode != 0o640 {
+				return true, fmt.Sprintf("managed file %s manifest policy drifted: expected mode 0640, recorded %04o", path, expected.Mode)
+			}
+			if os.Geteuid() == 0 {
+				wantGID := composeSignerGID()
+				if expected.GID != wantGID {
+					return true, fmt.Sprintf("managed file %s manifest policy drifted: expected gid %d, recorded %d", path, wantGID, expected.GID)
+				}
+			}
+		}
 		target := m.target(path)
 		info, err := os.Lstat(target)
 		if err != nil {

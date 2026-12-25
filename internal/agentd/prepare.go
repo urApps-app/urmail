@@ -96,7 +96,7 @@ func prepareOffline(_ context.Context, cfg *config.Config, pool *db.Pool, raw js
 		}
 	}
 	// Never use NewApplyManager here: its recovery may restart protocol services.
-	m := &ApplyManager{cfg: cfg, root: stateRoot, targetRoot: offlineTargetRoot, run: offlineCommand, fileWriter: writeFileAtomic, prepareOnly: true}
+	m := &ApplyManager{cfg: cfg, root: stateRoot, targetRoot: offlineTargetRoot, run: offlineCommand, prepareOnly: true}
 	if err := os.MkdirAll(m.root, 0700); err != nil {
 		return ApplyStatus{}, fmt.Errorf("agent state root %s: %w", m.root, err)
 	}

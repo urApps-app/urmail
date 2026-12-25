@@ -50,6 +50,7 @@ mkdir -p \
     "$DATA_ROOT/config/caddy" \
     "$DATA_ROOT/config/tls" \
     "$DATA_ROOT/config/dkim" \
+    "$DATA_ROOT/config/dkim/keys" \
     "$DATA_ROOT/config/run" \
     "$DATA_ROOT/config/rendered" \
     "$DATA_ROOT/config/spool" \
@@ -125,11 +126,23 @@ docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run
     done
 '
 
-echo "[smoke] 2b/4 Caddy-adapting the rendered Caddyfile (QA pathfix PF-1 gate)..."
-# Adapt the exact rendered syntax before provisioned certificates exist.
+echo "[smoke] 2b/4 Caddy-adapting and fmt-checking the rendered Caddyfile (QA pathfix PF-1 gate)..."
+# Adapt the exact rendered syntax before provisioned certificates exist and
+# ensure zero formatting drift under `caddy fmt --diff`.
 RENDERED_CADDY="$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run --rm --no-deps -T urmaild cat /srv/urmail/config/rendered/caddy/Caddyfile)"
-docker run --rm -i caddy:2 sh -c 'cat > /tmp/Caddyfile && caddy adapt --config /tmp/Caddyfile --adapter caddyfile >/dev/null' <<< "$RENDERED_CADDY"
-echo "  OK: rendered Caddyfile adapts with its TLS configuration intact"
+docker run --rm -i caddy:2 sh -c '
+    set -eu
+    cat > /tmp/Caddyfile
+    if ! fmt_diff="$(caddy fmt --diff /tmp/Caddyfile)"; then
+        printf "%s\n" "$fmt_diff" >&2
+        echo "FAIL: rendered Caddyfile has caddy fmt formatting drift" >&2
+        exit 1
+    fi
+    caddy fmt /tmp/Caddyfile > /tmp/Caddyfile.fmt
+    diff -u /tmp/Caddyfile /tmp/Caddyfile.fmt
+    caddy adapt --config /tmp/Caddyfile --adapter caddyfile >/dev/null
+' <<< "$RENDERED_CADDY"
+echo "  OK: rendered Caddyfile is caddy-fmt clean and adapts with its TLS configuration intact"
 
 
 echo "[smoke] 3/4 Starting compose stack..."

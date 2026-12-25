@@ -227,6 +227,12 @@ services:
     logging: *default-logging
     command: ["urmail-milter", "sign"]
     restart: unless-stopped
+    user: "5000:5001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - default
       - urmail-plugins
@@ -238,6 +244,9 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
+      urmail-agent:
+        condition: service_healthy
+        required: false
       urmail-plugin-host:
         condition: service_healthy
         required: false

@@ -70,6 +70,9 @@ func run() error {
 		return err
 	}
 	defer manager.Close()
+	if err := manager.NormalizeComposeDKIMKeyPermissions(); err != nil {
+		logger.Warn("normalize compose dkim key permissions failed", "error", err)
+	}
 	stopAccessWatcher := manager.StartMailAccessWatcher(ctx, logger)
 	defer stopAccessWatcher()
 

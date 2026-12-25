@@ -490,6 +490,9 @@ else
     for d in config/run logs; do
         install -d -o 5000 -g 5001 -m 0750 "$DATA_ROOT/$d"
     done
+    for d in config/dkim config/dkim/keys; do
+        install -d -o 0 -g 5001 -m 0750 "$DATA_ROOT/$d"
+    done
     for d in backup maintenance; do
         install -d -o 0 -g 0 -m 0700 "$DATA_ROOT/$d"
     done
