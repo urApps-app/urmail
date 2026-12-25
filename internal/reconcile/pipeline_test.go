@@ -196,7 +196,9 @@ func TestRenderCycleIndivisibleWithSpamPolicies(t *testing.T) {
 	if !ok {
 		t.Fatal("missing spam-before.sieve in rendered cycle files")
 	}
-	if !strings.Contains(sieveFile, "blocked.test") || !strings.Contains(sieveFile, "alice@example.com") {
+	if !strings.Contains(sieveFile, "blocked.test") ||
+		!strings.Contains(sieveFile, `envelope :user :is "to" "alice"`) ||
+		!strings.Contains(sieveFile, `envelope :domain :is "to" "example.com"`) {
 		t.Fatalf("sieveFile does not contain expected spam policy rules: %s", sieveFile)
 	}
 }

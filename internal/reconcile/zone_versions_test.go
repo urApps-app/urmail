@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
@@ -88,5 +89,113 @@ func TestPersistentZoneVersionsAreAtomicAndWrap(t *testing.T) {
 	wrapped, err := versions.ReserveZoneSerial(ctx, "wrap.example.com", b, 0)
 	if err != nil || wrapped != 0 {
 		t.Fatalf("RFC serial rollover: %d %v", wrapped, err)
+	}
+}
+
+type fakeZoneVersionStore struct {
+	mu      sync.Mutex
+	entries map[string]struct {
+		hash   string
+		serial uint32
+	}
+}
+
+func (f *fakeZoneVersionStore) ReserveZoneSerial(_ context.Context, domain, hash string, seed uint32) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.entries == nil {
+		f.entries = make(map[string]struct {
+			hash   string
+			serial uint32
+		})
+	}
+	cur, ok := f.entries[domain]
+	if ok && cur.hash == hash {
+		return cur.serial, nil
+	}
+	next := seed + 1
+	if ok {
+		next = cur.serial + 1
+	}
+	f.entries[domain] = struct {
+		hash   string
+		serial uint32
+	}{hash: hash, serial: next}
+	return next, nil
+}
+
+func TestReserveDNSVersionsCrossDomainDMARCBumpsPrimarySOA(t *testing.T) {
+	node := nsd.NodeConfig{
+		ListenAddresses: []string{"127.0.0.1"},
+		Hostname:        "mail.example.test",
+		PrimaryDomain:   "example.com",
+		PublicIPv4:      "192.0.2.10",
+		Nameservers:     []string{"ns1.example.com"},
+	}
+	versions := &fakeZoneVersionStore{}
+	ctx := context.Background()
+
+	// 1. PrimaryDomain alone establishes initial SOA serial.
+	snap1 := nsd.Snapshot{
+		Zones: []nsd.Zone{
+			{Domain: "example.com", Mode: "managed", Serial: 2026102300},
+		},
+	}
+	if err := reconcile.ReserveDNSVersions(ctx, versions, node, &snap1); err != nil {
+		t.Fatalf("ReserveDNSVersions(snap1): %v", err)
+	}
+	if snap1.Zones[0].Serial != 2026102301 {
+		t.Fatalf("initial primary serial = %d, want 2026102301", snap1.Zones[0].Serial)
+	}
+
+	// 2. Adding a managed external zone adds customer.com._report._dmarc to
+	// PrimaryDomain, which must change its content hash and advance its SOA.
+	snap2 := nsd.Snapshot{
+		Zones: []nsd.Zone{
+			{Domain: "example.com", Mode: "managed", Serial: 2026102300},
+			{Domain: "customer.com", Mode: "managed", Serial: 2026102300},
+		},
+	}
+	if err := reconcile.ReserveDNSVersions(ctx, versions, node, &snap2); err != nil {
+		t.Fatalf("ReserveDNSVersions(snap2): %v", err)
+	}
+	if snap2.Zones[0].Serial != 2026102302 {
+		t.Fatalf("primary serial did not advance on new cross-domain DMARC authorization: got %d, want 2026102302", snap2.Zones[0].Serial)
+	}
+	if snap2.Zones[1].Serial != 2026102301 {
+		t.Fatalf("customer serial = %d, want 2026102301", snap2.Zones[1].Serial)
+	}
+
+	// 3. Re-running with identical zones keeps both serials stable.
+	snap2Repeat := nsd.Snapshot{
+		Zones: []nsd.Zone{
+			{Domain: "example.com", Mode: "managed", Serial: 2026102300},
+			{Domain: "customer.com", Mode: "managed", Serial: 2026102300},
+		},
+	}
+	if err := reconcile.ReserveDNSVersions(ctx, versions, node, &snap2Repeat); err != nil {
+		t.Fatalf("ReserveDNSVersions(snap2Repeat): %v", err)
+	}
+	if snap2Repeat.Zones[0].Serial != 2026102302 || snap2Repeat.Zones[1].Serial != 2026102301 {
+		t.Fatalf("unchanged snapshot unexpectedly bumped serials: primary=%d customer=%d", snap2Repeat.Zones[0].Serial, snap2Repeat.Zones[1].Serial)
+	}
+
+	// 4. Switching PrimaryDomain to delegated removes both the cross-domain
+	// _report._dmarc authorization and customer.com's cross-domain rua=, so
+	// both zones' SOA serials must advance.
+	snap3 := nsd.Snapshot{
+		Zones: []nsd.Zone{
+			{Domain: "example.com", Mode: "delegated", Serial: 2026102300},
+			{Domain: "customer.com", Mode: "managed", Serial: 2026102300},
+		},
+	}
+	if err := reconcile.ReserveDNSVersions(ctx, versions, node, &snap3); err != nil {
+		t.Fatalf("ReserveDNSVersions(snap3): %v", err)
+	}
+	if snap3.Zones[0].Serial != 2026102303 {
+		t.Fatalf("primary serial did not advance when becoming delegated: got %d, want 2026102303", snap3.Zones[0].Serial)
+	}
+	if snap3.Zones[1].Serial != 2026102302 {
+		t.Fatalf("customer serial did not advance when cross-domain rua fell back to same-domain: got %d, want 2026102302", snap3.Zones[1].Serial)
 	}
 }

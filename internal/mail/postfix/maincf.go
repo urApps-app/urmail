@@ -31,6 +31,8 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 	fmt.Fprintf(&b, "mydomain = %s\n", node.PrimaryDomain)
 	b.WriteString("myorigin = $mydomain\n")
 	b.WriteString("mydestination =\n")
+	b.WriteString("alias_maps =\n")
+	b.WriteString("alias_database =\n")
 	b.WriteString("inet_interfaces = all\n")
 	// Outbound retry limits (v0.6.24): an unreachable remote MX (for example a
 	// domain fronted by Cloudflare with no port 25) must not be retried every
@@ -49,7 +51,10 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 	b.WriteString("smtpd_banner = $myhostname ESMTP urmail\n")
 	b.WriteString("biff = no\n")
 	b.WriteString("append_dot_mydomain = no\n")
-	b.WriteString("recipient_delimiter = +\n\n")
+	b.WriteString("recipient_delimiter = +\n")
+	// CVE-2023-51764 (RFC 5321 §2.3.8): prevent bare-LF SMTP smuggling.
+	b.WriteString("smtpd_forbid_bare_newline = normalize\n")
+	b.WriteString("smtpd_forbid_bare_newline_exclusions = $mynetworks\n\n")
 	switch {
 	case node.V80Preserve:
 		limit := int64(134217728)
@@ -173,18 +178,33 @@ func renderMainCF(node NodeConfig, snap Snapshot) string {
 
 	b.WriteString("# Sender login restrictions\n")
 	fmt.Fprintf(&b, "smtpd_sender_login_maps = hash:%s/sender_login.map\n", mapRoot)
+	// SASL-dependent sender restrictions apply only on submission/smtps
+	// (master.cf) where smtpd_sasl_auth_enable=yes; keeping them off port 25
+	// avoids Postfix 3.7 "ignored: no SASL support" warnings.
+	b.WriteString("mua_sender_restrictions =\n")
+	b.WriteString("    reject_non_fqdn_sender\n")
+	b.WriteString("    reject_authenticated_sender_login_mismatch\n")
+	b.WriteString("    reject_unauthenticated_sender_login_mismatch\n")
+	if node.ArchiveEnabled || node.PolicyEnabled {
+		b.WriteString("mua_recipient_restrictions =\n")
+		if node.ArchiveEnabled {
+			fmt.Fprintf(&b, "    check_recipient_access hash:%s/archive_deny.map\n", mapRoot)
+		}
+		if node.PolicyEnabled {
+			fmt.Fprintf(&b, "    check_policy_service unix:%s\n", socket)
+		}
+		b.WriteString("    permit_sasl_authenticated\n")
+		b.WriteString("    reject\n")
+	}
 	b.WriteString("smtpd_sender_restrictions =\n")
 	if node.V80Preserve {
-		// Preserve the measured source order. The authenticated identity map
-		// still comes from canonical mailboxes and explicit alias grants.
+		// Preserve the measured source order for port 25 without SASL-only
+		// checks (enforced on submission/smtps via mua_sender_restrictions).
 		b.WriteString("    reject_non_fqdn_sender\n")
 		b.WriteString("    reject_unknown_sender_domain\n")
-		b.WriteString("    reject_authenticated_sender_login_mismatch\n")
 		b.WriteString("    reject_rhsbl_sender dbl.spamhaus.org=127.0.1.[2..99]\n\n")
 	} else {
-		b.WriteString("    reject_authenticated_sender_login_mismatch\n")
-		b.WriteString("    permit_mynetworks\n")
-		b.WriteString("    reject_sender_login_mismatch\n\n")
+		b.WriteString("    reject_non_fqdn_sender\n\n")
 	}
 
 	if node.PolicyEnabled {

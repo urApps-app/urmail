@@ -496,8 +496,8 @@ func TestSubmissionMilterOverrideRemainsOneArgument(t *testing.T) {
 					t.Fatalf("milter list split into extra smtpd arguments: %q", line)
 				}
 			}
-			if overrides != 2 {
-				t.Fatalf("submission/smtps override count=%d", overrides)
+			if overrides != 3 {
+				t.Fatalf("submission/smtps/forward-relay milter override count=%d", overrides)
 			}
 		}
 	}
@@ -543,4 +543,66 @@ func TestInboundPluginMilterAddr(t *testing.T) {
 			t.Fatalf("main.cf missing inbound plugin milter from snapshot:\n%s", files[postfix.FileMainCF])
 		}
 	})
+}
+
+func TestSubmissionHardeningHeaderChecksAndForwardRelay(t *testing.T) {
+	node := defaultNodeConfig()
+	node.ConfigDir = "/srv/urmail/config/postfix"
+	files, err := postfix.Generate(node, postfix.Snapshot{
+		Domains:   []postfix.Domain{{FQDN: "example.com", Status: "active"}},
+		Mailboxes: []postfix.Mailbox{{ID: 1, TenantID: 1, Address: "user@example.com", Status: "active"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := files[postfix.FileMasterCF]
+	for _, want := range []string{
+		"-o smtpd_client_restrictions=permit_sasl_authenticated,reject",
+		"-o smtpd_sender_restrictions=$mua_sender_restrictions",
+		"-o smtpd_relay_restrictions=permit_sasl_authenticated,reject",
+		"-o smtpd_recipient_restrictions=permit_sasl_authenticated,reject",
+		"-o smtpd_tls_security_level=encrypt",
+	} {
+		if strings.Count(master, want) != 2 {
+			t.Fatalf("expected %q twice (submission + smtps), got %d:\n%s", want, strings.Count(master, want), master)
+		}
+	}
+	if !strings.Contains(master, "127.0.0.1:10029 inet n  -       n       -       -       smtpd\n  -o syslog_name=postfix/forward-relay\n  -o mynetworks=127.0.0.0/8\n  -o smtpd_sasl_auth_enable=no\n  -o smtpd_milters=inet:127.0.0.1:12301\n") {
+		t.Fatalf("forward-relay missing outbound-only milter / no-SASL overrides:\n%s", master)
+	}
+	checks := files[postfix.FileSpamHeaderChecks]
+	if strings.Contains(checks, "/i ") {
+		t.Fatalf("regexp header_checks must not use /i (toggles case-insensitivity OFF in Postfix):\n%s", checks)
+	}
+	if !strings.Contains(checks, "/^X-Urmail-(Folder|Tags):/ IGNORE ") {
+		t.Fatalf("missing case-insensitive X-Urmail-Folder/Tags IGNORE rule:\n%s", checks)
+	}
+
+	// PolicyEnabled and ArchiveEnabled must stay wired into submission/smtps
+	// via $mua_recipient_restrictions without ever emitting permit_mynetworks
+	// or inline check_policy_service in master.cf.
+	withPolicyAndArchive := node
+	withPolicyAndArchive.PolicyEnabled = true
+	withPolicyAndArchive.PolicySocket = "/srv/urmail/config/run/policy.sock"
+	withPolicyAndArchive.ArchiveEnabled = true
+	withPolicyAndArchive.ArchiveHMACKey = []byte("0123456789abcdef0123456789abcdef")
+	paFiles, err := postfix.Generate(withPolicyAndArchive, postfix.Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(paFiles[postfix.FileMasterCF], "-o smtpd_recipient_restrictions=$mua_recipient_restrictions") != 2 {
+		t.Fatalf("expected submission/smtps to use $mua_recipient_restrictions when policy/archive enabled:\n%s", paFiles[postfix.FileMasterCF])
+	}
+	paMain := paFiles[postfix.FileMainCF]
+	for _, want := range []string{
+		"mua_recipient_restrictions =\n",
+		"    check_recipient_access hash:/srv/urmail/config/postfix/urmail/archive_deny.map\n",
+		"    check_policy_service unix:/srv/urmail/config/run/policy.sock\n",
+		"    permit_sasl_authenticated\n",
+		"    reject\n",
+	} {
+		if !strings.Contains(paMain, want) {
+			t.Fatalf("main.cf missing %q in mua_recipient_restrictions:\n%s", want, paMain)
+		}
+	}
 }

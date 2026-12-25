@@ -68,14 +68,14 @@ func renderDovecotConf(node NodeConfig) string {
 	fmt.Fprintf(&b, "mail_location = maildir:%s/mail/mailboxes/%%d/%%n\n", storageRoot)
 	fmt.Fprintf(&b, "mail_uid = %s\n", mailUID)
 	fmt.Fprintf(&b, "mail_gid = %s\n", mailGID)
-	b.WriteString("first_valid_uid = 0\n\n")
+	b.WriteString("first_valid_uid = 1\n\n")
 
 	b.WriteString("# TLS / SSL Settings\n")
 	b.WriteString("ssl = required\n")
 	fmt.Fprintf(&b, "ssl_cert = <%s\n", node.TLSCertFile)
 	fmt.Fprintf(&b, "ssl_key = <%s\n", node.TLSKeyFile)
 	b.WriteString("ssl_min_protocol = TLSv1.2\n")
-	b.WriteString("ssl_cipher_list = ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384\n")
+	b.WriteString("ssl_cipher_list = ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305\n")
 	b.WriteString("ssl_prefer_server_ciphers = no\n\n")
 
 	b.WriteString("# LMTP and Postfix SASL Services\n")
@@ -202,7 +202,7 @@ func renderDovecotMailboxes() string {
 	b.WriteString("  mailbox INBOX {\n")
 	b.WriteString("    auto = subscribe\n")
 	b.WriteString("  }\n")
-	b.WriteString("  mailbox Spam {\n")
+	b.WriteString("  mailbox Junk {\n")
 	b.WriteString("    special_use = \\Junk\n")
 	b.WriteString("    auto = subscribe\n")
 	b.WriteString("  }\n")
@@ -225,7 +225,7 @@ func renderDovecotMailboxes() string {
 	b.WriteString("  mailbox \"Sent Messages\" {\n")
 	b.WriteString("    special_use = \\Sent\n")
 	b.WriteString("  }\n")
-	b.WriteString("  mailbox Junk {\n")
+	b.WriteString("  mailbox Spam {\n")
 	b.WriteString("    special_use = \\Junk\n")
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
@@ -246,10 +246,10 @@ func renderDovecotQuota(node NodeConfig) string {
 	b.WriteString("  quota_grace = 0\n")
 	b.WriteString("  quota_status_success = DUNNO\n")
 	b.WriteString("  quota_status_nouser = DUNNO\n")
-	b.WriteString("  quota_status_overquota = \"522 5.2.2 Mailbox is full\"\n")
+	b.WriteString("  quota_status_overquota = \"552 5.2.2 Mailbox is full\"\n")
 	b.WriteString("}\n\n")
 	b.WriteString("protocol lmtp {\n")
-	b.WriteString("  mail_plugins = $mail_plugins quota sieve\n")
+	b.WriteString("  mail_plugins = $mail_plugins sieve\n")
 	b.WriteString("  lmtp_rcpt_check_quota = yes\n")
 	b.WriteString("}\n")
 	return b.String()
@@ -259,7 +259,7 @@ func renderDovecotQuota(node NodeConfig) string {
 // the only raw-script authority. NULL extra fields leave managed defaults alone.
 // These fixed templates are never derived from mailbox-controlled script text.
 func legacySieveUserFields(storageRoot string) string {
-	return fmt.Sprintf("CASE WHEN m.sieve_mode='legacy_v80' THEN 'file:%s/mail/sieve/%%d/%%n;active=%s/mail/sieve/%%d/%%n.sieve' ELSE 'file:%s/sieve/%%u.sieve' END AS sieve, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/%%d/%%n' ELSE NULL END AS sieve_dir, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_before' ELSE NULL END AS sieve_before2, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_after' ELSE NULL END AS sieve_after, CASE WHEN m.sieve_mode='legacy_v80' THEN 'recipient' ELSE NULL END AS sieve_redirect_envelope_from", storageRoot, storageRoot, storageRoot, storageRoot, storageRoot, storageRoot)
+	return fmt.Sprintf("CASE WHEN m.sieve_mode='legacy_v80' THEN 'file:%s/mail/sieve/%%d/%%n;active=%s/mail/sieve/%%d/%%n.sieve' ELSE 'file:%s/sieve/%%u.sieve' END AS sieve, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/%%d/%%n' ELSE NULL END AS sieve_dir, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_before' ELSE NULL END AS sieve_before2, CASE WHEN m.sieve_mode='legacy_v80' THEN '%s/mail/sieve/global_after' ELSE NULL END AS sieve_after2, CASE WHEN m.sieve_mode='legacy_v80' THEN 'recipient' ELSE NULL END AS sieve_redirect_envelope_from", storageRoot, storageRoot, storageRoot, storageRoot, storageRoot, storageRoot)
 }
 
 func formatDovecotPushURL(rawURL, secret string) string {

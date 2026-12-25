@@ -438,6 +438,9 @@ func formatCloudflareTXT(raw string) string {
 		val = val[n:]
 		escaped := strings.ReplaceAll(chunk, `\`, `\\`)
 		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
 		out.WriteByte('"')
 		out.WriteString(escaped)
 		out.WriteByte('"')
@@ -513,7 +516,10 @@ func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, re
 		return RemoteRecord{ID: row.ID, Record: record}, nil
 	}
 	action := "CreateRecord"
-	params := map[string]any{"Domain": zone.Name, "SubDomain": relativeName(zone, record.Name), "RecordType": record.Type, "RecordLine": "默认", "Value": record.Value, "TTL": max(record.TTL, 60), "MX": record.Priority}
+	params := map[string]any{"Domain": zone.Name, "SubDomain": relativeName(zone, record.Name), "RecordType": record.Type, "RecordLine": "默认", "Value": record.Value, "TTL": max(record.TTL, 60)}
+	if record.Type == RecordTypeMX {
+		params["MX"] = record.Priority
+	}
 	if old != nil {
 		action = "ModifyRecord"
 		id, err := strconv.ParseUint(old.ID, 10, 64)
@@ -528,7 +534,10 @@ func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, re
 	}
 	if m.provider == "aliyun" {
 		action = "AddDomainRecord"
-		params = map[string]any{"DomainName": zone.Name, "RR": relativeName(zone, record.Name), "Type": record.Type, "Value": record.Value, "TTL": max(record.TTL, 60), "Priority": record.Priority}
+		params = map[string]any{"DomainName": zone.Name, "RR": relativeName(zone, record.Name), "Type": record.Type, "Value": record.Value, "TTL": max(record.TTL, 60)}
+		if record.Type == RecordTypeMX {
+			params["Priority"] = record.Priority
+		}
 		if old != nil {
 			action = "UpdateDomainRecord"
 			params["RecordId"] = old.ID
@@ -541,7 +550,10 @@ func (m *APIManager) write(ctx context.Context, zone Zone, old *RemoteRecord, re
 	}
 	if m.provider == "dnspod" {
 		action = "Record.Create"
-		params = map[string]any{"domain_id": zone.ID, "sub_domain": relativeName(zone, record.Name), "record_type": record.Type, "record_line_id": "10=0", "value": record.Value, "ttl": max(record.TTL, 60), "mx": record.Priority}
+		params = map[string]any{"domain_id": zone.ID, "sub_domain": relativeName(zone, record.Name), "record_type": record.Type, "record_line_id": "0", "value": record.Value, "ttl": max(record.TTL, 60)}
+		if record.Type == RecordTypeMX {
+			params["mx"] = record.Priority
+		}
 		if old != nil {
 			action = "Record.Modify"
 			params["record_id"] = old.ID

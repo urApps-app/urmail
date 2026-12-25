@@ -216,6 +216,13 @@ func MergeSPF(existingSPF, ourMechanism string) (mergedSPF string, conflict bool
 			return "", true, "SPF record contains duplicate v=spf1 header"
 		}
 
+		// Modifiers (like exp=) may appear anywhere in an SPF record, including
+		// after the final all mechanism (RFC 7208 §4.6.1, §6.2).
+		if strings.HasPrefix(tl, "exp=") {
+			modifiers = append(modifiers, token)
+			continue
+		}
+
 		// Check for all mechanisms
 		if tl == "all" || tl == "+all" || tl == "-all" || tl == "~all" || tl == "?all" {
 			if hasAll {
@@ -228,12 +235,6 @@ func MergeSPF(existingSPF, ourMechanism string) (mergedSPF string, conflict bool
 
 		if hasAll {
 			return "", true, fmt.Sprintf("SPF record contains mechanism %q after all mechanism", token)
-		}
-
-		// Modifiers (like exp=)
-		if strings.HasPrefix(tl, "exp=") {
-			modifiers = append(modifiers, token)
-			continue
 		}
 
 		// Validate mechanism syntax
@@ -267,6 +268,17 @@ func MergeSPF(existingSPF, ourMechanism string) (mergedSPF string, conflict bool
 		}
 	}
 
+	// Enforce RFC 7208 §4.6.4 10-DNS-lookup limit across merged mechanisms.
+	lookups := 0
+	for _, m := range mergedMechs {
+		if isSPFDNSLookupMechanism(m) {
+			lookups++
+		}
+	}
+	if lookups > 10 {
+		return "", true, fmt.Sprintf("merged SPF record exceeds RFC 7208 10 DNS lookup limit (%d lookups)", lookups)
+	}
+
 	// Determine qualifier (~all or -all or existing)
 	finalAll := qualifier
 	if !hasAll || finalAll == "" {
@@ -276,10 +288,20 @@ func MergeSPF(existingSPF, ourMechanism string) (mergedSPF string, conflict bool
 	parts := make([]string, 0, 2+len(mergedMechs)+len(modifiers))
 	parts = append(parts, "v=spf1")
 	parts = append(parts, mergedMechs...)
-	parts = append(parts, modifiers...)
 	parts = append(parts, finalAll)
+	parts = append(parts, modifiers...)
 
 	return strings.Join(parts, " "), false, ""
+}
+
+func isSPFDNSLookupMechanism(m string) bool {
+	bare := strings.TrimLeft(m, "+-~?")
+	bl := strings.ToLower(bare)
+	return bl == "a" || strings.HasPrefix(bl, "a:") || strings.HasPrefix(bl, "a/") ||
+		bl == "mx" || strings.HasPrefix(bl, "mx:") || strings.HasPrefix(bl, "mx/") ||
+		bl == "ptr" || strings.HasPrefix(bl, "ptr:") ||
+		strings.HasPrefix(bl, "include:") ||
+		strings.HasPrefix(bl, "exists:")
 }
 
 func isValidSPFMechanism(m string) bool {

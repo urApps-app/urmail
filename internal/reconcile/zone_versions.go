@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
@@ -73,17 +74,33 @@ func reserveZoneSerials(ctx context.Context, q StoreQuerier, node nsd.NodeConfig
 
 // ReserveDNSVersions reserves durable content versions before writing zone files.
 func ReserveDNSVersions(ctx context.Context, versions ZoneVersionStore, node nsd.NodeConfig, snapshot *nsd.Snapshot) error {
+	if len(snapshot.Zones) == 0 {
+		return nil
+	}
+	// Render the complete zero-serial snapshot once so cross-zone derived
+	// records (e.g. RFC 7489 §7.1 _report._dmarc authorizations on PrimaryDomain
+	// and managed zones' cross-domain rua= selection) are included in each
+	// zone's content hash and advance SOA serials when related zones change.
+	zeroSnap := *snapshot
+	zeroSnap.Zones = make([]nsd.Zone, len(snapshot.Zones))
+	copy(zeroSnap.Zones, snapshot.Zones)
+	for i := range zeroSnap.Zones {
+		zeroSnap.Zones[i].Serial = 0
+	}
+	rendered, err := nsd.Generate(node, zeroSnap)
+	if err != nil {
+		return err
+	}
 	for i := range snapshot.Zones {
 		zone := snapshot.Zones[i]
-		seed := zone.Serial
-		zone.Serial = 0
-		rendered, err := nsd.Generate(node, nsd.Snapshot{Zones: []nsd.Zone{zone}})
-		if err != nil {
-			return err
+		domainKey := strings.ToLower(strings.TrimSuffix(zone.Domain, "."))
+		content, ok := rendered["zones/"+domainKey+".txt"]
+		if !ok {
+			return fmt.Errorf("reserve DNS serial: missing rendered zone %q", zone.Domain)
 		}
-		sum := sha256.Sum256([]byte(rendered["zones/"+zone.Domain+".txt"]))
+		sum := sha256.Sum256([]byte(content))
 		hash := hex.EncodeToString(sum[:])
-		serial, err := versions.ReserveZoneSerial(ctx, zone.Domain, hash, seed)
+		serial, err := versions.ReserveZoneSerial(ctx, zone.Domain, hash, zone.Serial)
 		if err != nil {
 			return fmt.Errorf("reserve DNS serial: %w", err)
 		}

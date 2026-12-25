@@ -187,7 +187,21 @@ func TestMergeSPF(t *testing.T) {
 			wantMerged:   "v=spf1 ip4:1.1.1.1 mx -all",
 			wantConflict: false,
 		},
+		{
+			name:         "preserves trailing exp modifier after all (RFC 7208 §6.2)",
+			existing:     "v=spf1 include:_spf.google.com -all exp=explain._spf.example.com",
+			ourMech:      "mx",
+			wantMerged:   "v=spf1 include:_spf.google.com mx -all exp=explain._spf.example.com",
+			wantConflict: false,
+		},
 		// Conflict test cases
+		{
+			name:         "hard conflict when merged exceeds 10 DNS lookup limit (RFC 7208 §4.6.4)",
+			existing:     "v=spf1 include:a.test include:b.test include:c.test include:d.test include:e.test include:f.test include:g.test include:h.test include:i.test include:j.test -all",
+			ourMech:      "mx",
+			wantConflict: true,
+			reasonSubstr: "10 DNS lookup",
+		},
 		{
 			name:         "hard conflict on redirect modifier",
 			existing:     "v=spf1 redirect=_spf.example.com",

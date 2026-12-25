@@ -25,7 +25,7 @@ func TestSpamSieveGlobalBeforeScript(t *testing.T) {
 		t.Fatal("spam-before.sieve missing from Generate output")
 	}
 	for _, required := range []string{
-		`require ["fileinto", "mailbox", "envelope", "variables", "relational", "comparator-i;ascii-numeric", "imap4flags"];`,
+		`require ["fileinto", "mailbox", "envelope", "subaddress", "variables", "relational", "comparator-i;ascii-numeric", "imap4flags"];`,
 		`header :is "X-UrMail-Spam" "yes"`,
 		`addflag "urmail_spam";`,
 	} {

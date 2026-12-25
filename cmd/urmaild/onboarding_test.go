@@ -188,8 +188,8 @@ func TestOnboardingPreservesSpamPoliciesAndCompiledSieveAcrossAllSteps(t *testin
 				t.Fatalf("read spam-before.sieve at step %s: %v", stepName, readErr)
 			}
 			sieveStr := string(sieveContent)
-			if !strings.Contains(sieveStr, "alice@tenant-a.com") {
-				t.Fatalf("spam-before.sieve at step %s missing alice@tenant-a.com: %s", stepName, sieveStr)
+			if !strings.Contains(sieveStr, `envelope :user :is "to" "alice"`) || !strings.Contains(sieveStr, `envelope :domain :is "to" "tenant-a.com"`) {
+				t.Fatalf("spam-before.sieve at step %s missing subaddress rule for alice@tenant-a.com: %s", stepName, sieveStr)
 			}
 			if !strings.Contains(sieveStr, "spam-vendor.test") {
 				t.Fatalf("spam-before.sieve at step %s missing deny rule for spam-vendor.test: %s", stepName, sieveStr)
@@ -204,7 +204,7 @@ func TestOnboardingPreservesSpamPoliciesAndCompiledSieveAcrossAllSteps(t *testin
 				t.Fatalf("read spam-before.svbin at step %s: %v", stepName, binErr)
 			}
 			binStr := string(binContent)
-			if !strings.Contains(binStr, "alice@tenant-a.com") || !strings.Contains(binStr, "spam-vendor.test") {
+			if !strings.Contains(binStr, "alice") || !strings.Contains(binStr, "tenant-a.com") || !strings.Contains(binStr, "spam-vendor.test") {
 				t.Fatalf("spam-before.svbin at step %s was compiled without Tenant A rules", stepName)
 			}
 		})
@@ -241,7 +241,7 @@ func TestOnboardingPreservesSpamPoliciesAndCompiledSieveAcrossAllSteps(t *testin
 			t.Fatalf("read spam-before.sieve: %v", readErr)
 		}
 		sieveStr := string(sieveContent)
-		if strings.Contains(sieveStr, "alice@tenant-a.com") || strings.Contains(sieveStr, "spam-vendor.test") {
+		if strings.Contains(sieveStr, `envelope :user :is "to" "alice"`) || strings.Contains(sieveStr, `envelope :domain :is "to" "tenant-a.com"`) || strings.Contains(sieveStr, "spam-vendor.test") {
 			t.Fatalf("expected Tenant A rules to be flushed when SpamPolicies is omitted, but found them in: %s", sieveStr)
 		}
 
@@ -249,7 +249,7 @@ func TestOnboardingPreservesSpamPoliciesAndCompiledSieveAcrossAllSteps(t *testin
 		if binErr != nil {
 			t.Fatalf("read spam-before.svbin: %v", binErr)
 		}
-		if strings.Contains(string(binContent), "alice@tenant-a.com") {
+		if strings.Contains(string(binContent), "tenant-a.com") || strings.Contains(string(binContent), "spam-vendor.test") {
 			t.Fatalf("expected compiled binary to lose Tenant A rules when SpamPolicies is omitted")
 		}
 
@@ -259,7 +259,8 @@ func TestOnboardingPreservesSpamPoliciesAndCompiledSieveAcrossAllSteps(t *testin
 			t.Fatalf("recovery apply failed: %v", restoreErr)
 		}
 		restoredContent, _ := os.ReadFile(sieveSourcePath)
-		if !strings.Contains(string(restoredContent), "alice@tenant-a.com") {
+		restoredStr := string(restoredContent)
+		if !strings.Contains(restoredStr, `envelope :user :is "to" "alice"`) || !strings.Contains(restoredStr, `envelope :domain :is "to" "tenant-a.com"`) {
 			t.Fatalf("recovery apply failed to restore Tenant A rules")
 		}
 	})

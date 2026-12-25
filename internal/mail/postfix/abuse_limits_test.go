@@ -42,15 +42,29 @@ func TestAbuseLimitsRenderedAndBoundariesKept(t *testing.T) {
 	}
 
 	// Durable boundaries still present (acceptance: bans/limits never cancel
-	// From-authorization and relay rejection).
+	// From-authorization and relay rejection). SASL-only sender checks live in
+	// mua_sender_restrictions (attached to submission/smtps) so port 25 emits
+	// zero "ignored: no SASL support" warnings.
 	for _, want := range []string{
+		"alias_maps =\n",
+		"alias_database =\n",
+		"smtpd_forbid_bare_newline = normalize\n",
+		"smtpd_forbid_bare_newline_exclusions = $mynetworks\n",
 		"smtpd_sender_login_maps = hash:/etc/postfix/urmail/sender_login.map",
-		"reject_sender_login_mismatch",
+		"mua_sender_restrictions =",
+		"reject_authenticated_sender_login_mismatch",
+		"reject_unauthenticated_sender_login_mismatch",
 		"smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination",
 		"smtpd_tls_auth_only = yes",
 	} {
 		if !strings.Contains(main, want) {
 			t.Errorf("generated main.cf lost durable boundary %q", want)
+		}
+	}
+	if _, port25Sender, ok := strings.Cut(main, "smtpd_sender_restrictions =\n"); ok {
+		block, _, _ := strings.Cut(port25Sender, "\n\n")
+		if strings.Contains(block, "sender_login_mismatch") {
+			t.Errorf("port-25 smtpd_sender_restrictions must not include SASL-only checks:\n%s", block)
 		}
 	}
 

@@ -182,6 +182,16 @@ func TestErrorPaths(t *testing.T) {
 			t.Errorf("expected ErrInvalidConfig, got %v", err)
 		}
 	})
+
+	t.Run("sqlite_auth_engine_cannot_bypass_database_url_validation", func(t *testing.T) {
+		bad := node
+		bad.AuthEngine = "sqlite"
+		bad.DatabaseURL = ""
+		_, err := dovecot.Generate(bad)
+		if err == nil || !strings.Contains(err.Error(), dovecot.ErrInvalidConfig.Error()) {
+			t.Errorf("expected ErrInvalidConfig even when AuthEngine=sqlite, got %v", err)
+		}
+	})
 }
 
 func TestAuthPolicyServerConfig(t *testing.T) {
@@ -274,4 +284,65 @@ func TestPushNotificationConfig(t *testing.T) {
 			t.Fatalf("expected error for invalid push notification secret")
 		}
 	})
+}
+
+func TestDovecotProtocolAndConfigHardening(t *testing.T) {
+	node := defaultNodeConfig()
+	node.SpamPolicies = []dovecot.SpamPolicy{
+		{
+			MailboxAddress: "alice@example.com",
+			Scope:          "mailbox",
+			SenderAddress:  "bob@partner.test",
+			List:           "allow",
+		},
+	}
+
+	out, err := dovecot.Generate(node)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	conf := out[dovecot.FileDovecotConf]
+	if !strings.Contains(conf, "first_valid_uid = 1\n") {
+		t.Errorf("expected first_valid_uid = 1 in dovecot.conf:\n%s", conf)
+	}
+	if strings.Contains(conf, "first_valid_uid = 0") {
+		t.Errorf("dovecot.conf must not permit UID 0")
+	}
+	if strings.Contains(conf, ":DHE-") || strings.Contains(conf, "= DHE-") {
+		t.Errorf("dovecot.conf must not include non-ECDHE DHE ciphers without ssl_dh:\n%s", conf)
+	}
+
+	quota := out[dovecot.FileDovecotQuota]
+	if !strings.Contains(quota, "protocol lmtp {\n  mail_plugins = $mail_plugins sieve\n  lmtp_rcpt_check_quota = yes\n}\n") {
+		t.Errorf("protocol lmtp should not duplicate quota plugin:\n%s", quota)
+	}
+	if !strings.Contains(quota, `quota_status_overquota = "552 5.2.2 Mailbox is full"`) {
+		t.Errorf("expected RFC 5321/3463 552 5.2.2 overquota status:\n%s", quota)
+	}
+	if strings.Contains(quota, "522 5.2.2") {
+		t.Errorf("invalid SMTP status code 522 must not appear in quota config")
+	}
+
+	mailboxes := out[dovecot.FileDovecotMailboxes]
+	if !strings.Contains(mailboxes, "  mailbox Junk {\n    special_use = \\Junk\n    auto = subscribe\n  }\n") {
+		t.Errorf("expected mailbox Junk to auto-subscribe with \\Junk:\n%s", mailboxes)
+	}
+	if !strings.Contains(mailboxes, "  mailbox Spam {\n    special_use = \\Junk\n  }\n") {
+		t.Errorf("expected legacy mailbox Spam to preserve \\Junk without auto=subscribe:\n%s", mailboxes)
+	}
+
+	sieve := out[dovecot.FileSpamSieve]
+	for _, want := range []string{
+		`"subaddress"`,
+		`envelope :user :is "to" "alice"`,
+		`envelope :domain :is "to" "example.com"`,
+	} {
+		if !strings.Contains(sieve, want) {
+			t.Errorf("spam-before.sieve missing subaddress-aware recipient match %q:\n%s", want, sieve)
+		}
+	}
+	if strings.Contains(sieve, `envelope :is "to" "alice@example.com"`) {
+		t.Errorf("spam-before.sieve must not match full envelope address (breaks +detail subaddressing):\n%s", sieve)
+	}
 }

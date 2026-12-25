@@ -21,10 +21,28 @@ func Generate(node NodeConfig, snap Snapshot) (map[string]string, error) {
 	result := make(map[string]string, len(snap.Zones)+1)
 	result[FileZonesConf] = renderZonesConf(node, snap)
 
+	primaryDomain := strings.ToLower(strings.TrimSuffix(node.PrimaryDomain, "."))
+	hasPrimaryZone := false
+	var externalDMARCDomains []string
+	for _, z := range snap.Zones {
+		domain := strings.ToLower(strings.TrimSuffix(z.Domain, "."))
+		if domain == primaryDomain {
+			if z.Mode == "managed" && !z.Explicit {
+				hasPrimaryZone = true
+			}
+		} else if z.Mode == "managed" && !z.Explicit {
+			externalDMARCDomains = append(externalDMARCDomains, domain)
+		}
+	}
+
 	for _, z := range snap.Zones {
 		domain := strings.ToLower(strings.TrimSuffix(z.Domain, "."))
 		key := fmt.Sprintf("zones/%s.txt", domain)
-		result[key] = renderZoneFile(node, z)
+		var dmarcAuthDomains []string
+		if domain == primaryDomain && hasPrimaryZone {
+			dmarcAuthDomains = externalDMARCDomains
+		}
+		result[key] = renderZoneFile(node, z, hasPrimaryZone, dmarcAuthDomains)
 		if z.Sign {
 			// The privileged apply transaction fills this derived file before checking or reload.
 			result[fmt.Sprintf("zones/%s.signed", domain)] = ""

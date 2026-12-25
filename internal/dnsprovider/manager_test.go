@@ -148,8 +148,11 @@ func TestCloudflareTXTQuotingAndChunking(t *testing.T) {
 
 	longVal := "v=DKIM1; k=rsa; p=" + strings.Repeat("A", 300)
 	chunked := formatCloudflareTXT(longVal)
-	if !strings.Contains(chunked, `""`) {
-		t.Fatalf("expected >255 byte TXT to be chunked into quoted strings: %s", chunked)
+	if !strings.Contains(chunked, `" "`) {
+		t.Fatalf("expected >255 byte TXT to be chunked into space-separated quoted strings: %s", chunked)
+	}
+	if strings.Contains(chunked, `""`) {
+		t.Fatalf("chunked Cloudflare TXT must separate quoted strings with space: %s", chunked)
 	}
 	if got := unquoteCloudflareTXT(chunked); got != longVal {
 		t.Fatalf("chunked round-trip mismatch: got len=%d want len=%d", len(got), len(longVal))
@@ -157,4 +160,132 @@ func TestCloudflareTXTQuotingAndChunking(t *testing.T) {
 	if got := unquoteCloudflareTXT(`"part1" "part2"`); got != "part1part2" {
 		t.Fatalf("space-separated quoted TXT unquote mismatch: %q", got)
 	}
+}
+
+func TestProviderRecordWireCompliance(t *testing.T) {
+	t.Run("dnspod_uses_default_line_id_0_and_omits_mx_for_non_mx", func(t *testing.T) {
+		var seen []struct {
+			lineID string
+			hasMX  bool
+			mx     string
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = r.ParseForm()
+			seen = append(seen, struct {
+				lineID string
+				hasMX  bool
+				mx     string
+			}{
+				lineID: r.Form.Get("record_line_id"),
+				hasMX:  r.Form.Has("mx"),
+				mx:     r.Form.Get("mx"),
+			})
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":{"code":"1"},"record":{"id":"789"}}`)
+		}))
+		defer server.Close()
+		m, err := NewRecordManager("dnspod", Credentials{Token: "123,secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.endpoint = server.URL
+		zone := Zone{ID: "123", Name: "example.test"}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeTXT, Name: "example.test", Value: "v=spf1 mx -all", TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeMX, Name: "example.test", Value: "mail.example.test", Priority: 10, TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if len(seen) != 2 {
+			t.Fatalf("calls = %d, want 2", len(seen))
+		}
+		if seen[0].lineID != "0" {
+			t.Fatalf("dnspod record_line_id = %q, want \"0\" (Default line)", seen[0].lineID)
+		}
+		if seen[0].hasMX {
+			t.Fatalf("dnspod TXT record must omit mx param, got %q", seen[0].mx)
+		}
+		if seen[1].lineID != "0" || !seen[1].hasMX || seen[1].mx != "10" {
+			t.Fatalf("dnspod MX record mismatch: got %+v", seen[1])
+		}
+	})
+
+	t.Run("tencent_omits_mx_for_non_mx_and_includes_for_mx", func(t *testing.T) {
+		var seen []map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode tencent body: %v", err)
+			}
+			seen = append(seen, body)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"Response":{"RecordId":789}}`)
+		}))
+		defer server.Close()
+		m, err := NewRecordManager("tencent", Credentials{AccessKeyID: "id", AccessKeySecret: "secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.endpoint = server.URL
+		zone := Zone{ID: "123", Name: "example.test"}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeTXT, Name: "example.test", Value: "v=spf1 mx -all", TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeMX, Name: "example.test", Value: "mail.example.test", Priority: 10, TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if len(seen) != 2 {
+			t.Fatalf("calls = %d, want 2", len(seen))
+		}
+		if _, hasMX := seen[0]["MX"]; hasMX {
+			t.Fatalf("tencent TXT record must omit MX param, got %v", seen[0]["MX"])
+		}
+		if gotMX, ok := seen[1]["MX"].(float64); !ok || gotMX != 10 {
+			t.Fatalf("tencent MX record missing MX=10, got %#v", seen[1]["MX"])
+		}
+	})
+
+	t.Run("aliyun_omits_priority_for_non_mx_and_includes_for_mx", func(t *testing.T) {
+		var seen []struct {
+			typ         string
+			hasPriority bool
+			priority    string
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			seen = append(seen, struct {
+				typ         string
+				hasPriority bool
+				priority    string
+			}{
+				typ:         q.Get("Type"),
+				hasPriority: q.Has("Priority"),
+				priority:    q.Get("Priority"),
+			})
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"RecordId":"789"}`)
+		}))
+		defer server.Close()
+		m, err := NewRecordManager("aliyun", Credentials{AccessKeyID: "id", AccessKeySecret: "secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.endpoint = server.URL
+		zone := Zone{ID: "123", Name: "example.test"}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeTXT, Name: "example.test", Value: "v=spf1 mx -all", TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Create(context.Background(), zone, Record{Type: RecordTypeMX, Name: "example.test", Value: "mail.example.test", Priority: 10, TTL: 300}); err != nil {
+			t.Fatal(err)
+		}
+		if len(seen) != 2 {
+			t.Fatalf("calls = %d, want 2", len(seen))
+		}
+		if seen[0].hasPriority {
+			t.Fatalf("aliyun TXT record must omit Priority, got %q", seen[0].priority)
+		}
+		if !seen[1].hasPriority || seen[1].priority != "10" {
+			t.Fatalf("aliyun MX record missing Priority=10, got has=%v val=%q", seen[1].hasPriority, seen[1].priority)
+		}
+	})
 }

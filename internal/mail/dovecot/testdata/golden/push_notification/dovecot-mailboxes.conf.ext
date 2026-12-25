@@ -6,7 +6,7 @@ namespace inbox {
   mailbox INBOX {
     auto = subscribe
   }
-  mailbox Spam {
+  mailbox Junk {
     special_use = \Junk
     auto = subscribe
   }
@@ -29,7 +29,7 @@ namespace inbox {
   mailbox "Sent Messages" {
     special_use = \Sent
   }
-  mailbox Junk {
+  mailbox Spam {
     special_use = \Junk
   }
 }

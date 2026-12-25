@@ -14,7 +14,7 @@ import (
 
 func baseContext() mail.ConfigContext {
 	return mail.ConfigContext{
-		DovecotNode: dovecot.NodeConfig{Hostname: "mail.example.test", PrimaryDomain: "example.test", StorageRoot: "/var/mail", TLSCertFile: "/cert", TLSKeyFile: "/key", AuthDBPath: "/var/lib/urmail/dovecot-auth.db", AuthEngine: "sqlite"},
+		DovecotNode: dovecot.NodeConfig{Hostname: "mail.example.test", PrimaryDomain: "example.test", StorageRoot: "/var/mail", TLSCertFile: "/cert", TLSKeyFile: "/key", DatabaseURL: "host=127.0.0.1 dbname=urmail user=urmail_dovecot password=secret sslmode=disable"},
 		NSDNode:     nsd.NodeConfig{Hostname: "mail.example.test", PrimaryDomain: "example.test", PublicIPv4: "192.0.2.1", Nameservers: []string{"ns.example.test"}},
 		PostfixNode: postfix.NodeConfig{Hostname: "mail.example.test", PrimaryDomain: "example.test", StorageRoot: "/var/mail", TLSCertFile: "/cert", TLSKeyFile: "/key"},
 		NginxNode:   nginx.NodeConfig{PrimaryDomain: "example.test", StorageRoot: "/var/mail", BackendHTTP: "http://127.0.0.1:8080"},

@@ -6,6 +6,8 @@ myhostname = mail.example.test
 mydomain = example.com
 myorigin = $mydomain
 mydestination =
+alias_maps =
+alias_database =
 inet_interfaces = all
 inet_protocols = ipv4
 minimal_backoff_time = 900s
@@ -19,6 +21,8 @@ smtpd_banner = $myhostname ESMTP urmail
 biff = no
 append_dot_mydomain = no
 recipient_delimiter = +
+smtpd_forbid_bare_newline = normalize
+smtpd_forbid_bare_newline_exclusions = $mynetworks
 
 # Reviewed v80 SMTP limit (128 MiB), independent of HTTP/PHP limits.
 message_size_limit = 134217728
@@ -56,10 +60,17 @@ non_smtpd_milters = inet:127.0.0.1:12301, inet:127.0.0.1:8893
 
 # Sender login restrictions
 smtpd_sender_login_maps = hash:/etc/postfix/urmail/sender_login.map
+mua_sender_restrictions =
+    reject_non_fqdn_sender
+    reject_authenticated_sender_login_mismatch
+    reject_unauthenticated_sender_login_mismatch
+mua_recipient_restrictions =
+    check_policy_service unix:private/policy
+    permit_sasl_authenticated
+    reject
 smtpd_sender_restrictions =
     reject_non_fqdn_sender
     reject_unknown_sender_domain
-    reject_authenticated_sender_login_mismatch
     reject_rhsbl_sender dbl.spamhaus.org=127.0.1.[2..99]
 
 smtpd_data_restrictions = check_policy_service unix:private/policy

@@ -298,3 +298,123 @@ func TestDNSListenerInjectionAndResolverStubRejected(t *testing.T) {
 		t.Fatalf("concrete IPv4/IPv6 listeners missing: %s", out[nsd.FileZonesConf])
 	}
 }
+
+func TestManagedDMARCCrossDomainAuthorization(t *testing.T) {
+	t.Run("primary_hosted_emits_cross_domain_authorization", func(t *testing.T) {
+		node := defaultNodeConfig()
+		snap := nsd.Snapshot{
+			Zones: []nsd.Zone{
+				{
+					Domain: "example.com",
+					Mode:   "managed",
+					Serial: 2026102201,
+				},
+				{
+					Domain: "customer-managed.com",
+					Mode:   "managed",
+					Serial: 2026102201,
+				},
+			},
+		}
+		out, err := nsd.Generate(node, snap)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		customerZone := out["zones/customer-managed.com.txt"]
+		if !strings.Contains(customerZone, `_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@example.com"`) {
+			t.Fatalf("expected cross-domain rua to hosted PrimaryDomain:\n%s", customerZone)
+		}
+		primaryZone := out["zones/example.com.txt"]
+		if !strings.Contains(primaryZone, `customer-managed.com._report._dmarc IN TXT "v=DMARC1"`) {
+			t.Fatalf("expected RFC 7489 §7.1 authorization record in PrimaryDomain zone:\n%s", primaryZone)
+		}
+		if strings.Contains(primaryZone, `example.com._report._dmarc`) {
+			t.Fatalf("same-domain primary zone must not emit redundant self _report._dmarc record:\n%s", primaryZone)
+		}
+	})
+
+	t.Run("primary_not_hosted_falls_back_to_same_domain_rua", func(t *testing.T) {
+		node := defaultNodeConfig()
+		snap := nsd.Snapshot{
+			Zones: []nsd.Zone{
+				{
+					Domain: "customer-managed.com",
+					Mode:   "managed",
+					Serial: 2026102201,
+				},
+			},
+		}
+		out, err := nsd.Generate(node, snap)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		customerZone := out["zones/customer-managed.com.txt"]
+		if !strings.Contains(customerZone, `_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@customer-managed.com"`) {
+			t.Fatalf("expected same-domain rua when PrimaryDomain is not hosted:\n%s", customerZone)
+		}
+		if strings.Contains(customerZone, `rua=mailto:dmarc-reports@example.com`) {
+			t.Fatalf("must not emit unauthorized cross-domain rua when PrimaryDomain is not hosted:\n%s", customerZone)
+		}
+	})
+
+	t.Run("delegated_primary_falls_back_to_same_domain_and_does_not_mutate_primary", func(t *testing.T) {
+		node := defaultNodeConfig()
+		snap := nsd.Snapshot{
+			Zones: []nsd.Zone{
+				{
+					Domain: "example.com",
+					Mode:   "delegated",
+					Serial: 2026102201,
+				},
+				{
+					Domain: "customer-managed.com",
+					Mode:   "managed",
+					Serial: 2026102201,
+				},
+			},
+		}
+		out, err := nsd.Generate(node, snap)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		customerZone := out["zones/customer-managed.com.txt"]
+		if !strings.Contains(customerZone, `_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@customer-managed.com"`) {
+			t.Fatalf("expected same-domain rua when PrimaryDomain is delegated:\n%s", customerZone)
+		}
+		primaryZone := out["zones/example.com.txt"]
+		if strings.Contains(primaryZone, `_report._dmarc`) {
+			t.Fatalf("delegated PrimaryDomain zone must not be mutated with _report._dmarc records:\n%s", primaryZone)
+		}
+	})
+
+	t.Run("explicit_primary_falls_back_to_same_domain_and_does_not_mutate_primary", func(t *testing.T) {
+		node := defaultNodeConfig()
+		snap := nsd.Snapshot{
+			Zones: []nsd.Zone{
+				{
+					Domain:   "example.com",
+					Mode:     "managed",
+					Explicit: true,
+					Serial:   2026102201,
+				},
+				{
+					Domain: "customer-managed.com",
+					Mode:   "managed",
+					Serial: 2026102201,
+				},
+			},
+		}
+		out, err := nsd.Generate(node, snap)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		customerZone := out["zones/customer-managed.com.txt"]
+		if !strings.Contains(customerZone, `_dmarc IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@customer-managed.com"`) {
+			t.Fatalf("expected same-domain rua when PrimaryDomain is Explicit:\n%s", customerZone)
+		}
+		primaryZone := out["zones/example.com.txt"]
+		if strings.Contains(primaryZone, `_report._dmarc`) {
+			t.Fatalf("Explicit PrimaryDomain zone must not be mutated with _report._dmarc records:\n%s", primaryZone)
+		}
+	})
+}
